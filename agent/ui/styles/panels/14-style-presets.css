@@ -79,38 +79,82 @@
 :root[data-ui-style=soft] .compose-surface{box-shadow:var(--panel-shadow)!important;}
 
 /* ===================== Buttons =====================
-   "Soft tint" and "Outline" now reach the ordinary buttons of windows and dialogs (the rule they had was
-   :where(), so any component style won and the choice barely showed). Toggles, tabs, menu items, icon
-   buttons and buttons with their own design (primary actions, the engine card) keep their look. */
+   Every button keeps clear contrast and visible boundaries in every style (Liquid glass, Soft, Art Deco)
+   and both button modes (tint / outline). Primary and accent buttons never lose their accent fill or
+   fall back to dark ink on a dark background. */
 :root[data-button-style] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
-  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
   [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
-  transition:background-color .15s ease,border-color .15s ease;
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease;
 }
 :root[data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
-  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
   [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
-  background:var(--soft-fill,color-mix(in srgb,var(--text) 7%,transparent))!important;
+  background:color-mix(in srgb,var(--text) 11%,var(--panel))!important;
   color:var(--text)!important;
-  border:1px solid transparent!important;
+  border:1px solid color-mix(in srgb,var(--text) 16%,transparent)!important;
+}
+:root[data-ui-style=liquid][data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
+  background:color-mix(in srgb,var(--text) 13%,transparent)!important;
+  border-color:color-mix(in srgb,var(--text) 22%,transparent)!important;
 }
 :root[data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
-  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
   [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])):hover:not(:disabled){
-  background:var(--soft-fill-hover,color-mix(in srgb,var(--text) 12%,transparent))!important;
+  background:color-mix(in srgb,var(--text) 18%,var(--panel))!important;
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--text))!important;
 }
 :root[data-button-style=outline] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
-  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
   [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
-  background:transparent!important;
+  background:color-mix(in srgb,var(--text) 4%,transparent)!important;
   color:var(--text)!important;
-  border:1px solid color-mix(in srgb,var(--text) 30%,transparent)!important;
+  border:1px solid color-mix(in srgb,var(--text) 34%,transparent)!important;
 }
 :root[data-button-style=outline] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
-  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
+  .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
   [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])):hover:not(:disabled){
   border-color:var(--accent)!important;
-  background:color-mix(in srgb,var(--accent) 9%,transparent)!important;
+  background:color-mix(in srgb,var(--accent) 14%,transparent)!important;
+}
+/* Primary and accent actions: high contrast when enabled, readable neutral when disabled. */
+:root[data-button-style] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#updateStack,#appUpdateNotice,dialog) :is(.primary,[data-primary=true],#ctxApply,.update-install,[data-online=false]):enabled{
+  background:var(--accent)!important;
+  color:var(--accent-ink,#101216)!important;
+  border:1px solid color-mix(in srgb,var(--accent) 80%,var(--text))!important;
+}
+:root[data-button-style] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#updateStack,#appUpdateNotice,dialog) :is(.primary,[data-primary=true],#ctxApply,.update-install,[data-online=false]):disabled{
+  background:color-mix(in srgb,var(--text) 12%,var(--panel))!important;
+  color:var(--text)!important;
+  border:1px solid color-mix(in srgb,var(--text) 20%,transparent)!important;
+  opacity:.58;
+}
+:root[data-button-style] :is(#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,#transferImport):enabled{
+  background:color-mix(in srgb,var(--accent) 22%,var(--panel))!important;
+  color:var(--text)!important;
+  border:1px solid color-mix(in srgb,var(--accent) 62%,var(--border))!important;
+}
+:root[data-button-style] :is(#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,#transferImport):enabled:hover{
+  background:color-mix(in srgb,var(--accent) 32%,var(--panel))!important;
+  border-color:var(--accent)!important;
+}
+:root[data-button-style] :is(#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,#transferImport):disabled{
+  background:color-mix(in srgb,var(--text) 10%,var(--panel))!important;
+  color:var(--text)!important;
+  border:1px solid color-mix(in srgb,var(--text) 18%,transparent)!important;
+  opacity:.55;
+}
+:root[data-button-style] #composerControls #ctxCompact:enabled{
+  background:color-mix(in srgb,var(--text) 11%,var(--panel))!important;
+  color:var(--text)!important;
+  border:1px solid color-mix(in srgb,var(--text) 18%,transparent)!important;
+}
+:root[data-button-style] #composerControls #ctxCompact:enabled:hover{
+  background:var(--accent)!important;
+  color:var(--accent-ink,#101216)!important;
+  border-color:transparent!important;
 }
 
 /* ===================== Unified concentric radii for ALL dropdowns & menus =====================
