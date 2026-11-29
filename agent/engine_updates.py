@@ -81,9 +81,9 @@ def _version_folder(record):
     return None
 
 class Updates:
-    def __init__(self,builds):
+    def __init__(self,builds,on_change=None):
         self.root=DATA_ROOT/'engine-updates';self.root.mkdir(parents=True,exist_ok=True)
-        self.builds=builds;self.lock=threading.RLock();self.busy=False;self.installing=False;self.progress=None
+        self.builds=builds;self.on_change=on_change;self.lock=threading.RLock();self.busy=False;self.installing=False;self.progress=None
         try:
             self.state=json.loads((self.root/'status.json').read_text(encoding='utf8'))
             if not isinstance(self.state,dict) or not isinstance(self.state.get('releases',{}),dict):raise ValueError('Invalid update cache.')
@@ -94,6 +94,10 @@ class Updates:
             self.state['operation']=''
         # Low priority and off the startup path: deleting gigabytes must not delay the first reply.
         threading.Thread(target=self.prune,name='engine-prune',daemon=True).start()
+    def _notify_change(self,key):
+        if callable(self.on_change):
+            try:self.on_change(key)
+            except Exception:pass
     def prune(self,only=None):
         """Keep, per engine, only the active version (a new one is tested before it replaces it).
 
@@ -108,10 +112,16 @@ class Updates:
         for key in ([only] if only else FEEDS):
             base=self.root/key
             if not base.is_dir():continue
-            keep={folder for folder in (_version_folder(active.get(key)),) if folder}
+            keep=set()
+            active_folder=_version_folder(active.get(key))
+            if active_folder:
+                try:keep.add(os.path.normcase(str(active_folder.resolve())))
+                except OSError:keep.add(os.path.normcase(str(active_folder)))
             for folder in base.iterdir():
                 if not folder.is_dir():continue
-                if folder in keep:
+                try:norm=os.path.normcase(str(folder.resolve()))
+                except OSError:norm=os.path.normcase(str(folder))
+                if norm in keep:
                     for archive in folder.iterdir():
                         if archive.is_file():
                             try:archive.unlink()
@@ -142,7 +152,9 @@ class Updates:
                         candidate=max(matches,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or ''),default=None)
                         if candidate is None:releases[key]={'available':False,'message':'No hay un precompilado compatible publicado.','repository':repo};continue
                         release,asset=candidate;tag=release['tag_name']
-                        current=installed.get(key,{}).get('tag') or builds.get({'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan','rust':'rust'}.get(key,key),{}).get('build') or builds.get(key,{}).get('version') or ''
+                        inst=installed.get(key,{})
+                        inst_tag=inst.get('tag') if inst.get('executable') and Path(inst['executable']).is_file() else ''
+                        current=inst_tag or builds.get({'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan','rust':'rust'}.get(key,key),{}).get('build') or builds.get(key,{}).get('version') or ''
                         deps=[a for a in release.get('assets',[]) if key=='llama-cuda' and a['name']=='cudart-llama-bin-win-cuda-12.4-x64.zip']
                         releases[key]={'tag':tag,'development':bool(release.get('prerelease')),'current':current,'available':tag.lstrip('v')!=str(current).lstrip('v'),'notes':str(release.get('body') or '')[:100000],'url':release['html_url'],'repository':repo,'asset':asset,'dependencies':deps}
                     except Exception as error:
@@ -166,6 +178,10 @@ class Updates:
     def rollback(self,key):
         with self.lock:
             if self.busy or key not in self.state.get('previous',{}):raise ValueError('No hay una versión anterior disponible.')
+            previous=self.state['previous'].get(key)
+            if previous and (not previous.get('executable') or not Path(previous['executable']).is_file()):
+                self.state['previous'].pop(key,None);self.save()
+                raise ValueError('La versión anterior ya no existe en disco.')
             active=active_installations();previous=self.state['previous'].pop(key)
             if active.get(key):self.state['previous'][key]=active[key]
             if previous:active[key]=previous
@@ -175,7 +191,10 @@ class Updates:
             mapped={'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan'}.get(key,key);build=self.builds().get(mapped,{})
             current=previous.get('tag') if previous else build.get('build') or build.get('version','')
             release.update(current=current,available=release.get('tag','').lstrip('v')!=str(current).lstrip('v'))
-            self.state['operation']='Restaurado: '+key;self.save();return self.snapshot()
+            self.state['operation']='Restaurado: '+key;self.save()
+            snap=self.snapshot()
+        self._notify_change(key)
+        return snap
     def uninstall(self,key):
         if key=='maya':
             with self.lock:
@@ -211,7 +230,10 @@ class Updates:
                 tag=str(release.get('tag') or '')
                 release.update(current=current,available=bool(release.get('asset') and tag and tag.lstrip('v')!=str(current).lstrip('v')))
                 release.pop('error',None)
-            self.progress=None;self.state.pop('error',None);self.state['operation']='Eliminado: '+key;self.save();return self.snapshot()
+            self.progress=None;self.state.pop('error',None);self.state['operation']='Eliminado: '+key;self.save()
+            snap=self.snapshot()
+        self._notify_change(key)
+        return snap
     def install(self,key):
         if key not in FEEDS:raise ValueError('Unknown engine.')
         # A release check (not an install) may still be finishing other feeds: wait for it instead
@@ -310,6 +332,7 @@ class Updates:
                     if self.progress:self.progress['phase']='complete'
                     self.state.pop('error',None);self.state['operation']='Actualizado: '+key;self.save()
                 work_folder[0]=None
+                self._notify_change(key)
             except Exception as error:
                 import app_updates
                 with self.lock:

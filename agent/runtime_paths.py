@@ -180,14 +180,23 @@ def bootstrap():
             old=Path(args[args.index('--expert-profile')+1]);profile=assets/identifier/'expert-profile.txt'
             args[args.index('--expert-profile')+1]=str(profile if profile.exists() else old)
         dest.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf8')
+    managed_strata_roots=(
+        os.path.normcase(str((DATA_ROOT/'engine-updates'/'strata').resolve())).rstrip('\\/')+os.sep,
+        os.path.normcase(str((RUNTIME_ROOT/'strata').resolve())).rstrip('\\/')+os.sep,
+    )
     for dest in CONFIG_ROOT.glob('strata-*.json'):
         try:
             cfg=json.loads(dest.read_text(encoding='utf-8-sig'))
         except (OSError,ValueError):
             continue
-        if isinstance(cfg,dict) and cfg.get('_val_managed_engine') and cfg.get('model_name'):
+        if not isinstance(cfg,dict) or not cfg.get('model_name'):
+            continue
+        old_exe=str(cfg.get('exe') or '')
+        try:in_managed=bool(old_exe) and any(os.path.normcase(str(Path(old_exe).resolve())).startswith(root) for root in managed_strata_roots)
+        except OSError:in_managed=False
+        if cfg.get('_val_managed_engine') or in_managed:
             active_exe=active_engine_executable('strata',RUNTIME_ROOT/'strata/strata-poly.exe')
-            changed={**cfg,'exe':str(active_exe),'lib_dirs':[str(active_exe.parent/'lib'),str(active_exe.parent)],'cwd':str(CONFIG_ROOT),'port':19382}
+            changed={**cfg,'_val_managed_engine':True,'exe':str(active_exe),'lib_dirs':[str(active_exe.parent/'lib'),str(active_exe.parent)],'cwd':str(CONFIG_ROOT),'port':19382}
             identifier=cfg['model_name'];changed['tokenizer']=str(assets/identifier/'tokenizer')
             changed['log']=str(LOG_ROOT/(dest.stem+'.log'))
             args=list(cfg.get('args',[]));profile=assets/identifier/'expert-profile.txt'

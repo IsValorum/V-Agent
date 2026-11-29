@@ -120,7 +120,10 @@ def _parse_version(text: str):
     match = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', str(text or ''))
     if not match:
         return None
-    return tuple(int(part) for part in match.groups() if part is not None)
+    parts = [int(part) for part in match.groups() if part is not None]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
 
 
 def _run_probe(cmd, timeout=5, cwd=None):
@@ -637,8 +640,16 @@ def clone_or_update_repo(target_root=None, tag: str = '') -> dict:
     prior_rc, prior, _ = _run_probe(['git', '-C', str(dest), 'rev-parse', 'HEAD'])
     if prior_rc != 0 or not prior:
         raise ValueError('No se pudo comprobar la revisión local de Project Maya.')
-    for argv in (['fetch', *fetch_flags, MAYA_GIT_URL, f'{ref}:{ref}'], ['merge', '--ff-only', ref]):
-        code, out, err = _run_probe(['git', '-C', str(dest), *argv], timeout=600)
+    code, out, err = _run_probe(['git', '-C', str(dest), 'fetch', *fetch_flags, MAYA_GIT_URL, f'{ref}:{ref}'], timeout=600)
+    if code != 0:
+        raise ValueError('No se pudo actualizar Project Maya: ' + ((err or out)[-500:] or 'Git no respondió.'))
+    code, out, err = _run_probe(['git', '-C', str(dest), 'merge', '--ff-only', ref], timeout=600)
+    if code != 0:
+        # Clones created with --branch <tag> start in detached HEAD; if the new tag is not a linear
+        # fast-forward descendant of the old tag, move detached HEAD cleanly onto the verified tag.
+        branch_rc, _, _ = _run_probe(['git', '-C', str(dest), 'symbolic-ref', '-q', 'HEAD'])
+        if branch_rc != 0:
+            code, out, err = _run_probe(['git', '-C', str(dest), 'checkout', '--detach', ref], timeout=600)
         if code != 0:
             raise ValueError('No se pudo actualizar Project Maya: ' + ((err or out)[-500:] or 'Git no respondió.'))
     rc, head, _ = _run_probe(['git', '-C', str(dest), 'rev-parse', 'HEAD'])

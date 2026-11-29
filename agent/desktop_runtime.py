@@ -23,16 +23,47 @@ def sync_managed_configs(config_root, exe, vision_exe):
     An engine update installs into a new folder and removes the old one. The model list marks a config whose
     executable is missing as unavailable, so this runs before the list is built: done only when a model
     loaded, no model could be chosen after an update and so none ever loaded. `vision_exe` is called only
-    when a config changes."""
+    when a vision entry actually needs updating."""
     from ui_preferences import atomic_json
     changed=[]
+    exe_str=str(exe)
+    expected_libs=[str(Path(exe).parent/'lib'),str(Path(exe).parent)]
+    managed_roots=(
+        os.path.normcase(str((DATA_ROOT/'engine-updates'/'strata').resolve())).rstrip('\\/')+os.sep,
+        os.path.normcase(str((RUNTIME_ROOT/'strata').resolve())).rstrip('\\/')+os.sep,
+    )
+    def _is_managed_path(raw):
+        if not raw:return False
+        try:norm=os.path.normcase(str(Path(raw).resolve()))
+        except OSError:return False
+        return any(norm.startswith(root) for root in managed_roots)
+    cached_vision=None
+    def _get_vision():
+        nonlocal cached_vision
+        if cached_vision is None:cached_vision=str(vision_exe())
+        return cached_vision
     for file in Path(config_root).glob('strata-*.json'):
         cfg=_read_json(file,{})
-        if not isinstance(cfg,dict) or not cfg.get('_val_managed_engine') or str(exe)==cfg.get('exe'):continue
-        cfg['exe']=str(exe);cfg['lib_dirs']=[str(Path(exe).parent/'lib'),str(Path(exe).parent)]
+        if not isinstance(cfg,dict):continue
+        old_exe=str(cfg.get('exe') or '')
+        managed=bool(cfg.get('_val_managed_engine')) or _is_managed_path(old_exe)
+        if not managed:continue
+        dirty=False
+        if not cfg.get('_val_managed_engine'):
+            cfg['_val_managed_engine']=True;dirty=True
+        if old_exe!=exe_str:
+            cfg['exe']=exe_str;dirty=True
+        if cfg.get('lib_dirs')!=expected_libs:
+            cfg['lib_dirs']=list(expected_libs);dirty=True
         for key in ('vision','agent_vision'):
-            if isinstance(cfg.get(key),dict):cfg[key]={**cfg[key],'exe':str(vision_exe())}
-        atomic_json(file,cfg);changed.append(file)
+            if isinstance(cfg.get(key),dict):
+                cur_vis=str(cfg[key].get('exe') or '')
+                if not cur_vis or _is_managed_path(cur_vis) or not Path(cur_vis).is_file():
+                    target_vis=_get_vision()
+                    if cur_vis!=target_vis:
+                        cfg[key]={**cfg[key],'exe':target_vis};dirty=True
+        if dirty:
+            atomic_json(file,cfg);changed.append(file)
     return changed
 
 
@@ -168,7 +199,16 @@ def install(a):
     from tool_approvals import APPROVALS
     import thinking_policy
     preferences=AppPreferences()
-    manager=EngineManager();updates=Updates(manager.builds);updates.check();a.PROVIDERS=manager;strata_auto=a.VRAM_AUTO;a.VRAM_AUTO=strata_auto and manager.kind=='strata'
+    manager=EngineManager()
+    def _on_engine_update(key):
+        if key=='strata':
+            exe=updated_executable('strata',RUNTIME_ROOT/'strata/strata-poly.exe')
+            if manager.settings.get('strata',{}).get('variant')=='custom' and manager.settings.get('strata',{}).get('executable'):
+                exe=Path(manager.settings['strata']['executable'])
+            if exe.is_file():
+                from runtime_paths import strata_vision_executable
+                sync_managed_configs(CONFIG_ROOT,exe,lambda:strata_vision_executable())
+    updates=Updates(manager.builds,on_change=_on_engine_update);updates.check();a.PROVIDERS=manager;strata_auto=a.VRAM_AUTO;a.VRAM_AUTO=strata_auto and manager.kind=='strata'
     def _notes_summary(notes,limit=160):
         text=str(notes or '').strip()
         if not text:return ''
@@ -455,7 +495,12 @@ def install(a):
         finally:_clear_hw_cache()
     a.unload_agent_model=_unload
     a.stop_engine=_stop
-    a.start_engine=lambda name=None:original['start_engine'](name) if manager.kind=='strata' else ({'status':'ready','engine_online':True} if manager.kind in ('llama','rust','maya') else manager.connect())
+    def _start(name=None):
+        if manager.kind=='strata':
+            if not updates.installing and manager.executable().is_file():sync_strata_configs()
+            return original['start_engine'](name)
+        return {'status':'ready','engine_online':True} if manager.kind in ('llama','rust','maya') else manager.connect()
+    a.start_engine=_start
     a.tokenizer_del_modelo=lambda *args:original['tokenizer_del_modelo'](*args) if manager.kind=='strata' else None
     a.engine_context=lambda:original['engine_context']() if manager.kind=='strata' else manager.metrics()['engine'].get('max_context')
     old_validate=a.kv_settings.validate
@@ -915,7 +960,7 @@ def install(a):
                         try:
                             if local_model_loaded() or local_preparing():
                                 raise ValueError('Descarga el modelo antes de eliminar motores.' if action=='uninstall' else 'Descarga el modelo antes de actualizar motores.')
-                            if action in ('rollback','uninstall'):a.stop_engine()
+                            a.stop_engine()
                             result=updates.install(body.get('engine')) if action=='install' else updates.rollback(body.get('engine')) if action=='rollback' else updates.uninstall(body.get('engine'))
                             if action=='uninstall' and body.get('engine')=='maya':
                                 manager.settings['maya']={'root':'','backend':'auto'}
@@ -1074,7 +1119,9 @@ def install(a):
                     # engine releases it instead of asking the user to "unload" it first.
                     if manager.kind=='api':manager.release_remote()
                     if (health() or {}).get('loaded'):raise ValueError('Descarga el modelo actual antes de cambiar de motor.')
-                    a.stop_engine();state=manager.configure(body);a.VRAM_AUTO=strata_auto and manager.kind=='strata';self._json(200,state)
+                    a.stop_engine();state=manager.configure(body);a.VRAM_AUTO=strata_auto and manager.kind=='strata'
+                    if manager.kind=='strata' and manager.executable().is_file():sync_strata_configs()
+                    self._json(200,state)
                 elif self.path=='/api/harness/connect':
                     import urllib.error,socket
                     try:self._json(200,manager.connect())
