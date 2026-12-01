@@ -11,7 +11,7 @@
   if(consoleWindow){
     const output=document.getElementById('consoleOutput');
     const history=[];let historyIndex=0;
-    let polling=0,running=false,lastKey='';
+    let polling=0,running=false,lastKey='',reqEpoch=0;
     const state=text=>{document.getElementById('consoleState').textContent=text;};
     function paint(snapshot){
       if(!snapshot)return;
@@ -31,33 +31,49 @@
       if(snapshot.offset)bits.push(snapshot.offset+' caracteres anteriores omitidos');
       document.getElementById('consoleMeta').textContent=bits.join(' · ');
     }
+    async function warm(){
+      if(running||pcAccess.mode!=='full_pc')return;
+      const epoch=reqEpoch;
+      try{
+        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'warm',shell:document.getElementById('consoleShell').value,conversation_id:currentId||undefined})});
+        if(response.ok&&epoch===reqEpoch)paint(await response.json());
+      }catch{}
+    }
     async function poll(){
       clearTimeout(polling);
-      try{const response=await fetch('/api/harness/console',{cache:'no-store'});if(response.ok)paint(await response.json());}catch{}
-      if(!consoleWindow.hidden)polling=setTimeout(poll,running?600:1500);
+      const epoch=reqEpoch;
+      try{const response=await fetch('/api/harness/console',{cache:'no-store'});if(response.ok&&epoch===reqEpoch)paint(await response.json());}catch{}
+      if(!consoleWindow.hidden)polling=setTimeout(poll,running?80:1500);
     }
     async function run(){
-      const command=document.getElementById('consoleCommand').value;
+      const inputEl=document.getElementById('consoleCommand');
+      const command=inputEl.value;
       if(!command.trim()||running)return;
       if(pcAccess.mode!=='full_pc'){document.getElementById('consoleHint').textContent=uiText('Activa Acceso completo en la ventana de Tools antes de ejecutar comandos.');return;}
+      document.getElementById('consoleHint').textContent='';
       if(history[history.length-1]!==command)history.push(command);
       historyIndex=history.length;
+      const epoch=++reqEpoch;
       document.getElementById('consoleRun').disabled=true;state('Iniciando');
       try{
         const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'run',command,shell:document.getElementById('consoleShell').value,conversation_id:currentId||undefined})});
         const data=await response.json();
         if(!response.ok)throw new Error(data.error||'No se pudo ejecutar el comando.');
-        lastKey='';paint(data);
-        if(!consoleWindow.hidden){clearTimeout(polling);polling=setTimeout(poll,400);}
+        inputEl.value='';
+        if(epoch===reqEpoch){lastKey='';paint(data);}
+        if(!consoleWindow.hidden){clearTimeout(polling);polling=setTimeout(poll,running?80:1500);}
+        if(!running)inputEl.focus({preventScroll:true});
       }catch(error){document.getElementById('consoleHint').textContent=error.message;document.getElementById('consoleRun').disabled=false;state('Error');}
     }
     async function stop(){
+      const epoch=++reqEpoch;
       document.getElementById('consoleStop').disabled=true;
-      try{const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'stop'})});if(response.ok)paint(await response.json());}catch{}
-      clearTimeout(polling);polling=setTimeout(poll,300);
+      try{const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'stop'})});if(response.ok&&epoch===reqEpoch)paint(await response.json());}catch{}
+      clearTimeout(polling);polling=setTimeout(poll,120);
     }
     document.getElementById('consoleRun').onclick=run;
     document.getElementById('consoleStop').onclick=stop;
+    document.getElementById('consoleShell')?.addEventListener('change',()=>{if(!consoleWindow.hidden&&!running)warm();});
     const commandInput=document.getElementById('consoleCommand');
     commandInput.addEventListener('keydown',event=>{
       if(event.key==='Enter'){event.preventDefault();run();return;}
@@ -66,14 +82,15 @@
     });
     document.getElementById('consoleCopy').onclick=async()=>{try{await navigator.clipboard.writeText(output.textContent);note('Salida copiada.');}catch{note('No se pudo copiar la salida.');}};
     document.getElementById('consoleClear').onclick=async()=>{
+      const epoch=++reqEpoch;
       try{
         const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clear'})});
         const data=await response.json();
         if(!response.ok)throw new Error(data.error||'No se pudo limpiar.');
-        lastKey='';paint(data);
+        if(epoch===reqEpoch){lastKey='';paint(data);}
       }catch(error){document.getElementById('consoleHint').textContent=error.message;}
     };
-    consoleWindow.addEventListener('fw:open',()=>{poll();commandInput.focus({preventScroll:true});});
+    consoleWindow.addEventListener('fw:open',()=>{warm();poll();commandInput.focus({preventScroll:true});});
     consoleWindow.addEventListener('fw:close',()=>clearTimeout(polling));
     poll();
   }

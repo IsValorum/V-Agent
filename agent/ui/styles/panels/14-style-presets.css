@@ -52,13 +52,20 @@
   border:1px solid var(--glass-edge)!important;
   box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 16px 40px rgb(0 0 0 / .24)!important;
 }
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,.agent-small-menu,#composerAddMenu,#helpCard,.val-sheet)[data-motion="1"]{
+  will-change:transform,opacity;
+}
+:root[data-ui-style=liquid] #chatwrap[data-generating=true] .compose-surface{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
 :root[data-ui-style=liquid] #sidebar{
   background:color-mix(in srgb,var(--panel) 10%,transparent)!important;
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
   border-inline-end:1px solid var(--glass-edge)!important;
 }
-:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.layout-item,.mcp-option-server,.transfer-block){
+:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block){
   background:var(--glass-fill-strong)!important;
   border-color:color-mix(in srgb,var(--text) 14%,transparent)!important;
 }

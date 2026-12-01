@@ -64,19 +64,17 @@
     if(animation){try{animation.cancel();}catch{}animationsMap.delete(el);}
     el.style.opacity='';el.style.transform='';
   }
-  // While a glass window moves or fades it is drawn without live blur (data-motion): blurring every
-  // frame halved the frame rate and made windows blink on hybrid-GPU laptops. Blur fades back in after.
+  // Clear data-motion synchronously when animations settle so there is no 1-frame flicker.
   function track(el,animation){
     el.dataset.motion='1';
     const done=()=>{if(!animationsMap.has(el)&&!layoutAnims.has(el))delete el.dataset.motion;};
-    const later=()=>setTimeout(done,0);
-    if(typeof animation.addEventListener==='function'){animation.addEventListener('finish',later);animation.addEventListener('cancel',later);}else animation.finished?.then?.(later,later);
+    if(typeof animation.addEventListener==='function'){animation.addEventListener('finish',done);animation.addEventListener('cancel',done);}else animation.finished?.then?.(done,done);
   }
   function animateIn(el){
     if(!animateWindows||reduce.matches||!el.animate)return;
     cancelAnim(el);
-    const animation=el.animate([{opacity:0,transform:'translateY(8px) scale(.985)'},{opacity:1,transform:'none'}],
-      {duration:motionDuration(),easing:'cubic-bezier(.2,.8,.2,1)'});
+    const animation=el.animate([{opacity:0,transform:'translate3d(0,8px,0) scale(.985)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)'}],
+      {duration:Math.min(motionDuration(),240),easing:'cubic-bezier(.2,.8,.2,1)'});
     animationsMap.set(el,animation);
     animation.onfinish=()=>{if(animationsMap.get(el)===animation)animationsMap.delete(el);};
     track(el,animation);
@@ -84,8 +82,8 @@
   function animateOut(el,finished){
     if(!animateWindows||reduce.matches||!el.animate){finished();return;}
     cancelAnim(el);
-    const animation=el.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(8px) scale(.985)'}],
-      {duration:motionDuration(),easing:'cubic-bezier(.4,0,.2,1)'});
+    const animation=el.animate([{opacity:1,transform:'translate3d(0,0,0) scale(1)'},{opacity:0,transform:'translate3d(0,8px,0) scale(.985)'}],
+      {duration:Math.min(motionDuration(),180),easing:'cubic-bezier(.4,0,.2,1)'});
     animationsMap.set(el,animation);
     animation.onfinish=()=>{if(animationsMap.get(el)!==animation)return;animationsMap.delete(el);finished();};
     track(el,animation);
@@ -93,19 +91,25 @@
   function cancelLayout(el){
     const animation=layoutAnims.get(el);
     if(animation){try{animation.cancel();}catch{}layoutAnims.delete(el);}
+    el.style.transformOrigin='';
   }
   function animateLayout(el,from,to){
     if(!animateWindows||reduce.matches||!el.animate)return;
-    const duration=motionDuration();
+    const duration=Math.min(motionDuration(),280);
     if(duration<10)return;
-    if(Math.abs(from.left-to.left)<1&&Math.abs(from.top-to.top)<1&&Math.abs(from.width-to.width)<1&&Math.abs(from.height-to.height)<1)return;
+    const dx=from.left-to.left,dy=from.top-to.top;
+    const sx=to.width>0?from.width/to.width:1,sy=to.height>0?from.height/to.height:1;
+    if(Math.abs(dx)<1&&Math.abs(dy)<1&&Math.abs(sx-1)<0.005&&Math.abs(sy-1)<0.005)return;
     cancelLayout(el);
+    el.style.transformOrigin='0 0';
     const animation=el.animate([
-      {left:from.left+'px',top:from.top+'px',width:from.width+'px',height:from.height+'px'},
-      {left:to.left+'px',top:to.top+'px',width:to.width+'px',height:to.height+'px'}
+      {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx},${sy})`},
+      {transform:'translate3d(0,0,0) scale(1,1)'}
     ],{duration,easing:'cubic-bezier(.2,.8,.2,1)'});
     layoutAnims.set(el,animation);
-    animation.onfinish=()=>{if(layoutAnims.get(el)===animation)layoutAnims.delete(el);};
+    const clear=()=>{if(layoutAnims.get(el)===animation){layoutAnims.delete(el);el.style.transformOrigin='';}};
+    animation.onfinish=clear;
+    animation.oncancel=clear;
     track(el,animation);
   }
   function freezeLayout(item){
@@ -113,6 +117,8 @@
     if(!animation)return;
     const rect=item.el.getBoundingClientRect();
     animation.cancel();layoutAnims.delete(item.el);
+    item.el.style.transformOrigin='';
+    if(!animationsMap.has(item.el))delete item.el.dataset.motion;
     item.el.style.left=rect.left+'px';item.el.style.top=rect.top+'px';
     item.el.style.width=rect.width+'px';item.el.style.height=rect.height+'px';
   }

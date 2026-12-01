@@ -11,10 +11,17 @@ function chatHasSelection(root=chatView) {
     (root.contains(selection.anchorNode) || root.contains(selection.focusNode)));
 }
 function nearBottom(chat) { return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40; }
+function syncFollowButton() {
+  const btn = $("#followBtn");
+  if (!btn) return;
+  const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+  const show = messages.length > 0 && (busy ? (!followStream && dist >= 40) : dist > 140);
+  btn.classList.toggle("show", show);
+}
 function setFollow(value) {
   followStream = value;
   chatView.dataset.follow = String(value);
-  $("#followBtn").classList.toggle("show", busy && messages.length>0 && !value && !nearBottom(chatView));
+  syncFollowButton();
 }
 function scrollDown(force=false) {
   if (!force) {
@@ -35,6 +42,7 @@ chatView.addEventListener("scroll", () => {
   if (chatHasSelection() || selectingChat) setFollow(false);
   else if (!snapped && scrollIntent>0 && performance.now()<scrollIntentUntil && nearBottom(chatView)) setFollow(true);
   else if (!snapped && chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight > 120) setFollow(false);
+  syncFollowButton();
   syncTurnNav();
 });
 chatView.addEventListener("wheel", event => {
@@ -99,7 +107,7 @@ function selectResponseVersion(index,offset) {
 function messageActions(row,message,index) {
   const actions=document.createElement('div');actions.className='message-actions';
   const button=(text,title,action)=>{const element=document.createElement('button');element.type='button';element.textContent=text;element.title=title;element.onclick=action;actions.append(element);return element;};
-  button(uiText('Copiar'),uiText('Copiar el texto del mensaje'),()=>navigator.clipboard.writeText(String(message.content||'')).then(()=>note('Copiado.')).catch(()=>note('No se pudo copiar. Selecciona el texto y pulsa Ctrl+C.'))).disabled=!message.content;
+  const copyBtn=button(uiText('Copiar'),uiText('Copiar el texto del mensaje'),()=>navigator.clipboard.writeText(String(message.content||'')).then(()=>{clearTimeout(copyBtn._t);copyBtn.textContent=uiText('Copiado ✓');copyBtn._t=setTimeout(()=>{copyBtn.textContent=uiText('Copiar');},1400);note('Copiado.');}).catch(()=>note('No se pudo copiar. Selecciona el texto y pulsa Ctrl+C.')));copyBtn.disabled=!message.content;
   if(message.role==='user')button(uiText('Editar'),uiText('Editar y reenviar en una copia del chat'),()=>openMessageEditor(index)).disabled=busy||engineBusy;
   if(message.role==='assistant') {
     if(message.variants?.length>1) {
@@ -303,22 +311,24 @@ function updateToolTrace(section,trace) {
     group.append(overview,list);section.prepend(group);
   }
   const overview=group.querySelector(':scope > .tool-overview'),labelEl=overview.querySelector('.tool-overview-label'),detailEl=overview.querySelector('.tool-overview-detail'),list=group.querySelector(':scope > .tool-trace-list');
-  const search=trace.filter(call=>toolName(call)==='web_search').length,visit=trace.filter(call=>toolName(call)==='web_visit').length;
   const activeCall=[...trace].reverse().find(call=>['running','drafting','validating'].includes(call.status));
   const running=Boolean(activeCall);
   const failedCount=trace.filter(call=>call.ok===false||['error','blocked','interrupted','missing'].includes(call.status)).length;
   overview.dataset.running=String(running);
   if(running)section._started=section._started||Date.now();else delete section._started;
   const seconds=section._started?Math.max(0,Math.round((Date.now()-section._started)/1000)):0;
-  labelEl.textContent=running?uiText('Ejecutando')+' · '+seconds+' s':(search||visit)?`Web Search: ${search} · Web Visit: ${visit}`:trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
+  labelEl.textContent=running?uiText('Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
   if(running&&activeCall){
     const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
     const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'');
     detailEl.textContent=toolTitle(activeCall)+(activeHint?' · '+activeHint:'');
-  }else if(failedCount){
-    detailEl.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
   }else{
-    detailEl.textContent='';
+    const counts=new Map();
+    for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
+    const parts=[...counts.entries()].slice(0,4).map(([title,n])=>n>1?`${title} ×${n}`:title);
+    if(counts.size>4)parts.push('+'+(counts.size-4));
+    if(failedCount)parts.push(failedCount+' '+uiText(failedCount===1?'error':'errores'));
+    detailEl.textContent=parts.join(' · ');
   }
   detailEl.dataset.error=String(!running&&failedCount>0);
   trace.forEach((call,index)=>{
@@ -571,7 +581,11 @@ function renderMessageFiles(row,message) {
   if(!files.length){box?.remove();return;}
   const signature=files.map(file=>file.path).join('|');
   if(box&&box.dataset.signature===signature)return;
-  if(!box){box=document.createElement('div');box.className='message-files';box.setAttribute('aria-label',uiText('Archivos creados o editados'));row.querySelector(':scope > .bubble')?.after(box);}
+  if(!box){
+    box=document.createElement('div');box.className='message-files';box.setAttribute('aria-label',uiText('Archivos creados o editados'));
+    const anchor=row.querySelector(':scope > .bubble')||row.querySelector(':scope > .tool-trace')||row.querySelector(':scope > details.think');
+    if(anchor)anchor.after(box);else row.append(box);
+  }
   box.dataset.signature=signature;box.replaceChildren();
   for(const file of files){
     const chip=document.createElement('button');chip.type='button';chip.className='file-chip';
@@ -615,8 +629,12 @@ function updateComposerPosition(empty){
 function renderChat(skipIndex=-1) {
   syncContextMeter();
   updateComposerPosition(!messages.length);
-  const chat=$('#chat'),views=new Map(),traceGroups=new Map();
-  for(const row of chat.querySelectorAll('.msg[data-index]')){const grp=row.querySelector('.tool-trace-group');if(grp?.open)traceGroups.set(row.dataset.index,true);for(const card of row.querySelectorAll('details.tool[open]'))views.set(row.dataset.index+':'+card.dataset.traceId,{sent:!!card.querySelector('.model-result[open]'),scroll:[...card.querySelectorAll('pre')].map(pre=>pre.scrollTop)});}
+  const chat=$('#chat'),views=new Map(),traceGroups=new Map(),thinkOpen=new Map();
+  for(const row of chat.querySelectorAll('.msg[data-index]')){
+    const th=row.querySelector(':scope > details.think');if(th?.open)thinkOpen.set(row.dataset.index,true);
+    const grp=row.querySelector('.tool-trace-group');if(grp?.open)traceGroups.set(row.dataset.index,true);
+    for(const card of row.querySelectorAll('details.tool[open]'))views.set(row.dataset.index+':'+card.dataset.traceId,{sent:!!card.querySelector('.model-result[open]'),scroll:[...card.querySelectorAll('pre')].map(pre=>pre.scrollTop)});
+  }
   if(!messages.length){renderWelcome();return;}
   let position = 0;
   messages.forEach((message,index)=>{
@@ -636,29 +654,57 @@ function renderChat(skipIndex=-1) {
     }else{
     if(message.role==='assistant') {
       if(message.reasoning_content){const think=document.createElement('details');think.className='think';const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');const content=document.createElement('div');content.className='think-body';renderRich(content,message.reasoning_content);think.append(summary,content);row.append(think);}
+      renderToolTrace(row,message.tool_trace);
     }
-    const bubble=document.createElement('div');bubble.className='bubble';
-    if(message.role==='user'){bubble.textContent=displayUserText(message);const names=attachmentSummary(message);if(names)bubble.textContent+='\n📎 '+names;}
-    else renderRich(bubble,String(message.content||''));row.append(bubble);
-    if(message.role==='assistant'){
-      const trace=renderToolTrace(row,message.tool_trace);
-      if(trace)bubble.before(trace);
+    const textContent=String(message.content||'');
+    if(message.role==='user'||textContent.trim()){
+      const bubble=document.createElement('div');bubble.className='bubble';
+      if(message.role==='user'){
+        const imgs=(message.images||[]).map(img=>({name:img?.name||'',src:img?.url||img?.data||''})).filter(img=>typeof img.src==='string'&&/^data:image\/(png|jpeg|webp);base64,/i.test(img.src));
+        const text=displayUserText(message);
+        const fileFiles=userMessageRawText(message).split('\n\n[Adjuntos]\n')[1];
+        const docNames=fileFiles?[...fileFiles.matchAll(/^--- (.+) ---$/gm)].map(m=>m[1]):[];
+        const fallbackImgNames=imgs.length?[]:(message.images||[]).map(i=>i.name).filter(Boolean);
+        const names=[...docNames,...fallbackImgNames].join(', ');
+        if(text||names){
+          const bodyText=document.createElement('div');
+          bodyText.textContent=text+(names?(text?'\n':'')+'📎 '+names:'');
+          bubble.append(bodyText);
+        }
+        if(imgs.length){
+          const strip=document.createElement('div');strip.className='user-images';
+          for(const img of imgs){
+            const pic=document.createElement('img');pic.className='user-img-thumb';pic.src=img.src;pic.alt=img.name;pic.title=img.name;pic.loading='lazy';
+            strip.append(pic);
+          }
+          bubble.append(strip);
+        }
+      }else renderRich(bubble,textContent);
+      row.append(bubble);
     }
     if(message.status){const state=document.createElement('div');state.className='response-state'+(message.status==='error'?' err':'');state.textContent=message.status==='stopped'?uiText('Respuesta detenida.'):message.error||uiText('No se pudo completar la respuesta.');row.append(state);}
     }
     renderedMessages.set(message,row);
     }
-    if(message.role==='assistant'&&!message.compacted)renderMessageFiles(row,message);
-    row.querySelector(':scope > .message-actions')?.remove();
-    if(message.role==='assistant'&&!message.compacted){showResponseMetrics(row,message.performance);showResponseModel(row,message);}
-    if(!message.compacted)messageActions(row,message,index);
+    if(message.role==='assistant'&&!message.compacted){
+      renderMessageFiles(row,message);
+      if(!cached){showResponseMetrics(row,message.performance);showResponseModel(row,message);}
+    }
+    const actionsSig=[index,messages.length,busy,engineBusy,Boolean(message.content),message.variants?.length||0,message.variantIndex??-1].join('|');
+    if(!message.compacted&&row._actionsSig!==actionsSig){
+      row.querySelector(':scope > .message-actions')?.remove();
+      messageActions(row,message,index);
+      row._actionsSig=actionsSig;
+    }
     const current = chat.childNodes[position++];
     if (current !== row) chat.insertBefore(row, current || null);
+    const th=row.querySelector(':scope > details.think');if(th&&thinkOpen.get(String(index)))th.open=true;
     const grp=row.querySelector('.tool-trace-group');if(grp&&traceGroups.get(String(index)))grp.open=true;
     for(const card of row.querySelectorAll('details.tool')){const view=views.get(index+':'+card.dataset.traceId);if(view){card.open=true;const sent=card.querySelector('.model-result');if(sent)sent.open=view.sent;card.querySelectorAll('pre').forEach((pre,i)=>pre.scrollTop=view.scroll[i]||0);}}
   });
   while (chat.childNodes.length > position) chat.lastChild.remove();
   scrollDown();
+  syncFollowButton();
   syncTurnNav();
 }
 function turnNodes(){return [...chatView.querySelectorAll(':scope > .msg.user')];}

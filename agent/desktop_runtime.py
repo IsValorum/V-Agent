@@ -827,7 +827,7 @@ def install(a):
                     body=self._read_json_dict(20000,'Invalid console request.')
                     if body.get('action')=='stop':result=console.stop()
                     elif body.get('action')=='clear':result=console.clear()
-                    elif body.get('action')=='run':
+                    elif body.get('action') in ('run','warm'):
                         if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere Acceso completo. Actívalo manualmente en el chat.')
                         if body.get('cwd'):
                             cwd=Path(str(body['cwd'])).expanduser().resolve()
@@ -835,7 +835,7 @@ def install(a):
                         elif body.get('conversation_id'):
                             cwd=a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
                         else:cwd=DATA_ROOT
-                        result=console.start(body.get('command'),body.get('shell','powershell'),cwd)
+                        result=console.warm(body.get('shell','powershell'),cwd) if body.get('action')=='warm' else console.start(body.get('command'),body.get('shell','powershell'),cwd)
                     else:raise ValueError('Unknown console action.')
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
@@ -877,6 +877,8 @@ def install(a):
                     body=self._read_json_dict(200000,'Solicitud de plugin no válida.');action=body.get('action')
                     if action=='install_path':result=plugins.install_path(body.get('path'))
                     elif action=='install_manifest':result=plugins.install_manifest(body.get('manifest'))
+                    elif action=='update':result=plugins.update(body.get('id'),body.get('manifest'))
+                    elif action=='reload':result=plugins.reload_plugin(body.get('id'))
                     elif action=='toggle':
                         if type(body.get('enabled')) is not bool:raise ValueError('Estado de plugin no válido.')
                         result=plugins.set_enabled(body.get('id'),body.get('enabled'))
@@ -898,6 +900,18 @@ def install(a):
                         result={'items':found}
                     elif body.get('action')=='refresh':result=catalog.refresh(True)
                     elif body.get('action')=='register':result=extensions.register(body.get('manifest'))
+                    elif body.get('action')=='save':
+                        if not a.ENGINE_LOCK.acquire(blocking=False):raise ValueError('Stop generation before changing MCPs.')
+                        try:result=extensions.save_server(body.get('name'),body.get('config'),body.get('previous_name'),a.HUB,a.ACCESS.snapshot()['mode']=='full_pc')
+                        finally:a.ENGINE_LOCK.release()
+                    elif body.get('action')=='remove':
+                        if not a.ENGINE_LOCK.acquire(blocking=False):raise ValueError('Stop generation before changing MCPs.')
+                        try:result=extensions.remove(body.get('name'),a.HUB)
+                        finally:a.ENGINE_LOCK.release()
+                    elif body.get('action')=='reconnect':
+                        if not a.ENGINE_LOCK.acquire(blocking=False):raise ValueError('Stop generation before changing MCPs.')
+                        try:result=extensions.reconnect(body.get('name'),a.HUB,a.ACCESS.snapshot()['mode']=='full_pc')
+                        finally:a.ENGINE_LOCK.release()
                     elif body.get('action')=='prepare':result=extensions.prepare_plugin(body.get('item',{}))
                     elif body.get('action')=='toggle':
                         if not a.ENGINE_LOCK.acquire(blocking=False):raise ValueError('Stop generation before changing MCPs.')

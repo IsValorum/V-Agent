@@ -2,21 +2,22 @@
 (()=>{
   const reduce=matchMedia('(prefers-reduced-motion: reduce)'),running=new WeakMap(),original=new WeakMap(),targets=new WeakMap();
   const timing={duration:620,easing:'cubic-bezier(.4,0,.2,1)'};
+  const snappy=(cap=220)=>({duration:Math.min(timing.duration,cap),easing:'cubic-bezier(.2,.8,.2,1)'});
   function setDuration(value){const duration=Number(value);if(!Number.isInteger(duration)||duration<100||duration>1600)return;timing.duration=duration;document.documentElement.style.setProperty('--motion-duration',duration+'ms');}
   const visibility=new WeakMap();
   function cancelVisibility(el){const old=visibility.get(el);visibility.delete(el);old?.cancel();}
-  // Glass menus skip live blur while they animate (see app/windows.js); blur returns when still.
-  function settle(el,motion){el.dataset.motion='1';const done=()=>setTimeout(()=>{if(visibility.get(el)!==motion||motion.playState==='finished')delete el.dataset.motion;},0);if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
+  // Clear data-motion synchronously on finish/cancel so there is never a 1-frame post-animation pop.
+  function settle(el,motion){el.dataset.motion='1';const done=()=>{if(visibility.get(el)!==motion||motion.playState==='finished')delete el.dataset.motion;};if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
   function showPopover(el){
     const visible=el.matches(':popover-open'),closing=el.dataset.motionClosing==='true';
     if(visible&&!closing)return;
     const current=visible?getComputedStyle(el):null;
-    const offset=el.dataset.side==='below'?'translateY(-8px)':'translateY(10px)';
+    const offset=el.dataset.side==='below'?'translateY(-6px)':'translateY(8px)';
     const from=visible?{opacity:current.opacity,transform:current.transform}:{opacity:0,transform:offset};
     cancelVisibility(el);delete el.dataset.motionClosing;
     if(!visible)el.showPopover();
     if(reduce.matches||!el.animate)return;
-    const motion=el.animate([from,{opacity:1,transform:'translateY(0)'}],timing);visibility.set(el,motion);
+    const motion=el.animate([from,{opacity:1,transform:'translateY(0)'}],snappy(200));visibility.set(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)===motion)visibility.delete(el);};
     settle(el,motion);
   }
@@ -28,21 +29,21 @@
     const finish=()=>{delete el.dataset.motionClosing;if(el.matches(':popover-open'))el.hidePopover();finished();};
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
-    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translateY(-8px)':'translateY(10px)'}],timing);visibility.set(el,motion);settle(el,motion);
+    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translateY(-6px)':'translateY(8px)'}],snappy(160));visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};
   function stop(el){
     const motion=running.get(el);if(!motion)return;
-    running.delete(el);motion.cancel();el.style.overflow=original.get(el)??'';original.delete(el);
+    running.delete(el);motion.cancel();el.style.overflow=original.get(el)??'';el.style.willChange='';original.delete(el);
   }
   function resize(el,start,end,finish){
     stop(el);
     if(reduce.matches||!el.animate||Math.abs(end-start)<1){finish?.();return;}
-    const previous=el.style.overflow;original.set(el,previous);el.style.overflow='hidden';
-    const motion=el.animate([{height:start+'px'},{height:end+'px'}],timing);running.set(el,motion);
-    motion.onfinish=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;running.delete(el);original.delete(el);finish?.();};
-    motion.oncancel=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;running.delete(el);original.delete(el);};
+    const previous=el.style.overflow;original.set(el,previous);el.style.overflow='hidden';el.style.willChange='height';
+    const motion=el.animate([{height:start+'px'},{height:end+'px'}],snappy(220));running.set(el,motion);
+    motion.onfinish=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;el.style.willChange='';running.delete(el);original.delete(el);finish?.();};
+    motion.oncancel=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;el.style.willChange='';running.delete(el);original.delete(el);};
   }
   document.addEventListener('click',event=>{
     const summary=event.target.closest('summary');

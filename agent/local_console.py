@@ -11,6 +11,7 @@ def _ps_quote(value):
 class Console:
     def __init__(self):
         self.lock = threading.RLock()
+        self._cond = threading.Condition(self.lock)
         self.proc = None
         self.reader = None
         self.shell = None
@@ -73,12 +74,13 @@ class Console:
         self.exit_code = code
         self.running = False
         self.sentinel = None
+        self._cond.notify_all()
 
     def _read(self, process, session_id):
         decoder = codecs.getincrementaldecoder('utf8')(errors='replace')
         try:
             while True:
-                chunk = os.read(process.stdout.fileno(), 4096)
+                chunk = os.read(process.stdout.fileno(), 16384)
                 if not chunk:
                     break
                 text = decoder.decode(chunk)
@@ -101,6 +103,7 @@ class Console:
                             self._finish_run(combined[index + len(self.sentinel):])
                             continue
                     self._append(text)
+                    self._cond.notify_all()
         except OSError:
             pass
         finally:
@@ -117,6 +120,7 @@ class Console:
                         if self.exit_code is None and process.poll() is not None:
                             self.exit_code = process.returncode
                     self.proc = None
+                    self._cond.notify_all()
                 try:
                     process.stdout.close()
                 except OSError:
@@ -188,6 +192,26 @@ class Console:
             self._append('\n[sesión detenida; la próxima orden la reinicia]\n')
         return process, reader
 
+    def warm(self, shell, cwd):
+        """Pre-start the interactive shell session when the Console window opens so the first command is instant."""
+        if shell not in ('powershell', 'cmd'):
+            raise ValueError('Unsupported console shell.')
+        old = None
+        with self.lock:
+            if self.running:
+                return self.snapshot()
+            stale = self.proc is None or self.proc.poll() is not None or self.reader is None or self.shell != shell
+            if not stale:
+                return self.snapshot()
+            if self.proc is not None or self.reader is not None:
+                old = self._drop_session()
+        if old:
+            self._kill(*old)
+        with self.lock:
+            if not self.running and self.proc is None:
+                self._start_session(shell, cwd)
+            return self.snapshot()
+
     def start(self, command, shell, cwd):
         if not isinstance(command, str) or not command.strip() or len(command) > 16000:
             raise ValueError('Enter a command (maximum 16000 characters).')
@@ -236,6 +260,13 @@ class Console:
             except OSError:
                 self.running = False
                 raise ValueError('La sesión de consola se cerró. Inténtalo de nuevo.')
+            # Wait briefly so fast commands (echo, dir, git status…) return complete output in one round-trip.
+            deadline = time.monotonic() + 0.16
+            while self.running and self.run_id == run_id:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(timeout=remaining)
             return self.snapshot()
 
     def stop(self):

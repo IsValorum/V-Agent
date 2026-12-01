@@ -102,7 +102,15 @@ def _server_name(value):
     return name[:36].rstrip('_-') or 'mcp'
 
 def public():
-    return [{'name':n,'enabled':v.get('enabled',False),'transport':'http' if v['config'].get('url') else 'stdio','target':v['config'].get('url') or v['config'].get('command')} for n,v in configs().items()]
+    return [{
+        'name': n,
+        'enabled': v.get('enabled', False),
+        'transport': 'http' if v['config'].get('url') else 'stdio',
+        'target': v['config'].get('url') or v['config'].get('command'),
+        'config': v['config'],
+    } for n, v in configs().items()]
+
+
 def register(manifest):
     if not isinstance(manifest,dict):raise ValueError('Expected JSON object.')
     block=manifest.get('mcpServers',manifest.get('mcp_servers'))
@@ -114,6 +122,66 @@ def register(manifest):
             if items.get(name,{}).get('enabled'):raise ValueError('Disable the server before editing its configuration.')
             items[name]={'config':cfg,'enabled':False}
         _save_state(items)
+    return public()
+
+
+def save_server(name, cfg, previous_name=None, hub=None, full_access=False):
+    """Add or update a single custom MCP server from the guided form; restarts it cleanly if active."""
+    servers = validate_servers({name: cfg})
+    clean_cfg = servers[name]
+    from serve.mcp import McpServer
+    with LOCK:
+        items = configs()
+        prev = str(previous_name or '').strip()
+        if prev and prev != name and name in items:
+            raise ValueError('Ya existe otro MCP con ese nombre.')
+        was_enabled = bool(items.get(prev or name, {}).get('enabled'))
+        if prev and prev != name:
+            items.pop(prev, None)
+            if hub is not None and prev in hub.servers:
+                hub.servers.pop(prev).close()
+        if hub is not None and name in hub.servers:
+            hub.servers.pop(name).close()
+        keep_enabled = bool(was_enabled and full_access)
+        items[name] = {'config': clean_cfg, 'enabled': keep_enabled}
+        _save_state(items)
+        if keep_enabled and hub is not None:
+            server = McpServer(name, clean_cfg, hub.settings)
+            hub.servers[name] = server
+            threading.Thread(target=_start_if_present, args=(hub, name, server), daemon=True).start()
+    return public()
+
+
+def remove(name, hub=None):
+    """Stop (if running) and permanently remove a custom MCP server."""
+    with LOCK:
+        items = configs()
+        if name not in items:
+            raise ValueError('Unknown MCP.')
+        if hub is not None and name in hub.servers:
+            hub.servers.pop(name).close()
+        items.pop(name, None)
+        _save_state(items)
+    return public()
+
+
+def reconnect(name, hub, full_access):
+    """Restart an enabled custom MCP server to pick up changes or recover from an error."""
+    if not full_access:
+        raise ValueError('Custom MCPs run outside the built-in sandbox. Select Full access first, then activate this MCP manually.')
+    from serve.mcp import McpServer
+    with LOCK:
+        items = configs()
+        if name not in items:
+            raise ValueError('Unknown MCP.')
+        if not items[name].get('enabled'):
+            raise ValueError('Activa el MCP antes de reconectarlo.')
+        if hub is not None:
+            if name in hub.servers:
+                hub.servers.pop(name).close()
+            server = McpServer(name, items[name]['config'], hub.settings)
+            hub.servers[name] = server
+            threading.Thread(target=_start_if_present, args=(hub, name, server), daemon=True).start()
     return public()
 
 def toggle(name,enabled,hub,full_access):

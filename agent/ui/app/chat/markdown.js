@@ -5,30 +5,62 @@ function inlineMD(s) {
   const codes = [];
   let text = escHTML(s).replace(/`([^`]+)`/g, (_, code) => "\u0000" + (codes.push(code)-1) + "\u0000");
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => '<a target="_blank" rel="noopener noreferrer" href="' + url.replace(/"/g, "&quot;").replace(/'/g, "&#39;") + '">' + label + '</a>')
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
   return text.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
 }
 function mdHTML(text) {
-  const lines = text.split("\n"); let html = "", list = "";
-  const closeList = () => { if (list) { html += "</"+list+">"; list = ""; } };
+  const lines = text.split(/\r?\n/); let html = "", list = "", quoteLines = [], lastWasBlock = true, pendingBreak = false;
+  const closeList = () => { if (list) { html += "</"+list+">"; list = ""; lastWasBlock = true; } };
+  const closeQuote = () => { if (quoteLines.length) { html += "<blockquote>"+quoteLines.map(inlineMD).join("<br>")+"</blockquote>"; quoteLines = []; lastWasBlock = true; } };
+  const flushBreak = () => { if (pendingBreak && !lastWasBlock && html) html += "<br>"; pendingBreak = false; };
   const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
   for (let i=0; i<lines.length; i++) {
     const line = lines[i];
+    if (!line.trim()) { closeQuote(); closeList(); pendingBreak = true; continue; }
     if (line.includes("|") && i+1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*\|/.test(lines[i+1])) {
-      closeList(); html += "<table><thead><tr>"+cells(line).map(c => "<th>"+inlineMD(c)+"</th>").join("")+"</tr></thead><tbody>"; i++;
+      closeQuote(); closeList(); pendingBreak = false;
+      html += '<div class="table-wrap"><table><thead><tr>'+cells(line).map(c => "<th>"+inlineMD(c)+"</th>").join("")+"</tr></thead><tbody>"; i++;
       while (i+1<lines.length && lines[i+1].includes("|") && lines[i+1].trim()) { i++; html += "<tr>"+cells(lines[i]).map(c => "<td>"+inlineMD(c)+"</td>").join("")+"</tr>"; }
-      html += "</tbody></table>"; continue;
+      html += "</tbody></table></div>"; lastWasBlock = true; continue;
     }
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      closeQuote(); closeList(); pendingBreak = false;
+      html += "<hr>"; lastWasBlock = true; continue;
+    }
+    if (/^>\s?/.test(line)) {
+      closeList(); pendingBreak = false;
+      quoteLines.push(line.replace(/^>\s?/, "")); continue;
+    }
+    closeQuote();
     const li = line.match(/^\s*(?:([-*])|\d+[.)])\s+(.*)$/);
-    if (li) { const kind=li[1]?"ul":"ol"; if (list !== kind) { closeList(); list=kind; html+="<"+kind+">"; } html+="<li>"+inlineMD(li[2])+"</li>"; continue; }
+    if (li) {
+      pendingBreak = false;
+      const kind = li[1] ? "ul" : "ol";
+      if (list !== kind) { closeList(); list = kind; html += "<"+kind+">"; }
+      const task = li[1] ? li[2].match(/^\[([ xX])\]\s+(.*)$/) : null;
+      if (task) {
+        const checked = task[1].toLowerCase() === "x";
+        html += '<li class="task-item"><span class="task-box'+(checked?' checked':'')+'" aria-hidden="true">'+(checked?'✓':'')+'</span><span>'+inlineMD(task[2])+'</span></li>';
+      } else {
+        html += "<li>"+inlineMD(li[2])+"</li>";
+      }
+      lastWasBlock = true; continue;
+    }
     closeList();
-    const h = line.match(/^(#{1,3})\s+(.*)$/);
-    if (h) { const lv=h[1].length+1; html+=`<h${lv}>`+inlineMD(h[2])+`</h${lv}>`; }
-    else if (/^>\s?/.test(line)) html+="<blockquote>"+inlineMD(line.replace(/^>\s?/,""))+"</blockquote>";
-    else if (!line.trim()) html+="<br>";
-    else html+="<div>"+inlineMD(line)+"</div>";
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      pendingBreak = false;
+      const lv = Math.min(6, h[1].length + 1);
+      html += `<h${lv}>`+inlineMD(h[2])+`</h${lv}>`;
+      lastWasBlock = true;
+    } else {
+      flushBreak();
+      html += "<div>"+inlineMD(line)+"</div>";
+      lastWasBlock = false;
+    }
   }
-  closeList(); return html;
+  closeQuote(); closeList(); return html;
 }
 
 
@@ -120,8 +152,9 @@ function setLiveText(element, value) {
 function codeBlock(lang,code,partial=false){
   const wrap=document.createElement('div');wrap.className='codeblock';
   const head=document.createElement('div');head.className='codehead';
-  head.innerHTML='<span class="lang"></span><span class="code-progress" hidden>En curso</span><button class="copy" type="button">Copiar</button><button class="save" type="button" title="Guardar el bloque en un fichero y comprobar que arranca">Guardar</button><button class="eye" type="button" title="Abrir visor de código">Ver código</button><button class="preview" type="button">Vista previa</button>';
+  head.innerHTML='<span class="lang"></span><span class="code-progress" hidden>En curso</span><button class="fold" type="button" hidden>Contraer</button><button class="copy" type="button">Copiar</button><button class="save" type="button" title="Guardar el bloque en un fichero y comprobar que arranca">Guardar</button><button class="eye" type="button" title="Abrir visor de código">Ver código</button><button class="preview" type="button">Vista previa</button>';
   head.querySelector('.code-progress').textContent=uiText('En curso');
+  const foldButton=head.querySelector('.fold');foldButton.textContent=uiText('Contraer');
   head.querySelector('.copy').textContent=uiText('Copiar');
   const saveButton=head.querySelector('.save');saveButton.textContent=uiText('Guardar');saveButton.title=uiText('Guardar el bloque en un fichero y comprobar que arranca');
   const eyeButton=head.querySelector('.eye');eyeButton.textContent=uiText('Ver código');eyeButton.title=uiText('Abrir visor de código');
@@ -129,10 +162,19 @@ function codeBlock(lang,code,partial=false){
   const pre=document.createElement('pre'),source=document.createElement('code');pre.append(source);
   const saveRow=document.createElement('div');saveRow.className='saverow';saveRow.hidden=true;
   wrap.append(head,saveRow,pre);
+  foldButton.onclick=()=>{
+    const folded=wrap.classList.toggle('folded');
+    foldButton.textContent=uiText(folded?'Expandir':'Contraer');
+    foldButton.setAttribute('aria-expanded',String(!folded));
+  };
   wrap._setCode=(language,value,incomplete)=>{
     wrap._codeSource={lang:codeLanguage(language,value),code:value,partial:incomplete};
-    head.querySelector('.lang').textContent=wrap._codeSource.lang||uiText('código');
+    const trimmed=String(value||'').replace(/\r?\n$/,'');
+    const lines=trimmed?trimmed.split(/\r?\n/).length:0;
+    const baseLang=wrap._codeSource.lang||uiText('código');
+    head.querySelector('.lang').textContent=lines>0?`${baseLang} · ${lines} ${uiText(lines===1?'línea':'líneas')}`:baseLang;
     head.querySelector('.code-progress').hidden=!incomplete;
+    foldButton.hidden=lines<18;
     head.querySelector('.preview').hidden=!PREVIEW_LANGS.has(wrap._codeSource.lang);
     setLiveText(source, value);
     refreshOpenViewer(wrap);

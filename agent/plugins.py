@@ -154,9 +154,11 @@ def public():
             'version': item.get('version', ''),
             'description': item.get('description', ''),
             'enabled': bool(item.get('enabled')),
+            'instructions': item.get('instructions') or '',
             'instruction_chars': len(item.get('instructions') or ''),
             'commands': item.get('commands') or [],
             'source': item.get('source', 'local'),
+            'can_reload': bool(item.get('source') and item.get('source') != 'local' and Path(item['source']).is_dir()),
         }
         for identifier, item in sorted(items.items(), key=lambda pair: pair[1].get('name', '').lower())
     ]
@@ -204,6 +206,57 @@ def set_enabled(identifier, enabled):
         if identifier not in items:
             raise ValueError('Plugin desconocido.')
         items[identifier]['enabled'] = enabled
+        atomic_json(STATE, items)
+    return public()
+
+
+def update(identifier, manifest):
+    with LOCK:
+        items = _read()
+        if identifier not in items:
+            raise ValueError('Plugin desconocido.')
+        prior = items[identifier]
+        updated = _validate(manifest, source=prior.get('source', 'local'))
+        updated['id'] = identifier
+        updated['enabled'] = bool(prior.get('enabled'))
+        updated['installed_at'] = prior.get('installed_at', int(time.time()))
+        updated['updated_at'] = int(time.time())
+        items[identifier] = updated
+        atomic_json(STATE, items)
+    return public()
+
+
+def reload_plugin(identifier):
+    with LOCK:
+        items = _read()
+        if identifier not in items:
+            raise ValueError('Plugin desconocido.')
+        prior = items[identifier]
+        source = str(prior.get('source') or '')
+        if not source or source == 'local':
+            raise ValueError('Este plugin no proviene de una carpeta local.')
+        path = Path(source).expanduser().resolve()
+        if not path.is_dir():
+            raise ValueError('La carpeta original del plugin ya no existe.')
+        manifest = path / 'plugin.json'
+        if manifest.is_file():
+            try:
+                data = json.loads(_text(manifest, 64 * 1024))
+            except ValueError as error:
+                raise ValueError('plugin.json no es JSON válido: ' + str(error)) from None
+            if not isinstance(data, dict):
+                raise ValueError('plugin.json debe contener un objeto JSON.')
+            data.setdefault('name', path.name)
+        elif (path / 'SKILL.md').is_file():
+            data = {'name': path.name}
+        else:
+            raise ValueError('La carpeta no contiene plugin.json ni SKILL.md.')
+        reloaded = _validate(data, path, str(path))
+        reloaded['id'] = identifier
+        reloaded['enabled'] = bool(prior.get('enabled'))
+        reloaded['installed_at'] = prior.get('installed_at', int(time.time()))
+        reloaded['updated_at'] = int(time.time())
+        items[identifier] = reloaded
         atomic_json(STATE, items)
     return public()
 

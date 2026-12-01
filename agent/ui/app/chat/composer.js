@@ -3,11 +3,22 @@ function renderAttachments() {
   const box = $("#attachments"); box.innerHTML = "";
   attachments.forEach((a, i) => {
     const c = document.createElement("span");
-    c.className = "chip";
-    c.innerHTML = '<span></span><button>×</button>';
-    c.querySelector("button").title = uiText("Quitar");
-    c.querySelector("span").textContent = (a.image?"▧ ":"📄 ") + a.name;
-    c.querySelector("button").onclick = () => { attachments.splice(i, 1); renderAttachments(); };
+    c.className = "chip" + (a.image ? " has-thumb" : "");
+    if (a.image && /^data:image\/(png|jpeg|webp);base64,/i.test(a.image)) {
+      const img = document.createElement("img");
+      img.className = "chip-thumb";
+      img.src = a.image;
+      img.alt = a.name || "";
+      c.appendChild(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = (a.image ? "" : "📄 ") + a.name;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "×";
+    rm.title = uiText("Quitar");
+    rm.onclick = () => { attachments.splice(i, 1); renderAttachments(); };
+    c.append(label, rm);
     box.appendChild(c);
   });
 }
@@ -413,7 +424,7 @@ async function generateResponse(replaceIndex=null) {
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
   setBusy(true);renderChat(replaceIndex??-1);
-  const box=addAssistantBox(),think=box.querySelector('.think'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.textContent=uiText('Preparando respuesta…');
+  const box=addAssistantBox(),think=box.querySelector('.think'),thinkSummary=think?.querySelector('summary'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.classList.add('stream-status');bubble.textContent=uiText('Preparando respuesta…');
   showResponseModel(box,generation.provenance);
   let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceView=null,paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;startActivity();
   function paintStream(){
@@ -427,10 +438,28 @@ async function generateResponse(replaceIndex=null) {
         bubble.before(traceView);
       } else updateToolTrace(traceView, toolTrace);
     }
-    think.hidden=!finalReasoning;
+    const hasReasoning=Boolean(finalReasoning);
+    const hasTools=toolTrace.length>0;
+    const toolsRunning=toolTrace.some(c=>['running','drafting','validating'].includes(c.status));
+    think.hidden=!hasReasoning;
+    const activelyThinking=!streamComplete&&hasReasoning&&!finalText&&!toolsRunning;
+    think.dataset.streaming=String(activelyThinking);
+    if(thinkSummary)thinkSummary.textContent=uiText(activelyThinking?'Pensando…':'Pensamiento');
     if((think.open||streamComplete)&&finalReasoning!==paintedReasoning){renderRich(thinkBody,finalReasoning,{streaming:!streamComplete});paintedReasoning=finalReasoning;}
-    const nextBubble=finalText||streamNote;
-    if(nextBubble!==paintedBubble){if(finalText)renderRich(bubble,finalText,{streaming:!streamComplete});else{bubble.textContent=nextBubble;richViews.delete(bubble);}paintedBubble=nextBubble;}
+    if(finalText){
+      bubble.hidden=false;
+      bubble.classList.remove('stream-status');
+      if(finalText!==paintedBubble){renderRich(bubble,finalText,{streaming:!streamComplete});paintedBubble=finalText;}
+    }else if(hasReasoning||hasTools||streamComplete){
+      // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.
+      bubble.hidden=true;
+      bubble.classList.remove('stream-status');
+      if(paintedBubble!==''){bubble.textContent='';richViews.delete(bubble);paintedBubble='';}
+    }else{
+      bubble.hidden=false;
+      bubble.classList.add('stream-status');
+      if(streamNote!==paintedBubble){bubble.textContent=streamNote;richViews.delete(bubble);paintedBubble=streamNote;}
+    }
     scrollDown();
   }
   function queuePaint(){

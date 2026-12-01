@@ -1,10 +1,17 @@
 /* ---------- buscador rápido, búsqueda en chat, plantillas, telemetría de uso y atajos ---------- */
 function setupPolishUI() {
   const showSheet = el => {
-    for (const other of document.querySelectorAll('.val-sheet:popover-open')) if (other !== el) other.hidePopover();
+    for (const other of document.querySelectorAll('.val-sheet:popover-open')) {
+      if (other !== el) {
+        if (window.VALMotion?.hidePopover) window.VALMotion.hidePopover(other, () => {}, true);
+        else try { other.hidePopover(); } catch {}
+      }
+    }
+    if (window.VALMotion?.showPopover) { try { window.VALMotion.showPopover(el); return; } catch {} }
     try { el.showPopover(); } catch { el.hidden = false; }
   };
   const hideSheet = el => {
+    if (window.VALMotion?.hidePopover) { try { window.VALMotion.hidePopover(el); return; } catch {} }
     try { if (el.matches(':popover-open')) el.hidePopover(); } catch { el.hidden = true; }
   };
   const isSheetOpen = el => {
@@ -56,6 +63,22 @@ function setupPolishUI() {
       { kind: 'actions', group: 'Acciones', label: 'Configuración', hint: '', run: () => setDrawer(true) },
     ].map(item => ({ ...item, text: uiText(item.label), groupLabel: uiText(item.group) }));
 
+    const pluginCommands = (typeof pluginItems !== 'undefined' && Array.isArray(pluginItems))
+      ? pluginItems.filter(p => p.enabled && Array.isArray(p.commands)).flatMap(p => p.commands.map(cmd => ({
+          kind: 'actions',
+          groupLabel: uiText('Plugins'),
+          text: cmd.name,
+          hint: p.name,
+          run: () => {
+            const input = $('#input');
+            if (!input) return;
+            input.value = cmd.prompt;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+          },
+        })))
+      : [];
+
     const chats = [...(convs || [])]
       .filter(c => !c.archived)
       .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.ts || 0) - (a.ts || 0))
@@ -83,7 +106,7 @@ function setupPolishUI() {
         },
       }));
 
-    const pool = cmdFilter === 'actions' ? actions : cmdFilter === 'chats' ? chats : cmdFilter === 'models' ? models : [...actions, ...chats, ...models];
+    const pool = cmdFilter === 'actions' ? [...pluginCommands, ...actions] : cmdFilter === 'chats' ? chats : cmdFilter === 'models' ? models : [...pluginCommands, ...actions, ...chats, ...models];
     return q ? pool.filter(item => fold(item.text + ' ' + item.groupLabel + ' ' + item.hint).includes(q)) : pool.slice(0, 18);
   }
 
