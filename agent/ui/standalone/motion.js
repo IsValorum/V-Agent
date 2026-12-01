@@ -8,16 +8,17 @@
   function cancelVisibility(el){const old=visibility.get(el);visibility.delete(el);old?.cancel();}
   // Clear data-motion synchronously on finish/cancel so there is never a 1-frame post-animation pop.
   function settle(el,motion){el.dataset.motion='1';const done=()=>{if(visibility.get(el)!==motion||motion.playState==='finished')delete el.dataset.motion;};if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
-  function showPopover(el){
+  function showPopover(el,position){
     const visible=el.matches(':popover-open'),closing=el.dataset.motionClosing==='true';
     if(visible&&!closing)return;
     const current=visible?getComputedStyle(el):null;
-    const offset=el.dataset.side==='below'?'translateY(-6px)':'translateY(8px)';
-    const from=visible?{opacity:current.opacity,transform:current.transform}:{opacity:0,transform:offset};
     cancelVisibility(el);delete el.dataset.motionClosing;
     if(!visible)el.showPopover();
+    if(typeof position==='function')position();
     if(reduce.matches||!el.animate)return;
-    const motion=el.animate([from,{opacity:1,transform:'translateY(0)'}],snappy(200));visibility.set(el,motion);
+    const offset=el.dataset.side==='below'?'translate3d(0,-6px,0)':'translate3d(0,8px,0)';
+    const from=visible?{opacity:current.opacity,transform:current.transform}:{opacity:0,transform:offset};
+    const motion=el.animate([from,{opacity:1,transform:'translate3d(0,0,0)'}],{...timing,fill:'backwards'});visibility.set(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)===motion)visibility.delete(el);};
     settle(el,motion);
   }
@@ -29,7 +30,7 @@
     const finish=()=>{delete el.dataset.motionClosing;if(el.matches(':popover-open'))el.hidePopover();finished();};
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
-    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translateY(-6px)':'translateY(8px)'}],snappy(160));visibility.set(el,motion);settle(el,motion);
+    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-6px,0)':'translate3d(0,8px,0)'}],timing);visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};

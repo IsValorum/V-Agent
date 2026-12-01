@@ -20,15 +20,18 @@ function syncAgentControls(){
 }
 function showAgentMenu(menu,anchor){
   if(menu.matches(':popover-open')&&menu.dataset.motionClosing!=='true'){window.VALMotion.hidePopover(menu);return;}
-  closeChatControls(false,true);for(const other of document.querySelectorAll('.agent-small-menu'))if(other!==menu&&other.matches(':popover-open'))window.VALMotion.hidePopover(other);window.VALMotion.showPopover(menu);anchor.setAttribute('aria-expanded','true');if(menu.id==='permissionMenu'){for(const button of menu.querySelectorAll('[data-mode]'))button.setAttribute('aria-checked',String(button.dataset.mode===(S.permissionMode||'ask')));for(const button of menu.querySelectorAll('[data-scope]'))button.setAttribute('aria-checked',String(button.dataset.scope===pcAccess.mode));}
-  // Always open downwards; flip up only when the composer sits at the bottom edge and there is
-  // no usable room below (under 220 px). The menu fits the window and scrolls inside.
-  const rect=anchor.getBoundingClientRect();menu.style.maxHeight='';menu.dataset.side='below';
-  const below=innerHeight-rect.bottom-14,above=rect.top-14,natural=menu.scrollHeight+menu.offsetHeight-menu.clientHeight+2;   // (+ its border and rounding: no scrollbar for a menu that fits)
-  const up=below<Math.min(natural,220)&&above>below;menu.dataset.side=up?'above':'below';
-  const room=Math.max(160,up?above:below);menu.style.maxHeight=Math.min(natural,room)+'px';
-  menu.style.left=Math.min(innerWidth-menu.offsetWidth-12,Math.max(12,rect.left))+'px';
-  menu.style.top=(up?Math.max(8,rect.top-Math.min(natural,room)-6):rect.bottom+6)+'px';
+  closeChatControls(false,true);for(const other of document.querySelectorAll('.agent-small-menu'))if(other!==menu&&other.matches(':popover-open'))window.VALMotion.hidePopover(other);
+  if(menu.id==='permissionMenu'){for(const button of menu.querySelectorAll('[data-mode]'))button.setAttribute('aria-checked',String(button.dataset.mode===(S.permissionMode||'ask')));for(const button of menu.querySelectorAll('[data-scope]'))button.setAttribute('aria-checked',String(button.dataset.scope===pcAccess.mode));}
+  window.VALMotion.showPopover(menu,()=>{
+    // Position before WAAPI starts so the menu never flashes at (0,0) or with the wrong slide direction.
+    const rect=anchor.getBoundingClientRect();menu.style.maxHeight='';menu.dataset.side='below';
+    const below=innerHeight-rect.bottom-14,above=rect.top-14,natural=menu.scrollHeight+menu.offsetHeight-menu.clientHeight+2;
+    const up=below<Math.min(natural,220)&&above>below;menu.dataset.side=up?'above':'below';
+    const room=Math.max(160,up?above:below);menu.style.maxHeight=Math.min(natural,room)+'px';
+    menu.style.left=Math.min(innerWidth-menu.offsetWidth-12,Math.max(12,rect.left))+'px';
+    menu.style.top=(up?Math.max(8,rect.top-Math.min(natural,room)-6):rect.bottom+6)+'px';
+  });
+  anchor.setAttribute('aria-expanded','true');
   menu.querySelector('button,select')?.focus({preventScroll:true});
 }
 function setupAgentControls(){
