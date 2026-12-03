@@ -4,6 +4,41 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.11 C1
+
+- **Menus (`agent/ui/app/agent/agent-controls.js`, `agent/ui/app/chat/composer-menu.js`, `agent/ui/standalone/motion.js`, `agent/ui/styles/panels/14-style-presets.css`):** Popover menus no longer flicker when they open in Liquid Glass: they are positioned before the opening animation, and `backdrop-filter` no longer gets a temporary `will-change`. Animations keep the duration set in the appearance settings.
+
+## 1.2.11
+
+A rebuilt manager for custom MCP servers and local plugins, a faster console, and a more polished chat area.
+
+- **Custom MCP servers (`agent/extensions.py`, `agent/desktop_runtime.py`, `agent/ui/app/agent/market.js`, `agent/ui/app/agent/tools.js`):** A guided form and a JSON tab to add, edit, rename, reconnect and remove stdio and Streamable HTTP servers. Each server shows a live status, its tool count and the error when it fails to start. The status refreshes quickly after a server is turned on or off, and the public catalog hides servers that cannot run in V-Agent.
+- **Local plugins (`agent/plugins.py`, `agent/ui/app/agent/plugins.js`):** A guided creator and editor with a JSON tab, an expandable preview of the instructions, and one-click reload from the plugin folder. The plugin on/off checkbox works again. The sidebar counts active plugins and custom MCP servers, and plugin commands appear in the **Ctrl+K** command palette.
+- **Faster console (`agent/local_console.py`):** PowerShell and CMD start ahead of time when the Console opens or the shell changes. Quick commands (such as `echo`, `dir` or `git status`) answer in a single round trip, and running commands are checked every 80 ms.
+- **Chat and Markdown (`agent/ui/app/chat/chat.js`, `agent/ui/app/chat/composer.js`, `agent/ui/app/chat/markdown.js`, `agent/ui/styles/panels/04-conversation-and-sidebar.css`):**
+  - No more empty gaps or duplicate placeholders while a reply streams. Each turn's parts always appear in the same order, tool activity is summarized more clearly, and a live *Thinking…* state is shown.
+  - Markdown supports h1–h6 headings, strikethrough, horizontal rules and task lists. Multi-line quotes are grouped, wide tables scroll sideways, and runs of blank lines are collapsed.
+  - Code blocks can be folded and show their line count, copy buttons confirm the copy, attached images show as thumbnails, and a scroll-to-bottom button appears when you scroll up.
+- **Animations (`agent/ui/app/core/windows.js`, `agent/ui/app/core/polish.js`, `agent/ui/standalone/motion.js`):** Smoother tiling of floating windows and animated command palette sheets. In Liquid Glass, the composer's blur pauses while a reply streams.
+- **Translations (`agent/ui/locales.json`):** All 13 translated interface languages are updated with the new texts.
+
+## 1.2.1
+
+Engine updates no longer leave V-Agent pointing at a missing engine.
+
+- **Strata (`agent/desktop_runtime.py`, `agent/runtime_paths.py`):** The saved model settings (`strata-*.json`) follow the newly installed engine right after an install, rollback, uninstall or engine change, before old versions are removed. They are also checked on **Start engine** and at startup. Older settings without the V-Agent marker, or with a vision executable that no longer exists, are repaired.
+- **All prebuilt engines: Strata, llama.cpp and Strata Rust (`agent/engine_updates.py`):** An idle engine is stopped before its update is installed. Update checks notice when the active executable was deleted, so the engine can be reinstalled. Rolling back to a version whose files are missing is refused.
+- **Project Maya (`agent/maya_engine.py`):** Updating to a new tag works on shallow clones (`--depth 1 --branch`), and versions like `1.2` and `1.2.0` are compared correctly.
+- **Buttons:** Includes the button fixes from 1.2.0 C1 and C2.
+
+## 1.2.0 C2
+
+- **Buttons (`agent/ui/styles/panels/14-style-presets.css`):** Ordinary, primary, disabled and accent buttons are clearly visible in every interface style, with better borders and contrast.
+
+## 1.2.0 C1
+
+- **Buttons (`agent/ui/styles/panels/14-style-presets.css`):** *Load*, *Save context*, *Import* and *Update* keep their accent color and contrast in every interface style, including with the soft-tint and outline button styles.
+
 ## 1.2.0
 
 Built-in MTP speculative decoding across all supported engines, dedicated auto-sizing floating side windows, Liquid Glass interface style, unified concentric dropdown menus, fluid composer button reordering, and reliable live update notifications.
