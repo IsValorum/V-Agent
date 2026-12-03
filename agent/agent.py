@@ -2455,10 +2455,12 @@ def _run_chat_stream(body, control=None):
                 else:
                     model_text += ("\n[Recovery: the file was NOT saved. Fix only the cause above and call "
                                    "fs_write once more with the same content.]")
-            if ok and name in ("pc__fs_write", "pc__fs_edit", "pc__fs_append"):
+            if ok and name in ("pc__fs_write", "pc__fs_edit", "pc__fs_copy"):
                 # A partir de aqui, seguir escribiendo ficheros es el desborde que vimos:
                 # el trabajo ya esta en disco y lo que viene son versiones de recambio.
-                guardado_en_turno = str((c["parsed_args"] or {}).get("path") or name)
+                # (fs_copy also writes a file; "pc__fs_append" was listed here but no such tool exists.)
+                saved_args = c["parsed_args"] or {}
+                guardado_en_turno = str(saved_args.get("path") or saved_args.get("destination") or saved_args.get("destino") or name)
                 if name == "pc__fs_write" and (c["parsed_args"] or {}).get("path"):
                     guardados_previos[guardado_en_turno] = str(c["parsed_args"].get("content") or "")[:20000]
             if ok:
