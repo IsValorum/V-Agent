@@ -75,13 +75,13 @@ function showToolApproval(event){
   // Plain language first (what and where), readable content second, raw call folded for experts.
   const dialog=document.createElement('dialog');dialog.className='tool-approval';const title=document.createElement('h3');title.textContent='Autorizar herramienta';
   const input=event.args&&typeof event.args==='object'?event.args:{};
-  const target=String(input.path||input.url||input.query||input.command||input.desde||'');
+  const target=String(input.path||input.url||input.query||input.command||input.destination||input.destino||input.source||input.desde||'');
   const name=document.createElement('strong');name.textContent=toolTitle(event)+(target&&!input.command?' · '+target:'');
   const body=typeof input.content==='string'?input.content:typeof input.command==='string'?input.command:typeof input.new_text==='string'?input.new_text:'';
   const args=document.createElement('pre');args.textContent=body||JSON.stringify(input,null,2);
   const raw=document.createElement('details');raw.className='tool-approval-raw';const rawSummary=document.createElement('summary');rawSummary.textContent=uiText('Detalles técnicos');const rawText=document.createElement('pre');rawText.textContent=event.name+'\n'+JSON.stringify(input,null,2);raw.append(rawSummary,rawText);
   const actions=document.createElement('div');
-  const reply=async(allowed,remember=false)=>{try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}name.textContent=error.message;}};
+  const reply=async(allowed,remember=false)=>{try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}name.textContent=error.message;}};
   const choices=[['Denegar',false,false],...(event.rememberable?[['Permitir siempre en este chat',true,true]]:[]),['Permitir una vez',true,false]];
   for(const [label,allowed,remember] of choices){const button=document.createElement('button');button.type='button';button.textContent=uiText(label);if(remember)button.title=uiText('No volverá a preguntar por esta herramienta en esta conversación hasta que cierres V-Agent.');button.className='soft-btn'+(label==='Permitir una vez'?' primary':'');button.onclick=()=>reply(allowed,remember);actions.append(button);}
   // A bare {path}/{url}/{query} is already in the title; showing it again as JSON adds nothing.

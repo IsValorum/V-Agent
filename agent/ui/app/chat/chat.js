@@ -166,7 +166,7 @@ function toolNotice(call) {
   return '';
 }
 function toolState(call) {
-  return uiText(({drafting:'Redactando',validating:'Validando',running:'Ejecutando',completed:'Resultado recibido',error:'Error',blocked:'No ejecutada',interrupted:'Interrumpida',missing:'Sin resultado recibido'})[call.status]||(Object.hasOwn(call,'result')?(call.ok===false?'Error':'Resultado recibido'):'Sin resultado guardado'));
+  return uiText(({drafting:'Redactando',validating:'Validando',running:'Ejecutando',awaiting:'Esperando permiso',completed:'Resultado recibido',error:'Error',blocked:'No ejecutada',interrupted:'Interrumpida',missing:'Sin resultado recibido'})[call.status]||(Object.hasOwn(call,'result')?(call.ok===false?'Error':'Resultado recibido'):'Sin resultado guardado'));
 }
 async function downloadToolDraft(filename,text,mime='text/plain;charset=utf-8',options={}) {
   const content=String(text??'');
@@ -311,13 +311,14 @@ function updateToolTrace(section,trace) {
     group.append(overview,list);section.prepend(group);
   }
   const overview=group.querySelector(':scope > .tool-overview'),labelEl=overview.querySelector('.tool-overview-label'),detailEl=overview.querySelector('.tool-overview-detail'),list=group.querySelector(':scope > .tool-trace-list');
-  const activeCall=[...trace].reverse().find(call=>['running','drafting','validating'].includes(call.status));
+  const activeCall=[...trace].reverse().find(call=>['running','drafting','validating','awaiting'].includes(call.status));
   const running=Boolean(activeCall);
   const failedCount=trace.filter(call=>call.ok===false||['error','blocked','interrupted','missing'].includes(call.status)).length;
   overview.dataset.running=String(running);
   if(running)section._started=section._started||Date.now();else delete section._started;
   const seconds=section._started?Math.max(0,Math.round((Date.now()-section._started)/1000)):0;
-  labelEl.textContent=running?uiText('Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
+  section._waiting=activeCall?.status==='awaiting';
+  labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
   if(running&&activeCall){
     const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
     const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'');
@@ -443,7 +444,7 @@ function updateToolTrace(section,trace) {
     banner.append(info,buttons);section.append(banner);
   }
 }
-if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText('Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
+if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
 function recordToolEvent(trace,event) {
   let call=event.id?trace.find(item=>item.id===event.id):null;
   if(!call&&event.type==='tool_result')call=trace.findLast(item=>item.name===event.name&&!Object.hasOwn(item,'result'));

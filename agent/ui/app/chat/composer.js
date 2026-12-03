@@ -105,7 +105,10 @@ function updateControls() {
   $('#f_shell').disabled=(pcAccess.mode!=='full_pc'&&!pcAccess.isolation?.available)||busy||blocked||accessChanging||S.agentProfile==='text';
   $('#f_console').disabled=pcAccess.mode!=='full_pc'||busy||blocked||accessChanging||S.agentProfile==='text';
   $('#resetComposerLayout').disabled=busy||blocked;renderComposerEditor();
-  $('#send').disabled=blocked||!!activeGeneration?.stopped||(!busy&&!modelIsReady());
+  // Without a loaded model the button stays usable: sending then shows "No model loaded" with Load / Choose
+  // another (requireModelForChat). Disabled, it did nothing at all and only Enter showed the way.
+  $('#send').disabled=blocked||!!activeGeneration?.stopped;
+  $('#send').classList.toggle('needs-model',!busy&&!modelIsReady());
   $('#workProfile').disabled=busy||blocked||!profilesReady;
   $('#load').disabled=busy||blocked||!modelStateKnown||!$('#model').value||!!loadedModel;
   $('#load').title=loadedModel?uiText('Descarga primero el modelo en memoria.'):uiText('Cargar el modelo seleccionado');
@@ -179,7 +182,7 @@ let activeGeneration=null,activityTimer=0;
 // What the turn is doing right now, above the composer: visible even when the user scrolled up to read.
 function setGenerationPhase(generation,phase){if(generation.phase!==phase){generation.phase=phase;generation.phaseSince=Date.now();}}
 function activityPhase(generation){
-  const call=[...(generation.trace||[])].reverse().find(item=>['running','drafting','validating'].includes(item.status));
+  const call=[...(generation.trace||[])].reverse().find(item=>['running','drafting','validating','awaiting'].includes(item.status));
   if(call){
     const key=call.id||call;if(!generation.callSince.has(key))generation.callSince.set(key,Date.now());
     const args=call.args&&typeof call.args==='object'?call.args:{};
@@ -440,7 +443,7 @@ async function generateResponse(replaceIndex=null) {
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;
-    const toolsRunning=toolTrace.some(c=>['running','drafting','validating'].includes(c.status));
+    const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
     think.hidden=!hasReasoning;
     const activelyThinking=!streamComplete&&hasReasoning&&!finalText&&!toolsRunning;
     think.dataset.streaming=String(activelyThinking);
@@ -501,7 +504,14 @@ async function generateResponse(replaceIndex=null) {
         if(choice.finish_reason){ended=true;finishReason=choice.finish_reason;}
         queuePaint();return;
       }
-      if(event.type==='approval'){showToolApproval(event);notifyBackground('attention');}
+      if(event.type==='approval'){
+        // Waiting for the user is not running: the card said "Running · 24 s" while nothing ran. It says
+        // "Waiting for permission" until the dialog is answered.
+        const waiting=toolTrace.findLast(c=>c.name===event.name&&c.status==='running');
+        if(waiting){waiting.status='awaiting';traceDirty=true;queuePaint();}
+        event.onAnswered=allowed=>{if(waiting&&waiting.status==='awaiting'){waiting.status=allowed?'running':'blocked';traceDirty=true;queuePaint();}};
+        showToolApproval(event);notifyBackground('attention');
+      }
       else if(event.type==='question'){showAgentQuestion(event);notifyBackground('attention');}
       else if(event.type==='reasoning'){finalReasoning+=event.text||'';if(!finalText)streamNote=uiText('Razonando…');setGenerationPhase(generation,'thinking');}
       else if(event.type==='reasoning_fixed'){finalReasoning=event.text||'';}   // el agente quito marcas de llamada crudas del razonamiento
@@ -539,7 +549,7 @@ async function generateResponse(replaceIndex=null) {
     paintStream();
     if(generation.stopped)await waitForGenerationEnd();
     const response={role:'assistant',content:finalText,reasoning_content:finalReasoning,run_id:generation.runId,...(generation.modelConfirmed?generation.provenance:{})};
-    for(const call of toolTrace)if(['drafting','validating','running'].includes(call.status))call.status=generation.stopped?'interrupted':'missing';
+    for(const call of toolTrace)if(['drafting','validating','running','awaiting'].includes(call.status))call.status=generation.stopped?'interrupted':'missing';
     if(toolTrace.length)response.tool_trace=toolTrace;
     if(modelTurn&&!generation.stopped&&!errorText){response.model_turn=modelTurn;if(modelFinal)response.model_final=modelFinal;}
     // A stopped reply gets no final count; keep the last live measure so the meter does not go blank.

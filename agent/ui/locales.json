@@ -39688,5 +39688,20 @@
     "th": "เอนจินปิดตัวกลางคำตอบ และโมเดลไม่ได้โหลดอยู่แล้ว โปรดโหลดใหม่ หากเกิดซ้ำ ให้ตรวจสอบการวินิจฉัยการโหลด",
     "tr": "Motor yanıtın ortasında kapandı ve model artık yüklü değil. Yeniden yükleyin; tekrar olursa yükleme tanılamasını kontrol edin.",
     "ar": "أُغلق المحرك في منتصف الرد ولم يعد النموذج محمّلًا. أعد تحميله؛ وإذا تكرر ذلك، فراجع تشخيص التحميل."
+  },
+  "Esperando permiso": {
+    "en": "Waiting for permission",
+    "pt": "Aguardando permissão",
+    "fr": "En attente d'autorisation",
+    "de": "Wartet auf Erlaubnis",
+    "ja": "許可を待っています",
+    "zh": "等待许可",
+    "ko": "권한 대기 중",
+    "hi": "अनुमति की प्रतीक्षा",
+    "id": "Menunggu izin",
+    "vi": "Đang chờ cấp quyền",
+    "th": "รอการอนุญาต",
+    "tr": "İzin bekleniyor",
+    "ar": "بانتظار الإذن"
   }
 }

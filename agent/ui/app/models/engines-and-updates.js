@@ -311,7 +311,7 @@ function setupAgentProfilesAndUpdates(){
     const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'))||620;
     setTimeout(positionUpdateStack,duration+60);
   }).observe(chatwrap,{attributes:true,attributeFilter:['data-empty']});
-  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}updatePollTimer=setTimeout(pollUpdates,(lastUpdateInstalling||lastUpdateState?.busy)?400:10000);}
+  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?400:lastUpdateState?.busy?2000:10000);}  // 400 ms only for an install's progress bar: a release check has none, and polled 37 times at start-up
   pollUpdates();
 }
 
