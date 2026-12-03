@@ -2669,6 +2669,10 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         if ui_origin_allowed(origin):
             self.send_header('Access-Control-Allow-Origin', origin)
+            # The desktop window loads the interface from the app (tauri origin), so every request is cross-origin
+            # and the browser hides custom response headers unless they are listed: without this the chat never saw
+            # its run id, and the live context count matched nothing until the reply ended.
+            self.send_header('Access-Control-Expose-Headers', 'X-Strata-Run-Id, X-Strata-Conversation-Id')
             self.send_header('Vary', 'Origin')
         super().end_headers()
 

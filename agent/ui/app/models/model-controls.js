@@ -375,6 +375,9 @@ async function pollLiveContext(generation){
       ?AbortSignal.any([generation.controller.signal,AbortSignal.timeout(2500)]):generation.controller.signal;
     const data=await requestJSON('/api/context/usage',{cache:'no-store',signal});
     const usage=data.usage;
+    // A run id the response headers could not show (an older core, a proxy): this chat's own run is the one
+    // the core reports for this conversation and model while this reply is the active generation.
+    if(!generation.runId&&data.run_id&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model)generation.runId=data.run_id;
     if(activeGeneration===generation&&!generation.contextDone&&data.run_id===generation.runId&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model&&usage&&Number.isFinite(usage.used)){
       if(usage.source==='live')generation.contextSeen=true;
       if(generation.contextSeen)raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
