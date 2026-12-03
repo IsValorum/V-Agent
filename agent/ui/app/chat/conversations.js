@@ -260,6 +260,7 @@ async function delConv(id) {
   pendingSessionSaves.delete(id);savedSessionBodies.delete(id);
   convs = convs.filter((c) => c.id !== id);delete projectAssignments[id];
   if(currentId===id){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
+  else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}
   if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); }
   saveConvsLS(); renderConvs(); renderChat();
 }

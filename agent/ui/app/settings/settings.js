@@ -168,7 +168,7 @@ async function consultarPresupuesto(){
   if(signature===presupuestoFirmado){if(lastToolBudget&&lastToolBudget.signature===signature&&typeof lastToolBudget.tools==='number')$('#toolCount').textContent=String(lastToolBudget.tools);return;}            // same set: no volver a medir por cada ajuste de muestreo
   presupuestoFirmado=signature;$('#mcpTokens').textContent=uiText(activo?'Calculando herramientas…':'Sin herramientas activas: no se inyecta bloque de tools.');
   clearTimeout(presupuestoTimer);presupuestoTimer=setTimeout(async()=>{
-    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(activo===herramientasActivas()&&profile===(S.agentProfile||'balanced'))pintarPresupuesto(d.presupuesto,signature);}catch{}},500);
+    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(signature===budgetSignature())pintarPresupuesto(d.presupuesto,signature);}catch{}},500);
 }
 function pintarPresupuesto(p,signature=budgetSignature()){
   lastToolBudget=p&&typeof p==='object'?{...p,signature}:p;

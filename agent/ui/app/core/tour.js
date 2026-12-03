@@ -120,11 +120,11 @@ const VAL_TOUR=(()=>{
         status.textContent=uiText('Buscando la versión oficial…');
         await requestJSON('/api/harness/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
         let release=null;
-        for(let i=0;i<60&&!release;i++){await new Promise(r=>setTimeout(r,1000));const u=await requestJSON('/api/harness/updates');const item=u.releases?.[chosenKey];if(item?.asset)release=item;else if(item?.error||item?.message)throw new Error(item.error||item.message);}
+        for(let i=0;i<60&&!release;i++){await new Promise(r=>setTimeout(r,1000));if(!layer)return;const u=await requestJSON('/api/harness/updates');const item=u.releases?.[chosenKey];if(item?.asset)release=item;else if(item?.error||item?.message)throw new Error(item.error||item.message);}
         if(!release)throw new Error(uiText('No se pudo consultar GitHub. Revisa tu conexión.'));
         await requestJSON('/api/harness/updates/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({engine:chosenKey})});
         for(;;){
-          await new Promise(r=>setTimeout(r,800));const u=await requestJSON('/api/harness/updates');const g=u.progress;
+          await new Promise(r=>setTimeout(r,800));if(!layer)return;const u=await requestJSON('/api/harness/updates');const g=u.progress;
           if(g&&g.engine===chosenKey)status.textContent=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[g.phase]||'Procesando')+(g.total?' · '+Math.round(g.received/g.total*100)+' % · '+(g.total/1048576).toFixed(0)+' MB':'');
           if(u.error)throw new Error(u.error);
           if(!u.busy){if(u.installed?.[chosenKey])break;throw new Error(uiText('No se pudo completar la instalación.'));}

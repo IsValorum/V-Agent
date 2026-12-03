@@ -10,7 +10,7 @@
   const icon=path=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';
   const ICONS={models:'<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',down:'<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>',
     clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>',ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>'};
-  let win=null,transfer=null,current=null,hardware={vram_mib:0,ram_gib:0},jobs=[],folder='',poll=0,searchTimer=0,scanData=null,searchSeq=0,detailSeq=0;
+  let win=null,transfer=null,current=null,hardware={vram_mib:0,ram_gib:0},jobs=[],folder='',poll=0,searchTimer=0,scanData=null,searchSeq=0,detailSeq=0,scanSeq=0;
 
   // ---------------------------------------------------------------- README rendering (safe subset)
   const TAGS=new Set(['p','div','span','a','img','br','hr','h1','h2','h3','h4','h5','h6','ul','ol','li','table','thead','tbody','tr','th','td','strong','em','b','i','u','s','del','code','pre','blockquote','details','summary','sup','sub','center','picture','source','kbd','small']);
@@ -324,9 +324,12 @@
     return parts.join(' · ')||T('Sin ajustes guardados; usará los predeterminados.');
   }
   async function scan(){
+    const seq=++scanSeq;
     const list=transfer.querySelector('#transferList');list.innerHTML='<p class="mini hub-note">'+esc(T('Buscando modelos en este equipo…'))+'</p>';
     try{
-      scanData=await api('/api/harness/external/scan');
+      const next=await api('/api/harness/external/scan');
+      if(seq!==scanSeq)return;
+      scanData=next;
       const apps=['lmstudio','unsloth','hf_cache'].filter(key=>scanData.sources[key]).map(key=>{const src=scanData.sources[key];return sourceName(key)+': '+(src.available?src.folder:T('no encontrado'));}).join(' · ');
       transfer.querySelector('#transferSources').textContent=apps;
       paintFolders(scanData.sources.folders);
@@ -349,7 +352,7 @@
         }
         box.onchange=syncTransfer;return row;
       }));
-    }catch(error){list.innerHTML='<p class="mini hub-note" data-error="1">'+esc(T(error.message))+'</p>';}
+    }catch(error){if(seq===scanSeq)list.innerHTML='<p class="mini hub-note" data-error="1">'+esc(T(error.message))+'</p>';}
     syncTransfer();
   }
   function selected(){return [...transfer.querySelectorAll('#transferList input:checked:not(:disabled)')].map(box=>scanData.models[+box.dataset.index]);}

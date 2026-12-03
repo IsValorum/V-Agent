@@ -11,7 +11,7 @@ function setupAgentProfilesAndUpdates(){
   const dismissed=new Set();
   async function action(which,body={}){
     const btn=$('#checkEngineUpdates');if(btn)btn.disabled=true;
-    try{const state=await requestJSON('/api/harness/updates/'+which,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintUpdates(state);clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,state.installing?400:10000);}
+    try{const state=await requestJSON('/api/harness/updates/'+which,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintUpdates(state);clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,state.installing?400:state.busy?2000:10000);}
     catch(error){const msg=uiText(error.message);$('#engineUpdateStatus').textContent=msg;note(msg);if(btn)btn.disabled=false;}
   }
   $('#checkEngineUpdates').onclick=()=>action('check');
@@ -324,7 +324,7 @@ async function showReleaseNotes(release){
   const notes=release.notes||uiText('Las notas de esta versión todavía no están en la caché. Pulsa «Comprobar actualizaciones» para obtenerlas.');
   dialog.querySelector('.release-notes-content').innerHTML=mdHTML(notes.replace(/<\/?(?:details|summary)\b[^>]*>/gi,'').replace(/\n{3,}/g,'\n\n').replace(/<(https?:\/\/[^<>\s]+)>/g,'[$1]($1)'));
   dialog.querySelector('p').textContent=release.url||'';
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
 }
 document.addEventListener('v-agent-show-notes',event=>{if(event.detail)showReleaseNotes(event.detail);});
 function paintDownloadProgress(progress){
