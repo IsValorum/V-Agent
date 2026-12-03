@@ -52,5 +52,23 @@ class WhereTests(unittest.TestCase):
                          [('Model-Q4_K_M', 'folder', str((self.mine / 'Model').resolve()))])
 
 
+class QuickImportTests(unittest.TestCase):
+    def test_a_model_waiting_for_its_tokenizer_is_listed_as_loadable(self):
+        """A quick import prepares the tokenizer at the first load; the list must not refuse that load (it did)."""
+        import json
+        sys.path.insert(0, str(ROOT))
+        from serve import models as registry
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            exe = folder / 'strata-poly.exe'; exe.write_bytes(b'')
+            config = {'exe': str(exe), 'model_name': 'm', 'tokenizer': str(folder / 'tok'), 'args': []}
+            (folder / 'strata-m.json').write_text(json.dumps({**config, '_val_prepare_pending': True}), encoding='utf-8')
+            (folder / 'strata-n.json').write_text(json.dumps({**config, 'model_name': 'n'}), encoding='utf-8')
+            listed = {item['id']: item for item in registry.discover(folder)}
+            self.assertEqual(listed['m']['status'], 'available')
+            self.assertEqual(listed['n']['status'], 'unavailable')
+            self.assertIn('tokenizer', listed['n']['problem'])
+
+
 if __name__ == '__main__':
     unittest.main()

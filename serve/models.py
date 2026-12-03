@@ -122,7 +122,9 @@ def describe(config: Path) -> dict | None:
     tok = Path(cfg.get("tokenizer") or "")
     if not exe.exists():
         e["status"], e["problem"] = "unavailable", f"the engine is missing ({exe})"
-    elif not (tok / "vocab.json").exists():
+    elif not (tok / "vocab.json").exists() and not cfg.get("_val_prepare_pending"):
+        # A model added from a list is registered first and gets its tokenizer at its first load
+        # (model_import.prepare_local_model); marking it unavailable here refused that very load.
         e["status"], e["problem"] = "unavailable", f"the tokenizer is missing ({tok})"
     if path is not None and path.suffix == ".gguf":
         if not path.exists():
