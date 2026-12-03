@@ -579,20 +579,26 @@ def install(a):
                     delay=backoff[min(failures,len(backoff)-1)]
                     failures+=1
                     time.sleep(delay)
-        def components_step():
-            from components import COMPONENTS
-            state=COMPONENTS.check()
-            if state.get('error'):return False
-            if state.get('available'):COMPONENTS.apply()
-            return True
-        def app_step():
+        def update_step():
+            """One update check for both kinds, as OpenCode and Qoder do (one query, the newest version wins).
+
+            Minor updates were checked every 30 minutes and applied, new versions only every 6 hours: after a minor
+            update the app kept saying "minor update applied" while a new version stayed unseen for hours. Now
+            the new version is looked for first; when there is one, minor updates for the version being replaced
+            are not applied (the new version brings its own). The release list is read once per check and
+            conditionally (ETag), so checking often costs nothing when nothing changed."""
             from app_updates import UPDATES
-            state=UPDATES.check()
-            if state.get('error'):return False
-            # Never download the installer automatically: notify the user and let them choose Download or Later.
-            return True
-        for step,interval in ((components_step,30*60),(app_step,6*60*60)):
-            threading.Thread(target=run_loop,args=(step,interval),daemon=True).start()
+            from components import COMPONENTS
+            app=UPDATES.check()
+            if app.get('available'):
+                # Never download the installer automatically: notify the user and let them choose Download or Later.
+                return not app.get('error')
+            minor=COMPONENTS.check()
+            if minor.get('error'):return False
+            if minor.get('available'):COMPONENTS.apply()
+            return not app.get('error')
+        # Every 10 minutes, as OpenCode does: a version published while V-Agent is open is offered within minutes.
+        threading.Thread(target=run_loop,args=(update_step,10*60),daemon=True,name='v-agent-update-check').start()
     threading.Thread(target=follow_desktop,name='v-agent-desktop-watch',daemon=True).start()
     def prune_updates():
         """Off the start-up path: installers already installed and minor-update leftovers of other versions."""

@@ -372,6 +372,40 @@ def friendly_network_error(error):
     return None
 
 
+_RELEASES_LOCK = threading.Lock()
+_RELEASES_CACHE = {}   # repository -> {'etag': str, 'data': bytes}
+
+
+def fetch_releases(repository):
+    """The repository's release list, read once for both kinds of update (a new version and minor component
+    updates), as OpenCode and Qoder do with a single update query. The request is conditional (ETag): when
+    nothing changed GitHub answers 304, which does not count against its rate limit, so checking every few
+    minutes costs nothing. Returns the parsed list."""
+    url = 'https://api.github.com/repos/%s/releases?per_page=100' % repository
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname != 'api.github.com' or not parts.path.startswith('/repos/' + repository + '/'):
+        raise ValueError('Refusing a download outside the official V-Agent repository.')
+    with _RELEASES_LOCK:
+        cached = dict(_RELEASES_CACHE.get(repository) or {})
+    headers = {'User-Agent': USER_AGENT, 'Accept': 'application/vnd.github+json', 'Accept-Encoding': 'identity'}
+    if cached.get('etag'):
+        headers['If-None-Match'] = cached['etag']
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+            data = response.read(2**22 + 1)
+            etag = response.headers.get('ETag') or ''
+    except urllib.error.HTTPError as error:
+        if error.code == 304 and cached.get('data') is not None:
+            return json.loads(cached['data'])
+        raise
+    if len(data) > 2**22:
+        raise ValueError('Unexpectedly large response.')
+    releases = json.loads(data)
+    with _RELEASES_LOCK:
+        _RELEASES_CACHE[repository] = {'etag': etag, 'data': data}
+    return releases
+
+
 class AppUpdates:
     def __init__(self, repository=None):
         self.repository = REPOSITORY if repository is None else repository
@@ -399,6 +433,11 @@ class AppUpdates:
             raise ValueError('Unexpectedly large response.')
         return data
 
+    def _releases(self):
+        if '_get' in vars(self):   # a stand-in fetcher set on this object (tests)
+            return json.loads(self._get('https://api.github.com/repos/%s/releases?per_page=100' % self.repository, 2**22))
+        return fetch_releases(self.repository)
+
     def check(self):
         if not self.repository:
             with self.lock:
@@ -411,7 +450,7 @@ class AppUpdates:
         try:
             # Highest published app version (by number, not by date): minor "components-*" releases share
             # the repository but carry no installer, so GitHub's "latest" is not necessarily an app update.
-            candidates = [r for r in json.loads(self._get('https://api.github.com/repos/%s/releases?per_page=100' % self.repository, 2**22))
+            candidates = [r for r in self._releases()
                           if not r.get('draft') and not r.get('prerelease') and not str(r.get('tag_name', '')).startswith('components-')]
             def number(r):
                 try:

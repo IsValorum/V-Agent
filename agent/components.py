@@ -162,7 +162,8 @@ class Components:
                 return self.snapshot()
             self.state.update(busy=True, error='')
         try:
-            releases = json.loads(self._get('https://api.github.com/repos/%s/releases?per_page=100' % self.repository, 2**22))
+            releases = (json.loads(self._get('https://api.github.com/repos/%s/releases?per_page=100' % self.repository, 2**22))
+                        if '_get' in vars(self) else app_updates.fetch_releases(self.repository))
             prefix = 'components-%s-r' % app_updates.VERSION
             candidates = [r for r in releases
                           if not r.get('draft') and str(r.get('tag_name', '')).startswith(prefix)

@@ -2,7 +2,7 @@
   "about": "Bandit findings (medium and high) reviewed by hand. The count per file and test is fixed: a new finding, or one more of the same kind in a file, fails static_analysis.py until it is reviewed and listed here.",
   "reviewed": [
     {"test": "B310", "file": "agent/agent.py", "count": 3, "reason": "Fixed http://127.0.0.1 addresses of the local engines and the core itself."},
-    {"test": "B310", "file": "agent/app_updates.py", "count": 2, "reason": "Fixed https URLs of the official GitHub releases; the manifest is then checked with Ed25519."},
+    {"test": "B310", "file": "agent/app_updates.py", "count": 3, "reason": "Fixed https URLs of the official GitHub releases (the release list, read conditionally with its ETag, and the assets); the manifest is then checked with Ed25519."},
     {"test": "B310", "file": "agent/browser_mcp.py", "count": 2, "reason": "DevTools endpoints of the bundled browser on 127.0.0.1."},
     {"test": "B310", "file": "agent/engine_manager.py", "count": 3, "reason": "The engine's own server on 127.0.0.1:19383 (health, slots, Project Maya API), with its private key."},
     {"test": "B310", "file": "agent/engine_updates.py", "count": 2, "reason": "Fixed https URLs of the engines' official GitHub releases, checked against published digests."},
