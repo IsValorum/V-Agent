@@ -39673,5 +39673,20 @@
     "th": "มี MCP อื่นที่ใช้ชื่อนี้อยู่แล้ว",
     "tr": "Bu adda başka bir MCP zaten var.",
     "ar": "يوجد MCP آخر بهذا الاسم بالفعل."
+  },
+  "El motor se cerró a mitad de la respuesta y el modelo ya no está cargado. Vuelve a cargarlo; si se repite, revisa el diagnóstico de carga.": {
+    "en": "The engine closed in the middle of the reply and the model is no longer loaded. Load it again; if it happens again, check the load diagnostics.",
+    "pt": "O motor fechou no meio da resposta e o modelo já não está carregado. Carregue-o novamente; se voltar a acontecer, verifique o diagnóstico de carregamento.",
+    "fr": "Le moteur s'est fermé au milieu de la réponse et le modèle n'est plus chargé. Rechargez-le ; si cela se reproduit, consultez le diagnostic de chargement.",
+    "de": "Die Engine wurde mitten in der Antwort beendet und das Modell ist nicht mehr geladen. Lade es erneut; wenn es wieder passiert, prüfe die Ladediagnose.",
+    "ja": "応答の途中でエンジンが終了し、モデルは読み込まれていません。もう一度読み込んでください。繰り返す場合は読み込み診断を確認してください。",
+    "zh": "引擎在回复中途关闭，模型已不再加载。请重新加载；如果再次发生，请查看加载诊断。",
+    "ko": "응답 도중 엔진이 종료되어 모델이 더 이상 로드되어 있지 않습니다. 다시 로드하세요. 반복되면 로드 진단을 확인하세요.",
+    "hi": "जवाब के बीच में इंजन बंद हो गया और मॉडल अब लोड नहीं है। इसे फिर से लोड करें; अगर फिर से हो, तो लोड निदान देखें।",
+    "id": "Mesin tertutup di tengah balasan dan model tidak lagi dimuat. Muat ulang; jika terulang, periksa diagnostik pemuatan.",
+    "vi": "Công cụ đã đóng giữa chừng câu trả lời và mô hình không còn được tải. Hãy tải lại; nếu lặp lại, hãy xem chẩn đoán tải.",
+    "th": "เอนจินปิดตัวกลางคำตอบ และโมเดลไม่ได้โหลดอยู่แล้ว โปรดโหลดใหม่ หากเกิดซ้ำ ให้ตรวจสอบการวินิจฉัยการโหลด",
+    "tr": "Motor yanıtın ortasında kapandı ve model artık yüklü değil. Yeniden yükleyin; tekrar olursa yükleme tanılamasını kontrol edin.",
+    "ar": "أُغلق المحرك في منتصف الرد ولم يعد النموذج محمّلًا. أعد تحميله؛ وإذا تكرر ذلك، فراجع تشخيص التحميل."
   }
 }

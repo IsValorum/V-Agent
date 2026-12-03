@@ -924,6 +924,13 @@ class EngineManager:
                 # fragment, not an answer, and must not be shown as complete.
                 raise ValueError('La respuesta del proveedor se cortó antes de terminar (la conexión se cerró a mitad). '
                                  'Vuelve a intentarlo; si se repite, revisa la conexión o el estado del proveedor.')
+            if (self.kind in ('llama','rust') and not ended and not control.cancelled.is_set()
+                    and self.process is not None and self.process.poll() is not None):
+                # The engine itself closed mid-reply (a crash, out of memory): the text so far is a fragment,
+                # and the model is no longer loaded. Saying so beats showing half a reply as finished.
+                self.stop()
+                raise ValueError('El motor se cerró a mitad de la respuesta y el modelo ya no está cargado. '
+                                 'Vuelve a cargarlo; si se repite, revisa el diagnóstico de carga.')
         finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;control.detach(connection);connection.close()
     def _engine_json(self,path,body=None,timeout=1.5):
         """A local engine's own JSON endpoint (port 19383, its private key), or None."""
@@ -1175,6 +1182,10 @@ class EngineManager:
         choice=(data.get('choices') or [None])[0] or {}
         summary=str(((choice.get('message') or {}).get('content')) or '').strip()
         summary=re.sub(r'<think>.*?</think>','',summary,flags=re.S).strip() or summary
+        # Templates that open the think block themselves (Strata Rust passes it through in the text) leave only
+        # the closing tag: the reasoning before it is not part of the summary.
+        if '</think>' in summary and '<think>' not in summary:
+            summary=summary.rsplit('</think>',1)[1].strip() or summary
         if not summary:
             raise ValueError('El modelo no devolvió texto al comprimir el contexto.')
         raw_usage=data.get('usage') if isinstance(data.get('usage'),dict) else None
