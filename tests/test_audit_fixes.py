@@ -163,6 +163,37 @@ class AuxModulesAudit(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     doc_extractor.extract_file(big)
 
+    def test_api_extra_headers_stored_encrypted_not_in_engines_json(self):
+        import json
+        import tempfile
+        from unittest import mock
+        import engine_manager
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with mock.patch.object(engine_manager, 'DATA_ROOT', root):
+                mgr = engine_manager.EngineManager()
+                mgr.configure({
+                    'engine': 'api',
+                    'connection_id': 'sec1',
+                    'name': 'SecretAPI',
+                    'protocol': 'openai',
+                    'base_url': 'https://api.example.com/v1',
+                    'extra_headers': {'X-Custom-Token': 'super-secret-value-123'},
+                })
+                raw_json = (root / 'engines.json').read_text(encoding='utf-8')
+                self.assertNotIn('super-secret-value-123', raw_json)
+                self.assertTrue((root / 'credentials' / 'api-headers-sec1.dpapi').is_file())
+                self.assertEqual(mgr.headers()['X-Custom-Token'], 'super-secret-value-123')
+                self.assertEqual(mgr.snapshot()['api']['extra_headers'], {'X-Custom-Token': 'super-secret-value-123'})
+                # Legacy plaintext extra_headers in engines.json are migrated on load.
+                data = json.loads(raw_json)
+                data['connections']['sec1']['extra_headers'] = {'X-Legacy': 'legacy-secret-456'}
+                (root / 'credentials' / 'api-headers-sec1.dpapi').unlink()
+                (root / 'engines.json').write_text(json.dumps(data), encoding='utf-8')
+                mgr2 = engine_manager.EngineManager()
+                self.assertNotIn('legacy-secret-456', (root / 'engines.json').read_text(encoding='utf-8'))
+                self.assertEqual(mgr2.read_extra_headers('sec1'), {'X-Legacy': 'legacy-secret-456'})
+
 
 
 if __name__ == '__main__':

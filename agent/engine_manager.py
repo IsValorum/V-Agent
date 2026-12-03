@@ -180,6 +180,7 @@ class EngineManager:
         if not self.settings.get('connections') and self.settings.get('api',{}).get('base_url'):
             self.settings['api'].setdefault('id','legacy')
             self.settings['connections']={'legacy':dict(self.settings['api'])}
+        self._migrate_extra_headers()
         self.remote_models=list(self.settings.get('api',{}).get('models',[]))
         if self.kind=='api' and self.remote_models and self.settings.get('api',{}).get('base_url'):
             self.online=True
@@ -191,6 +192,38 @@ class EngineManager:
         identifier=identifier or self.settings.get('api',{}).get('id','legacy')
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',identifier):raise ValueError('Identificador de conexión no válido.')
         return DATA_ROOT/('credentials/api-key.dpapi' if identifier=='legacy' else 'credentials/api-'+identifier+'.dpapi')
+    def headers_file(self,identifier=None):
+        identifier=identifier or self.settings.get('api',{}).get('id','legacy')
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',identifier):raise ValueError('Identificador de conexión no válido.')
+        return DATA_ROOT/('credentials/api-headers-legacy.dpapi' if identifier=='legacy' else 'credentials/api-headers-'+identifier+'.dpapi')
+    def read_extra_headers(self,identifier=None,fallback=None):
+        file=self.headers_file(identifier)
+        if file.exists():
+            try:return parse_extra_headers(json.loads(protect(file.read_bytes(),True).decode('utf-8')))
+            except (OSError,ValueError):return {}
+        return parse_extra_headers(fallback)
+    def write_extra_headers(self,identifier,headers):
+        file=self.headers_file(identifier)
+        cleaned=parse_extra_headers(headers)
+        if cleaned:
+            file.parent.mkdir(parents=True,exist_ok=True)
+            file.write_bytes(protect(json.dumps(cleaned,ensure_ascii=False).encode('utf-8')))
+        else:
+            file.unlink(missing_ok=True)
+    def _migrate_extra_headers(self):
+        migrated=False
+        for cid,cfg in list((self.settings.get('connections') or {}).items()):
+            if isinstance(cfg,dict) and 'extra_headers' in cfg:
+                raw=cfg.pop('extra_headers',None)
+                if raw:self.write_extra_headers(cfg.get('id') or cid,raw)
+                migrated=True
+        api_cfg=self.settings.get('api')
+        if isinstance(api_cfg,dict) and 'extra_headers' in api_cfg:
+            raw=api_cfg.pop('extra_headers',None)
+            if raw and not self.headers_file(api_cfg.get('id','legacy')).exists():
+                self.write_extra_headers(api_cfg.get('id','legacy'),raw)
+            migrated=True
+        if migrated:self.save()
     def key(self):
         file=self.credential_file()
         return protect(file.read_bytes(),True).decode() if file.exists() else ''
@@ -219,7 +252,11 @@ class EngineManager:
                 result[mapped]={**base,'version':base.get('version','') if key.startswith('llama-') else item['tag'].lstrip('v'),'build':item['tag'],'commit':'','source':item['repository']}
         return result
     def snapshot(self):
-        def public(cfg):return {**{key:value for key,value in cfg.items() if key!='api_key'},'has_key':self.credential_file(cfg.get('id','legacy')).exists()}
+        def public(cfg):
+            cid=cfg.get('id','legacy')
+            return {**{key:value for key,value in cfg.items() if key not in ('api_key','extra_headers')},
+                    'extra_headers':self.read_extra_headers(cid,cfg.get('extra_headers')),
+                    'has_key':self.credential_file(cid).exists()}
         remote=public(self.settings.get('api',{}))
         return {'product':'V-Agent','version':__import__('app_updates').VERSION,'active':self.kind,'strata':self.settings.get('strata',{'variant':'official','executable':'','custom_build':{}}),'rust':self.settings.get('rust',{'variant':'official','executable':'','custom_build':{}}),'llama':self.settings.get('llama',{}),'maya':self.settings.get('maya',{'root':'','backend':'auto'}),'api':remote,
                 'data_dir':str(DATA_ROOT),'models':self.remote_models,'loaded_model':self.loaded,'online':self.online,
@@ -291,7 +328,7 @@ class EngineManager:
             name=str(body.get('name',previous.get('name','Claude' if protocol=='anthropic' else parsed.hostname))).strip()[:100] or parsed.hostname
             extra={k:str(body.get(k,previous.get(k,''))).strip() for k in ('organization','project','user_agent','anthropic_beta','http_referer','x_title','azure_api_version')}
             if len(extra['user_agent'])>200:raise ValueError('User-Agent demasiado largo (máximo 200 caracteres).')
-            extra_headers=parse_extra_headers(body['extra_headers'] if 'extra_headers' in body else previous.get('extra_headers'))
+            extra_headers=parse_extra_headers(body['extra_headers'] if 'extra_headers' in body else self.read_extra_headers(identifier,previous.get('extra_headers')))
             raw_session=body['send_session_id'] if 'send_session_id' in body else previous.get('send_session_id',None)
             if raw_session not in (None,True,False,''):raise ValueError('Valor de sesión por conversación no válido.')
             send_session_id=None if raw_session in (None,'') else bool(raw_session)
@@ -300,11 +337,12 @@ class EngineManager:
             if (changed and not key) or body.get('clear_key'):file.unlink(missing_ok=True)
             if key:
                 file.parent.mkdir(exist_ok=True);file.write_bytes(protect(key.encode()))
-            cfg={**previous,'id':identifier,'name':name,'protocol':protocol,'provider_preset':preset,'auth_mode':auth_mode,'base_url':url,
+            self.write_extra_headers(identifier,extra_headers)
+            cfg={**{k:v for k,v in previous.items() if k!='extra_headers'},'id':identifier,'name':name,'protocol':protocol,'provider_preset':preset,'auth_mode':auth_mode,'base_url':url,
                  'vision':bool(body.get('vision',previous.get('vision',False))),
                  'api_version':version,'timeout':timeout,'include_usage':bool(body.get('include_usage',previous.get('include_usage',True))),
                  'send_sampling':bool(body.get('send_sampling',previous.get('send_sampling',False))),
-                 'send_session_id':send_session_id,'extra_headers':extra_headers,**extra}
+                 'send_session_id':send_session_id,**extra}
             if changed:cfg['models']=[];cfg['model_overrides']={};cfg.pop('selected_model',None)
             self.settings.setdefault('connections',{})[identifier]=cfg;self.settings['api']=dict(cfg)
             self.remote_models=list(cfg.get('models',[]))
@@ -356,7 +394,8 @@ class EngineManager:
         import app_updates
         default_ua=default_user_agent(app_updates.VERSION)
         if self.kind=='api':
-            return build_provider_headers(self.settings.get('api',{}),self.key(),stream=stream,session_id=session_id,default_ua=default_ua,extra_headers=extra_headers)
+            api_cfg={**self.settings.get('api',{}),'extra_headers':self.read_extra_headers()}
+            return build_provider_headers(api_cfg,self.key(),stream=stream,session_id=session_id,default_ua=default_ua,extra_headers=extra_headers)
         key=self.llama_key if self.kind in ('llama','rust','maya') else ''
         headers={'Content-Type':'application/json','User-Agent':default_ua,'Accept':'text/event-stream' if stream else 'application/json','Accept-Encoding':'identity'}
         if stream:headers['Cache-Control']='no-cache'

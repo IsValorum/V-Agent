@@ -431,7 +431,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
  .replace("__ARGS__",&args);
  let (sender,receiver)=std::sync::mpsc::channel::<String>();
  view.eval_with_callback(js,move|value|{let _=sender.send(value);}).map_err(|error|error.to_string())?;
- let value=std::thread::spawn(move||receiver.recv_timeout(Duration::from_secs(15))).join()
+ let value=tauri::async_runtime::spawn_blocking(move||receiver.recv_timeout(Duration::from_secs(15))).await
   .map_err(|_|"El navegador no respondió.".to_string())?
   .map_err(|_|"El navegador no respondió a tiempo.".to_string())?;
  serde_json::from_str(&value).map_err(|error|format!("Respuesta de navegador no válida: {error}"))
