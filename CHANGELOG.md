@@ -4,6 +4,29 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.12
+
+Comprehensive manual code audit and reliability release across engines, tools, security, desktop shell, and UI.
+
+- **Strata engine & local models (`serve/frontend.py`, `serve/server.py`, `agent/model_import.py`, `agent/external_models.py`):**
+  - Quickly imported models can now be loaded cleanly in Strata without missing tokenizer errors, and newly imported Strata configs drop the fixed `--stage-mib 1024` flag so more experts stay cached in VRAM.
+  - Preserved parsed tool arguments when a model stops right after `</function>` without `</tool_call>`, prevented non-`</think>` dialects (Gemma, Harmony, Inkling 2) from closing reasoning on literal `</think>` text, and handled `</tool_call>` inside JSON tool strings without drafts enabled.
+  - `Vision.load` now supports standard Windows `file:///C:/...` and `file://localhost/C:/...` URIs while keeping network paths blocked; `/v1/messages` ignores `tool_draft` events and validates requests before loading the model.
+  - Hugging Face cache scanning now discovers GGUF files inside nested quantization subfolders.
+- **PC, web, browser, and computer-use tools (`agent/pc_mcp.py`, `agent/stdio_worker.py`, `agent/computer_mcp.py`, `agent/browser_mcp.py`, `web_mcp/buscador_mcp.py`, `web_mcp/http_tools_mcp.py`, `agent/doc_extractor.py`, `agent/sandbox_exec.py`, `agent/verify.py`):**
+  - Cancelling or timing out a PC tool call no longer terminates background servers started by the model.
+  - `fs_search` skips heavy directories (`node_modules`, `.git`, `.venv`, etc.) and caps scan time; deletions save file history; `fs_read` and `doc_read` reject raw files over 64 MB; `fs_copy` preserves line endings, BOM, and avoids joining lines without a trailing newline; model-facing tool arguments are standardized in English with legacy aliases still accepted.
+  - Computer use is now DPI-aware so clicks land accurately on scaled displays, OCR reports per-line `[x, y]` coordinates, and both computer-use and autonomous-browser screenshots use unique names capped to the latest 40.
+  - Web and HTTP tools respect UTF-8 when servers omit `charset=`, resolve links after redirects, and remove stale third-party leftovers; sandboxed command output uses OEM/UTF-8 decoding; `node --check` runs without flashing a console window.
+- **Security, permissions, and remote APIs (`agent/engine_manager.py`, `agent/tool_approvals.py`, `agent/access_policy.py`, `agent/remote_protocols.py`, `agent/components.py`):**
+  - Extra headers for API connections are now encrypted at rest with Windows DPAPI (with automatic migration from `engines.json`).
+  - Hardened sensitive-file approval checks across all path aliases and key/certificate/DPAPI patterns, and fixed an edge case with empty arguments in Light mode.
+  - Claude API payloads tolerate empty tool IDs or non-object tool arguments in prior history; local engines closing mid-reply report a clear message; compaction summaries omit reasoning text; minor component updates show friendly network error messages and skip incomplete uploads.
+- **Desktop shell and interface (`desktop/src-tauri/src/main.rs`, `agent/ui/`):**
+  - The desktop shell now reads up to 4 MB of core state (fixing duplicate core launches with large API model catalogs) and awaits `browser_tab_dom` asynchronously without blocking runtime threads.
+  - Liquid Glass removes live blur on large windows (eliminating hybrid-GPU flicker), improves readability of confirmation dialogs and permission prompts, and includes the menu flicker fixes from 1.2.11 C1.
+  - Sending without a loaded model shows guidance, waiting tools display *Waiting for permission*, deleted chats are cleaned from Back/Forward history, update polling is quieter, and overlapping model scans or closed tour polls are guarded cleanly.
+
 ## 1.2.11 C1
 
 - **Menus (`agent/ui/app/agent/agent-controls.js`, `agent/ui/app/chat/composer-menu.js`, `agent/ui/standalone/motion.js`, `agent/ui/styles/panels/14-style-presets.css`):** Popover menus no longer flicker when they open in Liquid Glass: they are positioned before the opening animation, and `backdrop-filter` no longer gets a temporary `will-change`. Animations keep the duration set in the appearance settings.
