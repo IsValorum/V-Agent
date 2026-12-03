@@ -8,16 +8,49 @@ import subprocess
 import sys
 import threading
 import queue
+import time
 
 
-def serve_worker(execute):
-    """One JSON request/result per line. Access scope is supplied afresh per call."""
+# A control line, not a request: stop the call in progress but keep the worker (and what it runs in the
+# background, such as a server the model started) alive.
+CANCEL_LINE='{"__control":"cancel"}'
+# How long a worker has to answer a cancel before it is stopped outright, as before.
+CANCEL_GRACE=8
+
+
+class WorkerTimeout(ValueError):
+    """The call ran out of time, was stopped, and the worker answered: it stays usable."""
+
+
+def serve_worker(execute, cancel=None):
+    """One JSON request/result per line. Access scope is supplied afresh per call.
+
+    Requests run one at a time; a cancel line can arrive while one runs, so stdin is read on its own thread and
+    `cancel` (when the tool server has one) is called at once."""
     for stream in (sys.stdin,sys.stdout,sys.stderr):
         if hasattr(stream,'reconfigure'):stream.reconfigure(encoding='utf-8')
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        result=execute(json.loads(line))
+    pending=queue.Queue()
+    def read():
+        try:
+            for line in sys.stdin:
+                if not line.strip():
+                    continue
+                try:message=json.loads(line)
+                except ValueError:continue
+                if isinstance(message,dict) and message.get('__control')=='cancel':
+                    if cancel is not None:
+                        try:cancel()
+                        except Exception:pass
+                    continue
+                pending.put(message)
+        finally:
+            pending.put(None)
+    threading.Thread(target=read,daemon=True,name='worker-stdin').start()
+    while True:
+        message=pending.get()
+        if message is None:
+            break
+        result=execute(message)
         print(json.dumps(result,ensure_ascii=False),flush=True)
 
 
@@ -43,18 +76,34 @@ class _Worker:
         threading.Thread(target=read,daemon=True).start()
         threading.Thread(target=errors,daemon=True).start()
 
-    def request(self,params,timeout):
+    def send_cancel(self):
+        try:
+            self.process.stdin.write(CANCEL_LINE+'\n')
+            self.process.stdin.flush()
+            return True
+        except (OSError,ValueError):
+            return False
+
+    def request(self,params,timeout,soft_cancel=False):
         self.process.stdin.write(json.dumps(params,ensure_ascii=False)+'\n')
         self.process.stdin.flush()
         try:line=self.responses.get(timeout=timeout)
-        except queue.Empty:raise ValueError('Operation timed out. Check existing changes before retrying.') from None
+        except queue.Empty:
+            # Out of time: a worker that can stop its call is asked to, and kept once it has answered (its
+            # answer must be read here, or the next call would receive it).
+            if soft_cancel and self.send_cancel():
+                try:line=self.responses.get(timeout=CANCEL_GRACE)
+                except queue.Empty:line=None
+                if line is not None:
+                    raise WorkerTimeout('Operation timed out and was stopped. Check existing changes before retrying.')
+            raise ValueError('Operation timed out. Check existing changes before retrying.') from None
         if line is None:raise ValueError('Tool worker stopped: '+''.join(self.errors)[-1000:])
         result=json.loads(line)
         if not isinstance(result,dict):raise ValueError('Invalid tool worker response.')
         return result
 
 
-def serve(script, tools, name, version, timeout, protocol='2025-06-18',persistent=False):
+def serve(script, tools, name, version, timeout, protocol='2025-06-18',persistent=False,soft_cancel=False):
     active = {}
     lock = threading.Lock()
     output_lock = threading.Lock()
@@ -120,9 +169,17 @@ def serve(script, tools, name, version, timeout, protocol='2025-06-18',persisten
                 slot['process'] = process
                 cancelled = slot['cancel'].is_set()
             if cancelled:
-                stop(process)
+                # Nothing was sent: a persistent worker is untouched and stays.
+                keep_worker = persistent
+                raise ValueError('Operation cancelled before execution.')
             if persistent:
-                result=worker.request(request.get('params') or {},timeout)
+                try:
+                    result=worker.request(request.get('params') or {},timeout,soft_cancel=soft_cancel)
+                except WorkerTimeout:
+                    keep_worker=True
+                    raise
+                # The worker answered: it is in step and stays, even when this call was cancelled meanwhile.
+                keep_worker=True
             else:
                 try:
                     out, err = process.communicate(json.dumps(request.get('params') or {}), timeout=timeout)
@@ -136,11 +193,10 @@ def serve(script, tools, name, version, timeout, protocol='2025-06-18',persisten
                 raise ValueError('Operation cancelled. Changes already completed are preserved; check state before retrying.')
             if not isinstance(result, dict):
                 raise ValueError('Invalid tool worker response.')
-            keep_worker=persistent
         except Exception as error:
             result = {'isError':True, 'content':[{'type':'text','text':str(error)}]}
         finally:
-            if process is not None and (not keep_worker or slot['cancel'].is_set()):
+            if process is not None and not keep_worker:
                 stop(process)
             with lock:
                 if worker is not None and worker.process is process and (not keep_worker or process.poll() is not None):worker=None
@@ -166,7 +222,20 @@ def serve(script, tools, name, version, timeout, protocol='2025-06-18',persisten
                         process = slot.get('process')
                     else:
                         process = None
-                stop(process)
+                    current = worker
+                if soft_cancel and process is not None and current is not None and current.process is process:
+                    # The call in progress is asked to stop; the worker stays, with its background jobs. One that
+                    # does not answer in time is stopped as before.
+                    current.send_cancel()
+                    def overdue(slot=slot, process=process):
+                        time.sleep(CANCEL_GRACE)
+                        with lock:
+                            still = any(item is slot for item in active.values())
+                        if still:
+                            stop(process)
+                    threading.Thread(target=overdue, daemon=True, name='worker-cancel-grace').start()
+                else:
+                    stop(process)
                 continue
             if ident is None or isinstance(ident, (dict,list)):
                 continue

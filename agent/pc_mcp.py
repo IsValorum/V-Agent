@@ -168,6 +168,41 @@ TOOLS = [
 JOBS = {}
 JOBS_LOCK = threading.RLock()
 
+# The call in progress, for a cancel from the user (stdio_worker CANCEL_LINE): only its own command is stopped.
+# Stopping the whole worker, as before, also ended every background job the model had started (a dev server).
+CANCELLED = threading.Event()
+_RUN_LOCK = threading.Lock()
+_RUN = {"active": False, "process": None}
+
+
+def _kill_tree(pid):
+    try:
+        subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
+                        "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def cancel_current():
+    """Stop the call in progress (its foreground command, or its wait); background jobs keep running."""
+    with _RUN_LOCK:
+        if not _RUN["active"]:
+            return
+        CANCELLED.set()
+        process = _RUN["process"]
+    if process is not None and process.poll() is None:
+        _kill_tree(process.pid)
+
+
+def _foreground(process):
+    """Record the command this call waits for, so a cancel can stop it; stop it at once after a cancel."""
+    with _RUN_LOCK:
+        _RUN["process"] = process
+        cancelled = CANCELLED.is_set()
+    if cancelled and process is not None and process.poll() is None:
+        _kill_tree(process.pid)
+
 
 def _background_argv(command: str, mode: str):
     windows = os.environ.get("SystemRoot", r"C:\Windows")
@@ -313,7 +348,7 @@ def job_wait(args):
     deadline = time.monotonic() + timeout
     found = quiet = False
     last_chars, last_change = job["chars"], time.monotonic()
-    while time.monotonic() < deadline and job["process"].poll() is None:
+    while time.monotonic() < deadline and job["process"].poll() is None and not CANCELLED.is_set():
         if until:
             with JOBS_LOCK:
                 fresh = "".join(line for start, line in job["lines"] if start + len(line) > job["read"]).lower()
@@ -336,6 +371,8 @@ def job_wait(args):
             time.sleep(0.05)
     with JOBS_LOCK:
         view = _job_view(job)
+    if CANCELLED.is_set():
+        view["note"] = "Waiting was stopped by the user; the job itself keeps running."
     if until:
         view["until_found"] = found or until in view.get("output", "").lower()
         if quiet and not view["until_found"]:
@@ -451,6 +488,7 @@ def shell_run(args, policy=None):
     with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file, cwd=cwd,
                              env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
+        _foreground(p)
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -482,6 +520,9 @@ def shell_run(args, policy=None):
         result += "\n[stderr]\n" + err
     result = shell_hygiene.fit_output(result, options("pc")["max_result_chars"], lambda text: _save_output(policy, text))
     result += shell_hygiene.command_notes(command, mode)
+    _foreground(None)
+    if CANCELLED.is_set():
+        raise RuntimeError("Stopped by the user before it finished.\n" + result)
     if timed_out:
         raise RuntimeError(f"Timed out ({timeout}s).\n" + result +
                            shell_hygiene.failure_hint(command, out + "\n" + err, timed_out=True))
@@ -1038,7 +1079,7 @@ def _console_tool(args, full_access, policy):
                             timeout=15)
         deadline = time.monotonic() + timeout
         timed_out = False
-        while state.get('running') and time.monotonic() < deadline:
+        while state.get('running') and time.monotonic() < deadline and not CANCELLED.is_set():
             time.sleep(0.2)
             state = _local_json('/api/harness/console', None, timeout=10)
         if state.get('running'):
@@ -1771,6 +1812,17 @@ def call(name, args, *, full_access=False, policy=None):
 
 
 def execute_request(params):
+    with _RUN_LOCK:
+        CANCELLED.clear()
+        _RUN["active"], _RUN["process"] = True, None
+    try:
+        return _execute_request(params)
+    finally:
+        with _RUN_LOCK:
+            _RUN["active"], _RUN["process"] = False, None
+
+
+def _execute_request(params):
     try:
         args = dict(params.get("arguments") or {})
         key = args.pop('_pc_access_key', '')
@@ -1798,12 +1850,12 @@ def execute_request(params):
 
 def main():
     from stdio_worker import serve
-    serve(__file__, TOOLS, 'pc', '1.4', timeout=310, protocol=PROTO,persistent=True)
+    serve(__file__, TOOLS, 'pc', '1.4', timeout=310, protocol=PROTO,persistent=True,soft_cancel=True)
 
 
 if __name__ == '__main__':
     if '--mcp-worker' in sys.argv:
         from stdio_worker import serve_worker
-        serve_worker(execute_request)
+        serve_worker(execute_request, cancel=cancel_current)
     else:
         main()
