@@ -193,8 +193,14 @@ def _server_gate_hint(status: int, final_url: str, content_type: str, body_text:
     }
 
 
+def _response_encoding(content_type: str, encoding: str | None) -> str:
+    if encoding and "charset=" in (content_type or "").lower():
+        return encoding
+    return "utf-8"
+
+
 def _decode_text(raw: bytes, content_type: str, encoding: str | None) -> str:
-    text = raw.decode(encoding or "utf-8", errors="replace")
+    text = raw.decode(_response_encoding(content_type, encoding), errors="replace")
     ct = (content_type or "").lower()
     if "html" not in ct and not raw.lstrip()[:64].lower().startswith((b"<!doctype html", b"<html")):
         return text
@@ -279,18 +285,19 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
                 destination.write_bytes(raw)
                 saved = str(destination)
             text = ""
+            enc = _response_encoding(content_type, response.encoding)
             if not saved:
                 if fmt == "base64":
                     text = base64.b64encode(raw).decode("ascii")
                 elif "json" in content_type.lower() and fmt in ("auto", "json") and not ext:
-                    text = raw.decode(response.encoding or "utf-8", errors="replace")
+                    text = raw.decode(enc, errors="replace")
                 elif text_like or ext or fmt in ("readability", "markdown"):
                     if ext in ("readability", "markdown") or fmt in ("auto", "markdown", "readability"):
-                        text = _decode_text(raw, content_type, response.encoding)
+                        text = _decode_text(raw, content_type, enc)
                         if not text and byte_truncated:
-                            text = raw.decode(response.encoding or "utf-8", errors="replace")
+                            text = raw.decode(enc, errors="replace")
                     else:
-                        text = raw.decode(response.encoding or "utf-8", errors="replace")
+                        text = raw.decode(enc, errors="replace")
             payload_out = {
                 "ok": 200 <= response.status_code < 400,
                 "status": response.status_code,
@@ -307,7 +314,7 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
             }
             if not saved:
                 gate = _server_gate_hint(response.status_code, response.url, content_type,
-                                         text or raw.decode(response.encoding or "utf-8", errors="replace"))
+                                         text or raw.decode(enc, errors="replace"))
                 if gate:
                     payload_out.update(gate)
             return json.dumps(payload_out, ensure_ascii=False)

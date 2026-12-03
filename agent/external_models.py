@@ -302,14 +302,16 @@ def scan_hf_cache():
     if not HF_CACHE.is_dir():
         return []
     found = []
-    for gguf in sorted(HF_CACHE.glob('models--*/snapshots/*/*.gguf')):
+    candidates = sorted({*HF_CACHE.glob('models--*/snapshots/*/*.gguf'),
+                         *HF_CACHE.glob('models--*/snapshots/*/*/*.gguf')})
+    for gguf in candidates:
         if _skip(gguf) or len(found) >= LIMIT:
             continue
         try:
             size = gguf.stat().st_size
         except OSError:
             continue
-        repo = gguf.parents[2].name[len('models--'):].replace('--', '/')
+        repo = gguf.relative_to(HF_CACHE).parts[0][len('models--'):].replace('--', '/')
         found.append({'source': 'hf_cache', 'path': str(gguf), 'name': gguf.stem, 'size': size, 'group': repo})
     return found
 

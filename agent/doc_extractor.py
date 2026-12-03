@@ -988,6 +988,8 @@ def extract_file(
     elif ext == ".epub":
         extracted = _extract_epub(file_path, pages, cfg)
     else:
+        if file_path.stat().st_size > _ZIP_ENTRY_LIMIT:
+            raise ValueError(f"File exceeds {_ZIP_ENTRY_LIMIT // 2**20} MB limit for doc_read.")
         raw = file_path.read_bytes()
         extracted = extract_bytes(
             raw,

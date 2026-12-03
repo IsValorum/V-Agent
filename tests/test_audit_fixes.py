@@ -129,6 +129,41 @@ class SearchSchema(unittest.TestCase):
         self.assertNotIn('url', props)
 
 
+class AuxModulesAudit(unittest.TestCase):
+    def test_http_tools_defaults_to_utf8_when_charset_absent(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'web_mcp'))
+        import http_tools_mcp
+        self.assertEqual(http_tools_mcp._response_encoding('text/plain', 'ISO-8859-1'), 'utf-8')
+        self.assertEqual(http_tools_mcp._response_encoding('text/plain; charset=windows-1252', 'windows-1252'), 'windows-1252')
+        self.assertEqual(http_tools_mcp._decode_text('España — café'.encode('utf-8'), 'text/plain', 'ISO-8859-1'), 'España — café')
+
+    def test_hf_cache_scan_finds_nested_quant_subfolder(self):
+        import tempfile
+        from unittest import mock
+        import external_models
+        with tempfile.TemporaryDirectory() as folder:
+            nested = Path(folder) / 'models--unsloth--Demo-GGUF' / 'snapshots' / 'abc123' / 'Q4_K_M'
+            nested.mkdir(parents=True)
+            gguf = nested / 'demo-Q4_K_M-00001-of-00002.gguf'
+            gguf.write_bytes(b'GGUF')
+            with mock.patch.object(external_models, 'HF_CACHE', Path(folder)):
+                found = external_models.scan_hf_cache()
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]['group'], 'unsloth/Demo-GGUF')
+            self.assertEqual(Path(found[0]['path']), gguf)
+
+    def test_doc_extract_rejects_oversized_raw_text_file(self):
+        import tempfile
+        from unittest import mock
+        import doc_extractor
+        with tempfile.TemporaryDirectory() as folder:
+            big = Path(folder) / 'huge.txt'
+            big.write_bytes(b'x' * 128)
+            with mock.patch.object(doc_extractor, '_ZIP_ENTRY_LIMIT', 64):
+                with self.assertRaises(ValueError):
+                    doc_extractor.extract_file(big)
+
+
 
 if __name__ == '__main__':
     unittest.main()
