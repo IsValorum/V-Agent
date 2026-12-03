@@ -32,6 +32,33 @@ user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
 
+def _dpi_aware():
+    """Work in physical pixels. The screenshot is physical, but a DPI-unaware process moves the mouse in scaled
+    coordinates: at 125 % a click at a point read from the screenshot landed 25 % off (1920x1080 seen as 1536x864)."""
+    try:
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):   # per-monitor v2
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except (AttributeError, OSError):
+        pass
+    try:
+        user32.SetProcessDPIAware()
+    except (AttributeError, OSError):
+        pass
+
+
+_dpi_aware()
+
+
+def _screen_origin() -> tuple[int, int]:
+    """Top-left of the whole desktop: negative when a monitor sits left of or above the main one."""
+    return int(user32.GetSystemMetrics(76)), int(user32.GetSystemMetrics(77))
+
+
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
                 ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
@@ -111,7 +138,17 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
       $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
       $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-      $out = @{ ok = $true; text = [string]$result.Text } | ConvertTo-Json -Compress
+      $lines = New-Object System.Collections.ArrayList
+      foreach ($l in $result.Lines) {
+        $x1 = [double]::MaxValue; $y1 = [double]::MaxValue; $x2 = 0.0; $y2 = 0.0
+        foreach ($w in $l.Words) {
+          $r = $w.BoundingRect
+          if ($r.X -lt $x1) { $x1 = $r.X }; if ($r.Y -lt $y1) { $y1 = $r.Y }
+          if ($r.X + $r.Width -gt $x2) { $x2 = $r.X + $r.Width }; if ($r.Y + $r.Height -gt $y2) { $y2 = $r.Y + $r.Height }
+        }
+        if ($x2 -gt 0) { [void]$lines.Add(@{ t = [string]$l.Text; x1 = [int]$x1; y1 = [int]$y1; x2 = [int]$x2; y2 = [int]$y2 }) }
+      }
+      $out = ConvertTo-Json -Compress -Depth 4 -InputObject @{ ok = $true; text = [string]$result.Text; lines = $lines.ToArray() }
     } finally {
       $stream.Dispose()
     }
@@ -186,7 +223,8 @@ def _ocr_oneshot(path: Path) -> str:
         return ""
 
 
-def _ocr(path: Path) -> str:
+def _ocr_result(path: Path) -> dict:
+    """{"text": ..., "lines": [(text, x1, y1, x2, y2), ...]} in image pixels; lines are empty from the fallback."""
     with _OCR_LOCK:
         proc = _start_ocr_worker()
         if proc is not None and proc.stdin and proc.stdout:
@@ -197,16 +235,51 @@ def _ocr(path: Path) -> str:
                 if line:
                     data = json.loads(line)
                     if isinstance(data, dict) and data.get("ok"):
-                        return str(data.get("text") or "")[:20_000]
+                        raw = data.get("lines") or []
+                        if isinstance(raw, dict):
+                            raw = [raw]
+                        lines = []
+                        for item in raw if isinstance(raw, list) else []:
+                            if isinstance(item, dict) and str(item.get("t") or "").strip():
+                                try:
+                                    lines.append((str(item["t"]), int(item["x1"]), int(item["y1"]), int(item["x2"]), int(item["y2"])))
+                                except (KeyError, TypeError, ValueError):
+                                    continue
+                        return {"text": str(data.get("text") or "")[:20_000], "lines": lines}
             except (OSError, ValueError):
                 _stop_ocr_worker()
-    return _ocr_oneshot(path)
+    return {"text": _ocr_oneshot(path), "lines": []}
+
+
+def _ocr(path: Path) -> str:
+    return _ocr_result(path)["text"]
+
+
+def _located_text(result: dict, dx: int = 0, dy: int = 0) -> str:
+    """OCR lines with the point to click on each one: "text [x,y]" (the centre of the line, offset by dx, dy).
+    Plain OCR text gave a model without vision no way to know where anything was."""
+    if not result["lines"]:
+        return result["text"]
+    rows, size = [], 0
+    for text, x1, y1, x2, y2 in result["lines"]:
+        row = "%s [%d,%d]" % (text, (x1 + x2) // 2 + dx, (y1 + y2) // 2 + dy)
+        size += len(row) + 1
+        if size > 20_000:
+            rows.append("[... more lines not shown]")
+            break
+        rows.append(row)
+    return "\n".join(rows)
+
+
+SCREENSHOTS_KEPT = 40
 
 
 def _screenshot() -> dict:
     folder = DATA_ROOT / "screenshots"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / ("screen-" + time.strftime("%Y%m%d-%H%M%S") + ".png")
+    # Milliseconds and a suffix: two captures in the same second used to overwrite each other.
+    path = folder / ("screen-%s-%03d-%s.png" % (time.strftime("%Y%m%d-%H%M%S"), int(time.time() * 1000) % 1000,
+                                               os.urandom(2).hex()))
     try:
         image = ImageGrab.grab(all_screens=True)
     except OSError as error:
@@ -214,23 +287,36 @@ def _screenshot() -> dict:
             f"Screen capture failed ({error}). Windows blocks desktop grabs when the session is locked, disconnected, or headless."
         ) from error
     image.save(path)
+    # Captures (several MB each) are kept for the latest few only; they used to pile up for good.
+    try:
+        older = sorted(folder.glob("screen-*.png"), key=lambda item: item.stat().st_mtime)[:-SCREENSHOTS_KEPT]
+        for item in older:
+            item.unlink(missing_ok=True)
+    except OSError:
+        pass
+    left, top = _screen_origin()
+    result = _ocr_result(path)
     return {"ok": True, "path": str(path), "width": image.width, "height": image.height,
-            "active": _active_window(), "ocr": _ocr(path)}
+            "screen_origin": [left, top], "active": _active_window(),
+            "ocr": _located_text(result, left, top),
+            **({"note": "Each OCR line ends with [x,y]: the screen point at its centre, ready for mouse_click."}
+               if result["lines"] else {})}
 
 
 @mcp.tool(annotations=READ)
 def screen_capture() -> str:
-    """Capture the full desktop as PNG, save it under data/screenshots, and return OCR text plus the active window."""
+    """Capture the full desktop as PNG (saved under data/screenshots) and return the active window and the OCR text,
+    each line followed by [x,y], the screen point at its centre to use with mouse_click."""
     return json.dumps(_screenshot(), ensure_ascii=False)
 
 
 @mcp.tool(annotations=READ)
 def ocr_image(path: str) -> str:
-    """Run Windows OCR on an existing PNG/JPEG and return its text."""
+    """Run Windows OCR on an existing PNG/JPEG and return its text, each line followed by [x,y] in image pixels."""
     image = Path(path).expanduser().resolve()
     if not image.is_file() or image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".bmp"):
         raise ValueError("Invalid image file.")
-    return json.dumps({"ok": True, "path": str(image), "text": _ocr(image)}, ensure_ascii=False)
+    return json.dumps({"ok": True, "path": str(image), "text": _located_text(_ocr_result(image))}, ensure_ascii=False)
 
 
 @mcp.tool(annotations=READ)
@@ -311,14 +397,14 @@ def window_focus(title_contains: str) -> str:
 
 @mcp.tool(annotations=WRITE)
 def mouse_move(x: int, y: int) -> str:
-    """Move the mouse to absolute screen coordinates."""
+    """Move the mouse to absolute screen coordinates (physical pixels, as screen_capture reports them)."""
     user32.SetCursorPos(int(x), int(y))
     return json.dumps({"ok": True, "x": int(x), "y": int(y)})
 
 
 @mcp.tool(annotations=WRITE)
 def mouse_click(x: int, y: int, button: Literal["left", "right", "middle"] = "left", clicks: int = 1) -> str:
-    """Click at absolute screen coordinates."""
+    """Click at absolute screen coordinates (physical pixels; the [x,y] after an OCR line of screen_capture)."""
     count = int(clicks)
     if not 1 <= count <= 3:
         raise ValueError("clicks must be between 1 and 3.")
