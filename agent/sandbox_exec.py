@@ -150,8 +150,9 @@ def _launch(root,command,timeout):
                 except subprocess.TimeoutExpired:proc.kill()
                 raise TimeoutError('Isolated command timed out.')
             def read(stream):
+                import shell_hygiene
                 stream.seek(0);data=stream.read(64001)
-                return data[:64000].decode('utf-8','replace')+('\n[Output truncated.]' if len(data)>64000 else '')
+                return shell_hygiene.decode(data[:64000])+('\n[Output truncated.]' if len(data)>64000 else '')
             return proc.returncode,read(stdout_file),read(stderr_file)
     finally:
         try:os.unlink(name)

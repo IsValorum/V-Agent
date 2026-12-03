@@ -69,7 +69,8 @@ def _sintaxis(cuerpo, module=None, mantener=False):
         path.write_text(cuerpo, encoding='utf-8')
         try:
             result = subprocess.run([node, '--check', str(path)], capture_output=True,
-                text=True, encoding='utf-8', errors='replace', timeout=30)
+                text=True, encoding='utf-8', errors='replace', timeout=30,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.TimeoutExpired) as error:
             return 'Syntax checker could not run: '+str(error)[:160]
         if result.returncode == 0:

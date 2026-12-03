@@ -211,8 +211,8 @@ class AccessPolicy:
             # podria leer fuera de la carpeta de trabajo "copiando" hacia dentro.
             src = next((args.get(k) for k in ('desde', 'source', 'src', 'from') if args.get(k) is not None), None)
             dst = next((args.get(k) for k in ('destino', 'destination', 'dest', 'to') if args.get(k) is not None), None)
-            self.path(src, full_access, 'desde')
-            self.path(dst, full_access, 'destino')
+            self.path(src, full_access, 'source')
+            self.path(dst, full_access, 'destination')
         elif name in ('fs_list', 'fs_read', 'doc_read', 'fs_write', 'fs_edit', 'web_render', 'fs_search'):
             self.path(args.get('path') or '.', full_access)
         elif name == 'fs_manage':

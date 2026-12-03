@@ -164,13 +164,14 @@ class Components:
         try:
             releases = json.loads(self._get('https://api.github.com/repos/%s/releases?per_page=100' % self.repository, 2**22))
             prefix = 'components-%s-r' % app_updates.VERSION
-            best = None
-            for release in releases:
-                tag = str(release.get('tag_name', ''))
-                if release.get('draft') or not tag.startswith(prefix) or not tag[len(prefix):].isdigit():
-                    continue
-                if best is None or int(tag[len(prefix):]) > int(best['tag_name'][len(prefix):]):
-                    best = release
+            candidates = [r for r in releases
+                          if not r.get('draft') and str(r.get('tag_name', '')).startswith(prefix)
+                          and str(r.get('tag_name', ''))[len(prefix):].isdigit()]
+            complete = [r for r in candidates
+                        if {MANIFEST, MANIFEST + '.sig'} <= {a.get('name') for a in r.get('assets') or []}]
+            def rev_of(r):
+                return int(str(r.get('tag_name', ''))[len(prefix):])
+            best = max(complete, key=rev_of, default=None) or max(candidates, key=rev_of, default=None)
             available = None
             if best:
                 assets = {a.get('name'): a for a in best.get('assets') or []}
@@ -192,10 +193,12 @@ class Components:
         except urllib.error.HTTPError as error:
             # 404: the repository is still private or not created; there is simply nothing published.
             with self.lock:
-                self.state.update(available=None, error='' if error.code == 404 else str(error)[:300], checked_at=time.time())
+                self.state.update(available=None,
+                                  error='' if error.code == 404 else (app_updates.friendly_network_error(error) or str(error))[:300],
+                                  checked_at=time.time())
         except Exception as error:
             with self.lock:
-                self.state.update(error=str(error)[:300], checked_at=time.time())
+                self.state.update(error=(app_updates.friendly_network_error(error) or str(error))[:300], checked_at=time.time())
         finally:
             with self.lock:
                 self.state['busy'] = False

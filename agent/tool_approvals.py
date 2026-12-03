@@ -12,19 +12,19 @@ LOCAL_READS={'pc__fs_list','pc__fs_read','pc__doc_read','pc__fs_search','pc__pro
 # browser shows (not its cookies or network log). Opening pages, clicking and typing still ask.
 AUTO_READS=LOCAL_READS|{'pc__job_list','pc__job_status','pc__job_wait','autobrowser__text','autobrowser__snapshot',
                         'autobrowser__tabs','autobrowser__screenshot','autobrowser__wait'}
-SENSITIVE=re.compile(r'(?i)(?:\.env|credential|secret|token|id_rsa|password|\.pem|\.key\b)')
+SENSITIVE=re.compile(r'(?i)(?:\.env|credential|secret|token|id_rsa|id_ed25519|password|\.pem|\.pfx|\.p12|\.dpapi|\.key\b)')
 def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     # "Automatic" (run) is the user's explicit choice: no profile adds prompts behind it.
     if mode=='run':return False
+    args=args if isinstance(args,dict) else {}
     # Chat mode offers only web search and page reading, switched on with the globe button: that switch is the
     # permission (the access and approval menu is locked in this mode).
     if agent_profile=='text' and name.split('__')[-1] in ('web_search','web_visit'):return False
     if agent_profile=="light" and name=="pc__console" and args.get("action","run")=="run":return True
     if agent_profile=="light" and name=="pc__shell_run":return True
     if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True
-    args=args if isinstance(args,dict) else {}
-    # Every argument that names a file: copy/move use desde/destino/destination, not only path.
-    sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','source','destination'))
+    # Every argument that names a file: copy/move use desde/destino/source/destination/src/from/dest/to, not only path.
+    sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','source','destination','src','from','dest','to'))
     # file_history restores with `revision` and then overwrites the file: a write, never a read.
     restore=name=='pc__file_history' and bool(args.get('revision'))
     if mode=='ask':

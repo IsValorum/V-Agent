@@ -194,6 +194,37 @@ class AuxModulesAudit(unittest.TestCase):
                 self.assertNotIn('legacy-secret-456', (root / 'engines.json').read_text(encoding='utf-8'))
                 self.assertEqual(mgr2.read_extra_headers('sec1'), {'X-Legacy': 'legacy-secret-456'})
 
+    def test_tool_approvals_handles_none_args_and_sensitive_aliases(self):
+        from tool_approvals import needs_approval
+        self.assertTrue(needs_approval('auto', 'pc__console', None, agent_profile='light'))
+        self.assertTrue(needs_approval('auto', 'pc__fs_read', {'src': '.env'}))
+        self.assertTrue(needs_approval('auto', 'pc__fs_read', {'from': 'credentials/api-key.dpapi'}))
+        self.assertTrue(needs_approval('auto', 'pc__fs_read', {'path': '~/.ssh/id_ed25519'}))
+
+    def test_claude_payload_handles_empty_id_and_non_dict_tool_args(self):
+        from remote_protocols import claude_payload
+        body = claude_payload({
+            'model': 'claude-test',
+            'messages': [
+                {'role': 'user', 'content': 'hi'},
+                {'role': 'assistant', 'content': '', 'tool_calls': [
+                    {'id': '', 'function': {'name': 'fs_read', 'arguments': '[1, 2]'}}
+                ]},
+            ],
+        }, '2026-10-21')
+        tool_use = body['messages'][1]['content'][0]
+        self.assertTrue(tool_use['id'])
+        self.assertEqual(tool_use['input'], {'arguments': [1, 2]})
+
+    def test_components_check_formats_network_errors_friendly(self):
+        import urllib.error
+        from unittest import mock
+        import components
+        mgr = components.Components(repository='IsValorum/V-Agent')
+        with mock.patch.object(mgr, '_get', side_effect=urllib.error.URLError('offline')):
+            snap = mgr.check()
+        self.assertIn('Sin conexión con GitHub', snap['error'])
+
 
 
 if __name__ == '__main__':

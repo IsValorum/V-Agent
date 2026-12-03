@@ -99,8 +99,9 @@ def claude_payload(payload,version,output_limit=None):
                 if isinstance(args,str):
                     try:args=json.loads(args)
                     except ValueError:args={}
-                if not isinstance(args,dict):raise ValueError('Los argumentos de la herramienta deben ser un objeto JSON.')
-                ident=original=str(call.get('id',''));n=1
+                if args is None:args={}
+                elif not isinstance(args,dict):args={'arguments':args}
+                ident=original=str(call.get('id') or '').strip() or f'call_{len(seen)+1}';n=1
                 while ident in seen:n+=1;ident=original+'_'+str(n)
                 seen.add(ident);renamed[original]=ident
                 content.append({'type':'tool_use','id':ident,'name':function.get('name',''),'input':args})
@@ -167,7 +168,7 @@ def _content_text(content):
                 if item.get('type') in ('text', 'output_text', 'input_text') and item.get('text'):
                     parts.append(str(item['text']))
                 elif item.get('type') == 'image_url':
-                    parts.append('[imagen adjunta]')
+                    parts.append('[attached image]')
         return '\n'.join(parts)
     return str(content or '')
 
