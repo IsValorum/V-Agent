@@ -442,7 +442,9 @@ fn status(port:u16)->Option<serde_json::Value>{
  let mut socket=TcpStream::connect_timeout(&addr,Duration::from_millis(200)).ok()?;
  socket.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
  socket.write_all(b"GET /api/harness/state HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").ok()?;
- let mut bytes=Vec::new();socket.take(32768).read_to_end(&mut bytes).ok()?;
+ // The state lists every API connection with its models: 32 KB cut it short for a provider with hundreds of
+ // models, the JSON did not parse, and a running core was taken for none (a second one was started for nothing).
+ let mut bytes=Vec::new();socket.take(4<<20).read_to_end(&mut bytes).ok()?;
  let text=String::from_utf8(bytes).ok()?;let body=text.split_once("\r\n\r\n")?.1;
  let value:serde_json::Value=serde_json::from_str(body).ok()?;
  if value["product"]=="VALAgent" || value["product"]=="VALHarness" || value["product"]=="V-Agent"{Some(value)}else{None}
