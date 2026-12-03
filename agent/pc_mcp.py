@@ -54,13 +54,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "fs_list", "description": "List a directory.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Relative to the working folder (default .), or an absolute PC path when Full-PC access is enabled."}}}},
-    {"name": "fs_read", "description": "Read UTF-8 text. offset continues by character; linea is a 1-based starting line, ventana is the line count.",
+    {"name": "fs_read", "description": "Read UTF-8 text. offset continues by character; line is a 1-based starting line, lines is the line count.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. notes.txt), or an absolute PC path when Full-PC access is enabled. Must be a file; use fs_list for directories."},
          "max_chars": {"type": "integer", "minimum": 1, "maximum": 7800, "description": "Characters per part; default 3000."},
          "offset": {"type": "integer", "minimum": 0, "description": "Starting character offset; default 0."},
-         "linea": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
-         "ventana": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Number of lines; default 100."}},
+         "line": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
+         "lines": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Number of lines; default 100."}},
          "required": ["path"]}},
     {"name": "doc_read", "description": "Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, EPUB, RTF, HTML, XML and CSV.",
      "inputSchema": {"type": "object", "properties": {
@@ -92,9 +92,9 @@ TOOLS = [
     {"name": "web_render", "description": "Render HTML; report console errors and scene/camera/instance diagnostics. Not a visual quality guarantee.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. index.html), or an absolute PC path when Full-PC access is enabled."},
-         "espera_ms": {"type": "integer", "minimum": 500, "maximum": 40000,
-                       "description": "Wait in milliseconds; default 2200."},
-         "pintura": {"type": "boolean", "description": "Sample canvas pixels; slower."},
+         "wait_ms": {"type": "integer", "minimum": 500, "maximum": 40000,
+                     "description": "Wait in milliseconds; default 2200."},
+         "sample_pixels": {"type": "boolean", "description": "Sample canvas pixels; slower."},
          "diagnostics": {"type":"boolean","description":"Inspect scene geometry and transforms; default true."}},
          "required": ["path"]}},
     # Copiar/pegar por referencia: lo que mueve texto sin que el modelo lo teclee token a token.
@@ -115,16 +115,16 @@ TOOLS = [
          "recursive": {"type": "boolean", "description": "Required for non-empty directory delete/copy."},
          "overwrite": {"type": "boolean", "description": "Replace destination if it exists."}},
          "required": ["action", "path"]}},
-    {"name": "fs_copy", "description": "Copy existing text without retyping. modo: nuevo=create, pegar_antes=insert before ancla, pegar_despues=insert after, reemplazar=replace ancla. cortar=true moves. Omit linea/hasta for the whole file.",
+    {"name": "fs_copy", "description": "Copy existing text without retyping. mode: new=create, insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves. Omit line/end_line for the whole file.",
      "inputSchema": {"type": "object", "properties": {
-         "desde": {"type": "string", "description": "Source path."},
-         "destino": {"type": "string", "description": "Destination path."},
-         "linea": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
-         "hasta": {"type": "integer", "minimum": 1, "description": "Last line, inclusive."},
-         "ancla": {"type": "string", "description": "Destination line or range, e.g. 24 or 24-31."},
-         "modo": {"type": "string", "enum": ["nuevo", "pegar_antes", "pegar_despues", "reemplazar"]},
-         "cortar": {"type": "boolean", "description": "Move instead of copying."}},
-         "required": ["desde", "destino"]}},
+         "source": {"type": "string", "description": "Source path."},
+         "destination": {"type": "string", "description": "Destination path."},
+         "line": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
+         "end_line": {"type": "integer", "minimum": 1, "description": "Last line, inclusive."},
+         "anchor": {"type": "string", "description": "Destination line or range, e.g. 24 or 24-31."},
+         "mode": {"type": "string", "enum": ["new", "insert_before", "insert_after", "replace"]},
+         "cut": {"type": "boolean", "description": "Move instead of copying."}},
+         "required": ["source", "destination"]}},
     {"name": "shell_run", "description": "Run a Windows cmd (default) or PowerShell command; not bash, so no ls/cat/grep/which. "
         "Each call starts in the working folder (cd does not persist: chain with &&). No keyboard input: pass flags such as -y. "
         "Several lines run as a batch script. "
@@ -416,7 +416,7 @@ def ok(text):
         # principio (lo que intento) y al final (el error). Quedarse solo con la cabeza perdia justo
         # la linea del fallo, y el modelo volvía a escribir el fichero entero "por si acaso".
         cabeza = cap - 260
-        trozo = text[:cabeza] + "\n[truncated %d characters: continue with offset/linea for that section]\n" % (
+        trozo = text[:cabeza] + "\n[truncated %d characters: continue with offset/line for that section]\n" % (
             len(text) - cabeza - 200) + text[-200:]
         return {"content": [{"type": "text", "text": trozo}]}
     return {"content": [{"type": "text", "text": text}]}
@@ -642,7 +642,7 @@ def pista_de_linea(errores):
         if not m:
             continue
         n = int(m.group(2))
-        pistas.append("line %d (read fs_read(path, linea=%d, ventana=24), then edit that block with "
+        pistas.append("line %d (read fs_read(path, line=%d, lines=24), then edit that block with "
                       "fs_edit; old_text excludes the line number)" % (n, max(1, n - 9)))
     if not pistas:
         return ""
@@ -688,7 +688,7 @@ def comprueba_ejecucion(path):
         # No es la pagina rota: es el entorno que no llego a verla terminar. Decirlo como error
         # mandaria al modelo a arreglar algo que no esta mal.
         return ("\n(Check did not finish within %d ms: %s. This does not prove the page is broken. "
-                "Use pc__web_render with a larger espera_ms for a full check.)"
+                "Use pc__web_render with a larger wait_ms for a full check.)"
                 % (espera, informe["error"]))
     texto = informe.get("resumen") or ""
     if informe.get("errores"):
@@ -818,9 +818,9 @@ def fs_copy(args, full_access, policy=None):
     destino_s = args.get("destino") or args.get("destination") or args.get("dest") or args.get("to")
     origen_s = args.get("desde") or args.get("source") or args.get("src") or args.get("from")
     if not isinstance(destino_s, str) or not destino_s.strip():
-        raise ValueError("destino must contain a file path")
+        raise ValueError("destination must contain a file path")
     if not isinstance(origen_s, str) or not origen_s.strip():
-        raise ValueError("desde must contain a source file path")
+        raise ValueError("source must contain a source file path")
     destino = policy.path(destino_s, full_access)
     origen = policy.path(origen_s, full_access)
     if not os.path.exists(origen):
@@ -855,7 +855,7 @@ def fs_copy(args, full_access, policy=None):
     trozo = "".join(lineas_origen[a - 1:b])
     si_mismo = os.path.abspath(str(origen)) == os.path.abspath(str(destino))
     if not os.path.exists(destino) and modo not in (None, "nuevo"):
-        raise ValueError("%s does not exist; use modo='nuevo' (or fs_write) to create it." % destino)
+        raise ValueError("%s does not exist; use mode='new' (or fs_write) to create it." % destino)
     if not os.path.exists(destino):
         texto = ""
     else:
@@ -864,34 +864,34 @@ def fs_copy(args, full_access, policy=None):
     lineas_destino = texto.splitlines(keepends=True) if texto else []
     if modo in (None, "nuevo"):
         if texto.strip() and modo is None and not si_mismo and len(lineas_destino) > 3:
-            raise ValueError("%s already exists with %d lines; specify modo: reemplazar, pegar_antes, or "
-                             "pegar_despues (with ancla), or nuevo to overwrite it." % (os.path.basename(destino),
+            raise ValueError("%s already exists with %d lines; specify mode: replace, insert_before, or "
+                             "insert_after (with anchor), or new to overwrite it." % (os.path.basename(destino),
                                                                                   len(lineas_destino)))
         candidato = trozo if modo == "nuevo" or not texto else "".join(lineas_destino) + trozo
     elif modo in ("pegar_antes", "pegar_despues"):
         if ancla_arg in (None, ""):
-            raise ValueError("ancla is required: destination line number to paste at (e.g. 24)")
+            raise ValueError("anchor is required: destination line number to paste at (e.g. 24)")
         c = int(_rango(ancla_arg)[0])
         if not (1 <= c <= max(1, len(lineas_destino))):
-            raise ValueError("ancla %d is out of bounds for destination (%d lines)" % (c, len(lineas_destino)))
+            raise ValueError("anchor %d is out of bounds for destination (%d lines)" % (c, len(lineas_destino)))
         i = c - 1 if modo == "pegar_antes" else c
         candidato = "".join(lineas_destino[:i]) + trozo + "".join(lineas_destino[i:])
     elif modo == "reemplazar":
         if ancla_arg in (None, ""):
-            raise ValueError("ancla is required: destination line or range to replace (e.g. 24 or 24-31)")
+            raise ValueError("anchor is required: destination line or range to replace (e.g. 24 or 24-31)")
         c, d = _rango(ancla_arg)
         if not (1 <= c <= len(lineas_destino)) or not (c <= d <= len(lineas_destino)):
-            raise ValueError("ancla %s is out of bounds for destination (%d lines)" % (ancla_arg, len(lineas_destino)))
+            raise ValueError("anchor %s is out of bounds for destination (%d lines)" % (ancla_arg, len(lineas_destino)))
         candidato = "".join(lineas_destino[:c - 1]) + trozo + "".join(lineas_destino[d:])
     else:
-        raise ValueError("invalid modo; use nuevo, pegar_antes, pegar_despues, or reemplazar")
+        raise ValueError("invalid mode; use new, insert_before, insert_after, or replace")
     if cortar_arg:
         if si_mismo:
             resto = lineas_origen[:a - 1] + lineas_origen[b:]
             c = int(_rango(ancla_arg)[0]) if ancla_arg not in (None, "") else len(resto)
             if modo == "reemplazar":
                 raise ValueError("cannot replace and cut within the same file at the same time; "
-                                 "do it in two calls or without cortar=true")
+                                 "do it in two calls or without cut=true")
             desplazado = c - (b - a + 1) if c > b else c
             i = desplazado - 1 if modo == "pegar_antes" else desplazado
             i = max(0, min(i, len(resto)))
@@ -1164,7 +1164,7 @@ def _draft_recovery_view(source_rel, target_name, texto, restored_from=False):
     )
     guide = (
         f"\n[Size: {total_chars} chars, {total_lines} lines. To finish fast without reading every chunk: "
-        f"call fs_copy(desde={json.dumps(source_rel)}, destino={json.dumps(target_name)}, modo=\"nuevo\"), "
+        f"call fs_copy(source={json.dumps(source_rel)}, destination={json.dumps(target_name)}, mode=\"new\"), "
         f"then inspect/complete the cut ending on {json.dumps(target_name)} with fs_edit.]"
     )
     head = texto[:360].rstrip()
@@ -1173,7 +1173,7 @@ def _draft_recovery_view(source_rel, target_name, texto, restored_from=False):
     start_line, line_count, tail = _numbered_tail(texto, max_chars=1600, max_lines=32)
     footer = (
         f"\n[Tail lines {start_line}-{line_count} of {line_count}:]\n{tail}"
-        f"\n[Read specific slice if needed: fs_read(path={json.dumps(source_rel)}, linea=N, ventana=60) or offset=N max_chars=3000]"
+        f"\n[Read specific slice if needed: fs_read(path={json.dumps(source_rel)}, line=N, lines=60) or offset=N max_chars=3000]"
     )
     out = f"{header}{guide}\n[Head:]\n{head}{footer}"
     if len(out) <= 3400:
@@ -1218,8 +1218,34 @@ def _clear_resolved_drafts(policy, written_path):
                 pass
 
 
+# The model sees English argument names (model-facing text is English); the code below still uses the original
+# Spanish ones, which stay accepted so conversations and drafts saved before the change keep working.
+ARG_ALIASES = {
+    "fs_read": {"line": "linea", "lines": "ventana"},
+    "fs_copy": {"source": "desde", "destination": "destino", "line": "linea", "end_line": "hasta",
+                "anchor": "ancla", "mode": "modo", "cut": "cortar"},
+    "web_render": {"wait_ms": "espera_ms", "sample_pixels": "pintura"},
+}
+COPY_MODES = {"new": "nuevo", "insert_before": "pegar_antes", "insert_after": "pegar_despues", "replace": "reemplazar"}
+
+
+def internal_args(name, args):
+    aliases = ARG_ALIASES.get(name)
+    if not aliases or not isinstance(args, dict):
+        return args
+    result = dict(args)
+    for english, internal in aliases.items():
+        if english in result:
+            value = result.pop(english)
+            result.setdefault(internal, value)
+    if name == "fs_copy" and result.get("modo") in COPY_MODES:
+        result["modo"] = COPY_MODES[result["modo"]]
+    return result
+
+
 def call(name, args, *, full_access=False, policy=None):
     policy = POLICY if policy is None else policy
+    args = internal_args(name, args)
     policy.check_tool(name, args, full_access)
     if name == 'browser':
         return _browser_tool(args)
@@ -1249,7 +1275,7 @@ def call(name, args, *, full_access=False, policy=None):
             payload["tail_lines"] = f"{start_line}-{total_lines}"
             payload["tail_preview"] = tail
         payload["recommended_action"] = (
-            f"Call pc__fs_copy(desde={payload['path']!r}, destino={target_name!r}, modo='nuevo'), "
+            f"Call pc__fs_copy(source={payload['path']!r}, destination={target_name!r}, mode='new'), "
             f"then inspect/complete the ending on {target_name!r} with pc__fs_edit."
         )
         return json.dumps({'ok': True, **payload}, ensure_ascii=False)
@@ -1352,9 +1378,9 @@ def call(name, args, *, full_access=False, policy=None):
             )
         if args.get("linea") is not None or args.get("ventana") is not None:
             if args.get("linea") is not None and int(args["linea"]) < 1:
-                raise ValueError("linea is 1-based and must be >= 1.")
+                raise ValueError("line is 1-based and must be >= 1.")
             if args.get("ventana") is not None and int(args["ventana"]) < 1:
-                raise ValueError("ventana must be >= 1.")
+                raise ValueError("lines must be >= 1.")
             # Vista por lineas numeradas (la ventana de 100 lineas de SWE-agent): el modelo copia el
             # trozo tal cual para fs_edit y ademas sabe donde esta, que es lo que falta para poder
             # editar UN punto en vez de reescribir el fichero entero.
@@ -1382,7 +1408,7 @@ def call(name, args, *, full_access=False, policy=None):
             corte = corte[:len(rows)]
             cuerpo = "\n".join(rows)
             siguiente = inicio + len(corte)
-            guia = ("\n[lines %d-%d of %d. To continue: fs_read(path, linea=%d). To edit, copy the "
+            guia = ("\n[lines %d-%d of %d. To continue: fs_read(path, line=%d). To edit, copy the "
                     "line text (without its line number) into old_text of fs_edit.]"
                     % (inicio, inicio + len(corte) - 1, total, siguiente) if siguiente <= total else
                     "\n[end of file: %d lines]" % total)
@@ -1518,7 +1544,7 @@ def call(name, args, *, full_access=False, policy=None):
                     raise ValueError("NOT APPLIED: the change introduces errors not present in the original file: "
                                      + " | ".join(str(n)[:180] for n in nuevos[:4])
                                      + "\nYour edit is around line %d; inspect that region with "
-                                       "fs_read(path, linea=%d, ventana=24) and fix only that block."
+                                       "fs_read(path, line=%d, lines=24) and fix only that block."
                                        % (primera_linea, max(1, primera_linea - 9)))
                 aviso = " | verified: no new errors"
             except ImportError:
@@ -1604,7 +1630,7 @@ def call(name, args, *, full_access=False, policy=None):
             return ("Check did not finish in time (%s). This does not prove the page is broken. "
                     "The browser did not finish loading it. Insufficient evidence "
                     "to confirm rendering; use the GPU-enabled "
-                    "preview or retry with a larger espera_ms." % informe["error"])
+                    "preview or retry with a larger wait_ms." % informe["error"])
         if not informe.get("ok"):
             raise ValueError("Runtime or geometry errors found. Fix only the affected "
                              "block with fs_edit (exact, unique old_text), then check again:\n" + texto)

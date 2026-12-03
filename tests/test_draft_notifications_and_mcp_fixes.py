@@ -734,7 +734,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 self.assertIn('[Continue: fs_read offset=', chunk)
                 paged = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'linea': 1, 'ventana': 200}, full_access=full_pc, policy=policy)
                 self.assertLessEqual(len(paged), 3600)
-                self.assertIn('To continue: fs_read(path, linea=', paged)
+                self.assertIn('To continue: fs_read(path, line=', paged)
 
             tools_with_read = [
                 {'type': 'function', 'function': {'name': 'pc__' + t['name'], 'description': mcp_prompt.DESCRIPTIONS['pc__' + t['name']], 'parameters': t['inputSchema']}}

@@ -368,8 +368,8 @@ function autoResumeDraftId(history,functions){
     if(m.role!=='assistant')continue;
     for(const c of (m.tool_trace||[])){
       const completedWrite=(c.name==='pc__fs_write'||c.name==='fs_write'||c.name==='pc__fs_edit'||c.name==='fs_edit')&&c.args?.path;
-      const completedCopy=(c.name==='pc__fs_copy'||c.name==='fs_copy')&&c.args?.destino;
-      const donePath=completedWrite?c.args.path:completedCopy?c.args.destino:'';
+      const completedCopy=(c.name==='pc__fs_copy'||c.name==='fs_copy')&&(c.args?.destination||c.args?.destino);
+      const donePath=completedWrite?c.args.path:completedCopy?(c.args.destination||c.args.destino):'';
       if(donePath&&c.status==='completed'&&c.ok!==false){
         done.add(String(donePath).split(/[\\/]/).pop().toLowerCase());
       }

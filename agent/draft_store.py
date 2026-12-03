@@ -7,7 +7,7 @@ import secrets
 
 def _target(record):
     args = record.get("args") or {}
-    path = args.get("path") or args.get("destino") or record.get("file_path") or ""
+    path = args.get("path") or args.get("destination") or args.get("destino") or record.get("file_path") or ""
     if not path:
         return ""
     name = Path(str(path).replace("\\", "/")).name

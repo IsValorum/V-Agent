@@ -254,7 +254,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
             ("autobrowser__open", {"url": "https://a.com", "wait": True}, "Allowed arguments:"),
             ("pc__fs_manage", {"action": "chmod", "path": "a.txt"}, "expected one of:"),
             ("autobrowser__tabs", {"action": "switch", "index": "abc"}, "expected integer or null"),
-            ("pc__fs_read", {"path": "a.txt", "linea": True}, "expected integer"),
+            ("pc__fs_read", {"path": "a.txt", "line": True}, "expected integer"),
             ("hf__hf_cli", {"args": ["models", 123]}, "expected string"),
         ):
             with self.subTest(fn=fn_name, bad_args=bad_args):

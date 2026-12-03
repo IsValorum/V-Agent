@@ -51,7 +51,7 @@ import kv_settings
 import vision_settings
 from projects import PROJECTS
 from tool_markup import strip_tool_markup, CallFilter, complete_json_call, complete_draft_call, recover_text_calls, OPEN, CLOSE, LT, GT
-from mcp_prompt import compact_tools, check_search_arguments, validate_tool_arguments
+from mcp_prompt import compact_tools, check_search_arguments, validate_tool_arguments, modern_tool_arguments
 from model_preparation import ModelPreparation
 from draft_store import DraftStore, read_draft
 from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversation_id, workspace_signature
@@ -1523,7 +1523,7 @@ def run_chat_stream(body, control=None):
                 if event.get("type") == "done":
                     def base(record):
                         args = record.get("args") or {}
-                        raw_path = str(args.get("path") or args.get("destino") or "").replace("\\", "/")
+                        raw_path = str(args.get("path") or args.get("destination") or args.get("destino") or "").replace("\\", "/")
                         if raw_path:
                             return Path(raw_path).name
                         fp_name = Path(str(record.get("file_path") or "").replace("\\", "/")).name
@@ -2135,7 +2135,7 @@ def _run_chat_stream(body, control=None):
                     hint = (
                         "An incomplete large write was saved as a draft on disk and NOT written to the final file. "
                         "Do NOT stop and do NOT rewrite the whole file from scratch: call pc__draft_resume() to locate "
-                        "the saved prefix, copy it to the target filename with pc__fs_copy(desde=..., destino=..., modo='nuevo'), "
+                        "the saved prefix, copy it to the target filename with pc__fs_copy(source=..., destination=..., mode='new'), "
                         "and finish the missing ending with pc__fs_edit."
                         if has_resume else
                         "Call not executed: your large write was truncated before completion. Retry cleanly with valid "
@@ -2251,7 +2251,7 @@ def _run_chat_stream(body, control=None):
                         msg_nudge = (
                             "[Recovery: your reply called 0 tools while a pending interrupted draft still exists for %s. "
                             "Do not narrate what you will do — call pc__draft_resume() or read the recovered file with "
-                            "pc__fs_read right now, copy it with pc__fs_copy(desde=..., destino=%r, modo='nuevo'), "
+                            "pc__fs_read right now, copy it with pc__fs_copy(source=..., destination=%r, mode='new'), "
                             "and finish the missing ending with pc__fs_edit.]" % (target_hint, target_hint)
                         )
                     elif nudge_kind == "promise":
@@ -2349,6 +2349,7 @@ def _run_chat_stream(body, control=None):
                         text, ok, status = ask_user.result_text(outcome, answer), True, "completed"
                         aviso = {"kind": "question", "outcome": outcome, "answer": answer}
                 elif HUB and name in HUB.routes():
+                    modern_tool_arguments(name, args)
                     validate_tool_arguments(allowed[name], args, strict=name.startswith(("pc__","hf__","duckduckgo__","web__","autobrowser__","admin__","computer__")))
                     check_search_arguments(name, args)
                     from output_paths import prepare_output_paths

@@ -4,15 +4,15 @@ import re
 
 DESCRIPTIONS = {
     'pc__code_check': 'File: check syntax by default (returns structured JSON with ok:false when syntax issues exist). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
-    'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(desde=..., destino=..., modo="nuevo") + fs_edit. Do not read drafts/ directly with fs_read.',
+    'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(source=..., destination=..., mode="new") + fs_edit. Do not read drafts/ directly with fs_read.',
     'duckduckgo__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
     'duckduckgo__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
     'pc__fs_list': 'List a directory; "." is the working folder, or pass any relative or absolute directory path.',
-    'pc__fs_read': 'Read a UTF-8 text file (relative or absolute path; for directories use fs_list). offset continues by character; linea is a 1-based line, ventana is the line count. Also reads saved outputs/ dumps in chunks.',
+    'pc__fs_read': 'Read a UTF-8 text file (relative or absolute path; for directories use fs_list). offset continues by character; line is a 1-based line, lines is the line count. Also reads saved outputs/ dumps in chunks.',
     'pc__doc_read': 'Extract text, tables and metadata from PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, RTF, HTML, XML and CSV (relative or absolute path).',
     'pc__fs_write': 'Create or overwrite a UTF-8 file (relative or absolute path); creates parent directories.',
     'pc__fs_edit': 'Replace exact blocks in an existing file: one old_text/new_text, or edits=[{old_text,new_text},...] (all or nothing). old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
-    'pc__fs_copy': 'Transfer selected text lines between files without retyping. This edits text; use fs_manage to copy/move whole files or directories. modo selects insertion/replacement; cortar=true moves text.',
+    'pc__fs_copy': 'Transfer selected text lines between files without retyping. This edits text; use fs_manage to copy/move whole files or directories. mode selects insertion/replacement; cut=true moves text.',
     'pc__fs_search': 'Search files by glob and/or literal/regex text in path (default ".", or any directory path); returns paths and line matches.',
     'pc__fs_manage': 'Create, delete, move, copy or inspect whole files/directories. For text replacements use fs_edit; for transferring selected lines use fs_copy.',
     'admin__start': 'Start the elevated Administrator helper session (prompts Windows UAC once).',
@@ -195,6 +195,31 @@ def _schema_types(field):
         elif isinstance(t, list):
             raw_types.extend(t)
     return list(dict.fromkeys(raw_types)), branches
+
+
+# PC tool arguments had Spanish names until the model-facing text was made English. A model that copies an older
+# call from its history still means the same thing: its argument names are mapped instead of refused.
+LEGACY_ARGUMENTS = {
+    'pc__fs_read': {'linea': 'line', 'ventana': 'lines'},
+    'pc__fs_copy': {'desde': 'source', 'destino': 'destination', 'linea': 'line', 'hasta': 'end_line',
+                    'ancla': 'anchor', 'modo': 'mode', 'cortar': 'cut'},
+    'pc__web_render': {'espera_ms': 'wait_ms', 'pintura': 'sample_pixels'},
+}
+LEGACY_COPY_MODES = {'nuevo': 'new', 'pegar_antes': 'insert_before', 'pegar_despues': 'insert_after', 'reemplazar': 'replace'}
+
+
+def modern_tool_arguments(name, args):
+    """`args` with the older PC argument names (and fs_copy modes) under their current names, in place."""
+    names = LEGACY_ARGUMENTS.get(name)
+    if not names or not isinstance(args, dict):
+        return args
+    for old, new in names.items():
+        if old in args:
+            value = args.pop(old)
+            args.setdefault(new, value)
+    if name == 'pc__fs_copy' and args.get('mode') in LEGACY_COPY_MODES:
+        args['mode'] = LEGACY_COPY_MODES[args['mode']]
+    return args
 
 
 def validate_tool_arguments(schema, args, strict=True):

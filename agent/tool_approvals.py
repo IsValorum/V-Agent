@@ -24,7 +24,7 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True
     args=args if isinstance(args,dict) else {}
     # Every argument that names a file: copy/move use desde/destino/destination, not only path.
-    sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','destination'))
+    sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','source','destination'))
     # file_history restores with `revision` and then overwrites the file: a write, never a read.
     restore=name=='pc__file_history' and bool(args.get('revision'))
     if mode=='ask':

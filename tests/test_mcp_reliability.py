@@ -128,7 +128,7 @@ class EditingTests(unittest.TestCase):
             root=Path(directory);path=root/'long.txt';path.write_text('a'*5000+'\n'+'b'*5000+'\nlast\n',encoding='utf8')
             policy=AccessPolicy(root)
             result=pc_mcp.call('fs_read',{'path':'long.txt','linea':1},policy=policy)
-            self.assertIn('linea=2',result)
+            self.assertIn('line=2',result)
             self.assertNotIn('b'*100,result)
     def test_one_long_line_can_continue_by_character(self):
         with tempfile.TemporaryDirectory() as directory:
