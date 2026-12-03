@@ -858,8 +858,15 @@ def screenshot(full_page: bool = False) -> str:
     raw = base64.b64decode(data.get("data") or "")
     folder = DATA_ROOT / "downloads"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / ("browser-" + time.strftime("%Y%m%d-%H%M%S") + ".png")
+    # Unique names (two captures in one second overwrote each other); only the latest 40 captures are kept.
+    path = folder / ("browser-%s-%03d-%s.png" % (time.strftime("%Y%m%d-%H%M%S"), int(time.time() * 1000) % 1000,
+                                                os.urandom(2).hex()))
     path.write_bytes(raw)
+    try:
+        for old in sorted(folder.glob("browser-*.png"), key=lambda item: item.stat().st_mtime)[:-40]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass
     return _result({"ok": True, "path": str(path), "bytes": len(raw), "full_page": bool(full_page)})
 
 
