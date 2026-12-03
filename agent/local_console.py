@@ -241,24 +241,26 @@ class Console:
             self.running = True
             label = 'PS ' if shell == 'powershell' else 'CMD '
             self._append('\n' + label + str(cwd) + '> ' + command + '\n')
-            if shell == 'powershell':
-                if self.workspace != str(cwd):
-                    self.proc.stdin.write(('Set-Location -LiteralPath ' + _ps_quote(cwd) + '\n').encode('utf8'))
-                    self.workspace = str(cwd)
-                script = ('$global:LASTEXITCODE=$null\n' + command + '\n'
-                          '$__val_ok=$?\n$__val_code=$LASTEXITCODE\n'
-                          'Write-Output (' + _ps_quote(self.sentinel) + " + '|' + [string]$__val_ok + '|' + [string]$__val_code)\n")
-                self.proc.stdin.write(script.encode('utf8'))
-            else:
-                if self.workspace != str(cwd):
-                    self.proc.stdin.write(('cd /d "' + str(cwd) + '"\n').encode('utf8'))
-                    self.workspace = str(cwd)
-                script = (command + '\n' + 'echo ' + self.sentinel + '^|!errorlevel!\n')
-                self.proc.stdin.write(script.encode('utf8'))
+            # Any write can hit a closed pipe; the run must not stay marked as running when it does.
             try:
+                if shell == 'powershell':
+                    if self.workspace != str(cwd):
+                        self.proc.stdin.write(('Set-Location -LiteralPath ' + _ps_quote(cwd) + '\n').encode('utf8'))
+                        self.workspace = str(cwd)
+                    script = ('$global:LASTEXITCODE=$null\n' + command + '\n'
+                              '$__val_ok=$?\n$__val_code=$LASTEXITCODE\n'
+                              'Write-Output (' + _ps_quote(self.sentinel) + " + '|' + [string]$__val_ok + '|' + [string]$__val_code)\n")
+                    self.proc.stdin.write(script.encode('utf8'))
+                else:
+                    if self.workspace != str(cwd):
+                        self.proc.stdin.write(('cd /d "' + str(cwd) + '"\n').encode('utf8'))
+                        self.workspace = str(cwd)
+                    script = (command + '\n' + 'echo ' + self.sentinel + '^|!errorlevel!\n')
+                    self.proc.stdin.write(script.encode('utf8'))
                 self.proc.stdin.flush()
             except OSError:
                 self.running = False
+                self.sentinel = None
                 raise ValueError('La sesión de consola se cerró. Inténtalo de nuevo.')
             # Wait briefly so fast commands (echo, dir, git status…) return complete output in one round-trip.
             deadline = time.monotonic() + 0.16

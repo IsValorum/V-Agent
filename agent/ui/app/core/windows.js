@@ -97,14 +97,15 @@
     if(!animateWindows||reduce.matches||!el.animate)return;
     const duration=Math.min(motionDuration(),280);
     if(duration<10)return;
+    // Only the position glides. Animating the size with scale() squashed and stretched the whole window,
+    // text included, for a moment every time its content grew or shrank (it looked like a flicker);
+    // a new size now applies at once.
     const dx=from.left-to.left,dy=from.top-to.top;
-    const sx=to.width>0?from.width/to.width:1,sy=to.height>0?from.height/to.height:1;
-    if(Math.abs(dx)<1&&Math.abs(dy)<1&&Math.abs(sx-1)<0.005&&Math.abs(sy-1)<0.005)return;
+    if(Math.abs(dx)<1&&Math.abs(dy)<1)return;
     cancelLayout(el);
-    el.style.transformOrigin='0 0';
     const animation=el.animate([
-      {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx},${sy})`},
-      {transform:'translate3d(0,0,0) scale(1,1)'}
+      {transform:`translate3d(${dx}px,${dy}px,0)`},
+      {transform:'translate3d(0,0,0)'}
     ],{duration,easing:'cubic-bezier(.2,.8,.2,1)'});
     layoutAnims.set(el,animation);
     const clear=()=>{if(layoutAnims.get(el)===animation){layoutAnims.delete(el);el.style.transformOrigin='';}};
@@ -122,8 +123,9 @@
     item.el.style.left=rect.left+'px';item.el.style.top=rect.top+'px';
     item.el.style.width=rect.width+'px';item.el.style.height=rect.height+'px';
   }
-  function arrange(){
+  function arrange(animate=true){
     const open=[...entries.values()].filter(item=>!item.el.hidden&&!item.closing);
+    if(!animate)for(const item of open)cancelLayout(item.el);
     if(!open.length)return;
     open.sort((a,b)=>(a.order||0)-(b.order||0));
     const box=area(),width=Math.max(MIN_WIDTH,box.right-box.left),height=Math.max(MIN_HEIGHT,box.bottom-box.top);
@@ -143,7 +145,7 @@
     const desiredTotal=maxHeights.reduce((sum,value)=>sum+value,0)+gaps;
     const heightScale=desiredTotal>height?Math.max(0.28,(height-gaps)/Math.max(1,desiredTotal-gaps)):1;
     const before=new Map();
-    for(const current of rows)for(const item of current.items){
+    if(animate)for(const current of rows)for(const item of current.items){
       if(item.entering)continue;
       const rect=item.el.getBoundingClientRect();
       if(rect.width>0&&rect.height>0)before.set(item,{left:rect.left,top:rect.top,width:rect.width,height:rect.height});
@@ -178,6 +180,12 @@
   function scheduleArrange(){
     clearTimeout(layoutTimer);
     layoutTimer=setTimeout(()=>arrange(),60);
+  }
+  // While the app window is being resized the layout is recomputed many times a second; gliding every
+  // window each time made them shimmer, so they follow the new size directly.
+  function scheduleResizeArrange(){
+    clearTimeout(layoutTimer);
+    layoutTimer=setTimeout(()=>arrange(false),60);
   }
   function raise(item){item.el.style.zIndex=String(++stack);}
   function beginDrag(item,event,handle){
@@ -360,7 +368,7 @@
   }
   window.VALWindows={register,open,close,toggle,isOpen,closeTop,raise,reconcile,arrange:scheduleArrange,getSize,setSize,setWindowAnimations,load:loadSizes};
   for(const [id,element] of [['settings',document.getElementById('drawer')],['model',document.getElementById('composerControls')],['tools',document.getElementById('toolsWindow')],['console',document.getElementById('consoleWindow')]])register(id,element);
-  window.addEventListener('resize',scheduleArrange);
+  window.addEventListener('resize',scheduleResizeArrange);
   window.addEventListener('val:browser-layout',scheduleArrange);
   loadSizes();
 })();

@@ -127,14 +127,19 @@ def register(manifest):
 
 def save_server(name, cfg, previous_name=None, hub=None, full_access=False):
     """Add or update a single custom MCP server from the guided form; restarts it cleanly if active."""
+    if not isinstance(name, str):
+        raise ValueError('Use a unique MCP name; bundled names are reserved.')
     servers = validate_servers({name: cfg})
     clean_cfg = servers[name]
     from serve.mcp import McpServer
     with LOCK:
         items = configs()
         prev = str(previous_name or '').strip()
-        if prev and prev != name and name in items:
+        # Adding (no previous name) or renaming onto a name in use would silently replace that server.
+        if prev != name and name in items:
             raise ValueError('Ya existe otro MCP con ese nombre.')
+        if prev and prev not in items:
+            raise ValueError('Unknown MCP.')
         was_enabled = bool(items.get(prev or name, {}).get('enabled'))
         if prev and prev != name:
             items.pop(prev, None)
@@ -142,10 +147,11 @@ def save_server(name, cfg, previous_name=None, hub=None, full_access=False):
                 hub.servers.pop(prev).close()
         if hub is not None and name in hub.servers:
             hub.servers.pop(name).close()
-        keep_enabled = bool(was_enabled and full_access)
-        items[name] = {'config': clean_cfg, 'enabled': keep_enabled}
+        # The saved choice stays as the user left it (as reconcile() does when access changes); the
+        # server only runs while Full access is on.
+        items[name] = {'config': clean_cfg, 'enabled': was_enabled}
         _save_state(items)
-        if keep_enabled and hub is not None:
+        if was_enabled and full_access and hub is not None:
             server = McpServer(name, clean_cfg, hub.settings)
             hub.servers[name] = server
             threading.Thread(target=_start_if_present, args=(hub, name, server), daemon=True).start()
@@ -187,6 +193,7 @@ def reconnect(name, hub, full_access):
 def toggle(name,enabled,hub,full_access):
     if enabled and not full_access:raise ValueError('Custom MCPs run outside the built-in sandbox. Select Full access first, then activate this MCP manually.')
     from serve.mcp import McpServer
+    if hub is None:raise ValueError('Los MCP todavía no están listos.')
     with LOCK:
         items=configs()
         if name not in items:raise ValueError('Unknown MCP.')
