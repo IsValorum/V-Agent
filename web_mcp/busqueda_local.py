@@ -1,8 +1,7 @@
-"""Local DuckDuckGo policy for Open WebUI 0.11.4 (text only)."""
-import asyncio
+"""Web search for the web_search tool: a race of DuckDuckGo, Yahoo and Yandex through ddgs (text only),
+with a short cache and a cooldown for engines that fail; and the find_in_page focus of web_visit."""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import json
 import os
 import re
 import threading
@@ -18,44 +17,12 @@ _CACHE_TTL_S = 90.0
 _COOLDOWN_S = 120.0
 
 STOPWORDS = set('a al algo ante con como cual cuando de del desde donde el ella en entre es esta este esto la las lo los mas para por que se sin sobre su sus un una unos unas y o the a an of for in on to and or is'.split())
-LOCAL_DOMAINS = {'elsalvador.com', 'laprensagrafica.com', 'diarioelsalvador.com', 'elsalvadorinfo.net', 'contrapunto.com.sv'}
-
 def normalize(value):
     value = unicodedata.normalize('NFKD', str(value or '').lower())
     return ''.join(c for c in value if not unicodedata.combining(c))
 
 def keywords(query):
     return set(re.findall(r'\w+', normalize(query))) - STOPWORDS
-
-def score_result(query, result):
-    title = normalize(result.get('title'))
-    body = normalize(result.get('body') or result.get('snippet'))
-    terms = keywords(query)
-    title_terms, body_terms = keywords(title), keywords(body)
-    hits = terms & (title_terms | body_terms)
-    phrase = normalize(query).strip()
-    score = (15 if phrase and phrase in title else 10 if phrase and phrase in body else 0)
-    score += sum(17 if term in title_terms else 12 for term in hits)
-    if terms and not hits:
-        return -20
-    host = (urlparse(result.get('href') or result.get('url') or '').hostname or '').lower()
-    if host.endswith('.sv') or any(host == d or host.endswith('.' + d) for d in LOCAL_DOMAINS):
-        score += 4
-    if re.search(r'\bel salvador\b|\bsalvadoren[oa]s?\b', title + ' ' + body):
-        score += 3
-    return score
-
-def rank_results(query, results, count=5):
-    ranked, seen = [], set()
-    for index, result in enumerate(results):
-        link = result.get('href') or result.get('url') or result.get('image')
-        if not link or link in seen:
-            continue
-        seen.add(link)
-        score = score_result(query, result)
-        if score >= 0:
-            ranked.append((score, index, result))
-    return [r for _, _, r in sorted(ranked, key=lambda item: (-item[0], item[1]))[:count]]
 
 def short_snippet(text):
     words = str(text or '').split()
@@ -269,45 +236,3 @@ def relevant_sections(text, find_in_page):
     # Relevant paragraphs and their neighbors precede the rest, before truncation.
     return '\n\n'.join([paragraphs[i] for i in sorted(selected)] +
                        [p for i, p in enumerate(paragraphs) if i not in selected])
-
-_context_cache = (0, None)
-
-def serving_context():
-    global _context_cache
-    if time.monotonic() - _context_cache[0] < 30 and _context_cache[1]:
-        return _context_cache[1]
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:8080/props', timeout=2) as response:
-            props = json.load(response)
-        settings = props.get('default_generation_settings', {})
-        ctx = int(settings.get('n_ctx') or props.get('n_ctx') or 0)
-        if ctx > 0:
-            _context_cache = (time.monotonic(), ctx)
-            return ctx
-    except Exception:
-        pass
-    return None
-
-def page_limit(context_tokens=None):
-    # Four chars/token is an estimate, not an exact tokenizer budget.
-    caps = [60000, int(os.getenv('WEB_FETCH_MAX_CONTENT_LENGTH', '60000')),
-            int(os.getenv('WEB_TOOL_RESULT_MAX_CHARS', '60000'))]
-    if context_tokens and int(context_tokens) > 0:
-        caps.append(int(int(context_tokens) * 4 * 0.50))
-    return max(1, min(caps))
-
-def trim_page(text, find_in_page=None, context_tokens=None):
-    text = relevant_sections(str(text or ''), find_in_page)
-    cap = page_limit(context_tokens)
-    notice = '\n\n[Contenido recortado por el limite de lectura/contexto.]'
-    return text if len(text) <= cap else text[:max(0, cap-len(notice))] + notice[:cap]
-
-async def read_page(request, url, find_in_page=None, metadata=None):
-    # Keep Open WebUI's existing URL validation, loader and network policy.
-    from open_webui.retrieval.utils import get_content_from_url
-    content, _ = await get_content_from_url(request, url)
-    ctx = await asyncio.to_thread(serving_context)
-    if ctx is None:
-        metadata = metadata or {}
-        ctx = (metadata.get('params') or {}).get('num_ctx')
-    return trim_page(content, find_in_page, ctx)

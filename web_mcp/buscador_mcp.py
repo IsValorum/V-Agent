@@ -1,4 +1,4 @@
-"""DuckDuckGo text search and public page reading for llama.cpp's native UI."""
+"""web_search and web_visit: text search (busqueda_local) and reading public pages and documents."""
 import ipaddress
 import json
 import socket
@@ -63,7 +63,7 @@ def validate_public_url(url):
 BROWSER_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-    'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
     'Sec-Fetch-Dest': 'document',
     'Sec-Fetch-Mode': 'navigate',
     'Sec-Fetch-Site': 'none',
@@ -98,11 +98,23 @@ def hf_public_profile(url):
         return ''
 
 
+def _accept_language(setting):
+    """The language pages are asked in: the one set in the web options, or else the interface's (it used to be
+    Spanish for everyone, whatever language V-Agent was in)."""
+    if setting != 'auto':
+        return setting
+    try:
+        from app_preferences import AppPreferences
+        language = AppPreferences().get()['language']
+    except Exception:
+        language = 'en'
+    return 'en-US,en;q=0.9' if language == 'en' else f'{language},en;q=0.8'
+
+
 def read_public_page(url, find_in_page=None):
     session = _http_session()
     settings = options('duckduckgo')
-    language = settings['language']
-    req_headers = {'Accept-Language': language} if language != 'auto' else {}
+    req_headers = {'Accept-Language': _accept_language(settings['language'])}
     connect_timeout = min(4, settings['timeout'])
     current = url
     for _ in range(10):
@@ -140,7 +152,7 @@ def read_public_page(url, find_in_page=None):
                 extracted = _extract_doc_bytes(raw, url_path, content_type)
                 text = extracted.get('text', '')
             elif looks_html:
-                text = trafilatura.extract(raw, url=url, output_format='markdown',
+                text = trafilatura.extract(raw, url=current, output_format='markdown',
                                            include_links=settings['include_links'], include_tables=settings['include_tables'])
                 if not text:
                     from bs4 import BeautifulSoup
@@ -149,7 +161,10 @@ def read_public_page(url, find_in_page=None):
                         tag.decompose()
                     text = page.get_text('\n', strip=True)
             else:
-                text = raw.decode(response.encoding or 'utf-8', errors='replace')
+                # requests assumes ISO-8859-1 for text/* without a charset, which garbled UTF-8 (most of the web)
+                # in plain text, JSON and source files: only a declared charset is trusted.
+                encoding = response.encoding if 'charset=' in content_type else 'utf-8'
+                text = raw.decode(encoding or 'utf-8', errors='replace')
 
             focused = relevant_sections(str(text or ''), find_in_page)
             profile = hf_public_profile(current)
