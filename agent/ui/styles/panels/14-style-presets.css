@@ -46,11 +46,23 @@
   --glass-edge:color-mix(in srgb,var(--text) 16%,transparent);
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast,.compose-surface){
+  border:1px solid var(--glass-edge)!important;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 16px 40px rgb(0 0 0 / .24)!important;
+}
+/* Live blur only on small, short-lived layers. Windows are large and their content keeps changing, and a
+   live blur over them is recomputed on every change and flickers on hybrid-GPU laptops (the reason the
+   other styles never blur windows, see 07-glass-switches-and-fields.css). Liquid had put windows back in
+   the blurred list; they now get a nearly opaque fill with the same rim and shine, so there is nothing to
+   recompute or flash, also while they open, close, move or retile. */
+:root[data-ui-style=liquid] :is(.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast,.compose-surface){
   background:var(--glass-fill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
-  border:1px solid var(--glass-edge)!important;
-  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 16px 40px rgb(0 0 0 / .24)!important;
+}
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer){
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  background:linear-gradient(180deg,color-mix(in srgb,#fff 4%,transparent),transparent 120px),color-mix(in srgb,var(--panel) 90%,var(--bg))!important;
 }
 :root[data-ui-style=liquid] #chatwrap[data-generating=true] .compose-surface{
   -webkit-backdrop-filter:none!important;
