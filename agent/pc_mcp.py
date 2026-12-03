@@ -838,7 +838,9 @@ def fs_copy(args, full_access, policy=None):
         else:
             raise ValueError("%s is a directory; pass a destination file path to fs_copy or use fs_manage." % destino)
     try:
-        with open(origen, "r", encoding="utf-8-sig", errors="strict") as f:
+        # newline="": line breaks exactly as they are. Text mode turned CRLF into LF, so a copy or a cut rewrote a
+        # whole Windows file with other line endings (fs_edit keeps them).
+        with open(origen, "r", encoding="utf-8-sig", errors="strict", newline="") as f:
             lineas_origen = f.read().splitlines(keepends=True)
     except UnicodeDecodeError:
         raise ValueError("%s is not valid UTF-8 text; use fs_manage(action='copy') to copy binary or whole files." % origen) from None
@@ -856,18 +858,36 @@ def fs_copy(args, full_access, policy=None):
     si_mismo = os.path.abspath(str(origen)) == os.path.abspath(str(destino))
     if not os.path.exists(destino) and modo not in (None, "nuevo"):
         raise ValueError("%s does not exist; use mode='new' (or fs_write) to create it." % destino)
+    bom = ""
     if not os.path.exists(destino):
         texto = ""
     else:
-        with open(destino, "r", encoding="utf-8-sig", errors="strict") as f:
+        with open(destino, "rb") as f:
+            bom = "﻿" if f.read(3) == b"\xef\xbb\xbf" else ""
+        with open(destino, "r", encoding="utf-8-sig", errors="strict", newline="") as f:
             texto = f.read()
     lineas_destino = texto.splitlines(keepends=True) if texto else []
+    salto = "\r\n" if "\r\n" in texto else "\n"
+    if texto and modo != "nuevo":
+        # What is pasted takes the destination's line endings, so one file does not end up with both.
+        trozo = trozo.replace("\r\n", "\n")
+        if salto == "\r\n":
+            trozo = trozo.replace("\n", "\r\n")
+
+    def une(antes, trozo, despues):
+        # A file's last line often has no line break: pasted next to it, two lines became one ("delta" +
+        # "start" -> "deltastart"). The break is added where pieces meet, in the destination's own style.
+        if antes and trozo and not antes.endswith(("\n", "\r")):
+            antes += salto
+        if trozo and despues and not trozo.endswith(("\n", "\r")):
+            trozo += salto
+        return antes + trozo + despues
     if modo in (None, "nuevo"):
         if texto.strip() and modo is None and not si_mismo and len(lineas_destino) > 3:
             raise ValueError("%s already exists with %d lines; specify mode: replace, insert_before, or "
                              "insert_after (with anchor), or new to overwrite it." % (os.path.basename(destino),
                                                                                   len(lineas_destino)))
-        candidato = trozo if modo == "nuevo" or not texto else "".join(lineas_destino) + trozo
+        candidato = trozo if modo == "nuevo" or not texto else une("".join(lineas_destino), trozo, "")
     elif modo in ("pegar_antes", "pegar_despues"):
         if ancla_arg in (None, ""):
             raise ValueError("anchor is required: destination line number to paste at (e.g. 24)")
@@ -875,14 +895,14 @@ def fs_copy(args, full_access, policy=None):
         if not (1 <= c <= max(1, len(lineas_destino))):
             raise ValueError("anchor %d is out of bounds for destination (%d lines)" % (c, len(lineas_destino)))
         i = c - 1 if modo == "pegar_antes" else c
-        candidato = "".join(lineas_destino[:i]) + trozo + "".join(lineas_destino[i:])
+        candidato = une("".join(lineas_destino[:i]), trozo, "".join(lineas_destino[i:]))
     elif modo == "reemplazar":
         if ancla_arg in (None, ""):
             raise ValueError("anchor is required: destination line or range to replace (e.g. 24 or 24-31)")
         c, d = _rango(ancla_arg)
         if not (1 <= c <= len(lineas_destino)) or not (c <= d <= len(lineas_destino)):
             raise ValueError("anchor %s is out of bounds for destination (%d lines)" % (ancla_arg, len(lineas_destino)))
-        candidato = "".join(lineas_destino[:c - 1]) + trozo + "".join(lineas_destino[d:])
+        candidato = une("".join(lineas_destino[:c - 1]), trozo, "".join(lineas_destino[d:]))
     else:
         raise ValueError("invalid mode; use new, insert_before, insert_after, or replace")
     if cortar_arg:
@@ -895,10 +915,10 @@ def fs_copy(args, full_access, policy=None):
             desplazado = c - (b - a + 1) if c > b else c
             i = desplazado - 1 if modo == "pegar_antes" else desplazado
             i = max(0, min(i, len(resto)))
-            candidato = "".join(resto[:i]) + trozo + "".join(resto[i:])
+            candidato = une("".join(resto[:i]), trozo, "".join(resto[i:]))
         else:
             _corta_escribe(origen, "".join(lineas_origen[:a - 1] + lineas_origen[b:]), ".strata-cut-",policy.root)
-    try:_corta_escribe(destino, candidato, ".strata-copy-",policy.root)
+    try:_corta_escribe(destino, (bom if modo != "nuevo" else "") + candidato, ".strata-copy-",policy.root)
     except Exception:
         if cortar_arg and not si_mismo:_corta_escribe(origen,''.join(lineas_origen),'.strata-rollback-',policy.root)
         raise
