@@ -57,7 +57,7 @@ TOOLS = [
     {"name": "fs_read", "description": "Read UTF-8 text. offset continues by character; linea is a 1-based starting line, ventana is the line count.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. notes.txt), or an absolute PC path when Full-PC access is enabled. Must be a file; use fs_list for directories."},
-         "max_chars": {"type": "integer", "minimum": 1, "maximum": 7800, "description": "Characters per part; default 6000."},
+         "max_chars": {"type": "integer", "minimum": 1, "maximum": 7800, "description": "Characters per part; default 3000."},
          "offset": {"type": "integer", "minimum": 0, "description": "Starting character offset; default 0."},
          "linea": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
          "ventana": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Number of lines; default 100."}},
@@ -210,6 +210,10 @@ def _start_background(args, policy):
     with JOBS_LOCK:
         if len([job for job in JOBS.values() if job["process"].poll() is None]) >= 12:
             raise ValueError("Too many background jobs running; wait for or stop one first.")
+        # Finished jobs keep up to 200 KB of output each; in a long session they piled up for good.
+        finished = [key for key, job in JOBS.items() if job["process"].poll() is not None]
+        for key in finished[:max(0, len(finished) - 20)]:
+            JOBS.pop(key, None)
     argv, environment = _background_argv(command, args.get("shell", "cmd"))
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -430,40 +434,13 @@ def shell_run(args, policy=None):
         raise ValueError("command must contain a shell command.")
     mode = args.get("shell", "cmd")
     cwd = str(policy.root)
-    batch = None
     timeout = max(5, min(int(args.get("timeout") or options("pc")["command_timeout"]), 300))
     windows = os.environ.get("SystemRoot", r"C:\Windows")
-    environment = os.environ.copy()
-    environment.pop('STRATA_PC_ACCESS_KEY', None)
     import shell_hygiene
-    environment.update(shell_hygiene.QUIET_ENV)
-    if mode == "cmd":
-        # cmd.exe does not understand the backslash-escaped quotes produced by
-        # subprocess.list2cmdline. Pass its /s /c command line verbatim instead.
-        executable = os.path.join(windows, "System32", "cmd.exe")
-        if "\n" in command.strip():
-            # cmd /c runs only the first line of a multi-line command line (and reported success):
-            # several lines run as a batch file instead.
-            batch = _temp_batch(command)
-            argv = f'"{executable}" /d /s /c ""{batch}""'
-        else:
-            # Parse the user's command only AFTER switching code pages; otherwise
-            # cmd irreversibly converts Unicode arguments using the old OEM page.
-            environment["STRATA_MCP_COMMAND"] = command
-            argv = (f'"{executable}" /d /v:on /s /c "chcp 65001>nul & '
-                    f'"{executable}" /d /v:off /s /c "!STRATA_MCP_COMMAND!""')
-    elif mode == "powershell":
-        executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        script = ("$ProgressPreference = 'SilentlyContinue'; "
-                  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                  "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop';\n"
-                  "try { & {\n" + command + "\n}\n"
-                  "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }\n"
-                  "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
-        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-        argv = [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded]
-    else:
-        raise ValueError("shell must be cmd or powershell")
+    # The same command line as a background job (one place: cmd's code page and quoting, PowerShell's
+    # UTF-8 and exit code), so both ways of running a command behave alike.
+    argv, environment = _background_argv(command, mode)
+    batch = environment.get("STRATA_MCP_BATCH")
     # A hidden console lets chcp take effect for cmd and its children. Without a
     # console Windows falls back to OEM encoding and loses non-ASCII characters.
     startup = subprocess.STARTUPINFO()
@@ -1305,6 +1282,11 @@ def call(name, args, *, full_access=False, policy=None):
         if os.path.isdir(path):
             raise ValueError(f"{path} is a directory, not a file; use fs_list to list its contents.")
         is_output_dump = raw_arg.lower().startswith(("outputs/", "salidas/")) or "/outputs/" in str(path).replace("\\", "/").lower()
+        # Every part of a read loads the whole file: a log of hundreds of MB made each call slow and memory-heavy.
+        size = os.path.getsize(path)
+        if size > 64 * 2**20:
+            raise ValueError(f"{path} is {size // 2**20} MB, too large to read in parts; search it with fs_search "
+                             "(contains=...) or read a slice with shell_run (e.g. PowerShell Get-Content -Tail 200).")
         try:
             with open(path, "r", encoding="utf-8-sig", errors="strict") as f:
                 texto_completo = f.read()
@@ -1605,8 +1587,27 @@ def call(name, args, *, full_access=False, policy=None):
                 patterns.add(rest)
         def wanted(relative, name):
             return any(fnmatch.fnmatch(relative, p) or fnmatch.fnmatch(name, p) for p in patterns)
-        candidates = [base] if base.is_file() else base.rglob("*")
+        # Dependency, cache and VCS folders hold thousands of files nobody means to search: walking them made a
+        # search in a real project take minutes and fill its results with copies. They are entered only when the
+        # pattern or the starting folder names them. A time limit keeps a search of a whole disk answerable.
+        skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
+                     ".ruff_cache", ".tox", ".idea", ".vs", "$recycle.bin", "system volume information"}
+        named = {part.lower() for part in re.split(r"[\\/]", pattern)} | {part.lower() for part in base.parts}
+        skip_dirs -= named
+        deadline = time.monotonic() + 25
+        def walk():
+            if base.is_file():
+                yield base
+                return
+            for folder, dirs, names in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d.lower() not in skip_dirs)
+                for item in sorted(names):
+                    yield pathlib.Path(folder) / item
+        candidates = walk()
         for candidate in candidates:
+            if time.monotonic() > deadline:
+                truncated = True
+                break
             if len(files) + len(matches) >= limit:
                 truncated = True
                 break
@@ -1660,6 +1661,11 @@ def call(name, args, *, full_access=False, policy=None):
                 else:
                     source.rmdir()
             else:
+                # Kept in the file's history first (file_history restores it), as fs_write and fs_edit do:
+                # a deletion the user did not want must not be final.
+                if source.is_file():
+                    try:VERSIONS.capture(source, policy.root)
+                    except (OSError, ValueError):pass
                 source.unlink()
             return "deleted: " + str(source)
         if action in ("move", "copy"):
