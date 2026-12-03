@@ -64,6 +64,67 @@ class DialectStreamingTests(unittest.TestCase):
                 self.assertEqual(calls, [('read', ARGS)])
                 self.assertEqual(shown.strip(), 'Reading it now.')
 
+    def test_finish_without_closing_tool_call_keeps_parsed_arguments(self):
+        text = '<tool_call>\n<function=read>\n<parameter=path>\na.txt\n</parameter>\n<parameter=lines>\n3\n</parameter>\n</function>'
+        calls, _ = run('function', False, text, 7)
+        self.assertEqual(calls, [('read', ARGS)])
+
+    def test_gemma_does_not_close_thought_on_literal_think_tag(self):
+        text = '<|channel>thought\nExplaining </think> tag.<channel|>Use </think> carefully.'
+        parser = OutputParser(thinking=True, tools=[TOOL], stream_tools=True, call_format='gemma')
+        events = []
+        for i in range(0, len(text), 4):
+            events += parser.feed(text[i:i + 4])
+        events += parser.finish()
+        reasoning = ''.join(e.text for e in events if e.kind == 'reasoning')
+        content = ''.join(e.text for e in events if e.kind == 'content')
+        self.assertEqual(reasoning, 'Explaining </think> tag.')
+        self.assertEqual(content, 'Use </think> carefully.')
+
+    def test_json_tool_call_with_embedded_closing_tag_without_drafts(self):
+        text = '<tool_call>{"name":"read","arguments":{"path":"</tool_call>","lines":3}}</tool_call>'
+        parser = OutputParser(thinking=False, tools=[TOOL], stream_tools=True, recover=True, draft_tools=False)
+        events = []
+        for i in range(0, len(text), 5):
+            events += parser.feed(text[i:i + 5])
+        events += parser.finish()
+        calls = [(e.call.name, e.call.arguments) for e in events if e.kind == 'tool_call' and e.call]
+        self.assertEqual(calls, [('read', {'path': '</tool_call>', 'lines': 3})])
+
+    def test_anthropic_to_messages_skips_non_dict_blocks(self):
+        from serve.frontend import anthropic_to_messages
+        msgs, _, _ = anthropic_to_messages({'messages': [{'role': 'user', 'content': ['stray', {'type': 'text', 'text': 'hi'}]}]})
+        self.assertEqual(msgs, [{'role': 'user', 'content': 'hi'}])
+
+    def test_vision_load_accepts_windows_file_uris(self):
+        from serve.server import Vision
+        with tempfile.TemporaryDirectory() as folder:
+            pic = Path(folder) / 'sample.png'
+            pic.write_bytes(b'\x89PNG\r\n\x1a\n')
+            uri = pic.as_uri()
+            self.assertEqual(Vision.load(uri), b'\x89PNG\r\n\x1a\n')
+            localhost_uri = uri.replace('file:///', 'file://localhost/', 1)
+            self.assertEqual(Vision.load(localhost_uri), b'\x89PNG\r\n\x1a\n')
+            with self.assertRaises(ValueError):
+                Vision.load('file://otherhost/share/sample.png')
+
+    def test_anthropic_events_ignores_tool_draft(self):
+        from serve.frontend import Event, ToolCall
+        from serve.server import anthropic_events
+
+        class DummySvc:
+            def model_for(self, req):
+                return 'demo'
+
+            def run(self, *args, **kwargs):
+                yield 'event', Event('tool_draft', '{"path":', call=ToolCall('read', {}))
+                yield 'event', Event('content', 'ok')
+                yield 'done', {'finish': 'stop', 'completion_tokens': 1, 'reused': 0}
+
+        events = list(anthropic_events(DummySvc(), {}, [1, 2], False, None, 16, None))
+        deltas = [e['delta']['text'] for name, e in events if name == 'content_block_delta']
+        self.assertEqual(deltas, ['ok'])
+
 
 class DialectDetectionAndHintsTests(unittest.TestCase):
     MARKERS = {'inkling2': '<|content_invoke_tool_json|>', 'kimi': '<|tool_call_begin|><|tool_call_argument_begin|>',

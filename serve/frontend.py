@@ -744,6 +744,8 @@ def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[d
             continue
         text, reasoning, calls, parts = [], [], [], []
         for j, block in enumerate(content or []):
+            if not isinstance(block, dict):
+                continue
             kind = block.get("type")
             if kind == "text":
                 text.append(block.get("text", ""))
@@ -1583,6 +1585,8 @@ def gemma_model_turn(prompt: str, thinking: bool) -> str:
 
 
 RCALL_MAX = 32768        # the most of a `<tool_call>` inside the reasoning that is held while waiting for its end (#804)
+_THINK_VARIANT_RE = re.compile(r'<(/?)think\s*(/?)>', re.I)
+_THINK_VARIANT_TAIL_RE = re.compile(r'</?(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?\s*/?\s*', re.I)
 
 
 class OutputParser:
@@ -1995,13 +1999,12 @@ class OutputParser:
 
     def feed(self, delta: str) -> list[Event]:
         """Recognize common XML thinking variants without touching literal code/tool arguments."""
-        if not self._think_variant_pending and '<' not in delta:
+        if self.think_end != THINK_END or (not self._think_variant_pending and '<' not in delta):
             return self._feed(delta)
         text=self._think_variant_pending+delta
         self._think_variant_pending=''
         out=[]
-        pattern=re.compile(r'<(/?)think\s*(/?)>',re.I)
-        while (match:=pattern.search(text)) is not None:
+        while (match:=_THINK_VARIANT_RE.search(text)) is not None:
             out+=self._feed(text[:match.start()])
             tag=match.group();closing=bool(match[1] or match[2])
             snap=(self.fence,self.line,self.ticks)
@@ -2018,12 +2021,15 @@ class OutputParser:
                 # A stray closing control tag outside code is not answer text.
             elif self.state=='content':
                 # Flush whitespace held by the content parser before a new channel.
-                if self.buf:out+=self._feed('')
+                if self.buf:
+                    if not self.lead:
+                        out.append(Event("content", self._track(self.buf)))
+                    self.buf = ""
                 self.state='reasoning';self.lead=False;self.opening=False
             # A repeated opening while already reasoning is redundant.
             text=text[match.end():]
         at=text.rfind('<')
-        if at>=0 and re.fullmatch(r'</?(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?\s*/?\s*',text[at:],re.I):
+        if at>=0 and _THINK_VARIANT_TAIL_RE.fullmatch(text[at:]):
             self._think_variant_pending=text[at:];text=text[:at]
         out+=self._feed(text)
         return out
@@ -2260,7 +2266,7 @@ class OutputParser:
             elif self.state == "json":
                 # recover: `{"name": ..., "arguments": {...}}` inside the wrapper is the call once its </tool_call> has
                 # arrived and it names a declared tool; anything else is the text it is
-                i = self._json_close() if self.draft_tools else self.buf.find(CALL_END)
+                i = self._json_close()
                 if i < 0:
                     out += self._json_draft_events(self.json_scan_offset)
                     return out
@@ -2362,7 +2368,14 @@ class OutputParser:
         if self.state == "call" and self.stream_tools and self.scall is not None:
             out += self._scan()                 # the output ended inside a call that was already announced
             if self.ss == "done":               # only its </tool_call> is missing: the call itself is whole
-                out.append(Event("tool_call", call=self.scall))
+                call = self.scall
+                try:
+                    parsed = parse_tool_call(self.buf[:self.sp], self.schemas.get(call.name))
+                    parsed.name, parsed.id = call.name, call.id
+                    call = parsed
+                except ValueError:
+                    pass
+                out.append(Event("tool_call", call=call))
             self.buf = ""
             self._reset_scan()
             return out

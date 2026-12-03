@@ -2520,6 +2520,11 @@ class Vision:
         if network_path(path) or host and not re.fullmatch(r"[A-Za-z]:|localhost", host, re.IGNORECASE):
             raise ValueError("an image file must be on this computer: network paths (\\\\host\\share, //host/share, "
                              "file://host/...) are not read")
+        if source.startswith("file://"):
+            if host.lower() == "localhost":
+                path = path[len(host):]
+            if len(path) >= 3 and path[0] in "/\\" and path[1].isalpha() and path[2] == ":":
+                path = path[1:]
         if path and os.path.isfile(path):
             try:
                 return Path(path).read_bytes()
@@ -2608,6 +2613,8 @@ class Vision:
             if key in self.cache:
                 self.cache[key] = self.cache.pop(key)                  # most recently used last
                 return self.cache[key]
+            if self.proc is None or self.proc.stdin is None:
+                raise ValueError("the vision encoder is not running")
             img, out = self.dir / f"{key}.img", self.dir / f"{key}.sve"
             img.write_bytes(data)
             try:
@@ -5676,6 +5683,8 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
             continue
         if kind == "event":
             ev: Event = x
+            if ev.kind == "tool_draft":
+                continue
             if ev.kind == "tool_args":
                 yield "content_block_delta", {"type": "content_block_delta", "index": index,
                                               "delta": {"type": "input_json_delta", "partial_json": ev.text}}
@@ -6925,7 +6934,6 @@ def make_handler(svc: Service):
             self._json(200, {"input_tokens": len(counter.encode_prompt(messages, tools, kw, store=False))})
 
         def _anthropic(self, req):
-            svc.load()
             req = svc.with_shared(req, "anthropic")
             messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
             self._no_local_images(messages)
@@ -6936,6 +6944,7 @@ def make_handler(svc: Service):
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
+            svc.load()
             cancel = self.cancel                             # watched since _post() (#430 #431 #1999)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
