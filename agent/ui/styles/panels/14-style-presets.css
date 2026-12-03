@@ -338,3 +338,7 @@
 /* Send without a loaded model: looks inactive but still answers a click with the "load a model" guide. */
 #send.needs-model{opacity:.55;}
 #send.needs-model:hover{opacity:.8;}
+
+/* Liquid Glass: confirmations and permission requests are read with care; at 8 % fill the chat behind them showed
+   through the text ("Delete this conversation?" over the reply). They keep the glass rim with a fuller fill. */
+:root[data-ui-style=liquid] :is(.val-confirm,.tool-approval):not(#_){background:color-mix(in srgb,var(--panel) 82%,transparent)!important;}
