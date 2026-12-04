@@ -465,3 +465,4 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 .tool-approval-card>.tool-approval-actions button{min-height:34px;padding:7px 14px;border-radius:10px;font-size:12.5px;}
 .tool-approval-card>.tool-approval-head{justify-content:flex-start;flex-wrap:nowrap;}
 .tool-approval-card .tool-approval-preview pre:focus:not(:focus-visible){outline:none;}
+.tool-approval-card:focus{outline:none;}

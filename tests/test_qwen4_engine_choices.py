@@ -79,6 +79,13 @@ class ProgressAndUpdateTests(unittest.TestCase):
             updater.check(max_age=0)
             self.assertEqual(started, [True], 'start-up always looks again')
 
+    def test_updates_are_looked_for_every_30_minutes(self):
+        import desktop_runtime
+        self.assertEqual(desktop_runtime.UPDATE_EVERY, 30 * 60)
+        source = Path(desktop_runtime.__file__).read_text(encoding='utf-8')
+        self.assertIn('updates.check(max_age=UPDATE_EVERY-60)', source)
+        self.assertIn('args=(update_step,UPDATE_EVERY)', source)
+
 
 if __name__ == '__main__':
     unittest.main()

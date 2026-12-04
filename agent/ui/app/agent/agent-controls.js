@@ -114,7 +114,9 @@ function showToolApproval(event){
   const reply=async(allowed,remember=false)=>{for(const button of actions.querySelectorAll('button'))button.disabled=true;try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}status.textContent=error.message;for(const button of actions.querySelectorAll('button'))button.disabled=false;}};
   const choices=[['Denegar',false,false],...(event.rememberable?[['Permitir siempre en este chat',true,true]]:[]),['Permitir una vez',true,false]];
   for(const [label,allowed,remember] of choices){const button=document.createElement('button');button.type='button';button.textContent=uiText(label);if(remember)button.title=uiText('No volverá a preguntar por esta herramienta en esta conversación hasta que cierres V-Agent.');button.className='soft-btn'+(label==='Permitir una vez'?' primary':label==='Denegar'?' tool-approval-deny':'');button.onclick=()=>reply(allowed,remember);actions.append(button);}
-  dialog.append(...parts,status,actions);dialog.addEventListener('cancel',e=>{e.preventDefault();reply(false);});activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);
+  dialog.append(...parts,status,actions);dialog.addEventListener('cancel',e=>{e.preventDefault();reply(false);});activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.tabIndex=-1;dialog.showModal();
+  // The card itself takes the focus: no button looks pressed on arrival, and Tab reaches each in order.
+  dialog.focus({preventScroll:true});window.VALI18n?.observe(dialog);
 }
 
 

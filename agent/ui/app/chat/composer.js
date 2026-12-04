@@ -437,7 +437,10 @@ async function generateResponse(replaceIndex=null) {
     // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).
     const segments=toolSegments(finalText,toolTrace)||(toolTrace.length?[{calls:toolTrace},{text:finalText}]:[{text:finalText}]);
     const tail=segments.at(-1).text;
-    if (traceDirty || segments.length-1 !== traceViews.length) {
+    // Every paint: an update can also change after its group exists (the agent rewrites the text it already
+    // showed when it retries or strips raw call markers). Groups are only redrawn when their calls changed.
+    {
+      const callsChanged = traceDirty;
       traceDirty = false;
       segments.slice(0,-1).forEach((segment,index)=>{
         let view=traceViews[index];
@@ -447,7 +450,7 @@ async function generateResponse(replaceIndex=null) {
           if(segment.calls)view=renderToolTrace(holder,segment.calls,toolTrace);
           else{view=document.createElement('div');view.className='bubble tool-update';}
           bubble.before(view);traceViews[index]=view;
-        }else if(segment.calls)updateToolTrace(view,segment.calls,toolTrace);
+        }else if(segment.calls&&(callsChanged||view._trace?.length!==segment.calls.length))updateToolTrace(view,segment.calls,toolTrace);
         if(!segment.calls&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim());}
       });
       for(const old of traceViews.splice(segments.length-1))old.remove();

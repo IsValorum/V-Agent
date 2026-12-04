@@ -194,6 +194,10 @@ def _safe(job):
     except Exception:pass
 
 
+# How often V-Agent looks for updates of itself and of its engines while it is open (it also looks on opening).
+UPDATE_EVERY=30*60
+
+
 def install(a):
     from app_preferences import AppPreferences
     from mcp_options import OPTIONS
@@ -606,13 +610,17 @@ def install(a):
             checking often costs nothing when nothing changed."""
             from app_updates import UPDATES
             from components import COMPONENTS
+            # The engines too (llama.cpp, Strata, Strata Rust, Project Maya): a new build shows without searching
+            # by hand. It runs in its own thread and only says what is there; installing stays the user's choice.
+            try:updates.check(max_age=UPDATE_EVERY-60)
+            except Exception:pass
             app=UPDATES.check()
             minor=COMPONENTS.check()
             if minor.get('error'):return False
             if minor.get('available') and not app.get('available'):COMPONENTS.apply()
             return not app.get('error')
-        # Every 10 minutes, as OpenCode does: a version published while V-Agent is open is offered within minutes.
-        threading.Thread(target=run_loop,args=(update_step,10*60),daemon=True,name='v-agent-update-check').start()
+        # Every 30 minutes (the owner's choice): V-Agent, its minor updates and every engine.
+        threading.Thread(target=run_loop,args=(update_step,UPDATE_EVERY),daemon=True,name='v-agent-update-check').start()
     threading.Thread(target=follow_desktop,name='v-agent-desktop-watch',daemon=True).start()
     def prune_updates():
         """Off the start-up path: installers already installed and minor-update leftovers of other versions."""
