@@ -536,7 +536,18 @@ def install(a):
         return import_external_model(path,name,settings,engine or manager.kind,a.MODEL_PREFERENCES)
 
     def hub_register(path,job):
-        return add_gguf(path,Path(job['name']).stem,engine='llama' if manager.kind in ('api','maya') else manager.kind)['id']
+        """A downloaded model is added for every local engine, whichever is active and whether or not the
+        installed Strata runs its architecture yet (it is asked at load). Strata's registry is the shared one:
+        llama.cpp and Strata Rust list its models too, while a model added only for llama.cpp never reached
+        Strata, and had to be added by hand once Strata supported it. Returns the id in the active engine."""
+        name=Path(job['name']).stem
+        try:
+            shared=add_gguf(path,name,engine='strata')['id']
+        except (ValueError,OSError) as error:
+            # No usable chat template, for example: it can still run on llama.cpp with the engine's own.
+            print('[models] download kept for llama.cpp only: '+str(error)[:200],flush=True)
+            return add_gguf(path,name,engine='rust' if manager.kind=='rust' else 'llama')['id']
+        return ('rust--' if manager.kind=='rust' else 'llama--')+shared if manager.kind in ('llama','rust') else shared
     hub_downloads=model_hub.Downloads(register=hub_register)
     model_moves=model_mover.ModelMover(hub_downloads.folder,add_gguf)
 
