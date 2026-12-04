@@ -4,6 +4,18 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.16
+
+Reasoning levels and context limits taken from each model, on every engine.
+
+- **Reasoning (`agent/thinking_policy.py`, `serve/frontend.py`, `agent/ui/app/agent/agent-controls.js`):**
+  - The reasoning menu shows the level names the model's own template uses (Qwen4: off, low, high, xhigh), read from any template without a list of known names, so new models need no update. Names a template treats alike count as one level, and the template's own default is used.
+  - Project Maya and API models show their levels by their own names too.
+  - The menu is as wide as its level names, with compact rows.
+- **Context (`agent/context_limits.py`, `agent/ui/app/models/model-controls.js`):**
+  - Every model carries its own maximum context: its GGUF's `context_length`, or what the provider reports. The context slider reaches that maximum and the panel states it.
+  - Loading and saving a context are checked against the model's maximum instead of a fixed 262,144 tokens, which remains the limit for models that do not state one.
+
 ## 1.2.15
 
 Reasoning control for Qwen4 models.
