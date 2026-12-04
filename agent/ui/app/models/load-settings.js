@@ -103,6 +103,7 @@ function setupLoadSettings(){
   syncLoadSettings();
   if(typeof attachLoadSettingsToPanel==='function')attachLoadSettingsToPanel();
   setupEngineOptions();
+  if(typeof arrangeLoadPane==='function')arrangeLoadPane();
 }
 function syncLoadSettings(estimate=true){
   const group=document.getElementById('modelLoadSettings');if(!group)return;
@@ -118,7 +119,8 @@ function syncLoadSettings(estimate=true){
     draftCurrent={...DRAFT_DEFAULTS};
   }
   const isRust=activeEngine==='rust';
-  group.hidden=!['llama','strata'].includes(activeEngine)&&!(isRust&&hasIntegratedMtp);
+  // The draft has its own section now (arrangeLoadPane): "Memoria y GPU" is for the engines with load settings.
+  group.hidden=!['llama','strata'].includes(activeEngine);
   const loadGroup=document.getElementById('engineLoadGroup');if(loadGroup)loadGroup.hidden=group.hidden;
   const loadMode=group.querySelector('.load-mode');if(loadMode)loadMode.hidden=isRust;
   document.getElementById('modelMemoryEstimate').hidden=activeEngine==='api';
@@ -144,6 +146,7 @@ function syncLoadSettings(estimate=true){
       :!draftCurrent.path?uiText('Elige un GGUF draft compatible.')
       :(draftCurrent.path.split(/[\\/]/).pop()+' · '+uiText(label)+' · '+draftCurrent.max+' '+uiText('tokens')+' · '+uiText('suma memoria y debe ser compatible con el modelo principal.'));
   }
+  if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
   for(const key of ['parallel','batch','ubatch','checkpoints']){const input=document.getElementById('load_'+key);input.closest('.setting-row').hidden=isRust||(activeEngine==='strata'&&key!=='checkpoints');if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];input.disabled=(loadCurrent.auto&&!(key==='checkpoints'&&activeEngine==='llama'))||busy||engineBusy||(key==='checkpoints'&&activeEngine==='llama'&&loadCapabilities?.checkpoints===false);}
   // llama.cpp: the VRAM margin belongs to automatic (--fit); layers and MoE experts to manual.
   const layers=memoryLast?.memory?.block_count,moe=memoryLast?.memory?.moe!==false;
@@ -283,7 +286,7 @@ function renderEngineOptions(){
   const body=document.getElementById('engineOptionsBody');if(!body)return;
   const box=document.getElementById('engineOptions'),model=document.getElementById('model')?.value;
   box.dataset.signature=JSON.stringify([activeEngine,model,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
-  document.getElementById('engineOptionsTitle').textContent=uiText('Ajustes avanzados')+(ENGINE_OPTION_NAMES[activeEngine]?' · '+ENGINE_OPTION_NAMES[activeEngine]:'');
+  document.getElementById('engineOptionsTitle').textContent=ENGINE_OPTION_NAMES[activeEngine]?uiText('Opciones de {}').replace('{}',ENGINE_OPTION_NAMES[activeEngine]):uiText('Opciones del motor');
   const data=engineOptionsCatalog;body.replaceChildren();
   const status=document.getElementById('engineOptionsStatus');
   syncEngineOptionsButton();

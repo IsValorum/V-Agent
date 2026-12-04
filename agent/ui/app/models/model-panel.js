@@ -120,7 +120,9 @@ function simplifyModelPanel(){
   block.after(compactBox);
   if(compactBox.querySelector('#ctxCompact'))compactBox.querySelector('#ctxCompact').onclick=()=>window.compactConversationContext?.();
   const tabs=$('#modelSectionTabs'),loadTab=$('#tab-load'),genTab=$('#tab-generation');
-  if(loadTab)loadTab.textContent=uiText('Avanzado');
+  // "Carga": how the model is loaded on this PC. It was called "Avanzado" although it holds the basic load
+  // settings, while the engine card's "Ajustes avanzados" opened something else (the engine's own options).
+  if(loadTab)loadTab.textContent=uiText('Carga');
   if(tabs&&loadTab&&genTab)tabs.insertBefore(genTab,loadTab);
   attachLoadSettingsToPanel();
   root.querySelector('.model-footer-static')?.classList.add('model-footer-hidden');
@@ -133,17 +135,65 @@ function attachLoadSettingsToPanel(){
     const copy=()=>{const text=(headline.textContent||'').trim();memory.textContent=text?uiText('Memoria')+' '+text:'';};
     copy();new MutationObserver(copy).observe(headline,{childList:true,characterData:true,subtree:true});
   }
-  const loadSettings=$('#modelLoadSettings');
-  if(loadSettings&&!loadSettings.closest('details')){
-    const group=document.createElement('details');group.className='settings-group';group.id='engineLoadGroup';
-    const label=document.createElement('summary');label.textContent=uiText('Carga del motor');group.append(label);
-    loadSettings.before(group);group.append(loadSettings);loadSettings.querySelector('h4')?.setAttribute('hidden','');
-  }
+  arrangeLoadPane();
   const estimate=$('#modelMemoryEstimate'),block=$('#contextBlock'),warn=$('#contextMemoryWarning');
   if(estimate){
     if(block&&!block.contains(estimate)){if(warn)warn.before(estimate);else block.append(estimate);}
     estimate.open=false;
   }
+}
+/* The "Carga" tab, the same for every engine and with nothing folded away, in the order a user needs it:
+   1. Memoria y GPU — automatic or custom placement, batches, GPU layers, VRAM margin (llama.cpp, Strata).
+   2. Borrador especulativo (MTP) — the draft model or the model's built-in MTP head.
+   3. Visión y plantilla.
+   4. Todas las opciones de <motor> — every option of the engine's executable, in its own window.
+   Before, the basic load settings sat folded at the end of a tab called "Avanzado", next to a section
+   "Opciones avanzadas" (vision and template) and a card button "Ajustes avanzados" that opened a third thing. */
+function loadSection(id,title,hint){
+  let section=document.getElementById(id);
+  if(!section){
+    section=document.createElement('section');section.id=id;section.className='settings-group load-section';
+    const head=document.createElement('h4');head.className='block-title load-section-title';head.dataset.text=title;
+    section.append(head);
+    if(hint){const note=document.createElement('p');note.className='mini load-section-hint';note.dataset.text=hint;section.append(note);}
+  }
+  return section;
+}
+function arrangeLoadPane(){
+  const pane=$('#model-load-pane');if(!pane)return;
+  const loadSettings=$('#modelLoadSettings');
+  const memory=loadSection('engineLoadGroup','Memoria y GPU','Cómo se reparte el modelo entre la GPU y la memoria. En Automático lo decide el motor.');
+  if(loadSettings&&loadSettings.parentElement!==memory){memory.append(loadSettings);loadSettings.querySelector(':scope>h4')?.setAttribute('hidden','');}
+  const draft=loadSection('draftSection','Borrador especulativo (MTP)','Un modelo pequeño propone tokens y el principal los confirma: responde más rápido con el mismo resultado.');
+  for(const id of ['modelDraftSettings','draftSettings']){const node=$('#'+id);if(node&&node.parentElement!==draft)draft.append(node);}
+  draft.querySelector('#modelDraftSettings > h5')?.setAttribute('hidden','');
+  const extras=$('#loadAdvanced');
+  // Nothing folded away in this tab (vision and template were closed until clicked).
+  if(extras&&!extras.dataset.opened){extras.dataset.opened='1';for(const details of extras.querySelectorAll(':scope>details'))details.open=true;}
+  const engine=loadSection('engineOptionsCard','Todas las opciones del motor','Hilos, Flash Attention, RoPE, LoRA, ubicación de expertos… todo lo que acepta el ejecutable. Auto = lo decide el motor; lo que cambies se guarda para este modelo.');
+  if(!engine.querySelector('#engineOptionsOpen')){
+    const open=document.createElement('button');open.type='button';open.id='engineOptionsOpen';open.className='engine-advanced-btn';
+    open.setAttribute('aria-controls','engineOptionsWindow');
+    open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="engine-options-open-label"></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+    open.onclick=()=>{if(typeof toggleEngineOptions==='function')toggleEngineOptions();};
+    engine.append(open);
+  }
+  for(const node of [memory,draft,extras,engine])if(node)pane.append(node);
+  syncLoadPaneTexts();
+}
+function engineDisplayName(){return ({llama:'llama.cpp',strata:'Strata',rust:'Strata Rust',maya:'Project Maya'})[activeEngine]||'';}
+function syncLoadPaneTexts(){
+  for(const node of document.querySelectorAll('#model-load-pane [data-text]'))node.textContent=uiText(node.dataset.text);
+  const name=engineDisplayName();
+  const label=document.querySelector('#engineOptionsOpen .engine-options-open-label');
+  if(label)label.textContent=name?uiText('Opciones de {}').replace('{}',name):uiText('Opciones del motor');
+  const cardTitle=document.querySelector('#engineOptionsCard .load-section-title');
+  if(cardTitle)cardTitle.textContent=name?uiText('Todas las opciones de {}').replace('{}',name):uiText('Todas las opciones del motor');
+  const card=$('#engineOptionsCard');if(card)card.hidden=!name;
+  const draft=$('#draftSection');
+  if(draft)draft.hidden=[...draft.querySelectorAll('#modelDraftSettings,#draftSettings')].every(node=>node.hidden);
+  const extras=$('#loadAdvanced');
+  if(extras)extras.hidden=[...extras.querySelectorAll(':scope>details,:scope>section')].every(node=>node.hidden);
 }
 function updateCreatorNotice(){
   const notice=$('#creatorNotice'),pref=modelPreferences[$('#model').value];if(!notice||!pref)return;

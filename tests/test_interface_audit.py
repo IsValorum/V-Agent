@@ -141,7 +141,9 @@ class StateConsistencyTests(unittest.TestCase):
         model_panel = ui_source('model-panel.js')
         shell = ui_source('shell.js')
         self.assertIn("load.append(context,$('#draftSettings'));", model_panel)
-        self.assertIn("['draftSettings','visionSettings','templateSettings']", shell)
+        # The Load tab: vision and template together, the draft in its own section (arrangeLoadPane).
+        self.assertIn("['visionSettings','templateSettings']", shell)
+        self.assertIn("for(const id of ['modelDraftSettings','draftSettings'])", model_panel)
 
     def test_context_compaction_works_in_local_and_api_modes(self):
         model_panel = ui_source('model-panel.js')

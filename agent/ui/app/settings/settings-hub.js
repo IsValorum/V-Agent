@@ -97,7 +97,7 @@ function setupSettingsHub(){
   mayaAdvanced.id='mayaQuickAdvanced';mayaAdvanced.type='button';mayaAdvanced.hidden=true;
   mayaAdvanced.className='engine-advanced-btn';
   // Easy to see (icon, accent border, count of changed options): it used to be a faint text button.
-  mayaAdvanced.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes avanzados</span><span id="engineOptionsBadge" class="engine-advanced-badge" hidden></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+  mayaAdvanced.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span id="engineOptionsBtnLabel">Opciones del motor</span><span id="engineOptionsBadge" class="engine-advanced-badge" hidden></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
   mayaAdvanced.setAttribute('aria-controls','engineOptionsWindow');
   mayaAdvanced.setAttribute('aria-expanded','false');
   quick.append(mayaAdvanced);
@@ -107,8 +107,9 @@ function setupSettingsHub(){
   const sourceTabs=engineOptions.querySelector('#modelSourceTabs');
   $('#controls-model').prepend(sourceTabs,quick,powerHome);$('#engineQuickSettings').onclick=()=>window.openEngineConfigWindow(true);
   const remoteInfo=$('#remoteModelInfo');if(remoteInfo)$('#controls-model .model-top').after(remoteInfo);
-  const advanced=document.createElement('section');advanced.id='loadAdvanced';advanced.className='load-advanced';advanced.innerHTML='<h4 class="block-title">Opciones avanzadas</h4>';
-  $('#model-load-pane').append(advanced);for(const id of ['draftSettings','visionSettings','templateSettings'])advanced.append($('#'+id));
+  const advanced=document.createElement('section');advanced.id='loadAdvanced';advanced.className='load-advanced';advanced.innerHTML='<h4 class="block-title">Visión y plantilla</h4>';
+  $('#model-load-pane').append(advanced);for(const id of ['visionSettings','templateSettings'])advanced.append($('#'+id));
+  if(typeof arrangeLoadPane==='function')arrangeLoadPane();   // the draft goes to its own section
   $('#controls-response details').open=false;
   $('#controls-tools .tool-group:last-child').append($('#p_rounds').closest('.row'));
   $('#copyDataPath').onclick=async()=>{try{await navigator.clipboard.writeText($('#settingsDataPath').textContent);note(uiText('Copiado.'));}catch{note(uiText('No se pudo copiar la ruta.'));}};
@@ -150,6 +151,9 @@ function syncSettingsSummary(){
   if(!$('#engineQuickName')||!engineSnapshot)return;
   $('#mayaQuickAdvanced').hidden=!['maya','llama','strata','rust'].includes(activeEngine);
   $('#mayaQuickAdvanced').setAttribute('aria-controls','engineOptionsWindow');
+  // Named after the engine: it opens that engine's own options (it said "Ajustes avanzados", like two other things).
+  {const label=$('#engineOptionsBtnLabel'),names={llama:'llama.cpp',strata:'Strata',rust:'Strata Rust',maya:'Project Maya'};if(label)label.textContent=names[activeEngine]?uiText('Opciones de {}').replace('{}',names[activeEngine]):uiText('Opciones del motor');}
+  if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
   // The card follows the tab and the engine chosen in the form; until it is applied it says so, instead of
   // showing the engine still in use under the other tab.
   const chosen=$('#engineKind')?.value||activeEngine,kind=chosen,builds=engineSnapshot.builds||{},info=kind==='strata'?builds.strata:kind==='rust'?builds.rust:kind==='maya'?builds.maya:builds[$('#llamaVariant')?.value||engineSnapshot.llama?.variant||'cuda'];

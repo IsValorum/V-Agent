@@ -206,7 +206,7 @@ function setupEngineControls(){
       <p class="mini maya-setup-size" id="mayaSetupSize"></p>
       <p class="mini" id="mayaSetupHint">V-Agent descargará los archivos necesarios y preparará el modelo en este equipo.</p>
       <details class="settings-group maya-disclosure">
-        <summary>Ajustes avanzados</summary>
+        <summary>Más opciones de preparación</summary>
         <div class="maya-disclosure-body">
           <label class="maya-field">Origen del modelo<select id="mayaSetupSource">
             <option value="catalog">Catálogo de Maya</option>
@@ -374,7 +374,7 @@ function syncMayaModelSettings(){
   const chk=(key,label,checked,disabled=false,title='')=>fields.has(key)?`<label class="chk maya-chk" data-maya-field="${key}"${title?` title="${escAttr(uiText(title))}"`:''}><input type="checkbox" data-maya-key="${key}"${checked?' checked':''}${disabled?' disabled':''}> ${uiText(label)}</label>`:'';
   const envText=Object.entries(cfg.env||{}).map(([k,v])=>`${k}=${v}`).join('\n');
   host.innerHTML=`<div class="maya-model-head"><strong>${uiText('Configuración de Project Maya')}</strong><span class="recommendation-badge">${escAttr(cfg.family_label||cfg.family)}</span></div>
-    <details class="settings-group maya-disclosure"><summary>Ajustes avanzados de Maya</summary><div class="maya-disclosure-body">
+    <details class="settings-group maya-disclosure"><summary>Opciones de esta familia de modelos</summary><div class="maya-disclosure-body">
     <div class="maya-model-grid">
       ${row('gpus','GPUs (índices o vacío)',`<input type="text" data-maya-key="gpus" value="${escAttr(cfg.gpus)}" placeholder="0 o 0,1">`)}
       ${row('parallel','Ranuras paralelas',`<input type="number" min="1" max="8" data-maya-key="parallel" value="${escAttr(cfg.parallel)}">`)}
