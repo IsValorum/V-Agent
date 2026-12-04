@@ -129,7 +129,7 @@ function setupSettingsHub(){
   const backgroundGroup=document.getElementById('t_gradient')?.closest('details');if(backgroundGroup)backgroundGroup.hidden=true;
   const workspaceRow=document.getElementById('workspaceName')?.closest('.row');if(workspaceRow)workspaceRow.hidden=true;
   window.setupMCPOptions?.();
-  const configureMCPs=document.createElement('button');configureMCPs.id='configureMCPs';configureMCPs.type='button';configureMCPs.className='configure-mcp-link';configureMCPs.textContent='Configurar MCPs';
+  const configureMCPs=document.createElement('button');configureMCPs.id='configureMCPs';configureMCPs.type='button';configureMCPs.className='configure-mcp-link';configureMCPs.textContent='Opciones de las herramientas';   // timeouts and result limits (it said "Configurar MCPs", next to the marketplace button)
   configureMCPs.onclick=()=>{setDrawer(true);selectSettingsCategory('tools');const options=$('#mcpOptions');if(options){options.scrollIntoView({block:'start'});requestAnimationFrame(()=>options.querySelector('select,input,summary')?.focus({preventScroll:true}));}};
   $('#controls-tools').prepend(configureMCPs);
   $('#controls-tools').removeAttribute('data-controls-pane');$('#controls-tools').hidden=false;

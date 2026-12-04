@@ -534,7 +534,7 @@ function setupMarket() {
   const quick = document.createElement('button');
   quick.type = 'button';
   quick.className = 'configure-mcp-link';
-  quick.textContent = uiText('Mercado de plugins y MCPs');
+  quick.textContent = uiText('Añadir MCPs y plugins');
   quick.onclick = () => { setDrawer(true); selectSettingsCategory('market'); };
   document.getElementById('controls-tools')?.prepend(quick);
   load();

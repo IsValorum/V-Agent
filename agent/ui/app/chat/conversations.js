@@ -20,7 +20,21 @@ function syncTemporaryBadge() {
   if (badge) { badge.hidden = !temporaryChat; const label = badge.querySelector('span'); if (label) label.textContent = uiText('Temporal'); }
   if (save) { save.hidden = !temporaryChat || !messages.length; save.textContent = uiText('Guardar chat'); }
   const btn = $('#newTempChat');
-  if (btn) btn.setAttribute('aria-pressed', String(temporaryChat));
+  if (btn) { btn.setAttribute('aria-pressed', String(temporaryChat)); const label = uiText(temporaryChat ? 'Salir del chat temporal' : 'Chat temporal'); btn.setAttribute('aria-label', label); btn.title = label; }
+  // The whole chat area shows it (the header, where "Temporal" was, is hidden while a chat is empty).
+  const wrap = $('#chatwrap');
+  if (wrap) wrap.dataset.temporary = String(temporaryChat);
+  let banner = $('#tempChatBanner');
+  if (!banner && wrap) {
+    banner = document.createElement('div'); banner.id = 'tempChatBanner'; banner.setAttribute('role', 'status');
+    banner.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="3.2 2.8"/></svg><div><strong></strong><span></span></div>';
+    const composer = $('#composerBox'); if (composer) composer.before(banner); else wrap.append(banner);
+  }
+  if (banner) {
+    banner.hidden = !temporaryChat;
+    banner.querySelector('strong').textContent = uiText('Chat temporal');
+    banner.querySelector('span').textContent = uiText('No se guarda en el historial y su carpeta se borra al salir. Pulsa Guardar chat para conservarlo.');
+  }
   if (temporaryChat) $('#chatTitle').textContent = uiText('Chat temporal');
   syncWorkspacePath();
 }
@@ -277,6 +291,9 @@ async function newConv(skipConfirm=false) {
 }
 async function newTempConv() {
   if (busy) { note(uiText("Espera a que termine la respuesta para abrir otra conversación.")); return; }
+  // The button is a switch: pressed again it leaves the temporary chat (it used to open another temporary one,
+  // so nothing seemed to change).
+  if (temporaryChat) { await newConv(); return; }
   if (!await confirmLeaveTemporary()) return;
   leaveTemporary();
   temporaryChat = true; temporaryId = 'tmp-' + crypto.randomUUID();
@@ -285,7 +302,7 @@ async function newTempConv() {
   const project=$('#projectBtn');if(project){project.querySelector('span').textContent=uiText('Sin proyecto');project.dataset.selected='false';project.title=uiText('Carpeta independiente de esta conversación');}
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
   $("#input").value = ""; resizeInput(); setSidebar(false); $("#input").focus();
-  note(uiText('Chat temporal: no se guardará en tu historial.'));
+  // The banner above the composer says it (a toast repeated it and then went away).
 }
 function applySidebarCollapsed(value){
   const collapsed=Boolean(value);document.body.classList.toggle('sidebar-collapsed',collapsed);

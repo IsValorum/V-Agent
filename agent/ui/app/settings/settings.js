@@ -176,7 +176,8 @@ function pintarPresupuesto(p,signature=budgetSignature()){
   if(!p||p.error){el.textContent=p&&p.error?('No se pudo medir el coste de las herramientas: '+p.error):'';el.dataset.bad=p&&p.error?'1':'';return;}
   const total=p.tools||0;$('#toolCount').textContent=String(total);const tokens=p.token_despues||p.token_antes||0,limite=p.limite||1000;
   if(!total){el.textContent='Sin herramientas activas: no se inyecta bloque de tools.';el.dataset.bad='';return;}
-  const partes=[`${total} ${uiText(total===1?'Herramienta':'herramientas').toLocaleLowerCase()} · ${formatTokens(tokens)} / ${formatTokens(limite)} tokens${p.aproximado?' ('+uiText('estimado')+')':''}`];
+  // "2421 / 1000 tokens" read as a limit exceeded; the 1000 is only the compaction target (in the tooltip).
+  const partes=[`${total} ${uiText(total===1?'Herramienta':'herramientas').toLocaleLowerCase()} · ~${formatTokens(tokens)} ${uiText('tokens en el prompt')}${p.aproximado?' ('+uiText('estimado')+')':''}`];
   if(p.nivel)partes.push(uiText('Nivel')+' '+p.nivel);
   if((p.fuera||[]).length)partes.push(uiText('Sin enviar')+': '+p.fuera.join(', '));
   el.textContent=partes.join(' · ');

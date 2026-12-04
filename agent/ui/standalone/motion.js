@@ -59,3 +59,26 @@
     }
   },true);
 })();
+
+/* A section the user unfolds is brought into view: opening "Execution limits" or "Connections" at the bottom of a
+   window used to leave what opened below the edge. Only for a summary the user just clicked or pressed (sections the
+   interface opens by itself never move the view), after the unfold animation, and only as far as needed. */
+(()=>{
+  let pressed=null;
+  const mark=event=>{const summary=event.target.closest&&event.target.closest('summary');pressed=summary?{summary,at:performance.now()}:pressed;};
+  document.addEventListener('click',mark,true);
+  document.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')mark(event);},true);
+  document.addEventListener('toggle',event=>{
+    const details=event.target;
+    if(!(details instanceof HTMLDetailsElement)||!details.open||!pressed)return;
+    if(pressed.summary.parentElement!==details||performance.now()-pressed.at>1500)return;
+    pressed=null;
+    const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(()=>{
+      if(!details.open||!details.isConnected)return;
+      const box=details.getBoundingClientRect(),view=window.innerHeight;
+      // Taller than the screen: its top is what matters; otherwise its bottom must be visible.
+      details.scrollIntoView({block:box.height>view*0.8?'start':'nearest',behavior:reduce?'auto':'smooth'});
+    },reduce?0:260);
+  },true);
+})();

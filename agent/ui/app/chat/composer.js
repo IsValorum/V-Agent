@@ -602,3 +602,25 @@ function notifyBackground(kind){
     try{const n=new Notification(uiText(labels[kind]||labels.done),{body:chatName,tag:'v-agent-turn'});n.onclick=()=>{window.focus();n.close();};}catch{}
   }
 }
+
+// One row, always: when the composer's buttons do not fit, drop labels (icons stay) in this order until they do,
+// instead of letting a button wrap onto a second row. Re-run on every resize and label change.
+function fitComposerRow(){
+  const row=document.querySelector('.composer-tools');if(!row)return;
+  const sides=[document.getElementById('composerLeft'),document.getElementById('composerRight')].filter(Boolean);
+  const overflowing=()=>sides.some(side=>side.scrollWidth>side.clientWidth+1)||row.scrollWidth>row.clientWidth+1;
+  const steps=['scope','ctx','tools','response','model'],applied=[];   // the model name shortens last
+  row.dataset.fit='';
+  for(const step of steps){if(!overflowing())break;applied.push(step);row.dataset.fit=applied.join(' ');}
+}
+if(typeof window!=='undefined'&&typeof ResizeObserver==='function'){
+  const startFit=()=>{
+    const row=document.querySelector('.composer-tools');if(!row||row.dataset.fitWatch)return;
+    row.dataset.fitWatch='1';let frame=0;
+    const queue=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(fitComposerRow);};
+    new ResizeObserver(queue).observe(row);
+    new MutationObserver(queue).observe(row,{subtree:true,childList:true,characterData:true});
+    queue();
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startFit);else setTimeout(startFit,0);
+}

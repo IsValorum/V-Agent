@@ -342,3 +342,61 @@
 /* Liquid Glass: confirmations and permission requests are read with care; at 8 % fill the chat behind them showed
    through the text ("Delete this conversation?" over the reply). They keep the glass rim with a fuller fill. */
 :root[data-ui-style=liquid] :is(.val-confirm,.tool-approval):not(#_){background:color-mix(in srgb,var(--panel) 82%,transparent)!important;}
+
+/* Composer buttons stay on one row, always (a narrow window wrapped "Sandbox - Ask" onto a second row). The model
+   name shortens with an ellipsis first; then fitComposerRow() (composer.js) drops labels in order of importance,
+   leaving their icons: access label, context numbers, "Tools" word, reply setting. */
+#composerLeft,#composerRight{flex-wrap:nowrap!important;}
+#composerLeft{overflow:hidden;}
+#composerLeft>*,#composerRight>*{flex-shrink:0;}
+#composerLeft>#modelBtn,#composerRight>#modelBtn{flex-shrink:0;}
+.composer-tools[data-fit~="model"] :is(#composerLeft,#composerRight)>#modelBtn{flex-shrink:1;min-width:46px;}
+#modelBtn #modelBtnLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.composer-tools[data-fit~="scope"] #scopeLabel,
+.composer-tools[data-fit~="ctx"] #ctxLabel,
+.composer-tools[data-fit~="tools"] #mcpBtn .tools-word,
+.composer-tools[data-fit~="response"] #responseBtnLabel{display:none;}
+
+/* ===================== Header and sidebar icon buttons follow the chosen style =====================
+   The five buttons at the top right and the temporary-chat button were plain transparent squares in every style. */
+:root[data-ui-style=liquid] :is(.top-actions .icon-btn,#newTempChat){
+  background:var(--glass-fill)!important;border:1px solid var(--glass-edge)!important;border-radius:999px!important;
+  -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 4px 12px rgb(0 0 0 / .10)!important;
+}
+:root[data-ui-style=soft] :is(.top-actions .icon-btn,#newTempChat){
+  background:color-mix(in srgb,var(--text) 6%,var(--panel))!important;border:1px solid transparent!important;
+  border-radius:var(--control-radius,10px)!important;box-shadow:0 2px 8px rgb(0 0 0 / .08)!important;
+}
+:root[data-ui-style=deco] :is(.top-actions .icon-btn,#newTempChat){
+  background:transparent!important;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)!important;
+  border-radius:2px!important;box-shadow:none!important;
+}
+:root :is(.top-actions .icon-btn,#newTempChat):is(:hover,:focus-visible){color:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 55%,transparent)!important;}
+
+/* ===================== Window controls: rounded, not full-height squares ===================== */
+#windowControls{gap:4px;padding:6px 8px 6px 4px;align-items:center;}
+#windowControls .window-control{width:38px;height:32px;border-radius:999px!important;}
+:root[data-ui-style=soft] #windowControls .window-control{border-radius:var(--control-radius,10px)!important;}
+:root[data-ui-style=deco] #windowControls .window-control{border-radius:2px!important;}
+
+/* ===================== Temporary chat: the whole chat area shows it ===================== */
+#newTempChat svg circle{fill:none;stroke:currentColor;stroke-width:1.8;}
+#newTempChat[aria-pressed=true]{color:var(--accent)!important;border-color:var(--accent)!important;
+  background:color-mix(in srgb,var(--accent) 16%,transparent)!important;}
+#tempChatBanner{display:flex;align-items:center;gap:10px;max-width:var(--chat-width,760px);margin:0 auto 10px;padding:8px 14px;
+  border:1px dashed color-mix(in srgb,var(--accent) 60%,transparent);border-radius:var(--panel-radius,14px);
+  background:color-mix(in srgb,var(--accent) 7%,transparent);color:var(--text);font-size:12.5px;}
+#tempChatBanner[hidden]{display:none;}
+#tempChatBanner svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.8;}
+#tempChatBanner strong{display:block;font-size:13px;}
+#tempChatBanner span{color:var(--muted);}
+#chatwrap[data-temporary=true] .compose-surface{border-style:dashed!important;border-color:color-mix(in srgb,var(--accent) 60%,transparent)!important;
+  outline:1.5px dashed color-mix(in srgb,var(--accent) 70%,transparent)!important;outline-offset:-1px;}
+
+/* Tools window: what mode and access are in use, and one button to the access menu (no duplicate selects). */
+.execution-summary{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;margin:4px 0 8px;}
+.execution-summary p{margin:0;font-size:13px;}
+.execution-summary .execution-summary-label{color:var(--muted);}
+.execution-summary #executionChangeAccess{grid-column:2;grid-row:1 / span 2;}
+.execution-summary #executionModeHint{grid-column:1 / -1;margin-top:4px;}

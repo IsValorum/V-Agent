@@ -6,6 +6,29 @@ function organizeExecutionSettings(){
   profile.id='executionSettings';profile.classList.add('execution-settings');
   const title=document.createElement('h3');title.textContent='Agente y permisos';profile.prepend(title);
   profile.append(document.getElementById('pcAccess').closest('.row'),document.getElementById('sandboxPath'),document.getElementById('openSandbox'),document.getElementById('accessStatus'));
+  // No duplicates: the mode is chosen in the bar above the message box and access in the composer's access menu.
+  // This block says what is in use and opens that same access menu; the selects stay (hidden) as the state.
+  document.getElementById('agentProfile').closest('.agent-profile-row').hidden=true;
+  document.getElementById('pcAccess').closest('.row').hidden=true;
+  document.getElementById('openSandbox').hidden=true;
+  const summary=document.createElement('div');summary.id='executionSummary';summary.className='execution-summary';
+  summary.innerHTML='<p><span class="execution-summary-label" data-text="Modo"></span> <strong id="executionModeName"></strong></p>'+
+    '<p><span class="execution-summary-label" data-text="Acceso"></span> <strong id="executionAccessName"></strong></p>'+
+    '<button type="button" id="executionChangeAccess" class="soft-btn" aria-haspopup="menu" aria-controls="permissionMenu"></button>'+
+    '<p class="mini" id="executionModeHint"></p>';
+  title.after(summary);
+  summary.querySelector('#executionChangeAccess').onclick=event=>{const menu=document.getElementById('permissionMenu');if(menu&&typeof showAgentMenu==='function')showAgentMenu(menu,event.currentTarget);};
+  const sync=()=>{
+    for(const node of summary.querySelectorAll('[data-text]'))node.textContent=uiText(node.dataset.text)+':';
+    const mode=document.getElementById('agentProfile');document.getElementById('executionModeName').textContent=mode?.selectedOptions?.[0]?.textContent||'';
+    document.getElementById('executionAccessName').textContent=(document.getElementById('scopeLabel')?.textContent||'').trim();
+    document.getElementById('executionChangeAccess').textContent=uiText('Cambiar acceso…');
+    document.getElementById('executionModeHint').textContent=uiText('El modo se cambia en la barra Chat · Ligero · Estándar · Completo, encima del mensaje.');
+  };
+  sync();
+  for(const id of ['agentProfile','scopeLabel']){const node=document.getElementById(id);if(node)new MutationObserver(sync).observe(node,{subtree:true,childList:true,characterData:true,attributes:true});}
+  document.getElementById('agentProfile')?.addEventListener('change',sync);
+  window.VALI18n?.onChange?.(sync);
   const limits=document.createElement('details');limits.className='settings-group';limits.id='executionLimits';limits.innerHTML='<summary>Límites de ejecución</summary>';limits.append(document.getElementById('p_rounds').closest('.row'));profile.append(limits);
 }
 
