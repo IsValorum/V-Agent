@@ -13,19 +13,55 @@ def inspect_template(text):
     code=re.sub(r'({%-?\s*)generation(\s*-?%})',r'\1if true\2',code)
     try:external=meta.find_undeclared_variables(Environment(extensions=['jinja2.ext.loopcontrols']).parse(code))
     except Exception:external=set()
-    found=[]
-    # A template lists its efforts as "in [...]", "in (...)" or "not in (...)", and may compare one with "==".
-    for match in re.finditer(r"reasoning_effort\s*(?:==\s*(['\"])(.*?)\1|(?:not\s+)?in\s*[\[(]([^\]\)]+)[\])])",text):
-        found += [match[2]] if match[2] else re.findall(r"['\"]([^'\"]+)['\"]",match[3] or '')
-    levels=[x for x in ('minimal','low','medium','high','xhigh','off') if x in found and 'reasoning_effort' in external]
-    toggle='thinking_option' in external or 'enable_thinking' in external or 'reasoning_effort' in external and bool(re.search(r"reasoning_effort.*?['\"](?:none|off)['\"]",text))
-    choices=(['none'] if toggle else [])+[x for x in levels if x!='off']
-    if toggle and not levels:choices+=['think']
-    return {'mode':'levels' if levels else 'toggle' if toggle else 'fixed','choices':choices,
+    # A template names its efforts in "not in (...)" (the list it accepts), "in [...]" (names it treats alike,
+    # as ['high', 'xhigh']) and "==". Whatever names it uses are its levels: no list of known names, so a new
+    # model needs no update here.
+    accepted,groups=[],[]
+    for match in re.finditer(r"reasoning_effort\s*(?:==\s*(['\"])(.*?)\1|(not\s+)?in\s*[\[(]([^\]\)]+)[\])])",text):
+        names=[x.strip() for x in ([match[2]] if match[2] else re.findall(r"['\"]([^'\"]+)['\"]",match[4] or '')) if LEVEL.match(x.strip())]
+        if match[3]:accepted+=names
+        elif names:groups.append(names)
+    if 'reasoning_effort' not in external:accepted,groups=[],[]
+    # A single list ("if reasoning_effort in [...]") is the set it accepts, not names it treats alike.
+    if not accepted and len({tuple(g) for g in groups})==1:accepted,groups=groups[0],[]
+    # The accepted list decides when there is one (each name a level of its own); otherwise each group is one
+    # level, shown and sent by its first name.
+    group=lambda name:next((g for g in groups if name in g),[name])
+    levels=list(dict.fromkeys(accepted or [x for g in groups for x in g]))
+    named=list(dict.fromkeys(accepted or [g[0] for g in groups]))
+    offs=[x for x in named if any(y.lower() in OFF_NAMES for y in group(x)) or x.lower() in OFF_NAMES]
+    off=next((x for x in levels if x.lower()=='off' and (not accepted or x in accepted)),offs[0] if offs else None)
+    efforts=_ascending([x for x in named if x not in offs])
+    levels=_ascending([x for x in levels if x.lower() not in OFF_NAMES and x not in offs])+[x for x in levels if x.lower() in OFF_NAMES or x in offs]
+    toggle='thinking_option' in external or 'enable_thinking' in external or 'reasoning_effort' in external and bool(off)
+    choices=(['none'] if toggle or off else [])+efforts
+    if toggle and not efforts:choices+=['think']
+    # The template's own default: "reasoning_effort if reasoning_effort is not none else 'high'" or "| default('high')".
+    said=re.search(r"reasoning_effort\s*(?:if[^%}]*?else\s*|\|\s*default\(\s*)(['\"])([^'\"]+)\1",text)
+    said=next((x for x in efforts if said and said[2] in group(x)),None)
+    default=(said or ('high' if 'high' in efforts else efforts[len(efforts)//2] if efforts else 'think' if toggle else 'default'))
+    return {'mode':'levels' if efforts else 'toggle' if toggle else 'fixed','choices':choices,
             'switch':'thinking_option' if 'thinking_option' in external and 'enable_thinking' not in external else 'enable_thinking',
-            'default':('high' if 'high' in choices else 'think' if toggle and not levels else choices[-1] if choices else 'default'),
+            'default':default,
             # Qwen4 takes "off" as a level and refuses any other: "none" is sent as "off", and never both switches.
-            'off_level':'off' if 'off' in levels else None,'levels':levels}
+            'off_level':off,'levels':levels,
+            # The names the interface shows: the template's own words ("none" shows its "off" when it has one).
+            'labels':{**({'none':off} if off else {}),**{x:x for x in efforts}}}
+
+LEVEL=re.compile(r'^[A-Za-z][\w.-]{0,31}$')
+OFF_NAMES={'off','none','disabled','disable','false','no_think','nothink'}
+# Familiar efforts from least to most: they order a template's list; names it alone uses keep its own order.
+_RANK={'minimal':0,'min':0,'lowest':0,'low':1,'medium':2,'mid':2,'default':2,'high':3,'xhigh':4,'max':5,'maximum':5,'ultra':5}
+
+def _ascending(names):
+    """A template's efforts from least to most thinking: lists written from most to least are turned round."""
+    known=[_RANK[x.lower()] for x in names if x.lower() in _RANK]
+    if len(known)>1 and known[0]>known[-1]:names=names[::-1]
+    known=[x for x in names if x.lower() in _RANK]
+    if known==sorted(known,key=lambda x:_RANK[x.lower()]):return names
+    # Familiar names out of order: put them in order in the places they take; the others stay where they are.
+    ordered=iter(sorted(known,key=lambda x:_RANK[x.lower()]))
+    return [next(ordered) if x.lower() in _RANK else x for x in names]
 
 def capability(model,kind='strata'):
     if kind=='rust':
@@ -41,8 +77,12 @@ def capability(model,kind='strata'):
         cfg=(model or {}).get('maya_config',{})
         choices=cfg.get('schema',{}).get('effort_options', ['low','high','max'])
         default=cfg.get('reasoning_effort')
-        return {'mode':'levels','choices':['default',*choices],'default':default if default in choices else 'default','source':'Project Maya · reasoning_effort'}
-    if kind=='api':return {'mode':'levels','choices':['default','none','low','medium','high','xhigh'],'default':'default','source':'Provider API'}
+        # Shown with the names the model's own configuration gives them, as a template's levels are.
+        return {'mode':'levels','choices':['default',*choices],'default':default if default in choices else 'default',
+                'labels':{x:x for x in choices if isinstance(x,str)},'source':'Project Maya · reasoning_effort'}
+    if kind=='api':
+        levels=['none','low','medium','high','xhigh']
+        return {'mode':'levels','choices':['default',*levels],'default':'default','labels':{x:x for x in levels},'source':'Provider API'}
     try:
         cfg=json.loads(Path(model['config']).read_text(encoding='utf-8-sig'))
         if kind=='strata':
@@ -81,6 +121,7 @@ def apply(payload,value,info):
     if info['mode']=='levels':
         level=info.get('off_level') if value=='none' else value
         payload['reasoning_effort']=level
-        # A template that takes "off" as a level refuses enable_thinking next to reasoning_effort (llama.cpp's
-        # own default enable_thinking=true with reasoning_effort "off" is a 500): send the level only on top.
-        if not info.get('off_level'):kwargs['reasoning_effort']=level
+        # Qwen4 takes "off" as a level and refuses it next to enable_thinking=true (llama.cpp's own default):
+        # the off level goes only on top. Any other level also goes in the template's own arguments, which
+        # every engine passes to the template (llama.cpp, Strata and Strata Rust alike).
+        if level!=info.get('off_level'):kwargs['reasoning_effort']=level

@@ -167,8 +167,9 @@ try{
     <div class="context-setting">
       <div class="row"><label for="ctxInput">Límite de contexto</label><output id="ctxValue" for="ctxInput">16.384 tokens</output></div>
       <input type="range" id="ctxInput" min="2048" max="262144" step="1024" value="16384" aria-describedby="ctxTarget">
-      <div class="context-ticks" aria-hidden="true"><span>2 k</span><span>64 k</span><span>128 k</span><span>192 k</span><span>256 k</span></div>
+      <div id="ctxTicks" class="context-ticks" aria-hidden="true"><span>2 k</span><span>64 k</span><span>128 k</span><span>192 k</span><span>256 k</span></div>
       <div id="ctxTarget" class="mini"></div>
+      <div id="ctxModelMax" class="mini"></div>
     </div>
     <p class="mini">El límite se guarda para el modelo seleccionado. <span id="contextHelpAnchor"></span></p>
     <button id="ctxApply">Guardar contexto</button>

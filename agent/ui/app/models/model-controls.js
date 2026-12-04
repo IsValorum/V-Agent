@@ -311,8 +311,20 @@ function updateContextSlider() {
   $('#ctxValue').textContent = label;
   input.setAttribute('aria-valuetext', label);
 }
+// The slider reaches the selected model's own maximum context (max_context: its GGUF, or what the provider
+// reports), on every engine; a model that does not say keeps V-Agent's former limit.
+const CONTEXT_FALLBACK=262144;
+function shortTokens(n){return n>=1048576&&n%1048576===0?(n/1048576)+' M':Math.round(n/1024)+' k';}
+function syncContextRange(model){
+  const entry=modelCatalog?.find(m=>m.id===model),native=Number(entry?.max_context)||0,top=native>=2048?native:CONTEXT_FALLBACK;
+  const input=$('#ctxInput');if(Number(input.max)!==top)input.max=String(top);
+  const ticks=[2048,top/4,top/2,top*3/4,top].map(n=>{const span=document.createElement('span');span.textContent=shortTokens(Math.round(n));return span;});
+  $('#ctxTicks').replaceChildren(...ticks);
+  $('#ctxModelMax').textContent=!model?'':native?uiText('Máximo del modelo')+': '+formatTokens(native)+' tokens':uiText('El modelo no indica su máximo; se usa el de V-Agent')+': '+formatTokens(CONTEXT_FALLBACK)+' tokens';
+}
 function syncContextSelection() {
   const model = $('#model').value;
+  syncContextRange(model);
   // A loaded model shows the context the engine really has (it may have been loaded from the API or
   // another window), unless the user is changing it right now.
   const running = model && model === loadedModel && contextCapacity ? contextCapacity : null;

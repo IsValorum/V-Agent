@@ -47,6 +47,7 @@ from model_preferences import STORE as MODEL_PREFERENCES
 from local_store import SESSIONS, RunJournal, Conflict
 import tool_budget
 import draft_settings
+import context_limits
 import kv_settings
 import vision_settings
 from projects import PROJECTS
@@ -678,6 +679,16 @@ def load_agent_model(name, context=None):
     return {**result, "loaded_model": target["id"], "loaded": True, "engine_online": True,
             "context": actual_context, "preparation": PREPARATION.snapshot(), "template": plantilla}
 
+
+
+def _catalog_model(name):
+    """The catalogue entry of `name` in the current engine (the loaded one when no name is given), or {}."""
+    try:
+        models = installed_models().get("data") or []
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    name = name or next((m.get("id") for m in models if m.get("current")), None)
+    return next((m for m in models if m.get("id") == name), {})
 
 
 def configure_model_draft(body):
@@ -3249,16 +3260,21 @@ class Handler(BaseHTTPRequestHandler):
                     context = (body or {}).get("context")
                     if context is not None and REMOTE_ENGINE():
                         context = None  # a provider's model: its context is the API's, nothing is loaded here
-                    if context is not None and (type(context) is not int or not 2048 <= context <= 262144):
-                        self._json(400, {"error": "contexto fuera de rango (2048-262144)"})
-                        return
+                    if context is not None:
+                        try:
+                            context_limits.check(context, _catalog_model(name))
+                        except ValueError as error:
+                            self._json(400, {"error": str(error)})
+                            return
                     self._json(200, load_agent_model(name, context) if context is not None else load_agent_model(name))
                 elif self.path == "/api/models/draft":
                     self._json(200, configure_model_draft(body))
                 elif self.path == "/api/context":
                     tokens = int((body or {}).get("tokens") or 0)
-                    if not 2048 <= tokens <= 262144:
-                        self._json(400, {"error": "contexto fuera de rango (2048-262144)"})
+                    try:
+                        context_limits.check(tokens, _catalog_model((body or {}).get("model")))
+                    except ValueError as error:
+                        self._json(400, {"error": str(error)})
                         return
                     self._json(200, change_context(tokens, (body or {}).get("model")))
                 elif self.path == "/api/vram":

@@ -14,6 +14,7 @@ from pathlib import Path
 from runtime_paths import DATA_ROOT,CONFIG_ROOT,RUNTIME_ROOT
 from engine_manager import EngineManager
 import plugins
+import context_limits
 from engine_updates import Updates,executable as updated_executable
 
 
@@ -151,7 +152,7 @@ def import_external_model(path,name,settings,kind,preference_store):
     for key in ('top_k','max_tokens','seed'):
         if key in sampling:sampling[key]=int(sampling[key])
     if sampling:preferences['sampling']=sampling
-    if type(settings.get('context')) is int:preferences['context']=max(2048,min(262144,settings['context']))
+    if type(settings.get('context')) is int:preferences['context']=max(2048,min(context_limits.CEILING,settings['context']))
     kv=settings.get('kv')
     if kv:
         if kind=='strata':
@@ -482,7 +483,10 @@ def install(a):
 
     def annotated_models():
         result=models()
-        for model in result.get('data',[]):model['thinking']=thinking_policy.capability(model,manager.kind)
+        for model in result.get('data',[]):
+            model['thinking']=thinking_policy.capability(model,manager.kind)
+            # The model's own maximum context (its GGUF, or what the provider reports), on every engine.
+            model['max_context']=context_limits.native(model)
         return result
     a.PROMPT_TOKEN_COUNTER=lambda messages,tools:None if manager.kind=='strata' else manager.count_prompt_tokens(messages,tools)
     a.REMOTE_ENGINE=lambda:manager.kind=='api';a.installed_models=annotated_models;a.selected_model=selected;a.engine_health=health;a.load_agent_model=load;a.require_loaded_model=require;a.change_context=context;a.engine_chat_stream=stream;a.stats=stats
@@ -799,7 +803,7 @@ def install(a):
                         self._json(200,{'memory':None,'reason':'La estimación de memoria antes de cargar aún no está disponible para Maya.'})
                         return
                     context=body.get('context',model.get('context') or 16384)
-                    if type(context) is not int or not 2048<=context<=262144:raise ValueError('Contexto fuera de rango.')
+                    context_limits.check(context,model)
                     kv=body.get('kv') or model.get('preferences',{}).get('kv','fp16')
                     if manager.kind=='strata':a.kv_settings.validate(model['config'],kv)
                     elif kv not in {item['value'] for item in model.get('kv',{}).get('options',[])}:raise ValueError('Formato de caché KV no admitido por el motor seleccionado.')

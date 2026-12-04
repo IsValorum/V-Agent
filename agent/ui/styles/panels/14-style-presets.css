@@ -422,3 +422,8 @@
    already reached ~5:1 and stays as it was. The "No chats" placeholder no longer fades further. */
 body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 .history-empty{opacity:1;}
+
+/* Reasoning menu: as wide as its longest level name, with compact rows. The level names are the model
+   template's own (thinking_policy labels), so the menu cannot assume a fixed width for them. */
+#thinkingMenu{width:max-content;min-width:112px;max-width:240px;padding:4px;}
+#thinkingMenu button{padding:6px 30px 6px 10px!important;font-size:12.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}

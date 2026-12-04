@@ -208,8 +208,8 @@ class Qwen4SupportTests(unittest.TestCase):
         payload = {}
         thinking_policy.apply(payload, 'high', info)
         self.assertEqual(payload['reasoning_effort'], 'high')
-        self.assertEqual(payload['chat_template_kwargs'], {'enable_thinking': True})
-        self.assertNotIn('reasoning_effort', payload['chat_template_kwargs'])
+        # A level other than off also reaches the template's own arguments, for engines that read only those.
+        self.assertEqual(payload['chat_template_kwargs'], {'enable_thinking': True, 'reasoning_effort': 'high'})
 
     def test_what_v_agent_sends_renders_without_raising(self):
         import jinja2
@@ -223,9 +223,9 @@ class Qwen4SupportTests(unittest.TestCase):
         for value in ('none', 'low', 'high', 'xhigh'):
             payload = {}
             thinking_policy.apply(payload, value, info)
+            arguments = {'reasoning_effort': payload.get('reasoning_effort'), **payload['chat_template_kwargs']}
             rendered = template.render(messages=[{'role': 'user', 'content': 'hola'}], add_generation_prompt=True,
-                                       reasoning_effort=payload.get('reasoning_effort'),
-                                       **payload['chat_template_kwargs'])
+                                       **arguments)
             self.assertIn('Reasoning effort is set to', rendered)
         self.assertIn('Reasoning effort is set to off.',
                       template.render(messages=[], add_generation_prompt=True, enable_thinking=False,

@@ -642,7 +642,8 @@ class MayaAgentIntegrationTests(unittest.TestCase):
             store.save('maya--abc', {'effort': 'max'})
             self.assertEqual(store.records['maya--abc']['effort'], 'max')
         startup = ui_source('startup.js')
-        self.assertIn('"xhigh","max"].includes(S.effort)', startup)
+        # Any name a template gives its levels is kept: startup only rejects what is not a level name.
+        self.assertIn(r'/^[A-Za-z][\w.-]{0,31}$/.test(S.effort)', startup)
         self.assertIn("max:'Máximo'", ui_source('agent-controls.js'))
 
     def test_tool_budget_finds_a_tokenizer_relative_to_the_maya_checkout(self):

@@ -40078,5 +40078,35 @@
     "th": "ไฟล์ตาราง n-gram ที่ใช้แทนตารางที่มากับ quant: แม่นยำกว่าหรือเล็กกว่า",
     "tr": "quant ile gelen yerine kullanılan n-gram tablosu dosyası: daha hassas veya daha küçük.",
     "ar": "ملف جدول n-gram المستخدم بدل الجدول الذي يأتي مع quant: أدق أو أصغر."
+  },
+  "Máximo del modelo": {
+    "en": "Model maximum",
+    "pt": "Máximo do modelo",
+    "fr": "Maximum du modèle",
+    "de": "Modellmaximum",
+    "ja": "モデルの最大値",
+    "zh": "模型上限",
+    "ko": "모델 최대값",
+    "hi": "मॉडल की अधिकतम सीमा",
+    "id": "Maksimum model",
+    "vi": "Tối đa của mô hình",
+    "th": "ค่าสูงสุดของโมเดล",
+    "tr": "Model üst sınırı",
+    "ar": "الحد الأقصى للنموذج"
+  },
+  "El modelo no indica su máximo; se usa el de V-Agent": {
+    "en": "The model does not state its maximum; V-Agent's is used",
+    "pt": "O modelo não indica seu máximo; é usado o do V-Agent",
+    "fr": "Le modèle n'indique pas son maximum ; celui de V-Agent est utilisé",
+    "de": "Das Modell nennt kein Maximum; das von V-Agent wird verwendet",
+    "ja": "モデルが最大値を示していないため、V-Agent の値を使用します",
+    "zh": "模型未标明上限，使用 V-Agent 的上限",
+    "ko": "모델이 최대값을 밝히지 않아 V-Agent의 값을 사용합니다",
+    "hi": "मॉडल अपनी अधिकतम सीमा नहीं बताता; V-Agent की सीमा उपयोग होती है",
+    "id": "Model tidak menyebutkan maksimumnya; yang dipakai milik V-Agent",
+    "vi": "Mô hình không nêu mức tối đa; dùng mức của V-Agent",
+    "th": "โมเดลไม่ได้ระบุค่าสูงสุด จึงใช้ค่าของ V-Agent",
+    "tr": "Model üst sınırını belirtmiyor; V-Agent'ınki kullanılıyor",
+    "ar": "لا يذكر النموذج حده الأقصى؛ يُستخدم حد V-Agent"
   }
 }

@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import re
 from pathlib import Path
 import threading
 from ui_preferences import atomic_json
@@ -89,7 +90,8 @@ class ModelPreferences:
                     if not isinstance(value,str) or value not in FORMATS:raise ValueError('Formato KV no válido.')
                     entry[key] = value
                 elif key=='effort':
-                    if value not in ('default','none','think','minimal','low','medium','high','xhigh','max'):raise ValueError('Razonamiento no válido.')
+                    # Any name a model's template gives its levels (thinking_policy.LEVEL), not a fixed list.
+                    if not isinstance(value,str) or not re.match(r'^[A-Za-z][\w.-]{0,31}$',value):raise ValueError('Razonamiento no válido.')
                     entry[key] = value
                 else:
                     # Provider models declare up to millions of tokens; local engines are still held to

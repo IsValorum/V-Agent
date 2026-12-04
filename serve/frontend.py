@@ -248,11 +248,17 @@ def effort_kwargs(value, levels=None) -> dict:
     if value is False:
         return {"enable_thinking": False}
     key = str(value).strip().lower()
+    if levels:
+        # The template's own names come first, whatever they are (V-Agent shows and sends them as written).
+        own = {str(x).lower(): x for x in levels}
+        if key in own and key not in EFFORT:
+            return {"reasoning_effort": own[key]}
     if key not in EFFORT:
         raise ValueError(f"unknown reasoning effort {value!r}: use none, low, medium or high")
     if levels:
         if EFFORT[key] is None:                      # none / off / minimal / disabled / false
-            return {"reasoning_effort": "off"} if "off" in levels else {"enable_thinking": False}
+            off = next((x for x in levels if str(x).lower() in ("off", "none", "disabled", "disable", "false", "no_think", "nothink")), None)
+            return {"reasoning_effort": off} if off else {"enable_thinking": False}
         if key in levels:
             return {"reasoning_effort": key}
         # The client asked for a level this template does not have: the nearest one it does have.
