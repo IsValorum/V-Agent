@@ -17,7 +17,10 @@ def inspect_template(text):
     # as ['high', 'xhigh']) and "==". Whatever names it uses are its levels: no list of known names, so a new
     # model needs no update here.
     accepted,groups=[],[]
-    for match in re.finditer(r"reasoning_effort\s*(?:==\s*(['\"])(.*?)\1|(not\s+)?in\s*[\[(]([^\]\)]+)[\])])",text):
+    # Also the names it copies the setting into ("set effort = reasoning_effort | default('high')").
+    names=['reasoning_effort']+re.findall(r"set\s+(\w+)\s*=\s*reasoning_effort\b",text)
+    subject='(?:'+'|'.join(re.escape(x) for x in dict.fromkeys(names))+')'
+    for match in re.finditer(r"\w*"+subject+r"\s*(?:==\s*(['\"])(.*?)\1|(not\s+)?in\s*[\[(]([^\]\)]+)[\])])",text):
         names=[x.strip() for x in ([match[2]] if match[2] else re.findall(r"['\"]([^'\"]+)['\"]",match[4] or '')) if LEVEL.match(x.strip())]
         if match[3]:accepted+=names
         elif names:groups.append(names)
