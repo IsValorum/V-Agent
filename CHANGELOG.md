@@ -4,6 +4,12 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.15
+
+Reasoning control for Qwen4 models.
+
+- **Reasoning (`agent/thinking_policy.py`):** the reasoning level can be chosen again for models whose chat template uses the `{% generation %}` tag, such as Qwen4-35B-A3B. The template failed to parse, so the reasoning button was disabled; it now offers None, Low, High and Max.
+
 ## 1.2.14
 
 Fixes for models downloaded from Hugging Face.
