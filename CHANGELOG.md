@@ -4,6 +4,19 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.17
+
+Qwen4 engine choices, a clearer tool timeline, automatic update checks and better code diagnostics.
+
+- **Qwen4 n-gram table (`agent/engine_options.py`, `agent/engram.py`):** with llama.cpp you can choose in the advanced engine options whether Qwen4's n-gram table stays on the SSD or is loaded into RAM. Strata explains how it handles the table and offers its BasinKV and cold-weight options.
+- **Advanced engine options:** ordered from most to least important, so the common settings come first.
+- **Tool timeline (`agent/ui/app/chat/chat.js`, `agent/ui/app/chat/composer.js`, `agent/agent.py`):** replies show short progress updates between groups of tool calls, in the order they happened, both live and after reloading a chat.
+- **Tool approval:** the "Authorize tool" dialog is redesigned and takes keyboard focus; Esc denies.
+- **Updates (`agent/desktop_runtime.py`, `agent/engine_updates.py`):** V-Agent looks for engine, app and component updates when it opens and every 30 minutes afterwards.
+- **Draft banner:** the "Recover draft" banner is no longer shown when the agent already saved the file itself in a later step or reply.
+- **Code checks (`agent/verify.py`, `agent/render_check.py`):** Python, JSON, JavaScript and page script errors give the line and column and show the faulty line with a caret; script errors in a page use the page's line numbers.
+- **Interface:** the settings window no longer flickers when it opens, and the model dot turns green when a model is loaded with on-demand weight reading.
+
 ## 1.2.16
 
 Reasoning levels and context limits taken from each model, on every engine.
