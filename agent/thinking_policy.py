@@ -9,19 +9,30 @@ def inspect_template(text):
     from jinja2 import Environment,meta
     try:external=meta.find_undeclared_variables(Environment(extensions=['jinja2.ext.loopcontrols']).parse(text))
     except Exception:external=set()
-    levels=[]
-    for match in re.finditer(r"reasoning_effort\s*(?:==\s*(['\"])(.*?)\1|in\s*\[([^\]]+)\])",text):
-        levels += [match[2]] if match[2] else re.findall(r"['\"]([^'\"]+)['\"]",match[3] or '')
-    levels=[x for x in ('minimal','low','medium','high','xhigh') if x in levels and 'reasoning_effort' in external]
+    found=[]
+    # A template lists its efforts as "in [...]", "in (...)" or "not in (...)", and may compare one with "==".
+    for match in re.finditer(r"reasoning_effort\s*(?:==\s*(['\"])(.*?)\1|(?:not\s+)?in\s*[\[(]([^\]\)]+)[\])])",text):
+        found += [match[2]] if match[2] else re.findall(r"['\"]([^'\"]+)['\"]",match[3] or '')
+    levels=[x for x in ('minimal','low','medium','high','xhigh','off') if x in found and 'reasoning_effort' in external]
     toggle='thinking_option' in external or 'enable_thinking' in external or 'reasoning_effort' in external and bool(re.search(r"reasoning_effort.*?['\"](?:none|off)['\"]",text))
-    choices=(['none'] if toggle else [])+levels
+    choices=(['none'] if toggle else [])+[x for x in levels if x!='off']
     if toggle and not levels:choices+=['think']
     return {'mode':'levels' if levels else 'toggle' if toggle else 'fixed','choices':choices,
             'switch':'thinking_option' if 'thinking_option' in external and 'enable_thinking' not in external else 'enable_thinking',
-            'default':('high' if 'high' in choices else 'think' if toggle and not levels else choices[-1] if choices else 'default')}
+            'default':('high' if 'high' in choices else 'think' if toggle and not levels else choices[-1] if choices else 'default'),
+            # Qwen4 takes "off" as a level and refuses any other: "none" is sent as "off", and never both switches.
+            'off_level':'off' if 'off' in levels else None,'levels':levels}
 
 def capability(model,kind='strata'):
-    if kind=='rust':return {'mode':'toggle','choices':['none','think'],'default':'think','source':'Strata Rust · enable_thinking'}
+    if kind=='rust':
+        # Strata Rust runs the model's own template: its levels come from there (the plain toggle is the fallback).
+        try:
+            cfg=json.loads(Path(model['config']).read_text(encoding='utf-8-sig'))
+            args=cfg.get('args',[]);path=model.get('path') or args[args.index('--model')+1]
+            stat=Path(path).stat();info=inspect_template(_embedded(str(path),stat.st_mtime_ns,stat.st_size))
+            if info['mode']!='fixed':return {**info,'source':'Strata Rust · plantilla del modelo'}
+        except (OSError,ValueError,KeyError,IndexError):pass
+        return {'mode':'toggle','choices':['none','think'],'default':'think','source':'Strata Rust · enable_thinking'}
     if kind=='maya':
         cfg=(model or {}).get('maya_config',{})
         choices=cfg.get('schema',{}).get('effort_options', ['low','high','max'])
@@ -64,4 +75,8 @@ def apply(payload,value,info):
     if info.get('switch')=='thinking_option':kwargs['thinking_option']='off' if value=='none' else 'on'
     else:kwargs['enable_thinking']=value!='none'
     if info['mode']=='levels':
-        payload['reasoning_effort']=value;kwargs['reasoning_effort']=value
+        level=info.get('off_level') if value=='none' else value
+        payload['reasoning_effort']=level
+        # A template that takes "off" as a level refuses enable_thinking next to reasoning_effort (llama.cpp's
+        # own default enable_thinking=true with reasoning_effort "off" is a 500): send the level only on top.
+        if not info.get('off_level'):kwargs['reasoning_effort']=level

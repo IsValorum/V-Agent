@@ -612,6 +612,9 @@ function fitComposerRow(){
   const steps=['scope','ctx','tools','response','model'],applied=[];   // the model name shortens last
   row.dataset.fit='';
   for(const step of steps){if(!overflowing())break;applied.push(step);row.dataset.fit=applied.join(' ');}
+  // With the word hidden the button would be announced as just its number, so it keeps a name of its own.
+  const mcpBtn=document.getElementById('mcpBtn');
+  if(mcpBtn){if(applied.includes('tools'))mcpBtn.setAttribute('aria-label',uiText('Tools')+' '+(document.getElementById('toolCount')?.textContent||''));else mcpBtn.removeAttribute('aria-label');}
 }
 if(typeof window!=='undefined'&&typeof ResizeObserver==='function'){
   const startFit=()=>{

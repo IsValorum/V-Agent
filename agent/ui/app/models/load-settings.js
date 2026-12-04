@@ -229,12 +229,11 @@ function setupEngineOptions(){
   syncEngineOptions();
 }
 function syncEngineOptionsButton(){
-  const button=document.getElementById('mayaQuickAdvanced');
   const open=!!window.VALWindows?.isOpen('engineOptions');
-  if(button)button.setAttribute('aria-expanded',String(open));
+  // Both buttons open the same window: the one on the engine card and the one in the Load tab.
+  for(const button of document.querySelectorAll('#mayaQuickAdvanced,#engineOptionsOpen'))button.setAttribute('aria-expanded',String(open));
   const count=engineOptionsChanged();
-  const badge=document.getElementById('engineOptionsBadge');
-  if(badge){badge.hidden=!count;badge.textContent=count?String(count):'';badge.title=count?uiText('Cambiadas')+': '+count:'';}
+  for(const badge of document.querySelectorAll('#composerControls .engine-advanced-badge')){badge.hidden=!count;badge.textContent=count?String(count):'';badge.title=count?uiText('Cambiadas')+': '+count:'';}
   const counter=document.getElementById('engineOptionsCount');
   if(counter){counter.hidden=!count;counter.textContent=count?uiText('Cambiadas')+': '+count:'';}
 }

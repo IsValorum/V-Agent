@@ -76,6 +76,12 @@ LLAMA = [
      'label': 'Todos los expertos MoE en la CPU', 'help': 'Deja en RAM todos los expertos y en la GPU el resto del modelo.'},
     {'key': 'override_tensor', 'flag': '--override-tensor', 'kind': 'text', 'pattern': r'[^\s"]{1,400}', 'group': 'gpu',
      'label': 'Ubicación de tensores (avanzado)', 'help': 'Patrón=búfer, por ejemplo exps=CPU para dejar expertos en la CPU.'},
+    {'key': 'moe_cache_mib', 'flag': '--moe-cache-mib', 'kind': 'int', 'min': 0, 'max': 1048576, 'group': 'gpu',
+     'label': 'Caché de expertos en GPU (MiB)',
+     'help': 'VRAM para copiar los expertos que se quedan en la CPU: los más usados pasan a la GPU y la generación puede ir hasta el doble de rápido.'},
+    {'key': 'ple', 'flag': '--ple', 'kind': 'text', 'pattern': r'[^"\r\n]{1,600}', 'group': 'memory',
+     'label': 'Tabla n-gram alternativa (Qwen4)',
+     'help': 'Archivo de la tabla n-gram que se usa en lugar de la que trae el quant: más precisa o más pequeña.'},
     {'key': 'numa', 'flag': '--numa', 'kind': 'choice', 'choices': ['distribute', 'isolate', 'numactl'], 'group': 'gpu',
      'label': 'Optimización NUMA', 'help': 'Solo para equipos con varios nodos de memoria (varios procesadores).'},
     # Context (RoPE / YaRN)

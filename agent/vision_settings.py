@@ -6,7 +6,7 @@ from model_import import _atomic_json, _path, _metadata
 from draft_settings import argument
 
 
-_VISION_ARCHS = ('qwen35moe', 'gemma4', 'inkling2_loop', 'inkling2', 'clover_moe')
+_VISION_ARCHS = ('qwen35moe', 'qwen4exp', 'gemma4', 'inkling2_loop', 'inkling2', 'clover_moe')
 
 
 def describe(config_path):

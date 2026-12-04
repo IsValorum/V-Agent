@@ -343,11 +343,14 @@
    through the text ("Delete this conversation?" over the reply). They keep the glass rim with a fuller fill. */
 :root[data-ui-style=liquid] :is(.val-confirm,.tool-approval):not(#_){background:color-mix(in srgb,var(--panel) 82%,transparent)!important;}
 
-/* Composer buttons stay on one row, always (a narrow window wrapped "Sandbox - Ask" onto a second row). The model
-   name shortens with an ellipsis first; then fitComposerRow() (composer.js) drops labels in order of importance,
-   leaving their icons: access label, context numbers, "Tools" word, reply setting. */
+/* Composer buttons stay on one row, always (a narrow window wrapped "Sandbox - Ask" onto a second row). When the
+   buttons do not fit, fitComposerRow() (composer.js) drops labels in order of importance, leaving their icons:
+   access label, context numbers, "Tools" word, reply setting; the model name shortens last. Nothing wraps, whatever
+   the user dragged to the right side: only the left side shrinks, so the send button is never cut off. */
 #composerLeft,#composerRight{flex-wrap:nowrap!important;}
 #composerLeft{overflow:hidden;}
+#composerRight{flex:none;}
+.composer-tools{flex-wrap:nowrap!important;}
 #composerLeft>*,#composerRight>*{flex-shrink:0;}
 #composerLeft>#modelBtn,#composerRight>#modelBtn{flex-shrink:0;}
 .composer-tools[data-fit~="model"] :is(#composerLeft,#composerRight)>#modelBtn{flex-shrink:1;min-width:46px;}

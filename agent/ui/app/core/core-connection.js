@@ -97,8 +97,9 @@ async function watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSe
       notesBtn.hidden=!fullNotes&&!u.available?.release_url;
       notesBtn.onclick=()=>openReleaseDialog({tag:'V-Agent '+version,notes:fullNotes,url:u.available?.release_url||u.available?.url||''});
       downloadBtn.textContent=uiText('Descargar versión')+' '+version;
-      downloadBtn.hidden=Boolean(u.ready||u.busy);
-      downloadBtn.disabled=Boolean(u.busy);
+      // A check is "busy" too: only a real download (with bytes coming in) hides the button.
+      downloadBtn.hidden=Boolean(u.ready||downloading);
+      downloadBtn.disabled=Boolean(downloading);
       if(u.error&&!u.ready&&!u.busy)downloadBtn.textContent=uiText('Reintentar descarga');
       laterBtn.hidden=false;
       notice.hidden=false;notice.dataset.version=version;

@@ -181,7 +181,7 @@ function pintarPresupuesto(p,signature=budgetSignature()){
   if(p.nivel)partes.push(uiText('Nivel')+' '+p.nivel);
   if((p.fuera||[]).length)partes.push(uiText('Sin enviar')+': '+p.fuera.join(', '));
   el.textContent=partes.join(' · ');
-  el.title=`${limite} tokens es el objetivo del bloque de herramientas; se conservan sus funciones e instrucciones esenciales. ${p.recortes||''}`;
+  el.title=uiText('{} tokens es el objetivo del bloque de herramientas; se conservan sus funciones e instrucciones esenciales.').replace('{}',limite)+` ${p.recortes||''}`;
   // The limit is a soft target (tools are compacted, never removed), so only tools that were
   // actually left out deserve the warning colour.
   el.dataset.bad=(p.fuera||[]).length?'1':'';

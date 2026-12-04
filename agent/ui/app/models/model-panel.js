@@ -174,7 +174,8 @@ function arrangeLoadPane(){
   if(!engine.querySelector('#engineOptionsOpen')){
     const open=document.createElement('button');open.type='button';open.id='engineOptionsOpen';open.className='engine-advanced-btn';
     open.setAttribute('aria-controls','engineOptionsWindow');
-    open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="engine-options-open-label"></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+    open.setAttribute('aria-expanded','false');
+    open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="engine-options-open-label"></span><span class="engine-advanced-badge" hidden></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
     open.onclick=()=>{if(typeof toggleEngineOptions==='function')toggleEngineOptions();};
     engine.append(open);
   }

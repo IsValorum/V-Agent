@@ -585,17 +585,15 @@ def install(a):
             Minor updates were checked every 30 minutes and applied, new versions only every 6 hours: after a minor
             update the app kept saying "minor update applied" while a new version stayed unseen for hours. Now
             the new version is looked for first; when there is one, minor updates for the version being replaced
-            are not applied (the new version brings its own). The release list is read once per check and
-            conditionally (ETag), so checking often costs nothing when nothing changed."""
+            are not applied (the new version brings its own). Both checks run on every pass, so the interface keeps
+            its slow polling while a new version waits; each reads the release list conditionally (ETag), so
+            checking often costs nothing when nothing changed."""
             from app_updates import UPDATES
             from components import COMPONENTS
             app=UPDATES.check()
-            if app.get('available'):
-                # Never download the installer automatically: notify the user and let them choose Download or Later.
-                return not app.get('error')
             minor=COMPONENTS.check()
             if minor.get('error'):return False
-            if minor.get('available'):COMPONENTS.apply()
+            if minor.get('available') and not app.get('available'):COMPONENTS.apply()
             return not app.get('error')
         # Every 10 minutes, as OpenCode does: a version published while V-Agent is open is offered within minutes.
         threading.Thread(target=run_loop,args=(update_step,10*60),daemon=True,name='v-agent-update-check').start()

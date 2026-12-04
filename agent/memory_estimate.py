@@ -151,6 +151,8 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
         if used_swa:notes.append('Caché SWA acotada a la ventana deslizante del modelo.')
     else:notes.append('No hay metadatos suficientes para estimar la caché KV.')
     weights=int(facts.get('dense_bytes',0)+facts.get('expert_bytes',0))
+    split=facts.get('split') or {}
+    if split.get('other_bytes'):weights+=split['other_bytes']     # the other parts of a split model hold more weights
     buffers=max(96*2**20,96*2**20+v['ubatch']*max(embed,1024)*32+v['batch']*max(embed,1024)*4)
     if kind=='strata':
         buffers=max(buffers,int((caps or {}).get('prompt_batch',1024)*1.4*2**20))
@@ -166,12 +168,19 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
             notes.append('Parte de los expertos MoE se queda en la RAM (--n-cpu-moe).')
     cpu=str(gpu_layers)=='0';total=None if cache is None else weights+cache+state+buffers
     gpu=None if total is None else 0 if cpu else gpu_weights+cache+live_state+buffers
-    if m.get('split.count',1)>1:notes.append('Archivo GGUF dividido: estimación parcial de pesos.');total=None;gpu=None
+    if split.get('missing'):
+        notes.append('Faltan partes del modelo: '+', '.join(split['missing']));total=None;gpu=None
+    elif split.get('table_bytes'):
+        # Qwen4's n-gram table: mapped and read on demand, so it is neither VRAM nor resident RAM.
+        notes.append('La tabla n-gram (%.1f GB) se lee del disco bajo demanda y no ocupa VRAM.' % (split['table_bytes']/1e9))
+    elif m.get('split.count',1)>1:notes.append('Archivo GGUF dividido: pesos sumados de todas las partes.')
     notes.append('Buffers aproximados; visión, draft, controladores y asignaciones temporales pueden añadir memoria.')
     return {'estimated':True,'weights':weights,'kv':cache,'recurrent':state,'buffers':buffers,'total':total,'gpu_full_offload':gpu,'cpu_weights':weights-gpu_weights,'context_per_slot':context,'slots':slots,'kv_type':kv,'effective':v,'notes':notes,'architecture':a,
-            'block_count':layers,'moe':bool(facts.get('expert_bytes'))}
+            'block_count':layers,'moe':bool(facts.get('expert_bytes')),'table_bytes':split.get('table_bytes',0)}
 
 def estimate(model,context,kv,settings,kind,layers,caps=None,*,reclaimable_bytes=0,engine_pids=None):
-    result=estimate_facts(inspect(Path(model['path'])),context,kv,settings,kind,layers,caps)
+    from engram import describe
+    facts={**inspect(Path(model['path'])),'split':describe(model['path'])}
+    result=estimate_facts(facts,context,kv,settings,kind,layers,caps)
     result['hardware']=hardware(reclaimable_bytes=reclaimable_bytes,engine_pids=engine_pids) if (reclaimable_bytes or engine_pids) else hardware()
     return result

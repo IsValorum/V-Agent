@@ -708,6 +708,7 @@ class EngineManager:
         with socket.socket() as probe:
             if probe.connect_ex(('127.0.0.1',19383))==0:raise ValueError('El puerto privado 19383 está ocupado; no se ha tocado ese proceso.')
         cfg=self.settings.get('llama',{})
+        newer=None
         import kv_settings
         raw_kv=str(model.get('preferences',{}).get('kv','fp16') or 'fp16').strip().lower()
         llama_kv=kv_settings.map_kv_for_engine('llama',raw_kv,exe if self.kind=='llama' else None)
@@ -734,6 +735,10 @@ class EngineManager:
             if llama_kv not in ('f16','bf16','f32') and options.get('flash_attn') is None and '--flash-attn' in help_txt:
                 options['flash_attn']='on'
             argv+=engine_options.arguments('llama',options,help_txt)
+            # Qwen4's n-gram table (the second file of its quants) stays on disk and off the GPU.
+            import engram
+            argv+=engram.llama_arguments(model['path'],options,help_txt)
+            newer=engram.needs_newer_llama(model['path'],exe)
         if self.kind=='rust':
             argv=[str(exe),'serve','--model',model['path'],'--addr','127.0.0.1:19383','--gpu','--ctx',str(context),'--kv',rust_kv]
             # Strata Rust streams the reasoning inside the reply text: whether this model's turn starts in a
@@ -774,10 +779,13 @@ class EngineManager:
                     self.loaded=model['id'];self.loaded_context=context;self.online=True;preparation.finish();return
                 time.sleep(.3)
             raise TimeoutError(engine+' no terminó de cargar en diez minutos.')
-        except Exception:
+        except Exception as error:
             self.stop()
             if preparation.cancelled.is_set():preparation.finish_cancelled()
             else:preparation.fail('No se pudo cargar con '+engine+'; revisa el diagnóstico de carga.')
+            if newer and isinstance(error,ValueError):
+                import engram
+                raise ValueError(str(error)+' '+engram.llama_build_message(*newer)) from None
             raise
 
     def maya_health(self):

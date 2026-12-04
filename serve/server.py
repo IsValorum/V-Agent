@@ -6681,7 +6681,7 @@ def make_handler(svc: Service):
         def _openai(self, req):
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
-            messages, tools, kw = openai_to_messages(req)
+            messages, tools, kw = openai_to_messages(req, levels=effort_levels(svc.template))
             self._no_local_images(messages)
             if tool_choice_of(req.get("tool_choice"))[0] == "none":   # as the Responses route: no tools are offered
                 tools = None
@@ -6928,14 +6928,14 @@ def make_handler(svc: Service):
             read for the same request, rendered and tokenized - the model does not run."""
             counter = svc.counter_for(req.get("model"))     # #38: another installed model's, its engine not started
             req = counter.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked, levels=effort_levels(counter.template))
             stop_strings(req)                                 # the same 400 as the request itself would get
             check_request_sampling(req)                       # ... likewise a sampling field of the wrong type
             self._json(200, {"input_tokens": len(counter.encode_prompt(messages, tools, kw, store=False))})
 
         def _anthropic(self, req):
             req = svc.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked, levels=effort_levels(svc.template))
             self._no_local_images(messages)
             if tool_choice_of(req.get("tool_choice"))[0] == "none":   # Anthropic's {"type": "none"}: no tools offered
                 tools = None
@@ -7723,6 +7723,19 @@ def model_card_sampling(arch, thinking) -> dict:
     """The model card's sampling for the family `arch` and the thinking state ({} for an unknown or unset family)."""
     sets = MODEL_CARD_SAMPLING.get(arch) if arch else None
     return dict(sets["thinking" if thinking else "instruct"]) if sets else {}
+
+
+def effort_levels(template):
+    """The reasoning efforts the model's own template accepts (None: the Strata template's own set).
+
+    Qwen4's template takes xhigh, high, low and off, and raises on anything else (medium included), so a
+    request's effort is mapped onto what this model really has.
+    """
+    try:
+        from agent.thinking_policy import inspect_template
+        return inspect_template(getattr(template, "source", "") or "").get("levels") or None
+    except Exception:
+        return None
 
 
 def default_model_name(cfg: dict) -> str:

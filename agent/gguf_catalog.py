@@ -15,7 +15,7 @@ _expert=re.compile(r'\.ffn_(gate|up|down|gate_up)_exps\.weight$')
 
 def inspect(path):
     path=Path(path).resolve();stat=path.stat()
-    key=[os.path.normcase(str(path)),stat.st_size,stat.st_mtime_ns,4]
+    key=[os.path.normcase(str(path)),stat.st_size,stat.st_mtime_ns,5]
     ident=hashlib.sha256(key[0].encode()).hexdigest()
     with _lock:
         item=_memory.get(ident)
@@ -37,7 +37,7 @@ def inspect(path):
                  'attention.sliding_window_pattern','attention.shared_kv_layers','attention.recurrent_layers',
                  'full_attention_interval','shortconv.l_cache','kda.head_dim',
                  'ssm.conv_kernel','ssm.state_size','ssm.group_count','ssm.time_step_rank','ssm.inner_size',
-                 'dspark.markov_rank','block_size')]
+                 'dspark.markov_rank','block_size','embedding_length_per_layer_input','ple.layers','ple.ngram_size')]
         ordered=sorted(gguf.tensors,key=lambda t:t.offset)
         split_count=meta.get('split.count',1)
         data_end=max(0,stat.st_size-gguf.data_start) if not isinstance(split_count,int) or split_count<=1 else None

@@ -17,8 +17,8 @@ ROOT = CONFIG_ROOT
 PROFILES = ROOT / 'agent' / 'model-profiles.json'
 ASSETS = ROOT / 'agent' / 'model-assets'
 IMPORT_LOCK = threading.Lock()
-SUPPORTED = {'qwen35moe','clover_moe','glm5-next','glm5next','gemma4','deepseek4','lfm2moe','flint','kolibri1','inkling2_loop','inkling2'}
-FAMILY_NAMES = {'qwen35moe':'Qwen MoE','clover_moe':'Clover MoE','glm5-next':'GLM','glm5next':'GLM','gemma4':'Gemma 4','deepseek4':'DeepSeek 4','lfm2moe':'LFM2 MoE','flint':'Flint','kolibri1':'Kolibri','inkling2_loop':'Inkling 2','inkling2':'Inkling 2'}
+SUPPORTED = {'qwen35moe','qwen4exp','clover_moe','glm5-next','glm5next','gemma4','deepseek4','lfm2moe','flint','kolibri1','inkling2_loop','inkling2'}
+FAMILY_NAMES = {'qwen35moe':'Qwen MoE','qwen4exp':'Qwen 4','clover_moe':'Clover MoE','glm5-next':'GLM','glm5next':'GLM','gemma4':'Gemma 4','deepseek4':'DeepSeek 4','lfm2moe':'LFM2 MoE','flint':'Flint','kolibri1':'Kolibri','inkling2_loop':'Inkling 2','inkling2':'Inkling 2'}
 
 
 def _metadata(path):

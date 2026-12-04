@@ -343,3 +343,6 @@ function persistConv() {
   if (c) { if(c.title==='Nuevo chat')c.title=title; c.messages = JSON.parse(JSON.stringify(messages)); c.ts = Date.now();if(messages.at(-1)?.run_id)c.last_run=messages.at(-1).run_id; }
   saveConvsLS(); renderConvs();
 }
+// The banner, the toggle's name and the chat title are written here, and #chatwrap is not one of the
+// translator's observed roots: write them again whenever the language changes.
+window.VALI18n?.onChange?.(syncTemporaryBadge);
