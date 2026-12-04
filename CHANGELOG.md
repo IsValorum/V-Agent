@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.14
+
+Fixes for models downloaded from Hugging Face.
+
+- **Models (`agent/agent.py`, `agent/desktop_runtime.py`, `agent/ui/app/models/models.js`):**
+  - Starting the engine with a model just downloaded or added from a list works: its tokenizer is prepared first, instead of the engine refusing to start.
+  - A downloaded model is added for every local engine (Strata, llama.cpp, Strata Rust), whichever is active, so it is ready as soon as an engine supports its architecture.
+  - Finished downloads reach the model selector even when the Models window was closed.
+
 ## 1.2.13
 
 Qwen4-35B-A3B support, plus the fixes of a manual review of the interface and the update channel.
