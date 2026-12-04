@@ -1037,27 +1037,6 @@ PROGRESS_RULE = ("While you work with tools, write one short sentence before eac
                  "you are about to do or what you just found (for example: \"Reading the config to find the port.\"). "
                  "Keep these updates brief and do not repeat them in the final answer.")
 
-# The most a round of agent work may think before it acts, by effort.  A Qwen4 reply planned a 40 KB page for 63,000
-# tokens of thinking (58 minutes at 23 tok/s) before writing it, and thought again at length over its own code
-# instead of editing it.  At the budget the engine closes the thinking the model's own way and the model acts
-# (calls a tool or answers); the next round may think again.  Chat without tools has no budget.
-AGENT_THINKING_BUDGET = {"minimal": 2048, "low": 4096, "medium": 8192, "high": 16384, "xhigh": 32768, "max": 32768}
-
-
-def agent_thinking_budget(effort, window, messages, tools):
-    """Thinking tokens for one round of agent work, or None (no thinking).  Never more than leaves the answer room in
-    the window (as Unsloth Studio's window_budget does): room - max(room/4, min(room/2, 1024)), the prompt estimated
-    high (agent_resilience.CHARS_PER_TOKEN), so a long thought cannot fill the window and leave no answer."""
-    if not effort or effort in ("none", "off"):
-        return None
-    import agent_resilience
-    budget = AGENT_THINKING_BUDGET.get(effort, AGENT_THINKING_BUDGET["high"])
-    if window:
-        room = int(window) - int(agent_resilience.chars(messages, tools) / agent_resilience.CHARS_PER_TOKEN)
-        if room > 0:
-            budget = min(budget, max(256, room - max(room // 4, min(room // 2, 1024))))
-    return budget
-
 
 def _tool_rule(names, full_access):
     if names <= {"web_search", "web_visit"}:
@@ -1914,11 +1893,6 @@ def _run_chat_stream(body, control=None):
         if tools and not wrap_up:
             payload["tools"] = tools
             payload["strata_tool_drafts"] = True
-            budget = agent_thinking_budget(effort, ventana, messages, tools)
-            if budget:
-                # Strata reads reasoning_budget_tokens, llama.cpp thinking_budget_tokens; both close the thinking
-                # the model's own way and let it go on to act.
-                payload["reasoning_budget_tokens"] = payload["thinking_budget_tokens"] = budget
         if body.get("native_stream") is True and not tools:
             # No tool orchestration is needed. Preserve native SSE frames without
             # decoding and encoding every token through a second JSON protocol.

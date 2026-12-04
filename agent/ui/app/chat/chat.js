@@ -461,31 +461,56 @@ if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.h
 // where the text stood when it began (textAt), so updates written between tool rounds show between their
 // groups instead of all tools on top and all text below. Calls with no text between them form one group.
 // Null for replies saved before calls kept their place (they keep the old layout).
-function toolSegments(text,trace){
+// With the reasoning and calls that also kept where it stood (thinkAt), the thinking of each round shows as its own
+// block ({think}) after the tools before it, instead of growing the first block.
+function toolSegments(text,trace,reasoning){
   if(!trace?.length||!trace.every(call=>Number.isFinite(call.textAt)))return null;
-  const segments=[];let pos=0,group=null;
+  const thinking=typeof reasoning==='string'&&reasoning.length>0&&trace.every(call=>Number.isFinite(call.thinkAt));
+  const segments=[];let pos=0,rpos=0,group=null;
   for(const call of trace){
+    if(thinking){
+      const at=Math.min(Math.max(call.thinkAt,rpos),reasoning.length),piece=reasoning.slice(rpos,at);
+      if(piece.trim()){segments.push({think:piece});group=null;}
+      rpos=at;
+    }
     const at=Math.min(Math.max(call.textAt,pos),text.length),between=text.slice(pos,at);
     if(between.trim()){segments.push({text:between});group=null;pos=at;}
     if(!group){group={calls:[]};segments.push(group);}
     group.calls.push(call);
   }
+  if(thinking&&reasoning.slice(rpos).trim())segments.push({think:reasoning.slice(rpos)});
   segments.push({text:text.slice(pos)});
   return segments;
 }
-function renderToolTimeline(row,text,trace){
-  const segments=toolSegments(text,trace);
-  if(!segments){renderToolTrace(row,trace);return text;}
-  for(const segment of segments.slice(0,-1)){
+// The first block of thinking (the reply's top "Thinking") and the timeline below it: a reasoning split by round
+// keeps its first piece on top; one that is not (no calls, an older reply) stays whole on top.
+function thinkingLayout(text,trace,reasoning){
+  const segments=toolSegments(text,trace,reasoning);
+  const split=Boolean(segments&&reasoning&&trace.every(call=>Number.isFinite(call.thinkAt)));
+  const top=!split?(reasoning||''):segments[0]?.think!==undefined?segments[0].think:'';
+  const timeline=segments?segments.slice(0,-1).filter((segment,index)=>!(split&&index===0&&segment.think!==undefined)):null;
+  return {segments,top,timeline,tail:segments?segments.at(-1).text:text};
+}
+function thinkBlock(text){
+  const think=document.createElement('details');think.className='think';
+  const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');
+  const body=document.createElement('div');body.className='think-body';renderRich(body,text);
+  think.append(summary,body);return think;
+}
+function renderToolTimeline(row,text,trace,reasoning){
+  const layout=thinkingLayout(text,trace,reasoning);
+  if(!layout.segments){renderToolTrace(row,trace);return text;}
+  for(const segment of layout.timeline){
     if(segment.calls)renderToolTrace(row,segment.calls,trace);
+    else if(segment.think!==undefined)row.append(thinkBlock(segment.think));
     else{const update=document.createElement('div');update.className='bubble tool-update';renderRich(update,segment.text.trim());row.append(update);}
   }
-  return segments.at(-1).text;
+  return layout.tail;
 }
-function recordToolEvent(trace,event,textAt) {
+function recordToolEvent(trace,event,textAt,thinkAt) {
   let call=event.id?trace.find(item=>item.id===event.id):null;
   if(!call&&event.type==='tool_result')call=trace.findLast(item=>item.name===event.name&&!Object.hasOwn(item,'result'));
-  if(!call){call={id:event.id||'tool-'+(trace.length+1),name:event.name,args:event.args||{}};if(Number.isFinite(textAt))call.textAt=textAt;trace.push(call);}
+  if(!call){call={id:event.id||'tool-'+(trace.length+1),name:event.name,args:event.args||{}};if(Number.isFinite(textAt))call.textAt=textAt;if(Number.isFinite(thinkAt))call.thinkAt=thinkAt;trace.push(call);}
   const {type,delta,...fields}=event;
   Object.assign(call,fields);
   if (type === 'tool_draft' && typeof delta === 'string') {
@@ -692,10 +717,12 @@ function renderChat(skipIndex=-1) {
       card.append(summary,body);row.append(card);
     }else{
     if(message.role==='assistant') {
-      if(message.reasoning_content){const think=document.createElement('details');think.className='think';const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');const content=document.createElement('div');content.className='think-body';renderRich(content,message.reasoning_content);think.append(summary,content);row.append(think);}
+      // the first round's thinking on top; later rounds' thinking shows after the tools before it (renderToolTimeline)
+      const top=thinkingLayout(String(message.content||''),message.tool_trace,message.reasoning_content||'').top;
+      if(top)row.append(thinkBlock(top));
     }
     // An assistant reply shows its updates between its tool groups; the bubble keeps what came after the last.
-    const textContent=message.role==='assistant'?renderToolTimeline(row,String(message.content||''),message.tool_trace):String(message.content||'');
+    const textContent=message.role==='assistant'?renderToolTimeline(row,String(message.content||''),message.tool_trace,message.reasoning_content||''):String(message.content||'');
     if(message.role==='user'||textContent.trim()){
       const bubble=document.createElement('div');bubble.className='bubble';
       if(message.role==='user'){

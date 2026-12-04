@@ -434,35 +434,47 @@ async function generateResponse(replaceIndex=null) {
     paintFrame=0;
     lastPaint=performance.now();
     // Text written before a tool call is an update: it stays above that call's group, and the bubble below
-    // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).
-    const segments=toolSegments(finalText,toolTrace)||(toolTrace.length?[{calls:toolTrace},{text:finalText}]:[{text:finalText}]);
-    const tail=segments.at(-1).text;
+    // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).  Thinking done
+    // after a tool round shows as its own block after those tools; the top block keeps the first round's.
+    const layout=thinkingLayout(finalText,toolTrace,finalReasoning);
+    const timeline=layout.segments?layout.timeline:toolTrace.length?[{calls:toolTrace}]:[];
+    const tail=layout.tail;
+    const topReasoning=layout.top;
+    const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
     // showed when it retries or strips raw call markers). Groups are only redrawn when their calls changed.
     {
       const callsChanged = traceDirty;
       traceDirty = false;
-      segments.slice(0,-1).forEach((segment,index)=>{
+      timeline.forEach((segment,index)=>{
+        const kind=segment.calls?'calls':segment.think!==undefined?'think':'text';
         let view=traceViews[index];
-        if(view&&Boolean(segment.calls)!==view.classList.contains('tool-trace')){for(const old of traceViews.splice(index))old.remove();view=null;}
+        if(view&&view._kind!==kind){for(const old of traceViews.splice(index))old.remove();view=null;}
         if(!view){
           const holder=document.createElement('div');
-          if(segment.calls)view=renderToolTrace(holder,segment.calls,toolTrace);
+          if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace);
+          else if(kind==='think'){view=thinkBlock('');view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
           else{view=document.createElement('div');view.className='bubble tool-update';}
-          bubble.before(view);traceViews[index]=view;
-        }else if(segment.calls&&(callsChanged||view._trace?.length!==segment.calls.length))updateToolTrace(view,segment.calls,toolTrace);
-        if(!segment.calls&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim());}
+          view._kind=kind;bubble.before(view);traceViews[index]=view;
+        }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length))updateToolTrace(view,segment.calls,toolTrace);
+        if(kind==='text'&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim());}
+        if(kind==='think'){
+          // the newest block is the one being written while the model thinks after a tool round
+          const live=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
+          view.dataset.streaming=String(live);
+          const label=view.querySelector('summary');if(label)label.textContent=uiText(live?'Pensando…':'Pensamiento');
+          if((view.open||streamComplete)&&view._think!==segment.think){renderRich(view.querySelector('.think-body'),segment.think,{streaming:!streamComplete});view._think=segment.think;}
+        }
       });
-      for(const old of traceViews.splice(segments.length-1))old.remove();
+      for(const old of traceViews.splice(timeline.length))old.remove();
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;
-    const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
-    think.hidden=!hasReasoning;
-    const activelyThinking=!streamComplete&&hasReasoning&&!finalText&&!toolsRunning;
+    think.hidden=!topReasoning;
+    const activelyThinking=!streamComplete&&Boolean(topReasoning)&&!timeline.length&&!finalText&&!toolsRunning;
     think.dataset.streaming=String(activelyThinking);
     if(thinkSummary)thinkSummary.textContent=uiText(activelyThinking?'Pensando…':'Pensamiento');
-    if((think.open||streamComplete)&&finalReasoning!==paintedReasoning){renderRich(thinkBody,finalReasoning,{streaming:!streamComplete});paintedReasoning=finalReasoning;}
+    if((think.open||streamComplete)&&topReasoning!==paintedReasoning){renderRich(thinkBody,topReasoning,{streaming:!streamComplete});paintedReasoning=topReasoning;}
     if(tail.trim()){
       bubble.hidden=false;
       bubble.classList.remove('stream-status');
@@ -532,7 +544,7 @@ async function generateResponse(replaceIndex=null) {
       else if(event.type==='content'){finalText+=event.text||'';setGenerationPhase(generation,'writing');}
       else if(event.type==='content_fixed'){finalText=event.text||'';}   // reemplazo: el agente quito marcas de llamada crudas
       else if(['tool_draft','tool','tool_state','tool_result'].includes(event.type)){
-        recordToolEvent(toolTrace,event,finalText.length);
+        recordToolEvent(toolTrace,event,finalText.length,finalReasoning.length);
         traceDirty = true;
         if(event.type==='tool_result'&&event.notice?.kind==='context')generation.usage=null;
         if(!finalText)streamNote=uiText(event.type==='tool_draft'?'Redactando llamada…':event.type==='tool_result'?'Preparando respuesta…':'Consultando herramienta…');

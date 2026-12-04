@@ -94,7 +94,9 @@ class Sessions:
                     elif kind in ('content','reasoning'):reply['content' if kind=='content' else 'reasoning_content']+=event.get('text','')
                     elif kind in ('content_fixed','reasoning_fixed'):reply['content' if kind=='content_fixed' else 'reasoning_content']=event.get('text','')
                     elif kind in ('tool','tool_draft','tool_state','tool_result'):
-                        trace=traces.setdefault(event['id'],{})
+                        # where the text and the thinking stood when the call began, as the page records them
+                        # (chat.js recordToolEvent): the reply shows its updates and later thinking between rounds
+                        trace=traces.setdefault(event['id'],{'textAt':len(reply['content']),'thinkAt':len(reply['reasoning_content'])})
                         if kind=='tool_draft':trace['draftText']=trace.get('draftText','')+event.get('delta','')
                         trace.update({k:v for k,v in event.items() if k not in ('type','delta')})
                     elif kind=='done':

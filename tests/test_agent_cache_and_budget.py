@@ -1,5 +1,4 @@
-"""A reply's own tokens are reused in the next round, the thinking closes the way the template writes it, and agent
-rounds think within a budget."""
+"""A reply's own tokens are reused in the next round, and the thinking closes the way the template writes it."""
 import sys
 import unittest
 from pathlib import Path
@@ -92,28 +91,6 @@ class ThinkCloseTests(unittest.TestCase):
         self.assertEqual(closed_as_written(REASONING_WRAP_UP, '</think>', None), REASONING_WRAP_UP)
         self.assertEqual(closed_as_written(REASONING_WRAP_UP, '<channel|>', '\n<channel|>'),
                          REASONING_WRAP_UP.replace('</think>\n\n', '<channel|>'))
-
-
-class AgentBudgetTests(unittest.TestCase):
-    def test_agent_rounds_think_within_a_budget_by_effort(self):
-        import agent
-        self.assertIsNone(agent.agent_thinking_budget('none', 0, [], []))
-        self.assertEqual(agent.agent_thinking_budget('low', 0, [], []), 4096)
-        self.assertEqual(agent.agent_thinking_budget('high', 0, [], []), 16384)
-        self.assertEqual(agent.agent_thinking_budget('xhigh', 262144, [{'role': 'user', 'content': 'x'}], []), 32768)
-
-    def test_the_thinking_leaves_the_answer_room_in_the_window(self):
-        import agent
-        messages = [{'role': 'user', 'content': 'x' * 255000}]        # about 85,000 tokens in a 99,328 window
-        budget = agent.agent_thinking_budget('high', 99328, messages, [])
-        self.assertLess(budget, 16384)
-        self.assertGreater(budget, 1000)
-
-    def test_the_budget_reaches_strata_and_llama(self):
-        source = (ROOT / 'agent/agent.py').read_text(encoding='utf-8')
-        self.assertIn('payload["reasoning_budget_tokens"] = payload["thinking_budget_tokens"] = budget', source)
-        manager = (ROOT / 'agent/engine_manager.py').read_text(encoding='utf-8')
-        self.assertIn("if self.kind=='llama':allowed.add('thinking_budget_tokens')", manager)
 
 
 class SceneSummaryTests(unittest.TestCase):
