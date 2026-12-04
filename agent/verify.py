@@ -16,11 +16,14 @@ class _Scripts(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=False)
         self.blocks = []
+        # The page line each script starts on: its errors are reported with the page's own line numbers.
+        self.lines = []
         self.current = None
 
     def handle_starttag(self, tag, attrs):
         if tag == 'script':
             self.current = (dict(attrs), [])
+            self.lines.append(self.getpos()[0])
 
     def handle_data(self, data):
         if self.current is not None:
@@ -34,10 +37,46 @@ class _Scripts(HTMLParser):
 
 
 def scripts(html):
+    return _parse_scripts(html).blocks
+
+
+def _parse_scripts(html):
     parser = _Scripts()
     parser.feed(html)
     parser.close()
-    return parser.blocks
+    return parser
+
+
+def _snippet(texto, line, column=None):
+    """The line an error is on, and a caret under the column when it is known: a model fixes what it can see
+    far more reliably than "line 4" alone."""
+    lines = texto.splitlines()
+    if not isinstance(line, int) or not 1 <= line <= len(lines):
+        return ''
+    code = lines[line - 1].replace('\t', ' ').rstrip()
+    start = 0
+    if len(code) > 160:
+        # A long (minified) line: the part around the column.
+        start = max(0, min(len(code) - 160, (column or 1) - 80))
+        code = ('…' if start else '') + code[start:start + 160] + ('…' if start + 160 < len(code) else '')
+        start -= 1 if start else 0
+    if not code.strip():
+        return ''
+    caret = ('\n    ' + ' ' * max(0, column - 1 - start) + '^') if isinstance(column, int) and column >= 1 else ''
+    return '\n    ' + code + caret
+
+
+_PLACE = re.compile(r'^line (\d+)(?:, column (\d+))?: ')
+
+
+def _placed(error, texto, offset=0):
+    """`line N[, column C]: …` with the code under it; offset turns a script's lines into the page's."""
+    match = _PLACE.match(error or '')
+    if not match:
+        return error
+    line, column = int(match[1]), int(match[2]) if match[2] else None
+    head = 'line %d%s: ' % (line + offset, ', column %d' % column if column else '')
+    return head + error[match.end():] + _snippet(texto, line, column)
 
 
 def _es_modulo(cuerpo):
@@ -75,8 +114,16 @@ def _sintaxis(cuerpo, module=None, mantener=False):
             return 'Syntax checker could not run: '+str(error)[:160]
         if result.returncode == 0:
             return None
-        lines = [line for line in result.stderr.replace(str(path), 'code').splitlines() if line.strip()]
-        detail = next((line for line in lines if 'SyntaxError:' in line), '')
+        raw = result.stderr.replace(str(path), 'code').splitlines()
+        lines = [line for line in raw if line.strip()]
+        detail = next((line.strip() for line in lines if 'Error:' in line), '')
+        # node prints "code:2", the line, a caret under the column and "SyntaxError: …": said as
+        # "line 2, column 16: SyntaxError: …" (the caller shows the code under it).
+        where = next((re.search(r':(\d+)\s*$', line) for line in lines[:1]), None)
+        if where and detail:
+            caret = next((line for line in raw[1:4] if line.strip() == '^' or re.fullmatch(r'\s*\^+\s*', line)), None)
+            column = caret.index('^') + 1 if caret else None
+            return 'line %s%s: %s' % (where[1], ', column %d' % column if column else '', detail[:300])
         return ' '.join(lines[:3]+([detail] if detail else []))[:600] or 'Syntax error.'
 
 
@@ -84,7 +131,9 @@ _NO_COMPROBADO = 'NOT CHECKED: '
 
 
 def verificar_html(html, ruta=None):
-    blocks = scripts(html)
+    parsed = _parse_scripts(html)
+    blocks = parsed.blocks
+    starts = {id(body): line for (_, body), line in zip(blocks, parsed.lines)}
     executable = [(attrs, body) for attrs, body in blocks if body.strip()
         and 'src' not in attrs and (attrs.get('type') or '').strip().lower() in JAVASCRIPT_TYPES]
     info = {'language':'html', 'scripts':len(blocks), 'chars_js':sum(len(body) for _, body in executable),
@@ -98,7 +147,8 @@ def verificar_html(html, ruta=None):
             if error and error.startswith(_NO_COMPROBADO):
                 unchecked.append('Script %d: %s' % (index, error[len(_NO_COMPROBADO):]))
             elif error:
-                errors.append('Script %d: %s' % (index, error))
+                # The page's line, not the script's: "line 1" of the third script is not line 1 of the file.
+                errors.append('Script %d: %s' % (index, _placed(error, body, starts.get(id(body), 1) - 1)))
     finally:
         if navegador:
             try:
@@ -127,11 +177,20 @@ def verificar_contenido(texto, ruta):
                 # It compiles; now what fails only when it runs (undefined names, missing modules...).
                 import code_insight
                 errores, avisos = code_insight.python(texto, ruta)
+                errores = [_placed(error, texto) for error in errores]
                 info['checker'] = 'compile+pyflakes'
                 return {'ok':not errores,'checked':True,'errores':errores,'avisos':avisos,'info':info}
             json.loads(texto)
             return {'ok':True,'checked':True,'errores':[],'avisos':[],'info':info}
-        except (SyntaxError, ValueError) as error:
+        except SyntaxError as error:
+            # "line 4, column 13: expected ':'" and the line with a caret (was "expected ':' (a.py, line 4)").
+            return {'ok':False,'checked':True,'errores':[_placed('line %d%s: %s' % (
+                error.lineno or 0, ', column %d' % error.offset if error.offset else '', error.msg), texto)
+                if error.lineno else str(error)],'avisos':[],'info':info}
+        except json.JSONDecodeError as error:
+            return {'ok':False,'checked':True,'errores':[_placed('line %d, column %d: %s' % (error.lineno, error.colno, error.msg), texto)],
+                    'avisos':[],'info':info}
+        except ValueError as error:
             return {'ok':False,'checked':True,'errores':[str(error)],'avisos':[],'info':info}
     if extension in ('.toml','.xml','.svg','.yaml','.yml'):
         try:
@@ -157,7 +216,7 @@ def verificar_contenido(texto, ruta):
         if error and error.startswith(_NO_COMPROBADO):
             return {'ok':False if extra_errors else None,'checked':bool(extra_errors),'errores':extra_errors,
                     'avisos':[error[len(_NO_COMPROBADO):]] + extra_warnings,'info':info}
-        errores = ([error] if error else []) + extra_errors
+        errores = ([_placed(error, texto)] if error else []) + extra_errors
         return {'ok':not errores,'checked':True,'errores':errores,'avisos':extra_warnings,'info':info}
     if extension == '.java':
         return _java(texto, ruta, info)

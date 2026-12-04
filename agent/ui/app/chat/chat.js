@@ -415,11 +415,19 @@ function updateToolTrace(section,trace,full=section._full||trace) {
   const completedTargets=new Set(full.filter(c=>c.status==='completed'&&c.ok!==false&&(['fs_write','fs_edit'].includes(toolName(c))&&c.args?.path||toolName(c)==='fs_copy'&&(c.args?.destination||c.args?.destino))).map(c=>String(toolName(c)==='fs_copy'?(c.args.destination||c.args.destino):c.args.path).split(/[\\/]/).pop().toLowerCase()));
   const callTarget=c=>c.args?.path?String(c.args.path).split(/[\\/]/).pop():c.file_path?String(c.file_path).split(/[\\/]/).pop().replace(/^[0-9a-f]{32}-/i,''):'';
   const anyRunning=full.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
-  const latest=!anyRunning?full.findLast(c=>{
+  // A draft the agent already recovered by itself is no draft to recover: the banner confused people when the
+  // agent repeated the write (a retry, draft_resume) in this reply or a later one. Recovered = a later write
+  // saved the same file, or, when the failed call never said which file, any later write saved one.
+  const savedName=c=>c.status==='completed'&&c.ok!==false&&['fs_write','fs_edit','fs_copy'].includes(toolName(c))?String((toolName(c)==='fs_copy'?(c.args?.destination||c.args?.destino):c.args?.path)||'').split(/[\\/]/).pop().toLowerCase():null;
+  const owner=typeof messages!=='undefined'&&Array.isArray(messages)?messages.findIndex(m=>m.tool_trace===full):-1;
+  const laterReplies=owner>=0?messages.slice(owner+1).flatMap(m=>m.role==='assistant'&&Array.isArray(m.tool_trace)?m.tool_trace:[]):[];
+  const latest=!anyRunning?full.findLast((c,index)=>{
     const failed=c.ok===false||['error','blocked','interrupted','missing'].includes(c.status);
     if(!failed||toolName(c)!=='fs_write')return false;
-    const t=callTarget(c).toLowerCase();
-    return (!t||!completedTargets.has(t))&&Boolean(c.draft_id||fileFromDraft(c));
+    const t=(callTarget(c)||fileFromDraft(c)?.filename||'').toLowerCase();
+    const after=[...full.slice(index+1),...laterReplies].map(savedName).filter(name=>name!==null);
+    if(t?completedTargets.has(t)||after.includes(t):after.length>0)return false;
+    return Boolean(c.draft_id||fileFromDraft(c));
   }):null;
   const pendingCall=latest&&trace.includes(latest)?latest:null;
   section.querySelector('.draft-recovery-banner')?.remove();
@@ -734,6 +742,9 @@ function renderChat(skipIndex=-1) {
     for(const card of row.querySelectorAll('details.tool')){const view=views.get(index+':'+card.dataset.traceId);if(view){card.open=true;const sent=card.querySelector('.model-result');if(sent)sent.open=view.sent;card.querySelectorAll('pre').forEach((pre,i)=>pre.scrollTop=view.scroll[i]||0);}}
   });
   while (chat.childNodes.length > position) chat.lastChild.remove();
+  // Earlier replies keep their drawn rows: a draft banner there is checked again, since a later reply may
+  // have saved that file since.
+  for(const banner of chat.querySelectorAll('.draft-recovery-banner')){const section=banner.closest('.tool-trace');if(section?._trace)updateToolTrace(section,section._trace,section._full);}
   scrollDown();
   syncFollowButton();
   syncTurnNav();

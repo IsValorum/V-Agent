@@ -594,7 +594,10 @@ def sintaxis_js(codigo, module=False, mantener=False):
             return {"comprobado": True, "error": None}
         texto = ((detalle.get("exception") or {}).get("description") or detalle.get("text") or "SyntaxError").split("\n")[0]
         linea = (detalle.get("lineNumber") or 0) + (0 if module else 1)
-        return {"comprobado": True, "error": "line %d: %s" % (max(1, linea), texto[:300])}
+        # The column too (0-based in CDP): verify shows the line with a caret under it.
+        columna = detalle.get("columnNumber")
+        donde = "line %d" % max(1, linea) + (", column %d" % (columna + 1) if isinstance(columna, int) else "")
+        return {"comprobado": True, "error": "%s: %s" % (donde, texto[:300])}
 
     with _CANDADO:
         if not _SESION.vivo() or (time.time() - _SESION.usado > INACTIVO_S):

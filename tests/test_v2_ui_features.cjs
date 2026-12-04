@@ -204,6 +204,24 @@ class FakeElement {
   chatCtx.updateToolTrace(sec, trace);
   assert.equal(group.open, true, 'updating completed trace keeps user open state');
   assert(overviewLabel.textContent.includes('2 herramientas'), `expected 2 herramientas, got ${overviewLabel.textContent}`);
+
+  // Draft banner: shown for a failed write nobody repeated, hidden once the agent saved the file itself.
+  const banner = t => {
+    const r = new FakeElement('div'); r.className = 'msg assistant'; chatRoot.appendChild(r);
+    return Boolean(chatCtx.renderToolTrace(r, t).querySelector('.draft-recovery-banner'));
+  };
+  const failed = (path, id = 'd1') => ({ id: 'w1', name: 'pc__fs_write', arguments: { path }, args: { path }, status: 'error', ok: false, draft_id: id, result: 'cut off' });
+  const saved = path => ({ id: 'w2', name: 'pc__fs_write', arguments: { path }, args: { path }, status: 'completed', ok: true, result: 'saved' });
+  assert.equal(banner([failed('web/index.html')]), true, 'a failed write nobody repeated offers the draft');
+  assert.equal(banner([failed('web/index.html'), saved('web/index.html')]), false, 'the agent saved the same file itself: no banner');
+  assert.equal(banner([failed('web/index.html'), saved('web/other.html')]), true, 'saving a different file does not recover this one');
+  const unnamed = failed(''); delete unnamed.args.path; delete unnamed.arguments.path;
+  assert.equal(banner([unnamed, saved('web/index.html')]), false, 'a write without a name counts as recovered by any later save');
+  chatCtx.messages = [{ role: 'assistant', tool_trace: null }, { role: 'assistant', tool_trace: [saved('index.html')] }];
+  const earlier = [failed('index.html')];
+  chatCtx.messages[0].tool_trace = earlier;
+  vm.runInContext('var messages = this.messages;', chatCtx);
+  assert.equal(banner(earlier), false, 'a later reply that saved the file also counts as recovered');
 }
 
 // ---------------------------------------------------------------------------
