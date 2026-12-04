@@ -851,6 +851,12 @@ def kv_of(cfg_path):
 
 def start_server(cfg, lazy=False):
     global _SERVER_PROCESS
+    # A model added from a list is only registered: its tokenizer is extracted before its first load. Starting
+    # the engine with that model ("Encender motor", or a start that picked it) skipped the step, and the
+    # server refused to start ("the model's tokenizer is missing"). Every start finishes it first; once done
+    # this only reads the config.
+    from model_import import prepare_local_model
+    prepare_local_model(cfg)
     argv = command("strata-server", "--engine", "strata",
                "--config", str(cfg), "--host", "127.0.0.1", "--port", str(ENGINE_PORT), "--mcp-config", WEB_MCP)
     if lazy:

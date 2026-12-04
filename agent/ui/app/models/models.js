@@ -125,7 +125,10 @@
     const libraryActions=document.querySelector('#controls-model .model-library-actions');
     if(libraryActions)libraryActions.after(transferTrigger);else document.getElementById('controls-model').append(transferTrigger);
     const syncTransferBtn=()=>transferTrigger.setAttribute('aria-expanded',String(!!window.VALWindows?.isOpen('transfer')));transferTrigger.onclick=()=>{if(window.VALWindows?.isOpen('transfer'))window.VALWindows.close('transfer');else window.VALWindows?.open('transfer');syncTransferBtn();};if(transferWin)window.VALWindows?.register('transfer',transferWin,{onOpen:()=>{scan();fillExportModels();pollMove();syncTransferBtn();},onClose:syncTransferBtn});
-    window.VALWindows?.register('models',win,{onOpen:()=>{refreshJobs();if(!document.querySelector('#hubResults .hub-item'))search();},onClose:()=>clearInterval(poll)});
+    window.VALWindows?.register('models',win,{onOpen:()=>{refreshJobs();if(!document.querySelector('#hubResults .hub-item'))search();},onClose:()=>{}});
+    // Downloads keep being followed with the window closed (a 26 GB download is rarely watched): when one
+    // ends, the model selector is refreshed. Stopping here left a downloaded, registered model out of the
+    // selector until the window was opened again. Polling stops by itself once nothing is downloading.
     const query=win.querySelector('#hubQuery');query.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(search,380);};
     query.onkeydown=event=>{if(event.key==='Enter'){clearTimeout(searchTimer);search();}};
     win.querySelector('#hubSort').onchange=search;win.querySelector('#hubKind').onchange=search;
