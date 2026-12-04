@@ -1028,6 +1028,17 @@ def tool_rule(tools, full_access=False):
     names = {t["function"]["name"].split("__")[-1] for t in tools or []}
     if not names:
         return ""
+    return _tool_rule(names, full_access) + " " + PROGRESS_RULE
+
+
+# The interface shows the reply as it happened (text, then the tools it ran, then more text): a sentence
+# before each group of calls lets the user follow the work while it runs.
+PROGRESS_RULE = ("While you work with tools, write one short sentence before each group of tool calls saying what "
+                 "you are about to do or what you just found (for example: \"Reading the config to find the port.\"). "
+                 "Keep these updates brief and do not repeat them in the final answer.")
+
+
+def _tool_rule(names, full_access):
     if names <= {"web_search", "web_visit"}:
         return ("You can look things up on the web with the tools listed above. When the answer needs current or outside "
                 "information, search and read the sources instead of guessing; otherwise answer directly.")

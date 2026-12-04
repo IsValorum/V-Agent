@@ -209,7 +209,8 @@ def install(a):
             if exe.is_file():
                 from runtime_paths import strata_vision_executable
                 sync_managed_configs(CONFIG_ROOT,exe,lambda:strata_vision_executable())
-    updates=Updates(manager.builds,on_change=_on_engine_update);updates.check();a.PROVIDERS=manager;strata_auto=a.VRAM_AUTO;a.VRAM_AUTO=strata_auto and manager.kind=='strata'
+    updates=Updates(manager.builds,on_change=_on_engine_update);updates.check(max_age=0);   # every opening looks for every engine
+    a.PROVIDERS=manager;strata_auto=a.VRAM_AUTO;a.VRAM_AUTO=strata_auto and manager.kind=='strata'
     def _notes_summary(notes,limit=160):
         text=str(notes or '').strip()
         if not text:return ''

@@ -92,7 +92,8 @@ def llama_arguments(path, options, help_text):
         args += ['-ot', TABLE_TENSOR + '=CPU']
     if not options.get('load_mode') and not options.get('no_mmap') and '--load-mode' in help_text:
         args += ['--load-mode', 'mmap']
-    if not options.get('lazy_mode') and '--lazy-mode' in help_text:
+    # The table's place (engine options: SSD or RAM) is the user's when chosen; else it stays on the SSD.
+    if not options.get('lazy_mode') and options.get('ple_placement') is None and '--lazy-mode' in help_text:
         args += ['--lazy-mode', 'on']
     return args
 

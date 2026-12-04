@@ -79,6 +79,10 @@ LLAMA = [
     {'key': 'moe_cache_mib', 'flag': '--moe-cache-mib', 'kind': 'int', 'min': 0, 'max': 1048576, 'group': 'gpu',
      'label': 'Caché de expertos en GPU (MiB)',
      'help': 'VRAM para copiar los expertos que se quedan en la CPU: los más usados pasan a la GPU y la generación puede ir hasta el doble de rápido.'},
+    {'key': 'ple_placement', 'flag': '--lazy-mode', 'kind': 'choice', 'choices': ['on', 'off'], 'group': 'memory', 'archs': ['qwen4exp'],
+     'labels': {'on': 'En el SSD (se lee bajo demanda)', 'off': 'En la RAM (cargada entera)'},
+     'label': 'Tabla n-gram de Qwen4: SSD o RAM',
+     'help': 'Dónde vive la tabla n-gram (11–21 GB). En el SSD apenas usa RAM y lee solo las filas que necesita; en la RAM carga la tabla entera al empezar y responde algo más rápido si te sobra memoria. Nunca va a la VRAM. Auto = en el SSD.'},
     {'key': 'ple', 'flag': '--ple', 'kind': 'text', 'pattern': r'[^"\r\n]{1,600}', 'group': 'memory',
      'label': 'Tabla n-gram alternativa (Qwen4)',
      'help': 'Archivo de la tabla n-gram que se usa en lugar de la que trae el quant: más precisa o más pequeña.'},
@@ -136,6 +140,24 @@ STRATA = [
      'label': 'Vocabulario del borrador', 'help': 'El bloque que adivina elige entre los primeros N tokens del vocabulario.'},
     {'key': 'no_graphs', 'flag': '--no-graphs', 'kind': 'bool', 'group': 'performance',
      'label': 'Sin grafos CUDA', 'help': 'Lanza los kernels uno a uno. Solo para diagnosticar problemas.'},
+    {'key': 'ple_note', 'flag': None, 'kind': 'note', 'group': 'memory', 'archs': ['qwen4exp'],
+     'label': 'Tabla n-gram de Qwen4: SSD o RAM',
+     'help': 'Strata la lee siempre del SSD bajo demanda y nunca la sube a la VRAM; si queda RAM libre de sobra (la tabla más 4 GiB) la va pasando a la RAM por su cuenta. Este motor no permite fijarla; para elegir, usa llama.cpp.'},
+    {'key': 'basinkv', 'flag': '--basinkv', 'kind': 'bool', 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+     'label': 'BasinKV: contexto largo con poca VRAM',
+     'help': 'Deja en VRAM solo una parte fija de la caché de atención y guarda el resto en la RAM. Permite contextos muy largos (hasta 256K) en tarjetas de 6–8 GB.'},
+    {'key': 'basinkv_resident', 'flag': '--basinkv-resident', 'kind': 'int', 'min': 256, 'max': 1048576, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+     'label': 'BasinKV: tokens en VRAM por capa', 'help': 'Parte de la caché que se queda en VRAM, múltiplo de 256 (por defecto 2048).'},
+    {'key': 'basinkv_kv_quant', 'flag': '--basinkv-kv-quant', 'kind': 'choice', 'choices': ['int8', 'wht_int4'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+     'label': 'BasinKV: formato en RAM', 'help': 'int8 (por defecto) o wht_int4, que ocupa la mitad de RAM.'},
+    {'key': 'basinkv_index', 'flag': '--basinkv-index', 'kind': 'choice', 'choices': ['quest', 'sphere'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+     'label': 'BasinKV: índice en GPU', 'help': 'quest (INT8, por defecto) o sphere (INT4), que usa menos VRAM.'},
+    {'key': 'basinkv_cap', 'flag': '--basinkv-cap', 'kind': 'int', 'min': 1, 'max': 64, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+     'label': 'BasinKV: bloques traídos por paso', 'help': 'Bloques de la RAM que puede usar cada cabeza en cada paso (1–64, por defecto 8).'},
+    {'key': 'cold_lut', 'flag': '--cold-lut', 'kind': 'bool', 'group': 'memory',
+     'label': 'Expertos en RAM en formato LUT', 'help': 'Reempaqueta al cargar los expertos que se quedan en RAM para que la CPU los calcule más rápido.'},
+    {'key': 'cold_q2_lut', 'flag': '--cold-q2-lut', 'kind': 'bool', 'group': 'memory',
+     'label': 'Expertos en RAM comprimidos a 2 bits', 'help': 'Como el anterior, pero los comprime a 2 bits: la mitad de RAM y más velocidad, con respuestas algo distintas.'},
     {'key': 'vram_pool', 'flag': '--vram-pool', 'kind': 'bool', 'group': 'memory',
      'label': 'Reservar la VRAM al cargar', 'help': 'Toma de una vez la VRAM libre (menos la reserva) para la caché de expertos.'},
     {'key': 'kv_whole', 'flag': '--kv-whole', 'kind': 'bool', 'group': 'memory',
@@ -178,6 +200,8 @@ STRATA = [
      'label': 'Todos los expertos en la CPU', 'help': 'No guarda expertos en VRAM (menos VRAM, más lento).'},
     {'key': 'any_node', 'flag': '--any-node', 'kind': 'bool', 'group': 'gpu',
      'label': 'Hilos en cualquier nodo NUMA', 'help': 'Solo para equipos con varios nodos de memoria.'},
+    {'key': 'defer_rank', 'flag': '--defer-rank', 'kind': 'int', 'min': -1, 'max': 1024, 'group': 'experimental',
+     'label': 'Calcular aparte expertos poco relevantes', 'help': 'Experimental: un experto de la CPU poco relevante se calcula mientras la GPU sigue con la siguiente capa (-1 = desactivado). Más rápido, respuestas algo distintas.'},
     {'key': 'tail_skip', 'flag': '--tail-skip', 'kind': 'int', 'min': 0, 'max': 1024, 'group': 'experimental',
      'label': 'Omitir expertos poco usados (posición)', 'help': 'Experimental: salta un experto de fuera de VRAM poco relevante. Puede bajar la calidad.'},
     {'key': 'route_top', 'flag': '--route-top', 'kind': 'int', 'min': 0, 'max': 1024, 'group': 'experimental',
@@ -220,13 +244,37 @@ MAYA_MANAGED = ('--backend', '--cache-gb', '--chunk', '--config', '--context', '
                 '--models-dir', '--mtp', '--mtp-max-t', '--no-vision', '--pack', '--parallel', '--ple-gguf', '--prefill',
                 '--prefill-chunk', '--reserve-gb', '--reserve-mib', '--suffix-draft', '--tp', '--turbo', '--vision',
                 '--vram-reserve-mib', '--gguf-dir', '--download-model', '--setup', '--no-start')
+# Shown from what matters most to what is least used: groups in GROUPS' order, options in this order within them.
+IMPORTANCE = {
+    'llama': ['flash_attn', 'threads', 'threads_batch', 'warmup', 'cont_batching', 'prio', 'repack', 'op_offload',
+              'ple_placement', 'ple', 'load_mode', 'cache_ram', 'kv_offload', 'context_shift', 'mlock', 'no_mmap',
+              'lazy_mode', 'cache_reuse', 'cache_idle_slots', 'checkpoint_min_step', 'kv_unified', 'swa_full',
+              'cpu_moe', 'moe_cache_mib', 'override_tensor', 'device', 'main_gpu', 'split_mode', 'tensor_split',
+              'cpu_range', 'cpu_range_batch', 'numa',
+              'mmproj_offload', 'image_max_tokens', 'image_min_tokens', 'reasoning_budget', 'lora',
+              'rope_scaling', 'rope_freq_scale', 'rope_freq_base', 'yarn_orig_ctx', 'yarn_ext_factor', 'yarn_attn_factor'],
+    'strata': ['threads', 'prompt_batch', 'batch', 'lookup', 'window', 'batch_mtp', 'draft_vocab', 'loop_bf16',
+               'prompt_int8', 'no_graphs',
+               'ple_note', 'basinkv', 'basinkv_resident', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap',
+               'vram_pool', 'ram_experts_mib', 'lock_experts', 'cold_lut', 'cold_q2_lut', 'conversation_cache_mib',
+               'kv_resident', 'kv_whole', 'expert_swaps', 'attn_requant', 'prompt_cache_every',
+               'conversation_cache_slots', 'conversation_cache_min_tokens', 'conversation_cache_min_free_mib',
+               'stage_mib', 'stage_ahead', 'stage_read_mib', 'cpu_share',
+               'no_gpu_experts', 'layer_split', 'expert_gpu', 'expert_gpu_reserve_mib', 'any_node',
+               'tail_skip', 'defer_rank', 'skip_weight', 'route_top', 'cache_bias'],
+    'rust': ['mtp', 'threads', 'chunk', 'parallel', 'cache_ram', 'vram_margin', 'device', 'backend', 'lora',
+             'llama_numerics', 'fixed_experts'],
+}
+for _kind, _options in (('llama', LLAMA), ('strata', STRATA), ('rust', RUST)):
+    _rank = {key: index for index, key in enumerate(IMPORTANCE[_kind])}
+    _options.sort(key=lambda option: _rank.get(option['key'], len(_rank)))
 CATALOG = {'llama': LLAMA, 'strata': STRATA, 'rust': RUST}
 # Engines whose options are only the ones their executable lists (no fixed catalog), with the flags
 # V-Agent already sets for them elsewhere.
 DISCOVERED_ONLY = {'maya': frozenset(MAYA_MANAGED)}
 ENGINES = tuple(CATALOG) + tuple(DISCOVERED_ONLY)
 GROUPS = [('performance', 'Rendimiento'), ('memory', 'Memoria y caché'), ('gpu', 'GPU y CPU'),
-          ('vision', 'Visión'), ('context', 'Contexto extendido (RoPE)'), ('adapters', 'Adaptadores y razonamiento'),
+          ('vision', 'Visión'), ('adapters', 'Adaptadores y razonamiento'), ('context', 'Contexto extendido (RoPE)'),
           ('experimental', 'Experimental'), ('extra', 'Otras opciones del motor')]
 KEYS = {option['key'] for options in CATALOG.values() for option in options}
 
@@ -365,6 +413,9 @@ def help_text(kind, exe):
 
 def supported(option, text):
     """The flag is listed as an option (not just mentioned in another option's description)."""
+    if option['kind'] == 'note':
+        # Information only (how the engine handles something it offers no option for): shown with the engine's list.
+        return bool(text)
     return bool(re.search(r'(^|[\s,])' + re.escape(option['flag']) + r'(?=[\s,=\[<]|$)', text, re.M))
 
 
@@ -378,7 +429,7 @@ def catalog(kind, text):
 
 def _check(option, value):
     kind = option['kind']
-    if value is None:
+    if value is None or kind == 'note':
         return None
     if kind in ('bool', 'switch'):
         if type(value) is not bool:
@@ -464,7 +515,10 @@ def arguments(kind, values, text, arch=None):
     args = []
     for option in CATALOG.get(kind, []) + discover_extra_options(kind, text):
         value = (values or {}).get(option['key'])
-        if value is None or not supported(option, text) or not _arch_ok(option, arch):
+        if value is None or option['kind'] == 'note' or not supported(option, text) or not _arch_ok(option, arch):
+            continue
+        # The n-gram table's place is --lazy-mode too: when it is chosen, it is the one passed.
+        if option['key'] == 'lazy_mode' and (values or {}).get('ple_placement') is not None:
             continue
         if option['key'].startswith('flag__') and option['kind'] in ('int', 'float') and isinstance(value, str):
             try:

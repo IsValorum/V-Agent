@@ -94,7 +94,14 @@ function setupSegmentedSliders(){
   // The web font changes every button's width once it loads: place the pills again then.
   document.fonts?.ready?.then(()=>requestAnimationFrame(syncAll));
   // Event-driven refresh when windows/sections open or the viewport changes (no global MutationObserver or polling timer).
-  document.addEventListener('fw:open',()=>requestAnimationFrame(scan),true);
+  // A window that opens places its pills at once, without sliding: one frame later (as before) they slid
+  // in from where they were while the window faded in, a twitch on every opening.
+  document.addEventListener('fw:open',event=>{
+    const inside=[...(event.target.querySelectorAll?.(groups)||[])];
+    inside.forEach(attach);
+    for(const group of inside){const pill=group.querySelector(':scope>.seg-pill');if(!pill)continue;pill.classList.add('seg-instant');place(group);requestAnimationFrame(()=>requestAnimationFrame(()=>pill.classList.remove('seg-instant')));}
+    requestAnimationFrame(scan);
+  },true);
   document.addEventListener('toggle',()=>requestAnimationFrame(syncAll),true);
   window.addEventListener('resize',()=>requestAnimationFrame(syncAll));
 }

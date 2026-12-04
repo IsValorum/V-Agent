@@ -302,6 +302,8 @@ function renderEngineOptions(){
       const row=document.createElement('div');row.className='setting-row engine-option';row.dataset.option=option.key;
       const id='engopt_'+option.key,label=document.createElement('label');label.htmlFor=id;label.textContent=uiText(option.label);
       const help=document.createElement('p');help.className='mini engine-option-help';help.textContent=uiText(option.help);
+      // Information only: how the engine handles something it has no option for (Strata and Qwen4's n-gram table).
+      if(option.kind==='note'){row.classList.add('engine-option-note');const title=document.createElement('strong');title.textContent=uiText(option.label);row.append(title,help);body.append(row);continue;}
       const current=engineCurrent[option.key];let control;
       // Every option starts at "Auto": nothing is passed and the engine (or V-Agent) decides. A switch the user
       // can only turn on is a list too, so it has that state; an engine's own "auto" value is the same Auto.

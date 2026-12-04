@@ -429,17 +429,28 @@ async function generateResponse(replaceIndex=null) {
   setBusy(true);renderChat(replaceIndex??-1);
   const box=addAssistantBox(),think=box.querySelector('.think'),thinkSummary=think?.querySelector('summary'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.classList.add('stream-status');bubble.textContent=uiText('Preparando respuesta…');
   showResponseModel(box,generation.provenance);
-  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceView=null,paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;startActivity();
+  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;startActivity();
   function paintStream(){
     paintFrame=0;
     lastPaint=performance.now();
-    if (traceDirty) {
+    // Text written before a tool call is an update: it stays above that call's group, and the bubble below
+    // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).
+    const segments=toolSegments(finalText,toolTrace)||(toolTrace.length?[{calls:toolTrace},{text:finalText}]:[{text:finalText}]);
+    const tail=segments.at(-1).text;
+    if (traceDirty || segments.length-1 !== traceViews.length) {
       traceDirty = false;
-      if (!traceView) {
-        const holder = document.createElement('div');
-        traceView = renderToolTrace(holder, toolTrace);
-        bubble.before(traceView);
-      } else updateToolTrace(traceView, toolTrace);
+      segments.slice(0,-1).forEach((segment,index)=>{
+        let view=traceViews[index];
+        if(view&&Boolean(segment.calls)!==view.classList.contains('tool-trace')){for(const old of traceViews.splice(index))old.remove();view=null;}
+        if(!view){
+          const holder=document.createElement('div');
+          if(segment.calls)view=renderToolTrace(holder,segment.calls,toolTrace);
+          else{view=document.createElement('div');view.className='bubble tool-update';}
+          bubble.before(view);traceViews[index]=view;
+        }else if(segment.calls)updateToolTrace(view,segment.calls,toolTrace);
+        if(!segment.calls&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim());}
+      });
+      for(const old of traceViews.splice(segments.length-1))old.remove();
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;
@@ -449,10 +460,10 @@ async function generateResponse(replaceIndex=null) {
     think.dataset.streaming=String(activelyThinking);
     if(thinkSummary)thinkSummary.textContent=uiText(activelyThinking?'Pensando…':'Pensamiento');
     if((think.open||streamComplete)&&finalReasoning!==paintedReasoning){renderRich(thinkBody,finalReasoning,{streaming:!streamComplete});paintedReasoning=finalReasoning;}
-    if(finalText){
+    if(tail.trim()){
       bubble.hidden=false;
       bubble.classList.remove('stream-status');
-      if(finalText!==paintedBubble){renderRich(bubble,finalText,{streaming:!streamComplete});paintedBubble=finalText;}
+      if(tail!==paintedBubble){renderRich(bubble,tail,{streaming:!streamComplete});paintedBubble=tail;}
     }else if(hasReasoning||hasTools||streamComplete){
       // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.
       bubble.hidden=true;
@@ -518,7 +529,7 @@ async function generateResponse(replaceIndex=null) {
       else if(event.type==='content'){finalText+=event.text||'';setGenerationPhase(generation,'writing');}
       else if(event.type==='content_fixed'){finalText=event.text||'';}   // reemplazo: el agente quito marcas de llamada crudas
       else if(['tool_draft','tool','tool_state','tool_result'].includes(event.type)){
-        recordToolEvent(toolTrace,event);
+        recordToolEvent(toolTrace,event,finalText.length);
         traceDirty = true;
         if(event.type==='tool_result'&&event.notice?.kind==='context')generation.usage=null;
         if(!finalText)streamNote=uiText(event.type==='tool_draft'?'Redactando llamada…':event.type==='tool_result'?'Preparando respuesta…':'Consultando herramienta…');

@@ -75,20 +75,46 @@ function valConfirm({title,message='',confirm='Aceptar',cancel='Cancelar',danger
 window.valConfirm=valConfirm;
 function showToolApproval(event){
   // Plain language first (what and where), readable content second, raw call folded for experts.
-  const dialog=document.createElement('dialog');dialog.className='tool-approval';const title=document.createElement('h3');title.textContent='Autorizar herramienta';
+  // Laid out as a card: an icon for the kind of tool, its name, the target as a chip, the content in a
+  // framed preview, and "Deny" apart from the two ways to allow.
+  const dialog=document.createElement('dialog');dialog.className='tool-approval tool-approval-card';
   const input=event.args&&typeof event.args==='object'?event.args:{};
-  const target=String(input.path||input.url||input.query||input.command||input.destination||input.destino||input.source||input.desde||'');
-  const name=document.createElement('strong');name.textContent=toolTitle(event)+(target&&!input.command?' · '+target:'');
+  const target=String(input.path||input.url||input.query||input.destination||input.destino||input.source||input.desde||'');
+  const tool=String(event.name||'').split('__').pop();
+  const kind=/shell|console|command|exec/.test(tool)?'shell':/^fs_|file|write|edit|copy|delete|move/.test(tool)?'file':/web|browser|url|search|fetch/.test(tool)?'web':'tool';
+  const icons={
+    shell:'<path d="M4 6l5 5-5 5"/><path d="M12 18h8"/>',
+    file:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/>',
+    web:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    tool:'<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>'};
+  const head=document.createElement('div');head.className='tool-approval-head';
+  const badge=document.createElement('span');badge.className='tool-approval-icon';badge.dataset.kind=kind;
+  badge.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[kind]+'</svg>';
+  const titles=document.createElement('div');titles.className='tool-approval-titles';
+  const title=document.createElement('h3');title.textContent=uiText('Autorizar herramienta');
+  const name=document.createElement('strong');name.className='tool-approval-name';name.textContent=uiText(toolTitle(event));
+  titles.append(title,name);head.append(badge,titles);
   const body=typeof input.content==='string'?input.content:typeof input.command==='string'?input.command:typeof input.new_text==='string'?input.new_text:'';
-  const args=document.createElement('pre');args.textContent=body||JSON.stringify(input,null,2);
-  const raw=document.createElement('details');raw.className='tool-approval-raw';const rawSummary=document.createElement('summary');rawSummary.textContent=uiText('Detalles técnicos');const rawText=document.createElement('pre');rawText.textContent=event.name+'\n'+JSON.stringify(input,null,2);raw.append(rawSummary,rawText);
-  const actions=document.createElement('div');
-  const reply=async(allowed,remember=false)=>{try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}name.textContent=error.message;}};
-  const choices=[['Denegar',false,false],...(event.rememberable?[['Permitir siempre en este chat',true,true]]:[]),['Permitir una vez',true,false]];
-  for(const [label,allowed,remember] of choices){const button=document.createElement('button');button.type='button';button.textContent=uiText(label);if(remember)button.title=uiText('No volverá a preguntar por esta herramienta en esta conversación hasta que cierres V-Agent.');button.className='soft-btn'+(label==='Permitir una vez'?' primary':'');button.onclick=()=>reply(allowed,remember);actions.append(button);}
-  // A bare {path}/{url}/{query} is already in the title; showing it again as JSON adds nothing.
+  const parts=[head];
+  if(target){const chip=document.createElement('code');chip.className='tool-approval-target';chip.textContent=target;chip.title=target;parts.push(chip);}
+  // A bare {path}/{url}/{query} is already in the chip; showing it again as JSON adds nothing.
   const onlyTarget=!body&&Object.keys(input).every(key=>['path','url','query'].includes(key));
-  dialog.append(title,name,...(onlyTarget?[]:[args]),...(body?[raw]:[]),actions);dialog.addEventListener('cancel',e=>{e.preventDefault();reply(false);});activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);
+  if(!onlyTarget){
+    const preview=document.createElement('section');preview.className='tool-approval-preview';
+    const label=document.createElement('div');label.className='tool-approval-label';
+    label.textContent=uiText(typeof input.command==='string'?'Comando':body?'Contenido':'Parámetros');
+    const args=document.createElement('pre');args.tabIndex=0;args.textContent=body||JSON.stringify(input,null,2);
+    preview.append(label,args);parts.push(preview);
+  }
+  if(body){
+    const raw=document.createElement('details');raw.className='tool-approval-raw';const rawSummary=document.createElement('summary');rawSummary.textContent=uiText('Detalles técnicos');const rawText=document.createElement('pre');rawText.textContent=event.name+'\n'+JSON.stringify(input,null,2);raw.append(rawSummary,rawText);parts.push(raw);
+  }
+  const actions=document.createElement('div');actions.className='tool-approval-actions';
+  const status=document.createElement('p');status.className='tool-approval-status';status.setAttribute('role','status');
+  const reply=async(allowed,remember=false)=>{for(const button of actions.querySelectorAll('button'))button.disabled=true;try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}status.textContent=error.message;for(const button of actions.querySelectorAll('button'))button.disabled=false;}};
+  const choices=[['Denegar',false,false],...(event.rememberable?[['Permitir siempre en este chat',true,true]]:[]),['Permitir una vez',true,false]];
+  for(const [label,allowed,remember] of choices){const button=document.createElement('button');button.type='button';button.textContent=uiText(label);if(remember)button.title=uiText('No volverá a preguntar por esta herramienta en esta conversación hasta que cierres V-Agent.');button.className='soft-btn'+(label==='Permitir una vez'?' primary':label==='Denegar'?' tool-approval-deny':'');button.onclick=()=>reply(allowed,remember);actions.append(button);}
+  dialog.append(...parts,status,actions);dialog.addEventListener('cancel',e=>{e.preventDefault();reply(false);});activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);
 }
 
 

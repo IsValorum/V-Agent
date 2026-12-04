@@ -292,13 +292,15 @@ async function openFileHistory(path){
   }catch(error){note(error.message);dialog.close();}
 }
 
-function renderToolTrace(row,trace) {
+function renderToolTrace(row,trace,full=trace) {
   if(!trace?.length)return null;
   const section=document.createElement('section');section.className='tool-trace';section.setAttribute('aria-label',uiText('Actividad de herramientas'));row.append(section);
-  updateToolTrace(section,trace);return section;
+  updateToolTrace(section,trace,full);return section;
 }
-function updateToolTrace(section,trace) {
-  section._trace=trace;
+// trace: the calls this group shows; full: every call of the reply (a file a later group wrote again is no
+// pending draft here).
+function updateToolTrace(section,trace,full=section._full||trace) {
+  section._trace=trace;section._full=full;
   let group=section.querySelector(':scope > details.tool-trace-group');
   if(!group){
     group=document.createElement('details');group.className='tool-trace-group';group.open=false;
@@ -410,14 +412,16 @@ function updateToolTrace(section,trace) {
       const pending=document.createElement('p');pending.className='tool-note';pending.textContent=uiText(call.status==='running'?'Esperando resultado…':call.status==='interrupted'?'Se detuvo la respuesta antes de recibir el resultado.':call.status==='missing'?'No llegó el resultado de esta llamada.':'Este chat no guardó el resultado. Regenera la respuesta para registrar nuevas llamadas.');body.append(pending);
     }
   });
-  const completedTargets=new Set(trace.filter(c=>c.status==='completed'&&c.ok!==false&&(['fs_write','fs_edit'].includes(toolName(c))&&c.args?.path||toolName(c)==='fs_copy'&&(c.args?.destination||c.args?.destino))).map(c=>String(toolName(c)==='fs_copy'?(c.args.destination||c.args.destino):c.args.path).split(/[\\/]/).pop().toLowerCase()));
+  const completedTargets=new Set(full.filter(c=>c.status==='completed'&&c.ok!==false&&(['fs_write','fs_edit'].includes(toolName(c))&&c.args?.path||toolName(c)==='fs_copy'&&(c.args?.destination||c.args?.destino))).map(c=>String(toolName(c)==='fs_copy'?(c.args.destination||c.args.destino):c.args.path).split(/[\\/]/).pop().toLowerCase()));
   const callTarget=c=>c.args?.path?String(c.args.path).split(/[\\/]/).pop():c.file_path?String(c.file_path).split(/[\\/]/).pop().replace(/^[0-9a-f]{32}-/i,''):'';
-  const pendingCall=!running?trace.findLast(c=>{
+  const anyRunning=full.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
+  const latest=!anyRunning?full.findLast(c=>{
     const failed=c.ok===false||['error','blocked','interrupted','missing'].includes(c.status);
     if(!failed||toolName(c)!=='fs_write')return false;
     const t=callTarget(c).toLowerCase();
     return (!t||!completedTargets.has(t))&&Boolean(c.draft_id||fileFromDraft(c));
   }):null;
+  const pendingCall=latest&&trace.includes(latest)?latest:null;
   section.querySelector('.draft-recovery-banner')?.remove();
   if(pendingCall){
     const file=fileFromDraft(pendingCall),target=callTarget(pendingCall)||file?.filename||'';
@@ -445,10 +449,35 @@ function updateToolTrace(section,trace) {
   }
 }
 if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
-function recordToolEvent(trace,event) {
+// The reply as it happened: text the model wrote, then the tools it ran, then more text... Each call keeps
+// where the text stood when it began (textAt), so updates written between tool rounds show between their
+// groups instead of all tools on top and all text below. Calls with no text between them form one group.
+// Null for replies saved before calls kept their place (they keep the old layout).
+function toolSegments(text,trace){
+  if(!trace?.length||!trace.every(call=>Number.isFinite(call.textAt)))return null;
+  const segments=[];let pos=0,group=null;
+  for(const call of trace){
+    const at=Math.min(Math.max(call.textAt,pos),text.length),between=text.slice(pos,at);
+    if(between.trim()){segments.push({text:between});group=null;pos=at;}
+    if(!group){group={calls:[]};segments.push(group);}
+    group.calls.push(call);
+  }
+  segments.push({text:text.slice(pos)});
+  return segments;
+}
+function renderToolTimeline(row,text,trace){
+  const segments=toolSegments(text,trace);
+  if(!segments){renderToolTrace(row,trace);return text;}
+  for(const segment of segments.slice(0,-1)){
+    if(segment.calls)renderToolTrace(row,segment.calls,trace);
+    else{const update=document.createElement('div');update.className='bubble tool-update';renderRich(update,segment.text.trim());row.append(update);}
+  }
+  return segments.at(-1).text;
+}
+function recordToolEvent(trace,event,textAt) {
   let call=event.id?trace.find(item=>item.id===event.id):null;
   if(!call&&event.type==='tool_result')call=trace.findLast(item=>item.name===event.name&&!Object.hasOwn(item,'result'));
-  if(!call){call={id:event.id||'tool-'+(trace.length+1),name:event.name,args:event.args||{}};trace.push(call);}
+  if(!call){call={id:event.id||'tool-'+(trace.length+1),name:event.name,args:event.args||{}};if(Number.isFinite(textAt))call.textAt=textAt;trace.push(call);}
   const {type,delta,...fields}=event;
   Object.assign(call,fields);
   if (type === 'tool_draft' && typeof delta === 'string') {
@@ -584,7 +613,8 @@ function renderMessageFiles(row,message) {
   if(box&&box.dataset.signature===signature)return;
   if(!box){
     box=document.createElement('div');box.className='message-files';box.setAttribute('aria-label',uiText('Archivos creados o editados'));
-    const anchor=row.querySelector(':scope > .bubble')||row.querySelector(':scope > .tool-trace')||row.querySelector(':scope > details.think');
+    // After the answer: the last bubble (updates between tool groups are bubbles too), else the last tool group.
+    const anchor=[...row.querySelectorAll(':scope > .bubble:not(.tool-update)')].at(-1)||[...row.querySelectorAll(':scope > .tool-trace, :scope > .bubble')].at(-1)||row.querySelector(':scope > details.think');
     if(anchor)anchor.after(box);else row.append(box);
   }
   box.dataset.signature=signature;box.replaceChildren();
@@ -655,9 +685,9 @@ function renderChat(skipIndex=-1) {
     }else{
     if(message.role==='assistant') {
       if(message.reasoning_content){const think=document.createElement('details');think.className='think';const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');const content=document.createElement('div');content.className='think-body';renderRich(content,message.reasoning_content);think.append(summary,content);row.append(think);}
-      renderToolTrace(row,message.tool_trace);
     }
-    const textContent=String(message.content||'');
+    // An assistant reply shows its updates between its tool groups; the bubble keeps what came after the last.
+    const textContent=message.role==='assistant'?renderToolTimeline(row,String(message.content||''),message.tool_trace):String(message.content||'');
     if(message.role==='user'||textContent.trim()){
       const bubble=document.createElement('div');bubble.className='bubble';
       if(message.role==='user'){

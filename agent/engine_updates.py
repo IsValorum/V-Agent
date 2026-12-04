@@ -130,12 +130,15 @@ class Updates:
     def snapshot(self):
         with self.lock:return {**self.state,'busy':self.busy,'installing':self.installing,'installed':active_installations(),'progress':dict(self.progress) if self.progress else None}
     def save(self):atomic_json(self.root/'status.json',self.state)
-    def check(self,force=False):
+    def check(self,force=False,max_age=6*3600):
+        """Look for new engine builds. force: the user asked (also clears "remind me later"); max_age: how old
+        the last look may be before looking again (0 at start-up: every engine is looked for each time V-Agent
+        opens, so a new PolyStrata shows without searching by hand)."""
         with self.lock:
             if force:
                 self.state['deferred_until']=0
                 self.save()
-            if self.busy or not force and time.time()-self.state.get('checked_at',0)<86400:return self.snapshot()
+            if self.busy or not force and time.time()-self.state.get('checked_at',0)<max_age:return self.snapshot()
             self.busy=True
         def work():
             try:

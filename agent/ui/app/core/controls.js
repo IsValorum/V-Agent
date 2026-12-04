@@ -65,7 +65,8 @@ document.getElementById('toolsWindow')?.addEventListener('fw:close',syncControlB
 
 function setDrawer(open) {
   closeComposerMenu(false);hideHelp();
-  if(open){drawerFocus=document.activeElement;window.VALWindows?.open('settings');document.body.classList.add('appearance-open');if($('#settingsNav'))selectSettingsCategory(settingsCategory);}
+  // The page is filled before the window shows, so nothing in it changes while it fades in.
+  if(open){drawerFocus=document.activeElement;document.body.classList.add('appearance-open');if($('#settingsNav'))selectSettingsCategory(settingsCategory);window.VALWindows?.open('settings');}
   else{window.VALWindows?.close('settings');document.body.classList.remove('appearance-open');drawerFocus?.isConnected&&drawerFocus.focus({preventScroll:true});}
   $('#gear').setAttribute('aria-expanded',String(open));
 }
