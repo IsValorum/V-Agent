@@ -820,6 +820,7 @@ class EngineManager:
         allowed={'model','messages','stream','temperature','top_p','max_tokens','seed','tools','tool_choice','presence_penalty','frequency_penalty'}
         if self.kind in ('llama','rust','maya'):allowed|={'min_p','top_k','reasoning_effort','chat_template_kwargs'}
         if self.kind=='api':allowed.add('reasoning_effort')
+        if self.kind=='llama':allowed.add('thinking_budget_tokens')
         conv_id=conversation_id if conversation_id is not None else payload.get('conversation_id')
         body={k:v for k,v in payload.items() if k in allowed}
         if body.get('max_tokens')==0:body.pop('max_tokens')

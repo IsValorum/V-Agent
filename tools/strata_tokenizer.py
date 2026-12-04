@@ -571,6 +571,48 @@ class PromptEncoder:
             self.entries = [(text, plain, ids, ends, counts)] + [e for e in self.entries if e is not old][:self.keep - 1]
         return list(ids)
 
+    def continued(self, prompt_ids: list[int], generated: list[int]) -> bool:
+        """The engine now holds `prompt_ids` + `generated`: keep that sequence as the prompt's continuation, so the
+        next turn, which sends the reply back as history, is given the reply's own ids.
+
+        WHY.  The model does not always pick the ids a fresh encode of its text gives (a Qwen4 reply of 81,421 tokens
+        re-encodes to 81,416).  Re-encoded, the history differs from what the engine holds a few tokens in, and a
+        hybrid model (Qwen4's linear attention) can only go back to its last checkpoint, the prompt's end: an agent's
+        next round read 82,038 tokens again (two minutes) after a long reply with a tool call.
+
+        Resume points are the special tokens the reply wrote (</think>, <tool_call>, <|im_end|>, ...), at the text
+        offset the decoded reply gives them; encode() resumes from the last one the next prompt's text still agrees
+        with, exactly as from an earlier prompt's.  One whose text before it does not decode cleanly (a character split
+        across it) is skipped.  Nothing is kept when the prompt is not a kept entry or the reply is empty."""
+        if not generated:
+            return False
+        with self.lock:
+            entries = self.entries
+        src = next((e for e in entries if len(e[2]) == len(prompt_ids) and e[2] == prompt_ids), None)
+        if src is None:
+            return False
+        specials = set(self.tok.special_tokens.values())
+        ends, counts = list(src[3]), list(src[4])
+        pieces, pending = [], bytearray()          # decoded up to the last resume point; the bytes after it
+        text_len, n0 = len(src[0]), len(prompt_ids)
+        for k, t in enumerate(generated):
+            pending += self.tok.token_bytes(t)
+            if t in specials:
+                try:
+                    piece = pending.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                pieces.append(piece)
+                pending = bytearray()
+                text_len += len(piece)
+                ends.append(text_len)
+                counts.append(n0 + k + 1)
+        text = src[0] + "".join(pieces) + pending.decode("utf-8", errors="replace")
+        ids = list(prompt_ids) + list(generated)
+        with self.lock:
+            self.entries = [(text, src[1], ids, ends, counts)] + [e for e in self.entries if e is not src][:self.keep - 1]
+        return True
+
     def forget(self, ids: list[int]) -> None:
         """The prompt with these ids was refused: it is not kept."""
         with self.lock:

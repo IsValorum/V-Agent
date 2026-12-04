@@ -646,8 +646,15 @@ def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mante
             # One plain line first: buried inside the JSON, small models overlooked collisions.
             lineas.append('  SCENE ISSUES: '+' | '.join(('%s (%s): %s'%(i.get('kind'),i.get('severity'),i.get('message') or ''))[:240]
                                                         for i in diag['issues'][:4]))
-        if diag.get('available') or diag.get('framework'):
+        if diag.get('issues'):
             lineas.append('  scene diagnostics: '+json.dumps(diag,ensure_ascii=False,separators=(',',':')))
+        elif diag.get('available') or diag.get('framework'):
+            # Nothing wrong: one plain line.  The whole JSON (camera floats, instance colours, empty spatial checks)
+            # with nothing to act on set a Qwen4 reply re-auditing every number in its head instead of finishing.
+            lineas.append('  scene: %s%s, %s meshes, %s instanced (%s instances), no scene issues found'
+                          % (diag.get('framework') or 'unknown framework',
+                             (' r%s' % diag['revision']) if diag.get('revision') else '', diag.get('meshes', '?'),
+                             diag.get('instanced_meshes', 0), diag.get('active_instances', 0)))
         if diag.get('issues'):
             source=pathlib.Path(ruta).read_text(encoding='utf-8',errors='replace').splitlines()
             hints=[{'line':i,'text':line.strip()[:180]} for i,line in enumerate(source,1) if any(token in line for token in ('InstancedMesh','setMatrixAt','.count'))][:18]

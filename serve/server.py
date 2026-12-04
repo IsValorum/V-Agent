@@ -208,6 +208,30 @@ def closed_with(text: str, think_end: str) -> str:
     ends it with <channel|>, its answer right after: a </think> there is text inside the thought, and the model
     thought on until max_tokens (Discussion 60)."""
     return text if think_end == THINK_END else text.replace(THINK_END + "\n\n", think_end)
+
+
+def history_think_close(template, extra: dict | None = None) -> str | None:
+    """What the template writes between an earlier answer's thinking and its text (Qwen3: "\\n</think>\\n\\n", Qwen4:
+    "</think>"), or None when it cannot be told (no thinking in the history, a render error)."""
+    try:
+        text = template.render([{"role": "user", "content": "u"},
+                                {"role": "assistant", "content": "CQZX9", "reasoning_content": "RQZX9"}],
+                               tools=None, add_generation_prompt=False,
+                               **{**(extra or {}), "enable_thinking": True, "preserve_thinking": True})
+    except Exception:
+        return None
+    start, end = text.find("RQZX9"), text.find("CQZX9")
+    return text[start + 5:end] if 0 <= start < end else None
+
+
+def closed_as_written(text: str, think_end: str, written: str | None) -> str:
+    """closed_with(text, think_end), its closing written the way the template writes it in the history (`written`, from
+    history_think_close).  A thought closed otherwise (Qwen4's template has no newlines around </think>) is re-encoded
+    differently in the next turn, and a hybrid model then reads the whole reply again."""
+    closed = closed_with(text, think_end)
+    if not written or think_end not in written or think_end not in closed:
+        return closed
+    return closed[:closed.rfind(think_end)].rstrip("\n") + written
 # #728: opt-in handling of reasoning that repeats whole passages (which the single-token guard above cannot see).
 # "reasoning_loop_recovery": "stop" ends the reply there; "recover" (or true) goes on from the same output with the
 # low-effort instruction in place of the xhigh one.  Both off by default.
@@ -3841,6 +3865,12 @@ class Service:
         prompt from it would send nothing, #351).  Reporting only: requests are checked in prepare()."""
         return int(getattr(self.engine, "max_context", 0) or getattr(self.engine, "known_ctx", 0) or 0)
 
+    def think_close(self) -> str | None:
+        """history_think_close() of this model's template, worked out once."""
+        if not hasattr(self, "_think_close"):
+            self._think_close = history_think_close(self.template, getattr(self, "template_tokens", None))
+        return self._think_close
+
     def reasoning_budget(self, req) -> int | None:
         """#123: the most tokens this request may think, or None: the request's `reasoning_budget_tokens`, else the
         config's.  0 (or less) means no budget, so a request can turn a configured one off.  ValueError (a 400) for
@@ -5158,7 +5188,8 @@ class Service:
                             # #1053: the model wrote its reasoning and stopped before </think>: the client would get
                             # an empty answer.  Close the thinking once and let it answer.
                             close_retried = True
-                            extra = self.tok.encode(closed_with(REASONING_CLOSE, parser.think_end), parse_special=True)
+                            extra = self.tok.encode(closed_as_written(REASONING_CLOSE, parser.think_end, self.think_close()),
+                                                   parse_special=True)
                             if max_new - n - len(extra) >= 1:
                                 print("[strata] the reply ended inside its thinking with no answer: closing the "
                                       "thinking once and continuing (reasoning_close_retry)", flush=True)
@@ -5182,7 +5213,7 @@ class Service:
                         # thinking ended, after the blank line the template puts before a call.
                         if wrap:
                             budget = st["thinking_budget"] = None
-                            text = closed_with(REASONING_WRAP_UP, parser.think_end) + (force or "")
+                            text = closed_as_written(REASONING_WRAP_UP, parser.think_end, self.think_close()) + (force or "")
                         else:
                             text = "\n" * (2 - (len(tail) - len(tail.rstrip("\n")))) + force
                         force = None
@@ -5204,6 +5235,12 @@ class Service:
                             finish = "stop"
                             break
                         prompt = prompt + seg + extra
+                    if self.prompts is not None and not emb and prompt[:len(ids)] == ids:
+                        # the engine holds this request's prompt and the reply's own ids: the next turn's history
+                        # is given those ids (PromptEncoder.continued), not a re-encode that may differ a few in
+                        held = prompt[len(ids):] + seg + ([raw_ids[-1]] if finish == "stop" and raw_ids
+                                                           and raw_ids[-1] in self.stop_ids else [])
+                        self.prompts.continued(ids, held)
                     if cancel.is_set():
                         finish = "cancel"
                     elif looped:
