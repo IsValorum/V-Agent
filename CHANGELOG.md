@@ -4,6 +4,20 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.13
+
+Qwen4-35B-A3B support, plus the fixes of a manual review of the interface and the update channel.
+
+- **Qwen4 models (`agent/engram.py`, `agent/engine_manager.py`, `agent/memory_estimate.py`, `agent/thinking_policy.py`, `serve/frontend.py`, `serve/server.py`, `agent/engine_options.py`):**
+  - Quants shipped as two files keep their n-gram table off the GPU and read it from disk on demand; memory is estimated for split models instead of being refused, and a missing part is reported.
+  - The model's own reasoning efforts (xhigh, high, low, off) are offered on every engine, and "no thinking" is sent in the only way this template accepts.
+  - The architecture is known for import, vision and engine options, with new options for the expert cache on the GPU and for an alternative n-gram table.
+- **Interface (`agent/ui/`):**
+  - Load tab: each section follows its own contents on every engine; the engine options button reports its state and the number of changed options in both places.
+  - Composer: one row even with a button dragged to the right; the tools button keeps its name when its word is hidden; the temporary chat follows a language change.
+  - Updates: the download button no longer blinks during a check; "Actualización" is translated in every language; the tools budget tooltip is translated.
+- **Updates (`agent/desktop_runtime.py`):** both kinds of update are checked on every pass, so the interface keeps its slow polling while a new version waits.
+
 ## 1.2.12
 
 Comprehensive manual code audit and reliability release across engines, tools, security, desktop shell, and UI.
