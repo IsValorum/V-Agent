@@ -7,7 +7,11 @@ from functools import lru_cache
 @lru_cache(maxsize=128)
 def inspect_template(text):
     from jinja2 import Environment,meta
-    try:external=meta.find_undeclared_variables(Environment(extensions=['jinja2.ext.loopcontrols']).parse(text))
+    # transformers' {% generation %} (Qwen4's and LFM2's templates) is no Jinja tag: the parse failed, every
+    # variable looked unused and the reasoning control was disabled. Read as a plain block, as serve/frontend does.
+    code=re.sub(r'({%-?\s*)endgeneration(\s*-?%})',r'\1endif\2',text)
+    code=re.sub(r'({%-?\s*)generation(\s*-?%})',r'\1if true\2',code)
+    try:external=meta.find_undeclared_variables(Environment(extensions=['jinja2.ext.loopcontrols']).parse(code))
     except Exception:external=set()
     found=[]
     # A template lists its efforts as "in [...]", "in (...)" or "not in (...)", and may compare one with "==".
