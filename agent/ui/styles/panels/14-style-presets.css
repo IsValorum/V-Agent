@@ -400,3 +400,22 @@
 .execution-summary .execution-summary-label{color:var(--muted);}
 .execution-summary #executionChangeAccess{grid-column:2;grid-row:1 / span 2;}
 .execution-summary #executionModeHint{grid-column:1 / -1;margin-top:4px;}
+
+/* Sidebar footer: "Configuración", the update pill, "Local" and its help never overflow the sidebar.
+   As the sidebar narrows, the "Local" word goes first, then the pill becomes a dot (its words stay
+   for screen readers and in the button's tooltip). */
+#sidebar .sidebar-foot{container-type:inline-size;min-width:0;}
+#sidebar .sidebar-foot #gear{min-width:0;flex:0 1 auto;white-space:nowrap;}
+#sidebar .sidebar-foot .sidebar-local{flex-shrink:0;}
+@container (max-width:300px){
+  #gear.has-update~.sidebar-local>span:not(#localHelpAnchor){display:none;}
+}
+@container (max-width:250px){
+  #gear .update-pill:not([hidden]){width:8px;height:8px;padding:0;font-size:0;border-width:0;background:var(--accent);flex:none;}
+}
+
+/* Light theme: the secondary grey (--muted) was 56 % text over a pale background, about 3.4:1 — below
+   the 4.5:1 that small text needs. In the light theme it carries more text colour; the dark theme
+   already reached ~5:1 and stays as it was. The "No chats" placeholder no longer fades further. */
+body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
+.history-empty{opacity:1;}

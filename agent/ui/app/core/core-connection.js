@@ -168,6 +168,8 @@ function markUpdateBadge(kind,on){
     pill.textContent=badgeText(updateBadges.app?'Nueva versión':'Actualización');
   }
   gear.classList.toggle('has-update',any);
+  // A narrow sidebar shrinks the pill to a dot; the tooltip still says what is waiting.
+  if(any)gear.title=badgeText('Configuración')+' · '+badgeText(updateBadges.app?'Nueva versión':'Actualización');else gear.removeAttribute('title');
   for(const [category,kindFor] of [['general','app'],['system','engine']]){
     const tab=document.querySelector('#settingsNav [data-category="'+category+'"]');if(!tab)continue;
     let dot=tab.querySelector('.update-tab-pill');
