@@ -4,6 +4,18 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.18
+
+A signed notice channel, a themed update window, a writable chat while a model loads, and fixes from a manual review.
+
+- **Notices from the maintainer (`agent/notifications.py`, `agent/ui/app/core/core-connection.js`, `scripts/release.py`):** V-Agent reads a signed notice file from the `notifications` release of the official repository (Ed25519, the same key that signs the updates) and shows what applies to the installed version as cards, in the chosen language, with an optional link and a dismissal that is remembered. Publishing one is `python scripts/release.py --notices notices.json --upload`.
+- **Update window (`agent/app_updates.py`, `agent/desktop_runtime.py`):** the window shown while an update installs now uses the chosen language and theme, and reads right to left for Arabic; its texts and colours no longer depend on the environment reaching the helper.
+- **Chat while a model loads (`agent/ui/app/chat/composer.js`):** the composer stays writable and the chat stays usable while a model loads on any engine; sending waits for it and says why.
+- **Settings window (`agent/ui/styles/panels/01-inspector-and-settings.css`):** it no longer flickers when it opens: a CSS fade and the window's own fade ran at the same time, and the window went see-through for a moment.
+- **Strata cache with hybrid models (`serve/server.py`, `tools/strata_tokenizer.py`):** after a long reply, the next round reuses the reply's own tokens instead of reading the whole reply again (Qwen4 in Strata).
+- **Thinking between tool rounds (`agent/ui/app/chat/chat.js`, `agent/ui/app/chat/composer.js`, `agent/local_store.py`):** the reasoning that comes after a tool call shows as its own block below those tools, live and after reloading a chat.
+- **Review fixes (`agent/context_limits.py`, `agent/desktop_runtime.py`, `serve/server.py`):** a saved context larger than the model's own maximum is lowered instead of reaching the engine; a truncated GGUF no longer takes the whole model list down; and the forced end of a thinking block follows the template of the model that is loaded now, not of the one loaded before.
+
 ## 1.2.17
 
 Qwen4 engine choices, a clearer tool timeline, automatic update checks and better code diagnostics.
