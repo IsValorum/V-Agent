@@ -3469,6 +3469,9 @@ class Service:
             slots = conversation_slots(self.engine)
             self.prompts = PromptEncoder(tokenizer, keep=slots) if slots is not None and slots > 0 \
                 else PromptEncoder(tokenizer)
+        # how this model's template writes the end of an earlier answer's thinking (closed_as_written): of this
+        # model, not of the one that was loaded before it
+        self._think_close = history_think_close(self.template, self.template_tokens)
 
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
@@ -3866,9 +3869,8 @@ class Service:
         return int(getattr(self.engine, "max_context", 0) or getattr(self.engine, "known_ctx", 0) or 0)
 
     def think_close(self) -> str | None:
-        """history_think_close() of this model's template, worked out once."""
-        if not hasattr(self, "_think_close"):
-            self._think_close = history_think_close(self.template, getattr(self, "template_tokens", None))
+        """history_think_close() of this model's template, worked out by _read_tokenizer (once per model: a switch
+        gives the Service another template, and the earlier model's closing must not be written into its replies)."""
         return self._think_close
 
     def reasoning_budget(self, req) -> int | None:
@@ -5237,7 +5239,8 @@ class Service:
                         prompt = prompt + seg + extra
                     if self.prompts is not None and not emb and prompt[:len(ids)] == ids:
                         # the engine holds this request's prompt and the reply's own ids: the next turn's history
-                        # is given those ids (PromptEncoder.continued), not a re-encode that may differ a few in
+                        # is given those ids (PromptEncoder.continued), not a re-encode that may differ in a few
+                        # tokens and make a hybrid model read the whole reply again
                         held = prompt[len(ids):] + seg + ([raw_ids[-1]] if finish == "stop" and raw_ids
                                                            and raw_ids[-1] in self.stop_ids else [])
                         self.prompts.continued(ids, held)

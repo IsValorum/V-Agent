@@ -1,5 +1,6 @@
 """Reasoning levels and the context limit come from the model itself, whatever its names or engine."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -67,6 +68,22 @@ class ContextLimitTests(unittest.TestCase):
         with patch('gguf_catalog.inspect', return_value={'metadata': {}}):
             self.assertEqual(context_limits.ceiling({'path': 'model.gguf'}), 262144)
         self.assertEqual(context_limits.native({'remote': True, 'reported_context': 400000}), 400000)
+
+    def test_a_file_that_is_not_a_readable_gguf_does_not_break_the_model_list(self):
+        """Every model of the list is asked for its maximum: one truncated file must not take the list down."""
+        with tempfile.TemporaryDirectory() as folder:
+            broken = Path(folder) / 'broken.gguf'
+            broken.write_bytes(b'GGUF\x03\x00\x00\x00' + b'\x00' * 8)     # a header that ends inside itself
+            self.assertIsNone(context_limits.native({'path': str(broken)}))
+
+    def test_a_saved_context_above_the_model_maximum_is_lowered(self):
+        """A model imported with a context of its own is loaded with what is saved for it when none is asked for:
+        that value reaches the engine, so it is held to what the model says it has."""
+        model = {'path': 'model.gguf'}
+        meta = {'metadata': {'general.architecture': 'qwen4exp', 'qwen4exp.context_length': 4096}}
+        with patch('gguf_catalog.inspect', return_value=meta):
+            self.assertEqual(context_limits.fit(model, 1048576), 4096)
+            self.assertEqual(context_limits.fit(model, 2048), 2048)
 
 
 if __name__ == '__main__':

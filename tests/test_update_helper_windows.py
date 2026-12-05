@@ -1,6 +1,7 @@
 """Exercise the Windows update handoff with disposable executables, never a real install."""
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -66,6 +67,56 @@ class UpdateHelperWindowsTests(unittest.TestCase):
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
             self.assertTrue((root / 'installed').exists(), log)
             self.assertEqual((root / 'installed').read_text(), '/S /UPDATE')
+            self.assertTrue((root / 'started').exists(), log)
+            wait_until_unused(root / 'V-Agent.exe')
+
+    def test_the_window_is_built_from_the_texts_and_colours_baked_into_the_script(self):
+        """What launch() really sends: the chosen language and theme inside the script, no environment variables
+        for them (the helper's environment is not always the core's)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'fake.cs'
+            source.write_text('using System;using System.IO;using System.Reflection;'
+                '[assembly:AssemblyVersion("9.0.0.0")][assembly:AssemblyInformationalVersion("9.0.0")]'
+                'class P{static int Main(string[] a){File.WriteAllText(Environment.GetEnvironmentVariable('
+                'a.Length>0?"TEST_INSTALL":"TEST_START"),String.Join(" ",a));return 0;}}')
+            for name in ('setup.exe', 'V-Agent.exe'):
+                subprocess.run([str(CSC), '/nologo', '/target:exe', '/out:' + str(root / name), str(source)],
+                               check=True, capture_output=True)
+            sleepers = [subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(2)'],
+                                         creationflags=subprocess.CREATE_NO_WINDOW) for _ in range(2)]
+            env = os.environ.copy()
+            env.update(V_AGENT_UPDATE_DESKTOP_PID=str(sleepers[0].pid), V_AGENT_UPDATE_CORE_PID=str(sleepers[1].pid),
+                       V_AGENT_UPDATE_INSTALLER=str(root / 'setup.exe'),
+                       V_AGENT_UPDATE_SHA256=hashlib.sha256((root / 'setup.exe').read_bytes()).hexdigest(),
+                       V_AGENT_UPDATE_EXE=str(root / 'V-Agent.exe'), V_AGENT_UPDATE_VERSION='9.0.0',
+                       V_AGENT_UPDATE_LOG=str(root / 'update.log'), TEST_INSTALL=str(root / 'installed'),
+                       TEST_START=str(root / 'started'))
+            for name in ('V_AGENT_UPDATE_UI_TITLE', 'V_AGENT_UPDATE_UI_SUBTITLE', 'V_AGENT_UPDATE_UI_CLOSING',
+                         'V_AGENT_UPDATE_UI_VERIFY', 'V_AGENT_UPDATE_UI_INSTALL', 'V_AGENT_UPDATE_UI_LAUNCH',
+                         'V_AGENT_UPDATE_UI_HINT', 'V_AGENT_UPDATE_UI_ERROR'):
+                env.pop(name, None)
+            texts = app_updates.UPDATE_HELPER_TEXTS['es']
+            ui = {'title': texts['title'], 'subtitle': texts['subtitle'], 'closing': texts['closing'],
+                  'verifying': texts['verifying'], 'install': texts['installing'].format(version='9.0.0'),
+                  'launch': texts['launching'], 'hint': texts['hint'], 'error': texts['error'], 'rtl': False,
+                  **app_updates.ui_colors({'mode': 'day', 'night': {}, 'day': {'bg': '#f4f7f5', 'panel': '#ffffff',
+                                                                               'text': '#101418', 'accent': '#2f6f4f'}})}
+            script = app_updates.UPDATE_HELPER.replace('__V_AGENT_UPDATE_UI__', json.dumps(ui, ensure_ascii=False))
+            script = script.replace(
+                "try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($message, 'V-Agent', 'OK', 'Error') | Out-Null } catch {}", '')
+            encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
+            helper = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                                      env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+            helper.wait(timeout=25)
+            for process in sleepers:
+                process.wait(timeout=5)
+            for _ in range(50):
+                if (root / 'started').exists():
+                    break
+                time.sleep(.1)
+            log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
+            self.assertTrue((root / 'installed').exists(), log)
             self.assertTrue((root / 'started').exists(), log)
             wait_until_unused(root / 'V-Agent.exe')
 

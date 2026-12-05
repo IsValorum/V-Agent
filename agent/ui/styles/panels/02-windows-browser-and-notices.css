@@ -104,10 +104,18 @@ body.browser-resizing{cursor:ew-resize;user-select:none;}
 @media(max-width:900px){.browser-start-tools{grid-template-columns:1fr;}.browser-start-brand h2{font-size:16px;}}
 
 /* Compact update toasts, bottom-right. */
-#updateStack{position:fixed;top:auto;inset-inline-start:auto;inset-inline-end:16px;bottom:var(--update-bottom,16px);z-index:70;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:min(310px,calc(100vw - 24px));max-height:calc(100dvh - 140px);pointer-events:none;}
-body.browser-open #updateStack{inset-inline-end:calc(var(--browser-width) + 16px);}
-body.browser-open.browser-fullscreen #updateStack{inset-inline-end:16px;}
-#updateStack[hidden]{display:none!important;}
+#updateStack,#noticeStack{position:fixed;top:auto;inset-inline-start:auto;inset-inline-end:16px;bottom:var(--update-bottom,16px);z-index:70;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:min(310px,calc(100vw - 24px));max-height:calc(100dvh - 140px);pointer-events:none;}
+body.browser-open #updateStack,body.browser-open #noticeStack{inset-inline-end:calc(var(--browser-width) + 16px);}
+body.browser-open.browser-fullscreen #updateStack,body.browser-open.browser-fullscreen #noticeStack{inset-inline-end:16px;}
+#updateStack[hidden],#noticeStack[hidden]{display:none!important;}
+/* A notice from the maintainer (notifications.py): its own words and a severity, no version line. */
+.notice-card{grid-template-columns:minmax(0,1fr);padding:9px 30px 9px 11px;gap:5px;}
+.notice-card h4{white-space:normal;}
+.notice-card .update-card-notes{-webkit-line-clamp:8;font-size:11px;color:var(--text);opacity:.86;}
+.notice-card .update-notes-btn{justify-self:end;}
+.notice-card[data-severity=warning]{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));}
+.notice-card[data-severity=critical]{border-color:#e07b72;}
+body[data-theme-mode=day] .notice-card[data-severity=critical]{border-color:#b4413a;}
 #appUpdateNotice{position:fixed;top:64px;inset-inline-end:16px;z-index:71;width:min(310px,calc(100vw - 32px));grid-template-columns:minmax(0,1fr) auto;}
 #appUpdateNotice[hidden]{display:none!important;}
 #appUpdateNotice strong{font-size:12px;grid-column:1/-1;order:1;}

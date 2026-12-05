@@ -166,5 +166,41 @@ class AppUpdateTests(unittest.TestCase):
             self.assertEqual(len({seen['en'], seen['es'], seen['pt'], seen['fr'], seen['de']}), 5)
 
 
+    def test_the_window_shows_the_chosen_language_and_theme_without_the_environment(self):
+        """The helper's environment is not always the one the core set (the window came out in English): the texts
+        and the colours are baked into its script as well, so the chosen language and theme always show."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); installer = root / 'setup.exe'; installer.write_bytes(b'verified')
+            exe = root / 'V-Agent.exe'; exe.write_bytes(b'desktop')
+            updater = app_updates.AppUpdates('owner/V-Agent')
+            updater.state.update(ready=str(installer), available={'version': '9.1.0', 'installer': {'sha256': hashlib.sha256(b'verified').hexdigest()}})
+            day = {'bg': '#f4f7f5', 'panel': '#ffffff', 'text': '#101418', 'accent': '#2f6f4f'}
+            theme = {'mode': 'day', 'night': day, 'day': day}
+            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID': '123', 'V_AGENT_DESKTOP_EXE': str(exe)}), patch('subprocess.run') as run:
+                run.return_value.returncode = 0
+                self.assertTrue(updater.launch(language='es', theme=theme)['launched'])
+                helper = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                self.assertTrue(updater.launch(language='ar')['launched'])
+                arabic = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+            baked = json.loads(helper.split("$uiText = @'\n")[1].split("\n'@")[0])
+            self.assertEqual(baked['title'], 'Actualización de V-Agent')
+            self.assertEqual(baked['hint'], app_updates.UPDATE_HELPER_TEXTS['es']['hint'])
+            self.assertEqual((baked['bg'], baked['card'], baked['text'], baked['accent']),
+                             ([244, 247, 245], [255, 255, 255], [16, 20, 24], [47, 111, 79]))
+            self.assertFalse(baked['rtl'])
+            self.assertTrue(json.loads(arabic.split("$uiText = @'\n")[1].split("\n'@")[0])['rtl'], 'Arabic reads right to left')
+
+    def test_the_window_colours_follow_the_theme_or_stay_the_dark_ones(self):
+        self.assertEqual(app_updates.ui_colors(None), app_updates.DEFAULT_UI_COLORS)
+        self.assertEqual(app_updates.ui_colors({'mode': 'night'}), app_updates.DEFAULT_UI_COLORS)
+        night = {'bg': '#0b0d12', 'panel': '#141821', 'text': '#e8ecf5', 'accent': '#7aa2f7'}
+        colors = app_updates.ui_colors({'mode': 'night', 'night': night, 'day': {'bg': '#ffffff', 'panel': '#ffffff', 'text': '#000000', 'accent': '#000000'}})
+        self.assertEqual((colors['bg'], colors['card'], colors['text'], colors['accent']),
+                         ([11, 13, 18], [20, 24, 33], [232, 236, 245], [122, 162, 247]))
+        # the two greys are mixes of the text over the page background, so they stay readable in any theme
+        self.assertEqual(colors['stage'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.85))
+        self.assertEqual(colors['dim'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.55))
+
+
 if __name__ == '__main__':
     unittest.main()

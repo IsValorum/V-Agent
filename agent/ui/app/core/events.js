@@ -119,6 +119,7 @@ setupCompactSections();
 setupSettingsHub();
 window.VALModels?.setupTransfer();
 watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSettingsCategory,showReleaseNotes});
+watchNotices({requestJSON,uiText,note});
 setupLoadSettings();
 setupPluginManager();
 await restoreEngine();

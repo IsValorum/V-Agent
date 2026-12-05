@@ -44,10 +44,12 @@ def native(model):
     weight = _weights(model)
     if not weight:
         return None
+    from gguf_catalog import inspect
     try:
-        from gguf_catalog import inspect
         meta = inspect(weight)['metadata']
-    except (OSError, ValueError, KeyError, EOFError, TypeError):
+    except Exception:
+        # A file that is not a readable GGUF (a download cut short: struct.error inside the header).  Every model of
+        # the list is asked, so one broken file must not take the list - or a load - down with it.
         return None
     return _number(meta.get(str(meta.get('general.architecture') or '') + '.context_length'))
 
@@ -55,6 +57,13 @@ def native(model):
 def ceiling(model):
     """The largest context V-Agent lets this model load with: its own maximum, or the old limit when unknown."""
     return native(model) or FALLBACK
+
+
+def fit(model, tokens):
+    """`tokens` as the context to load `model` with when none was asked for: the one saved for it, held to what the
+    model says it has.  That saved value is passed to the engine as it is (an import can save up to CEILING), and
+    only a context sent with the request is checked."""
+    return min(tokens, ceiling(model))
 
 
 def check(tokens, model):

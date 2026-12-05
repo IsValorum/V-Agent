@@ -151,6 +151,47 @@ async function watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSe
   }
 }
 
+// The maintainer's signed notices (notifications.py): what applies to this version and was not dismissed yet,
+// as cards in the bottom-right stack. Their texts come from the signed file, in the language it was written in.
+async function watchNotices({requestJSON,uiText,note}){
+  const KEY='valDismissedNotices';
+  const read=()=>{try{return JSON.parse((typeof localStorage!=='undefined'&&localStorage.getItem(KEY))||'[]');}catch{return [];}};
+  const write=list=>{try{if(typeof localStorage!=='undefined')localStorage.setItem(KEY,JSON.stringify(list.slice(-200)));}catch{}};
+  let dismissed=new Set(read()),last=null;
+  const stack=document.createElement('div');stack.id='noticeStack';stack.className='update-stack';stack.hidden=true;document.body.append(stack);
+  const cards=new Map();
+  const inLanguage=map=>map?.[window.VALI18n?.language]||map?.en||map?.es||Object.values(map||{})[0]||'';
+  const remove=id=>{cards.get(id)?.remove();cards.delete(id);stack.hidden=!cards.size;};
+  const render=()=>{
+    const notices=(last?.notices||[]).filter(item=>!dismissed.has(item.id));
+    const ids=new Set(notices.map(item=>item.id));
+    for(const id of [...cards.keys()])if(!ids.has(id))remove(id);
+    for(const item of notices){
+      if(cards.has(item.id))continue;
+      const card=document.createElement('aside');card.className='update-card notice-card';card.dataset.severity=item.severity;card.setAttribute('role','status');
+      const title=document.createElement('h4');title.textContent=inLanguage(item.title);
+      const body=document.createElement('p');body.className='update-card-notes';body.textContent=inLanguage(item.body);
+      const close=document.createElement('button');close.type='button';close.className='update-card-close';close.textContent='×';
+      close.setAttribute('aria-label',uiText('Descartar aviso'));
+      close.onclick=()=>{dismissed.add(item.id);write([...dismissed]);remove(item.id);};
+      card.append(title,body);
+      if(item.url){
+        const link=document.createElement('button');link.type='button';link.className='update-notes-btn';link.textContent=uiText('Más información');
+        link.onclick=async()=>{link.disabled=true;try{await requestJSON('/api/harness/notices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open',id:item.id})});}catch(error){note(uiText(error?.message||String(error)));link.disabled=false;}};
+        card.append(link);
+      }
+      card.append(close);stack.append(card);cards.set(item.id,card);
+      window.VALI18n?.observe?.(card);
+    }
+    stack.hidden=!cards.size;
+  };
+  window.VALI18n?.onChange?.(()=>{for(const id of [...cards.keys()])remove(id);render();});
+  for(;;){
+    try{last=await requestJSON('/api/harness/notices');render();}catch{}
+    await new Promise(resolve=>setTimeout(resolve,60000));
+  }
+}
+
 // Pending updates marked where Settings opens, with words and not just a dot: a V-Agent release (most
 // important, accent) or an engine update for an installed engine (quieter). Each tab says what waits there.
 const updateBadges={app:false,engine:false};

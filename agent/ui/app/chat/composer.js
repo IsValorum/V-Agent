@@ -84,16 +84,20 @@ function setLoadedModel(id,known=true,capacity=null){
 // A local model in memory blocks engine/app updates; a provider (API) model is only a selection.
 function localModelLoaded(){return !!loadedModel&&activeEngine!=='api';}
 function localPreparing(){return !!preparationState?.active&&activeEngine!=='api';}
+// A model is being loaded, or the engine is starting, stopping or updating: typing stays possible, sending does not.
+function modelLoading(){return engineBusy||localPreparing();}
 // A click that cannot act now says why (and returns true) instead of doing nothing.
-function refuseWhileBusy(){const why=busy?'Espera a que termine la respuesta en curso o detenla.':engineBusy?'Espera a que termine la operación del motor.':'';if(why)note(why);return !!why;}
+function refuseWhileBusy(){const why=busy?'Espera a que termine la respuesta en curso o detenla.':engineBusy?'Espera a que termine la operación del motor.':localPreparing()?'Espera a que termine la carga del modelo.':'';if(why)note(why);return !!why;}
 function modelIsReady(){return !localPreparing()&&modelStateKnown&&engineOnline===true&&loadedModel&&loadedModel===$('#model').value;}
 function requireModelForChat(){if(modelIsReady())return true;if(!loadedModel&&$('#model')?.value&&typeof window.openModelPromptDialog==='function'){window.openModelPromptDialog();return false;}note(loadedModel?'Descarga el modelo en memoria y carga el seleccionado en Motor.':'Selecciona un modelo y pulsa Cargar modelo en Motor.');if(!document.querySelector('dialog[open]'))setChatControls('model');return false;}
 function updateControls() {
-  const blocked=engineBusy||accessChanging||draftSaving||localPreparing();
+  const loading=modelLoading();
+  const blocked=loading||accessChanging||draftSaving;
   if($('#kvCache'))$('#kvCache').disabled=busy||blocked||!(modelKV[$('#model').value]?.options?.length);
   for(const id of ['attach','file','model','effort','refreshModels','addModel','engineToggle','workProfile','p_rounds','mcpReconnect','pcAccess'])$('#'+id).disabled=busy||blocked||accessChanging;
-  // Typing stays possible during a reply: Enter queues the message, Ctrl+Enter redirects the reply to it.
-  $('#input').disabled=blocked||accessChanging;
+  // Typing stays possible during a reply (Enter queues the message) and while a model loads or the engine works
+  // (Enter then says why it cannot send yet): the composer is not locked, only sending is.
+  $('#input').disabled=accessChanging||draftSaving;
   $('#draftSource').disabled=$('#draftBrowse').disabled=busy||blocked||!$('#model').value;
   $('#draftTokens').disabled=busy||blocked||!$('#draftSource').value;
   $('#draftReload').disabled=busy||blocked;
@@ -108,6 +112,7 @@ function updateControls() {
   // Without a loaded model the button stays usable: sending then shows "No model loaded" with Load / Choose
   // another (requireModelForChat). Disabled, it did nothing at all and only Enter showed the way.
   $('#send').disabled=blocked||!!activeGeneration?.stopped;
+  $('#send').title=loading?uiText('Espera a que termine la carga del modelo.'):'';
   $('#send').classList.toggle('needs-model',!busy&&!modelIsReady());
   $('#workProfile').disabled=busy||blocked||!profilesReady;
   $('#load').disabled=busy||blocked||!modelStateKnown||!$('#model').value||!!loadedModel;
@@ -404,7 +409,9 @@ function cleanModelMessages(items,hasResume){
 }
 async function sendMsg(resumeDraft=null) {
   const text=$('#input').value.trim();
-  if((!text&&!attachments.length)||busy||engineBusy)return;
+  if((!text&&!attachments.length)||busy)return;
+  // A model is loading or the engine is busy: the text stays where it is and the reason is shown.
+  if(refuseWhileBusy())return;
   if(!requireModelForChat())return;
   const images=attachments.filter(a=>a.image).map(a=>({name:a.name,url:a.image})),files=attachments.filter(a=>!a.image);
   let payloadText=text;if(files.length)payloadText+='\n\n[Adjuntos]\n'+files.map(a=>'--- '+a.name+' ---\n'+a.content).join('\n\n');

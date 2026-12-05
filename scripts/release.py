@@ -15,6 +15,12 @@
   python scripts/release.py --sign path/to/V-Agent_1.0.1_x64-setup.exe [--notes "text"]
       Write v-agent-update.json and v-agent-update.json.sig next to the installer. Upload the
       installer and both files to a GitHub release of the repository set in agent/app_updates.py.
+
+  python scripts/release.py --notices notices.json [--revision N] [--upload]
+      Sign the notices in notices.json (a list of notices, or {"notices": [...]}) as
+      v-agent-notifications.json and .sig, in the same folder. With --upload they are published to the
+      GitHub release tagged `notifications`, which every V-Agent reads (agent/notifications.py).
+      The revision must be higher than the published one; without --revision it is read and raised by one.
 """
 import argparse
 import base64
@@ -104,12 +110,79 @@ def sign_components(folder, revision, notes):
     print('Signed %d component(s), revision %s for V-Agent %s. Tag the release: components-%s-r%s' % (len(files), revision, version, version, revision))
 
 
+def published_revision(repository):
+    """The revision of the notice file published now, or None when it cannot be read."""
+    import urllib.request
+    url = 'https://api.github.com/repos/%s/releases/tags/notifications' % repository
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'V-Agent'}), timeout=20) as response:
+            assets = {a['name']: a['browser_download_url'] for a in json.loads(response.read())['assets']}
+        with urllib.request.urlopen(assets['v-agent-notifications.json'], timeout=20) as response:
+            return int(json.loads(response.read())['revision'])
+    except Exception:
+        return None
+
+
+def sign_notices(source, revision, upload):
+    """Write v-agent-notifications.json and .sig for the notices in `source` (a JSON list of notices, or
+    {"notices": [...]}), and optionally publish them to the `notifications` release."""
+    sys.path[:0] = [str(ROOT / 'agent'), str(ROOT)]
+    import notifications
+    import time
+    source = Path(source).resolve()
+    raw = json.loads(source.read_text(encoding='utf-8'))
+    notices = raw.get('notices') if isinstance(raw, dict) else raw
+    if not isinstance(notices, list) or not notices:
+        sys.exit('The notices file must hold a list of notices (or {"notices": [...]}).')
+    text = UPDATES.read_text(encoding='utf-8')
+    repository = re.search(r"REPOSITORY = '([^']*)'", text)[1]
+    if not repository:
+        sys.exit('Set REPOSITORY = "owner/repo" in agent/app_updates.py before publishing.')
+    private = load_private()
+    if public_b64(private) not in text:
+        sys.exit('The embedded public key does not match your private key. Run --init-key.')
+    if revision is None:
+        revision = published_revision(repository)
+        if revision is None:
+            sys.exit('Could not read the published revision: pass --revision N (higher than the published one).')
+        revision += 1
+    manifest = {'product': 'V-Agent', 'channel': 'notifications', 'revision': int(revision),
+                'updated': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'notices': notices}
+    body = json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8')
+    signature = base64.b64encode(private.sign(body)).decode('ascii')
+    notifications.validate(body, signature)       # refuses anything the app itself would refuse
+    folder = source.parent
+    (folder / notifications.MANIFEST).write_bytes(body)
+    (folder / (notifications.MANIFEST + '.sig')).write_text(signature, encoding='ascii')
+    print('Signed %d notice(s), revision %s, in %s' % (len(notices), revision, folder))
+    if not upload:
+        print('Upload both files to the GitHub release tagged "notifications": '
+              'gh release upload notifications %s %s.sig --clobber' % (notifications.MANIFEST, notifications.MANIFEST))
+        return
+    import subprocess
+    files = [str(folder / notifications.MANIFEST), str(folder / (notifications.MANIFEST + '.sig'))]
+    if subprocess.run(['gh', 'release', 'view', 'notifications', '--repo', repository], capture_output=True).returncode:
+        # A pre-release: it must never become the repository's "latest release".
+        created = subprocess.run(['gh', 'release', 'create', 'notifications', '--repo', repository, '--title', 'V-Agent notices',
+                                  '--notes', 'Signed notices shown in V-Agent. This is not an app release.', '--prerelease'],
+                                 capture_output=True, text=True)
+        if created.returncode:
+            sys.exit('Could not create the release: ' + created.stderr.strip())
+    uploaded = subprocess.run(['gh', 'release', 'upload', 'notifications', '--repo', repository, '--clobber', *files],
+                              capture_output=True, text=True)
+    if uploaded.returncode:
+        sys.exit('Could not upload: ' + uploaded.stderr.strip())
+    print('Published revision %s to the "notifications" release of %s.' % (revision, repository))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--init-key', action='store_true')
     parser.add_argument('--sign')
     parser.add_argument('--notes', default='')
     parser.add_argument('--components')
+    parser.add_argument('--notices', help='JSON file with the notices to publish (see agent/notifications.py)')
+    parser.add_argument('--upload', action='store_true', help='with --notices: publish them to the notifications release')
     parser.add_argument('--revision', type=int)
     args = parser.parse_args()
     if args.init_key:
@@ -119,5 +192,7 @@ if __name__ == '__main__':
     elif args.components:
         if not args.revision:sys.exit('--revision N is required (higher than the last published one).')
         sign_components(args.components, args.revision, args.notes)
+    elif args.notices:
+        sign_notices(args.notices, args.revision, args.upload)
     else:
         parser.print_help()

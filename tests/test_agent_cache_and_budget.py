@@ -83,6 +83,17 @@ class ThinkCloseTests(unittest.TestCase):
         qwen3 = history_think_close(self.Template('\n</think>\n\n'))
         self.assertEqual(closed_as_written(REASONING_WRAP_UP, '</think>', qwen3), REASONING_WRAP_UP)
 
+    def test_a_switched_model_writes_its_own_closing(self):
+        """switch() gives the Service another model's tokenizer and template: the closing worked out for the
+        earlier one must not be written into the new model's reply."""
+        from types import SimpleNamespace
+        from serve.server import Service
+        service = Service(SimpleNamespace(max_context=0), tiny_tokenizer(), self.Template('</think>'), model_name='a')
+        self.assertEqual(service.think_close(), '</think>')
+        service.template = self.Template('\n</think>\n\n')        # what switch() does with the next model's template
+        service._read_tokenizer(service.tok)
+        self.assertEqual(service.think_close(), '\n</think>\n\n')
+
     def test_an_unknown_template_keeps_the_usual_closing(self):
         class Broken:
             def render(self, *args, **kwargs):

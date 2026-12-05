@@ -47,6 +47,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Installing V-Agent {version}…',
         'launching': 'Starting updated V-Agent…',
         'hint': 'Please wait. V-Agent will reopen automatically when finished.',
+        'error': 'V-Agent could not be updated: {0}',
     },
     'es': {
         'title': 'Actualización de V-Agent',
@@ -56,6 +57,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Instalando V-Agent {version}…',
         'launching': 'Iniciando V-Agent actualizado…',
         'hint': 'Por favor espera. V-Agent se abrirá automáticamente al terminar.',
+        'error': 'No se pudo actualizar V-Agent: {0}',
     },
     'pt': {
         'title': 'Atualização do V-Agent',
@@ -65,6 +67,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Instalando V-Agent {version}…',
         'launching': 'Iniciando V-Agent atualizado…',
         'hint': 'Aguarde. O V-Agent será reaberto automaticamente ao concluir.',
+        'error': 'Não foi possível atualizar o V-Agent: {0}',
     },
     'fr': {
         'title': 'Mise à jour de V-Agent',
@@ -74,6 +77,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Installation de V-Agent {version}…',
         'launching': 'Démarrage de V-Agent mis à jour…',
         'hint': 'Veuillez patienter. V-Agent se rouvrira automatiquement une fois terminé.',
+        'error': 'Impossible de mettre à jour V-Agent : {0}',
     },
     'de': {
         'title': 'V-Agent-Update',
@@ -83,6 +87,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'V-Agent {version} wird installiert…',
         'launching': 'Aktualisiertes V-Agent wird gestartet…',
         'hint': 'Bitte warten. V-Agent wird nach Abschluss automatisch neu gestartet.',
+        'error': 'V-Agent konnte nicht aktualisiert werden: {0}',
     },
     'ja': {
         'title': 'V-Agent のアップデート',
@@ -92,6 +97,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'V-Agent {version} をインストール中…',
         'launching': '更新された V-Agent を起動中…',
         'hint': 'お待ちください。完了すると V-Agent が自動で再起動します。',
+        'error': 'V-Agent を更新できませんでした: {0}',
     },
     'zh': {
         'title': 'V-Agent 更新',
@@ -101,6 +107,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': '正在安装 V-Agent {version}…',
         'launching': '正在启动更新后的 V-Agent…',
         'hint': '请稍候。完成后 V-Agent 会自动重新打开。',
+        'error': 'V-Agent 更新失败：{0}',
     },
     'ko': {
         'title': 'V-Agent 업데이트',
@@ -110,6 +117,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'V-Agent {version} 설치 중…',
         'launching': '업데이트된 V-Agent 시작 중…',
         'hint': '잠시 기다려 주세요. 완료되면 V-Agent가 자동으로 다시 열립니다.',
+        'error': 'V-Agent를 업데이트할 수 없습니다: {0}',
     },
     'hi': {
         'title': 'V-Agent अपडेट',
@@ -119,6 +127,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'V-Agent {version} इंस्टॉल हो रहा है…',
         'launching': 'अपडेट किया गया V-Agent शुरू हो रहा है…',
         'hint': 'कृपया प्रतीक्षा करें। पूरा होने पर V-Agent अपने आप फिर से खुलेगा।',
+        'error': 'V-Agent अपडेट नहीं हो सका: {0}',
     },
     'id': {
         'title': 'Pembaruan V-Agent',
@@ -128,6 +137,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Memasang V-Agent {version}…',
         'launching': 'Memulai V-Agent yang diperbarui…',
         'hint': 'Harap tunggu. V-Agent akan terbuka kembali secara otomatis setelah selesai.',
+        'error': 'V-Agent tidak dapat diperbarui: {0}',
     },
     'vi': {
         'title': 'Cập nhật V-Agent',
@@ -137,6 +147,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'Đang cài V-Agent {version}…',
         'launching': 'Đang khởi động V-Agent đã cập nhật…',
         'hint': 'Vui lòng chờ. V-Agent sẽ tự mở lại khi hoàn tất.',
+        'error': 'Không thể cập nhật V-Agent: {0}',
     },
     'th': {
         'title': 'อัปเดต V-Agent',
@@ -146,6 +157,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'กำลังติดตั้ง V-Agent {version}…',
         'launching': 'กำลังเริ่ม V-Agent ที่อัปเดตแล้ว…',
         'hint': 'โปรดรอสักครู่ V-Agent จะเปิดใหม่โดยอัตโนมัติเมื่อเสร็จ',
+        'error': 'ไม่สามารถอัปเดต V-Agent ได้: {0}',
     },
     'tr': {
         'title': 'V-Agent Güncellemesi',
@@ -155,6 +167,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'V-Agent {version} yükleniyor…',
         'launching': 'Güncellenen V-Agent başlatılıyor…',
         'hint': 'Lütfen bekleyin. V-Agent bitince otomatik olarak yeniden açılacak.',
+        'error': 'V-Agent güncellenemedi: {0}',
     },
     'ar': {
         'title': 'تحديث V-Agent',
@@ -164,6 +177,7 @@ UPDATE_HELPER_TEXTS = {
         'installing': 'جارٍ تثبيت V-Agent {version}…',
         'launching': 'جارٍ تشغيل V-Agent المحدَّث…',
         'hint': 'يُرجى الانتظار. سيُعاد فتح V-Agent تلقائيًا عند الانتهاء.',
+        'error': 'تعذّر تحديث V-Agent: {0}',
     },
 }
 
@@ -183,12 +197,25 @@ $setUpdateStage = {
         } catch {}
     }
 }
-$uiTitle = if ($env:V_AGENT_UPDATE_UI_TITLE) { $env:V_AGENT_UPDATE_UI_TITLE } else { 'V-Agent Update' }
-$uiSubtitle = if ($env:V_AGENT_UPDATE_UI_SUBTITLE) { $env:V_AGENT_UPDATE_UI_SUBTITLE } else { 'Installing new V-Agent update...' }
-$uiClosing = if ($env:V_AGENT_UPDATE_UI_CLOSING) { $env:V_AGENT_UPDATE_UI_CLOSING } else { 'Closing V-Agent cleanly...' }
-$uiInstall = if ($env:V_AGENT_UPDATE_UI_INSTALL) { $env:V_AGENT_UPDATE_UI_INSTALL } else { "Installing V-Agent $($env:V_AGENT_UPDATE_VERSION)..." }
-$uiLaunch = if ($env:V_AGENT_UPDATE_UI_LAUNCH) { $env:V_AGENT_UPDATE_UI_LAUNCH } else { 'Starting updated V-Agent...' }
-$uiHint = if ($env:V_AGENT_UPDATE_UI_HINT) { $env:V_AGENT_UPDATE_UI_HINT } else { 'Please wait. V-Agent will reopen automatically when finished.' }
+$uiText = @'
+__V_AGENT_UPDATE_UI__
+'@
+# Texts and colours are baked in by launch(): the environment of the process that starts this helper is not always
+# the one the core set.  An environment variable still wins when it does arrive, and the built-in English is the last
+# resort (a helper started without either).
+$ui = try { $uiText | ConvertFrom-Json } catch { $null }
+function New-VaColor($rgb, [int[]]$fallback) {
+    if ($rgb -and $rgb.Count -ge 3) { return [System.Drawing.Color]::FromArgb([int]$rgb[0], [int]$rgb[1], [int]$rgb[2]) }
+    return [System.Drawing.Color]::FromArgb($fallback[0], $fallback[1], $fallback[2])
+}
+$uiTitle = if ($env:V_AGENT_UPDATE_UI_TITLE) { $env:V_AGENT_UPDATE_UI_TITLE } elseif ($ui) { $ui.title } else { 'V-Agent Update' }
+$uiSubtitle = if ($env:V_AGENT_UPDATE_UI_SUBTITLE) { $env:V_AGENT_UPDATE_UI_SUBTITLE } elseif ($ui) { $ui.subtitle } else { 'Installing new V-Agent update...' }
+$uiClosing = if ($env:V_AGENT_UPDATE_UI_CLOSING) { $env:V_AGENT_UPDATE_UI_CLOSING } elseif ($ui) { $ui.closing } else { 'Closing V-Agent cleanly...' }
+$uiVerify = if ($env:V_AGENT_UPDATE_UI_VERIFY) { $env:V_AGENT_UPDATE_UI_VERIFY } elseif ($ui) { $ui.verifying } else { 'Verifying update package...' }
+$uiInstall = if ($env:V_AGENT_UPDATE_UI_INSTALL) { $env:V_AGENT_UPDATE_UI_INSTALL } elseif ($ui) { $ui.install } else { "Installing V-Agent $($env:V_AGENT_UPDATE_VERSION)..." }
+$uiLaunch = if ($env:V_AGENT_UPDATE_UI_LAUNCH) { $env:V_AGENT_UPDATE_UI_LAUNCH } elseif ($ui) { $ui.launch } else { 'Starting updated V-Agent...' }
+$uiHint = if ($env:V_AGENT_UPDATE_UI_HINT) { $env:V_AGENT_UPDATE_UI_HINT } elseif ($ui) { $ui.hint } else { 'Please wait. V-Agent will reopen automatically when finished.' }
+$uiError = if ($env:V_AGENT_UPDATE_UI_ERROR) { $env:V_AGENT_UPDATE_UI_ERROR } elseif ($ui) { $ui.error } else { 'V-Agent could not be updated: {0}' }
 try {
     try {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction Stop
@@ -198,20 +225,21 @@ try {
         $uiForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
         $uiForm.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
         $uiForm.ClientSize = New-Object System.Drawing.Size(420, 152)
-        $uiForm.BackColor = [System.Drawing.Color]::FromArgb(46, 53, 72)
+        $uiForm.BackColor = New-VaColor $ui.bg @(46, 53, 72)
         $uiForm.TopMost = $true
         $uiForm.ShowInTaskbar = $true
+        if ($ui -and $ui.rtl) { $uiForm.RightToLeft = [System.Windows.Forms.RightToLeft]::Yes; $uiForm.RightToLeftLayout = $true }
 
         $card = New-Object System.Windows.Forms.Panel
         $card.Location = New-Object System.Drawing.Point(1, 1)
         $card.Size = New-Object System.Drawing.Size(418, 150)
-        $card.BackColor = [System.Drawing.Color]::FromArgb(18, 21, 29)
+        $card.BackColor = New-VaColor $ui.card @(18, 21, 29)
         $uiForm.Controls.Add($card)
 
         $lblHead = New-Object System.Windows.Forms.Label
         $lblHead.Text = $uiTitle
         $lblHead.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
-        $lblHead.ForeColor = [System.Drawing.Color]::FromArgb(240, 243, 250)
+        $lblHead.ForeColor = New-VaColor $ui.text @(240, 243, 250)
         $lblHead.Location = New-Object System.Drawing.Point(20, 16)
         $lblHead.Size = New-Object System.Drawing.Size(378, 24)
         $card.Controls.Add($lblHead)
@@ -219,7 +247,7 @@ try {
         $lblSub = New-Object System.Windows.Forms.Label
         $lblSub.Text = $uiSubtitle
         $lblSub.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
-        $lblSub.ForeColor = [System.Drawing.Color]::FromArgb(226, 194, 125)
+        $lblSub.ForeColor = New-VaColor $ui.accent @(226, 194, 125)
         $lblSub.Location = New-Object System.Drawing.Point(20, 44)
         $lblSub.Size = New-Object System.Drawing.Size(378, 20)
         $card.Controls.Add($lblSub)
@@ -234,7 +262,7 @@ try {
         $uiStageLabel = New-Object System.Windows.Forms.Label
         $uiStageLabel.Text = $uiClosing
         $uiStageLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-        $uiStageLabel.ForeColor = [System.Drawing.Color]::FromArgb(198, 205, 220)
+        $uiStageLabel.ForeColor = New-VaColor $ui.stage @(198, 205, 220)
         $uiStageLabel.Location = New-Object System.Drawing.Point(20, 94)
         $uiStageLabel.Size = New-Object System.Drawing.Size(378, 18)
         $card.Controls.Add($uiStageLabel)
@@ -242,13 +270,20 @@ try {
         $lblHint = New-Object System.Windows.Forms.Label
         $lblHint.Text = $uiHint
         $lblHint.Font = New-Object System.Drawing.Font('Segoe UI', 8.2)
-        $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(140, 149, 168)
+        $lblHint.ForeColor = New-VaColor $ui.dim @(140, 149, 168)
         $lblHint.Location = New-Object System.Drawing.Point(20, 118)
         $lblHint.Size = New-Object System.Drawing.Size(378, 18)
         $card.Controls.Add($lblHint)
 
         $uiForm.Show()
         $uiForm.Refresh()
+        # The marquee bar is drawn with the system's colours; without the visual style it takes the theme's accent.
+        try {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VaTheme { [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string subApp, string subIdList); }' -ErrorAction Stop
+            [VaTheme]::SetWindowTheme($bar.Handle, '', '') | Out-Null
+            $bar.ForeColor = New-VaColor $ui.accent @(226, 194, 125)
+            $bar.BackColor = New-VaColor $ui.card @(18, 21, 29)
+        } catch {}
         [System.Windows.Forms.Application]::DoEvents()
     } catch {
         $uiForm = $null
@@ -281,6 +316,7 @@ try {
         & taskkill.exe /F /T /PID $left.Id 2>&1 | Out-Null
     }
     Start-Sleep -Milliseconds 500
+    & $setUpdateStage $uiVerify
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $stream = [System.IO.File]::OpenRead($env:V_AGENT_UPDATE_INSTALLER)
     try { $actualHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose(); $sha.Dispose() }
@@ -300,7 +336,7 @@ try {
     Start-Process -FilePath $exe.FullName | Out-Null
 } catch {
     if ($uiForm) { try { $uiForm.Close(); $uiForm.Dispose(); $uiForm = $null } catch {} }
-    $message = "V-Agent could not be updated: $($_.Exception.Message)"
+    $message = $uiError.Replace('{0}', $_.Exception.Message)
     try { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $message" } catch {}
     try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($message, 'V-Agent', 'OK', 'Error') | Out-Null } catch {}
 } finally {
@@ -315,6 +351,39 @@ def _sha256(path):
         while chunk := stream.read(2**20):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+# The update window's own colours, for a theme that does not say (the dark window it always had).
+DEFAULT_UI_COLORS = {'bg': [46, 53, 72], 'card': [18, 21, 29], 'text': [240, 243, 250],
+                     'accent': [226, 194, 125], 'stage': [198, 205, 220], 'dim': [140, 149, 168]}
+
+
+def _rgb(color, fallback):
+    """'#rrggbb' as [r, g, b]; anything else as the fallback triplet."""
+    if isinstance(color, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+        return [int(color[index:index + 2], 16) for index in (1, 3, 5)]
+    return list(fallback)
+
+
+def _blend(first, second, share):
+    """`share` of `first` over `second`, as [r, g, b]."""
+    return [round(first[index] * share + second[index] * (1 - share)) for index in range(3)]
+
+
+def ui_colors(theme):
+    """The update window's colours from the theme the user chose (its night or day palette), or the built-in dark
+    ones.  The window is a plain WinForms form: it takes the page background, the panel, the text and the accent,
+    and mixes the two greys it uses for the stage line and the hint."""
+    colors = dict(DEFAULT_UI_COLORS)
+    mode = (theme or {}).get('mode')
+    palette = (theme or {}).get(mode) if mode in ('night', 'day') else None
+    if isinstance(palette, dict):
+        background = _rgb(palette.get('bg'), colors['bg'])
+        text = _rgb(palette.get('text'), colors['text'])
+        colors.update(bg=background, card=_rgb(palette.get('panel'), colors['card']), text=text,
+                      accent=_rgb(palette.get('accent'), colors['accent']),
+                      stage=_blend(text, background, 0.85), dim=_blend(text, background, 0.55))
+    return colors
 
 
 def parse_version(value):
@@ -598,8 +667,11 @@ class AppUpdates:
                 except OSError:
                     pass
 
-    def launch(self, language='en'):
-        """Hand the verified update to a helper which waits for V-Agent to exit."""
+    def launch(self, language='en', theme=None):
+        """Hand the verified update to a helper which waits for V-Agent to exit.
+
+        The window's texts and colours travel twice: in the environment and baked into the helper script itself, so
+        that a helper whose environment is not the core's still shows the chosen language and theme."""
         import subprocess
         with self.lock:
             ready, update = self.state.get('ready'), self.state.get('available')
@@ -625,6 +697,13 @@ class AppUpdates:
         if lang not in UPDATE_HELPER_TEXTS:
             lang = 'en'
         texts = UPDATE_HELPER_TEXTS[lang]
+        ui = {'title': texts['title'], 'subtitle': texts['subtitle'], 'closing': texts['closing'],
+              'verifying': texts['verifying'], 'install': texts['installing'].format(version=version),
+              'launch': texts['launching'], 'hint': texts['hint'], 'error': texts['error'],
+              'rtl': lang == 'ar', **ui_colors(theme)}
+        helper = UPDATE_HELPER.replace('__V_AGENT_UPDATE_UI__', json.dumps(ui, ensure_ascii=False))
+        if 'ConvertFrom-Json' not in helper or '__V_AGENT_UPDATE_UI__' in helper:
+            raise ValueError('The update helper is not the one this version knows how to fill in.')
         env = os.environ.copy()
         env.update(V_AGENT_UPDATE_DESKTOP_PID=desktop_pid, V_AGENT_UPDATE_CORE_PID=str(os.getpid()),
                    V_AGENT_UPDATE_INSTALLER=str(path.resolve()), V_AGENT_UPDATE_SHA256=update['installer']['sha256'],
@@ -633,10 +712,12 @@ class AppUpdates:
                    V_AGENT_UPDATE_UI_TITLE=texts['title'],
                    V_AGENT_UPDATE_UI_SUBTITLE=texts['subtitle'],
                    V_AGENT_UPDATE_UI_CLOSING=texts['closing'],
+                   V_AGENT_UPDATE_UI_VERIFY=texts['verifying'],
                    V_AGENT_UPDATE_UI_INSTALL=texts['installing'].format(version=version),
                    V_AGENT_UPDATE_UI_LAUNCH=texts['launching'],
-                   V_AGENT_UPDATE_UI_HINT=texts['hint'])
-        env['V_AGENT_UPDATE_HELPER'] = base64.b64encode(UPDATE_HELPER.encode('utf-16le')).decode('ascii')
+                   V_AGENT_UPDATE_UI_HINT=texts['hint'],
+                   V_AGENT_UPDATE_UI_ERROR=texts['error'])
+        env['V_AGENT_UPDATE_HELPER'] = base64.b64encode(helper.encode('utf-16le')).decode('ascii')
         # An intermediate process exits before the desktop kills its core process tree;
         # the actual helper is therefore no longer a descendant of the core.
         starter = "$ErrorActionPreference='Stop'; Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$env:V_AGENT_UPDATE_HELPER) | Out-Null"

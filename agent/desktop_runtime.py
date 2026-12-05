@@ -214,6 +214,9 @@ def install(a):
                 from runtime_paths import strata_vision_executable
                 sync_managed_configs(CONFIG_ROOT,exe,lambda:strata_vision_executable())
     updates=Updates(manager.builds,on_change=_on_engine_update);updates.check(max_age=0);   # every opening looks for every engine
+    # The maintainer's signed notices: the last verified file is shown at once, the newest one is looked for.
+    from notifications import NOTICES
+    NOTICES.load()
     a.PROVIDERS=manager;strata_auto=a.VRAM_AUTO;a.VRAM_AUTO=strata_auto and manager.kind=='strata'
     def _notes_summary(notes,limit=160):
         text=str(notes or '').strip()
@@ -418,8 +421,11 @@ def install(a):
             try:return original['load_agent_model'](name,context)
             finally:_clear_hw_cache()
         model=selected(name);notice=None
+        # A context asked for is checked by /api/load; the one saved for the model (an import can save any size up to
+        # the sanity ceiling) reaches the engine as it is, so it is held to what the model says it has.
+        wanted=context if context is not None else context_limits.fit(model,model['preferences']['context'])
         try:
-            try:manager.load(model,context or model['preferences']['context'],a.PREPARATION)
+            try:manager.load(model,wanted,a.PREPARATION)
             except ValueError as error:
                 # llama.cpp offers a KV format (e.g. f8_e4m3) that this architecture refuses: load again with the
                 # nearest one it takes, keep it for this model and say so, instead of a model that never loads.
@@ -429,7 +435,7 @@ def install(a):
                 if manager.kind!='llama' or 'no admite la caché KV' not in str(error) or current==fallback or a.PREPARATION.cancelled.is_set():raise
                 a.MODEL_PREFERENCES.save(name,{'kv':fallback})
                 model=selected(name)
-                manager.load(model,context or model['preferences']['context'],a.PREPARATION)
+                manager.load(model,wanted,a.PREPARATION)
                 notice='llama.cpp no admite la caché KV {} con este modelo; se ha cargado con {}.'.format(str(current).upper(),fallback.upper())
         finally:_clear_hw_cache()
         return {'status':'loaded','model':model,'loaded':True,'loaded_model':name,'engine_online':True,'preparation':a.PREPARATION.snapshot(),
@@ -614,6 +620,9 @@ def install(a):
             # by hand. It runs in its own thread and only says what is there; installing stays the user's choice.
             try:updates.check(max_age=UPDATE_EVERY-60)
             except Exception:pass
+            # And the maintainer's notices (signed, see notifications.py).
+            try:NOTICES.check(max_age=UPDATE_EVERY-60)
+            except Exception:pass
             app=UPDATES.check()
             minor=COMPONENTS.check()
             if minor.get('error'):return False
@@ -700,6 +709,10 @@ def install(a):
             if self.path=='/api/harness/components':
                 from components import COMPONENTS
                 self._json(200,COMPONENTS.snapshot());return
+            if self.path=='/api/harness/notices':
+                # Signed notices from the maintainer (see notifications.py): the ones that apply to this version.
+                from notifications import NOTICES
+                self._json(200,NOTICES.snapshot());return
             if self.path=='/api/harness/hardware':self._json(200,update_payload());return
             if self.path.startswith('/api/harness/hub/') or self.path.startswith('/api/harness/external/'):
                 parts=urllib.parse.urlsplit(self.path);query=urllib.parse.parse_qs(parts.query);arg=lambda key:(query.get(key) or [''])[0]
@@ -963,6 +976,18 @@ def install(a):
                     self._json(200,instructions.save_global(body.get('content','')))
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
+            if self.path=='/api/harness/notices':
+                # Ask for the notice file again now (the UI's "check now").
+                from notifications import NOTICES
+                try:
+                    body=self._read_json_dict(1024,'Invalid request.')
+                    action=body.get('action')
+                    if action=='check':result=NOTICES.check()
+                    elif action=='open':result=NOTICES.open_link(body.get('id'))
+                    else:raise ValueError('Unknown action.')
+                    self._json(200,result)
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path=='/api/harness/components':
                 # Signed minor updates (MCP servers, tool descriptions); see components.py.
                 from components import COMPONENTS
@@ -987,7 +1012,11 @@ def install(a):
                     elif action=='launch':
                         if local_model_loaded():raise ValueError('Descarga el modelo antes de instalar la actualización.')
                         lang=body.get('language') or body.get('lang') or preferences.get().get('language') or 'en'
-                        result={**app_update.snapshot(),**app_update.launch(language=lang)}
+                        # The window that shows the installation is a separate process: it is given the chosen
+                        # language and theme here (the theme the core keeps, night or day).
+                        appearance=getattr(a,'APPEARANCE',None)
+                        theme=(appearance.get() or {}).get('theme') if appearance is not None else None
+                        result={**app_update.snapshot(),**app_update.launch(language=lang,theme=theme)}
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})

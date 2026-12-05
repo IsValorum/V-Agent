@@ -115,11 +115,14 @@
 .mcp-option-fields input[type=number]{width:85px;min-width:0;padding:5px 7px;}
 .mcp-option-fields select{max-width:160px;}
 .mcp-options-actions{display:flex;align-items:center;gap:10px;margin-top:9px;}
-#drawer{opacity:1;transition:opacity var(--motion-duration) cubic-bezier(.4,0,.2,1),visibility var(--motion-duration) allow-discrete;}
+/* The window system fades the drawer in and out itself (windows.js animateIn/animateOut). A CSS opacity
+   transition here ran at the same time: @starting-style started a 620 ms fade from 0 the moment the drawer
+   was first rendered, the 240 ms fade of the window system won while it lasted, and when it ended the
+   transition took over at 67 % - the drawer went see-through and faded in again on every opening. */
+#drawer{opacity:1;transition:none;}
 #drawer.closed{opacity:0;transform:none;}
 #composerControls,#composerAddMenu{transition:none;opacity:1;}
 
-@starting-style{#drawer:not(.closed){opacity:0;}}
 @media(prefers-reduced-motion:reduce){#drawer,#composerControls,#composerAddMenu{animation:none!important;transition:none!important;}}
 
 @keyframes val-dialog-in{from{opacity:0;translate:0 5px;}to{opacity:1;translate:0 0;}}
