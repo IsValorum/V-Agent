@@ -4,6 +4,21 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.19
+
+Split models from Hugging Face with a choice of n-gram table, a single model panel, drafts on every engine, and a usability review of the whole app.
+
+- **Split (sharded) models (`agent/model_hub.py`, `agent/ui/app/models/models.js`):** for any repository, V-Agent reads only the first MiB of each loose file to find which part of which split model it is, and offers the other versions of a part in a selector (for example Qwen4's n-gram table in IQ4_NL, Q5_1, Q8_0 or BF16). The chosen version is saved under the part's own name, so every engine loads it as usual. A per-layer n-gram table no longer counts towards the GPU memory needed.
+- **Models window:** a "Recommended" badge on the most complete file that runs well on this computer; draft (MTP) and vision files come after the models with their own badges, and a line explains that only one file is needed.
+- **One model panel (`agent/ui/app/models/model-panel.js`):** no tabs. The speculative draft and vision sit right under the context; everything about the engine's load (slots, batches, context checkpoints, GPU layers, CPU experts, VRAM margin) and the Strata template are in the engine's own options window. Sampling starts folded.
+- **Drafts on every engine (`agent/draft_settings.py`, `agent/draft_models.py`, `agent/maya_engine.py`):** Strata accepts plain DFlash drafts, Strata Rust receives a draft file when it supports one, and Project Maya gets a draft file for Qwen (MTP) and GLM (DFlash).
+- **VRAM (`agent/vram_policy.py`):** Strata's reserve goes back to the engine's minimum a few seconds after a reply and when a model loads, so the expert cache keeps the memory; a reserve raised by hand stays while that model is loaded.
+- **Engine options (`agent/engine_options.py`):** more options are discovered from each engine's own help (options written without brackets, several flags on one line, up to 96), and an option whose help says not to enable it is never offered.
+- **Update window (`agent/app_updates.py`):** it looks like a panel of the app, with rounded corners, the theme's font and its own progress bar, and it no longer freezes while it waits.
+- **Clearer wording:** "Whole computer" is the only name for full access (the console and tools no longer send you to a hidden setting); the Spanish interface says "Expulsar modelo" instead of "Descargar modelo", which read like downloading; "draft" is translated everywhere in Spanish.
+- **Fixes:** the GPU power in Performance comes from the energy counter, since idle laptop GPUs report nonsense (590 W) for the instant reading; a failed folder picker no longer says it could not add a model; deleting a prompt template asks first; the public catalog count is no longer shown under your own MCPs; engines without a published build say "Not available yet"; the thinking button keeps an icon in a narrow composer.
+- **Tutorial:** six essential steps, with the rest available through "See more".
+
 ## 1.2.18
 
 A signed notice channel, a themed update window, a writable chat while a model loads, and fixes from a manual review.
