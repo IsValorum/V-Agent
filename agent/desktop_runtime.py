@@ -418,6 +418,17 @@ def install(a):
                     arch=a.kv_settings.describe(file).get('architecture')
                     args,applied=engine_options.apply('strata',cfg.get('args',[]),options,text,previous,arch=arch)
                     cfg['args']=args;cfg['_val_engine_options']=applied;atomic_json(file,cfg)
+                # Strata keeps back only the engine's own floor: a larger reserve written by an older version
+                # (or by a context that has since changed) comes down when the model is loaded, so the expert
+                # cache has the VRAM.  Nothing else in the config is touched.
+                import vram_policy
+                vram_policy.set_manual(None)          # a reserve set by hand was for the model loaded before
+                args=cfg.get('args') or []
+                current=vram_policy.argument_value(args,'--vram-reserve-mib')
+                try:current=int(current)
+                except (TypeError,ValueError):current=None          # a hand-edited config must not stop the load
+                if current is not None and current!=vram_policy.FLOOR_MIB:
+                    cfg['args']=vram_policy.set_reserve(args,vram_policy.FLOOR_MIB);atomic_json(file,cfg)
             try:return original['load_agent_model'](name,context)
             finally:_clear_hw_cache()
         model=selected(name);notice=None
@@ -869,7 +880,7 @@ def install(a):
                     if body.get('action')=='stop':result=console.stop()
                     elif body.get('action')=='clear':result=console.clear()
                     elif body.get('action') in ('run','warm'):
-                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere Acceso completo. Actívalo manualmente en el chat.')
+                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
                         if body.get('cwd'):
                             cwd=Path(str(body['cwd'])).expanduser().resolve()
                             if not cwd.is_dir():raise ValueError('La carpeta de la consola no existe.')
@@ -1010,7 +1021,7 @@ def install(a):
                     elif action=='download':
                         result=app_update.start_download()
                     elif action=='launch':
-                        if local_model_loaded():raise ValueError('Descarga el modelo antes de instalar la actualización.')
+                        if local_model_loaded():raise ValueError('Expulsa el modelo antes de instalar la actualización.')
                         lang=body.get('language') or body.get('lang') or preferences.get().get('language') or 'en'
                         # The window that shows the installation is a separate process: it is given the chosen
                         # language and theme here (the theme the core keeps, night or day).
@@ -1030,7 +1041,7 @@ def install(a):
                         if not a.ENGINE_LOCK.acquire(blocking=False):raise ValueError('Espera a que termine la operación actual.')
                         try:
                             if local_model_loaded() or local_preparing():
-                                raise ValueError('Descarga el modelo antes de eliminar motores.' if action=='uninstall' else 'Descarga el modelo antes de actualizar motores.')
+                                raise ValueError('Expulsa el modelo antes de eliminar motores.' if action=='uninstall' else 'Expulsa el modelo antes de actualizar motores.')
                             a.stop_engine()
                             result=updates.install(body.get('engine')) if action=='install' else updates.rollback(body.get('engine')) if action=='rollback' else updates.uninstall(body.get('engine'))
                             if action=='uninstall' and body.get('engine')=='maya':
@@ -1044,7 +1055,7 @@ def install(a):
             if self.path.startswith('/api/harness/hub/') or self.path.startswith('/api/harness/external/'):
                 try:
                     body=self._read_json_dict(4*2**20)
-                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'))
+                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'),body.get('swaps') or [])
                     elif self.path=='/api/harness/hub/cancel':result=hub_downloads.cancel(body.get('id'))
                     elif self.path=='/api/harness/hub/folder':result=hub_downloads.set_folder(body.get('path'))
                     elif self.path=='/api/harness/hub/open-folder':
@@ -1062,7 +1073,7 @@ def install(a):
                             except (ValueError,OSError,KeyError,TypeError) as error:done.append({'path':item.get('path'),'error':str(error)[:200]})
                         result={'results':done}
                     elif self.path=='/api/harness/external/move':
-                        if local_model_loaded():raise ValueError('Descarga el modelo en memoria antes de mover archivos.')
+                        if local_model_loaded():raise ValueError('Expulsa el modelo en memoria antes de mover archivos.')
                         result=model_moves.start(body.get('items'))
                     elif self.path=='/api/harness/external/folders':
                         action=body.get('action')
@@ -1142,7 +1153,7 @@ def install(a):
                             updates.state.setdefault('releases',{})['maya']=rel;updates.save()
                         self._json(200,{'release':rel,'prerequisites':maya_engine.check_prerequisites(profile_snapshot(),body.get('root') or maya_cfg.get('root'),body.get('backend') or maya_cfg.get('backend','auto')),'build':maya_engine.build_status()})
                     elif act in ('clone_or_pull','update'):
-                        if local_model_loaded() or local_preparing():raise ValueError('Descarga el modelo actual antes de actualizar motores.')
+                        if local_model_loaded() or local_preparing():raise ValueError('Expulsa el modelo actual antes de actualizar motores.')
                         target=str(body.get('root') or maya_cfg.get('root') or '').strip() or None
                         res=maya_engine.clone_or_update_repo(target,tag=str(body.get('tag') or '').strip())
                         maya_cfg['root']=res['root']
@@ -1154,7 +1165,7 @@ def install(a):
                             updates.save()
                         self._json(200,{**res,'snapshot':manager.snapshot(),'prerequisites':maya_engine.check_prerequisites(profile_snapshot(),res['root'],maya_cfg.get('backend','auto')),'configs':maya_engine.list_configs(Path(res['root'])),'build':maya_engine.build_status()})
                     elif act=='build':
-                        if local_model_loaded() or local_preparing():raise ValueError('Descarga el modelo actual antes de preparar otro modelo.')
+                        if local_model_loaded() or local_preparing():raise ValueError('Expulsa el modelo actual antes de preparar otro modelo.')
                         root = body.get('root') or maya_cfg.get('root')
                         backend = body.get('backend') or maya_cfg.get('backend','auto')
                         setup_model = body.get('setup_model', '')
@@ -1175,7 +1186,7 @@ def install(a):
                     elif act=='cancel_setup':
                         self._json(200,{'build':maya_engine.cancel_setup()})
                     elif act=='uninstall':
-                        if local_model_loaded() or local_preparing():raise ValueError('Descarga el modelo actual antes de eliminar motores.')
+                        if local_model_loaded() or local_preparing():raise ValueError('Expulsa el modelo actual antes de eliminar motores.')
                         a.stop_engine()
                         res=maya_engine.uninstall_installation(maya_cfg.get('root'))
                         manager.settings['maya']={'root':'','backend':'auto'};manager.save()
@@ -1189,7 +1200,7 @@ def install(a):
                     # A provider model is only a selection (nothing in memory here): switching connection or
                     # engine releases it instead of asking the user to "unload" it first.
                     if manager.kind=='api':manager.release_remote()
-                    if (health() or {}).get('loaded'):raise ValueError('Descarga el modelo actual antes de cambiar de motor.')
+                    if (health() or {}).get('loaded'):raise ValueError('Expulsa el modelo actual antes de cambiar de motor.')
                     a.stop_engine();state=manager.configure(body);a.VRAM_AUTO=strata_auto and manager.kind=='strata'
                     if manager.kind=='strata' and manager.executable().is_file():sync_strata_configs()
                     self._json(200,state)

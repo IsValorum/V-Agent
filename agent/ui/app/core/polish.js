@@ -323,8 +323,10 @@ function setupPolishUI() {
       del.textContent = '×';
       del.setAttribute('aria-label', uiText('Borrar'));
       del.title = uiText('Borrar');
-      del.onclick = event => {
+      del.onclick = async event => {
         event.stopPropagation();
+        // One stray click used to delete a template for good: ask first, like deleting a conversation.
+        if (!await valConfirm({title: '¿Borrar esta plantilla?', message: 'Se eliminará de este equipo y no se puede deshacer.', confirm: 'Borrar', danger: true})) return;
         savePrompts(loadPrompts().filter(p => p.id !== item.id));
         renderPromptLibrary();
       };
@@ -536,7 +538,8 @@ function setupPolishUI() {
 
   // Dismiss any open non-modal sheet on outside click or Escape
   document.addEventListener('pointerdown', event => {
-    if (event.target.closest?.('.val-sheet, #openCommandPalette, #openPromptLibrary')) return;
+    // Answering a confirmation asked from inside a sheet must not close that sheet.
+    if (event.target.closest?.('.val-sheet, .val-confirm, #openCommandPalette, #openPromptLibrary')) return;
     for (const open of document.querySelectorAll('.val-sheet:popover-open')) hideSheet(open);
   });
   document.addEventListener('keydown', event => {

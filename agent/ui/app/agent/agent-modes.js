@@ -90,7 +90,7 @@ function setupAgentModeSeat(){
   const searchBtn=document.getElementById('searchToggle');
   if(searchBtn&&!searchBtn.dataset.tipBound){
     searchBtn.dataset.tipBound='1';
-    const showSearchTip=()=>showTip(searchBtn,'WebSearch/WebVisit',{compact:true,center:true});
+    const showSearchTip=()=>showTip(searchBtn,uiText(searchBtn.getAttribute('aria-pressed')==='true'?'Búsqueda web activada':'Búsqueda web desactivada'),{compact:true,center:true});
     searchBtn.addEventListener('pointerenter',showSearchTip);searchBtn.addEventListener('focus',showSearchTip);searchBtn.addEventListener('pointerleave',dismissTip);searchBtn.addEventListener('blur',dismissTip);
   }
   // Every icon-only button says what it does on hover or keyboard focus (its translated name), like the mode buttons.

@@ -56,14 +56,14 @@ SETUP_MODELS = {
 FAMILY_SCHEMA = {
     'glm': {
         'label': FAMILY_LABELS['glm'],
-        'fields': ('context', 'gpus', 'parallel', 'reserve_mib', 'draft', 'expert_cache',
+        'fields': ('context', 'gpus', 'parallel', 'reserve_mib', 'draft', 'draft_file', 'expert_cache',
                    'prefill', 'kv_streaming', 'kv_resident', 'images', 'vision_resident',
                    'turbo', 'ablate', 'thinking_budget', 'reasoning_effort', 'idle_unload_s', 'env'),
         'draft_options': ('mtp', 'dflash2'),
     },
     'glm_dsa': {
         'label': FAMILY_LABELS['glm_dsa'],
-        'fields': ('context', 'gpus', 'parallel', 'reserve_mib', 'draft', 'expert_cache',
+        'fields': ('context', 'gpus', 'parallel', 'reserve_mib', 'draft', 'draft_file', 'expert_cache',
                    'prefill', 'kv_streaming', 'kv_resident', 'turbo', 'ablate',
                    'thinking_budget', 'reasoning_effort', 'idle_unload_s', 'env'),
         'draft_options': ('mtp',),
@@ -88,7 +88,7 @@ FAMILY_SCHEMA = {
     },
     'qwen': {
         'label': FAMILY_LABELS['qwen'],
-        'fields': ('context', 'gpus', 'reserve_mib', 'draft', 'expert_cache', 'prefill',
+        'fields': ('context', 'gpus', 'reserve_mib', 'draft', 'draft_file', 'expert_cache', 'prefill',
                    'kv', 'ram_gb', 'images', 'thinking_budget', 'reasoning_effort', 'idle_unload_s', 'env'),
         'draft_options': ('mtp', 'none'),
         'kv_options': ('fp16', 'int8', 'k8v4', 'q4_0'),
@@ -994,6 +994,7 @@ def describe_config(path: Path) -> dict:
         'reserve_gb': str(_flag_value(args, '--reserve-gb', '') or ''),
         'cache_gb': str(_flag_value(args, '--cache-gb', '') or ''),
         'draft': draft,
+        'draft_file': str(_flag_value(args, '--mtp' if family == 'qwen' else '--dflash', '') or cfg.get('_val_dflash') or ''),
         'dspark_conf': str(_flag_value(args, '--dspark-conf', '') or ''),
         'tp': str(_flag_value(args, '--tp', '') or ''),
         'mmap': str(_flag_value(args, '--mmap-experts', 'auto') or 'auto'),
@@ -1076,9 +1077,27 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
             raise ValueError('El ajuste de memoria debe estar entre 0 y 4096 GB.')
         args = _set_flag(args, '--cache-gb', raw or None)
 
+    if 'draft_file' in updates and family in ('glm', 'glm_dsa', 'qwen'):
+        # The draft file itself (a traditional MTP head, or a DFlash/DSpark drafter): Maya takes its path in
+        # --mtp (Qwen) or --dflash (GLM).  It comes before the strategy below, which decides whether it is used:
+        # GLM passes --dflash only with the DFlash2 strategy (the file is kept for when it is chosen), and Qwen's
+        # "none" needs the --mtp path already in place.
+        raw = str(updates.get('draft_file') or '').strip()
+        if raw and not Path(raw).is_file():
+            raise ValueError('El archivo de borrador seleccionado no existe.')
+        if family == 'qwen':
+            args = _set_flag(args, '--mtp', raw or None)
+        else:
+            cfg['_val_dflash'] = raw or None
+            if family == 'glm_dsa' or _flag_value(args, '--dflash'):
+                args = _set_flag(args, '--dflash', raw or None)
+
     if 'draft' in updates and updates['draft'] is not None:
         draft = str(updates['draft']).strip().lower()
         allowed = schema.get('draft_options', ())
+        # A file chosen in this same save opens the strategies that need one (the schema was read before it).
+        if updates.get('draft_file'):
+            allowed = FAMILY_SCHEMA.get(family, {}).get('draft_options', allowed)
         if draft not in allowed:
             raise ValueError('Opción de draft no admitida por esta familia de Maya.')
         if family == 'qwen':
@@ -1209,7 +1228,7 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
     if 'idle_unload_s' in updates and updates['idle_unload_s'] is not None:
         idle = float(updates['idle_unload_s'])
         if not 0 <= idle <= 86400:
-            raise ValueError('Tiempo de descarga por inactividad fuera de rango.')
+            raise ValueError('Tiempo de expulsión por inactividad fuera de rango.')
         cfg['idle_unload_s'] = idle
 
     if 'env' in updates and isinstance(updates['env'], dict):

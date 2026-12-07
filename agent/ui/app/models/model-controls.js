@@ -97,7 +97,7 @@ function syncModelSelectionSummary(){
     state.title=loadedModel&&!inMemory?uiText('En memoria:')+' '+(modelNames[loadedModel]||loadedModel):'';
   }
   if($('#remoteContextValue')){$('#remoteContextValue').textContent=model?.context?model.context.toLocaleString()+' tokens':uiText('No informado');$('#remoteContextOrigin').textContent=model?.context_source==='manual'?uiText('Límite indicado por ti'):model?.context_source==='provider'?uiText('Declarado por la API'):uiText('La API no publica este dato');if(document.activeElement!==$('#remoteContextInput'))$('#remoteContextInput').value=model?.context||'';}
-  const action=$('#modelSummaryAction');if(action){const loaded=!!model&&model.id===loadedModel;action.hidden=!model;action.textContent=model?.remote?(loaded?uiText('Dejar de usar'):uiText('Usar modelo')):(loaded?uiText('Descargar'):uiText('Cargar'));const switching=!!model&&!!loadedModel&&!loaded;if(switching)action.textContent=uiText('Cambiar a este modelo');action.dataset.primary=String(!loaded);action.disabled=!model||model.status==='unavailable'||busy||engineBusy||engineFormDirty();action.title=model?.remote?uiText('Seleccionar o dejar de usar este modelo de la API'):loaded?uiText('Descargar el modelo de memoria'):uiText('Cargar el modelo seleccionado');action.onclick=async()=>{if(switching){await unloadModel();if(!loadedModel)await loadModel();return;}if(loaded)await unloadModel();else await loadModel();};}
+  const action=$('#modelSummaryAction');if(action){const loaded=!!model&&model.id===loadedModel;action.hidden=!model;action.textContent=model?.remote?(loaded?uiText('Dejar de usar'):uiText('Usar modelo')):(loaded?uiText('Expulsar'):uiText('Cargar'));const switching=!!model&&!!loadedModel&&!loaded;if(switching)action.textContent=uiText('Cambiar a este modelo');action.dataset.primary=String(!loaded);action.disabled=!model||model.status==='unavailable'||busy||engineBusy||engineFormDirty();action.title=model?.remote?uiText('Seleccionar o dejar de usar este modelo de la API'):loaded?uiText('Expulsar el modelo de memoria'):uiText('Cargar el modelo seleccionado');action.onclick=async()=>{if(switching){await unloadModel();if(!loadedModel)await loadModel();return;}if(loaded)await unloadModel();else await loadModel();};}
 }
 
 async function loadModels() {
@@ -178,21 +178,21 @@ async function modelActionBlocker(){
 }
 async function unloadModel() {
   {const reason=await modelActionBlocker();if(reason){note(reason);return;}}
-  modelStateRevision++;setEngineBusy(true);const button=$('#unload');button.textContent=uiText(busy?'Deteniendo…':'Descargando…');
+  modelStateRevision++;setEngineBusy(true);const button=$('#unload');button.textContent=uiText(busy?'Deteniendo…':'Expulsando…');
   try {
     if(busy){stopGeneration();const deadline=Date.now()+9000;while(busy&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));if(busy)throw new Error(uiText('La respuesta todavía se está deteniendo. Inténtalo de nuevo.'));}
-    button.textContent=uiText('Descargando…');
+    button.textContent=uiText('Expulsando…');
     const result=await requestJSON('/api/unload',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(130000)});
     setLoadedModel(null);if(typeof result.engine_online==='boolean')setEngineState(result.engine_online);
-    await loadModels();$('#modelStatus').textContent=uiText('Modelo descargado. Selecciona otro y pulsa Cargar modelo.');note('Modelo descargado.');
-  }catch(error){$('#modelStatus').textContent=uiText('No se pudo descargar:')+' '+uiText(error.message);note($('#modelStatus').textContent);await loadModels();}
+    await loadModels();$('#modelStatus').textContent=uiText('Modelo expulsado. Selecciona otro y pulsa Cargar modelo.');note('Modelo expulsado.');
+  }catch(error){$('#modelStatus').textContent=uiText('No se pudo expulsar:')+' '+uiText(error.message);note($('#modelStatus').textContent);await loadModels();}
   finally{modelStateRevision++;setEngineBusy(false);syncEngineCapabilities();pollStats();}
 }
 async function loadModel() {
   if(busy){note('Espera a que termine la respuesta en curso o detenla.');return;}
   {const reason=await modelActionBlocker();if(reason){note(reason);return;}}
   if(!$('#model').value){note('Selecciona un modelo disponible.');return;}
-  if(loadedModel){note('Descarga primero el modelo en memoria.');return;}
+  if(loadedModel){note('Expulsa primero el modelo en memoria.');return;}
   const selected=$('#model').value,name=modelNames[selected]||selected;
   // Saving the model's settings must never swallow the click: if it fails, say so and load anyway
   // (a refused setting used to stop "Use model" silently on every click).

@@ -49,7 +49,7 @@
       const inputEl=document.getElementById('consoleCommand');
       const command=inputEl.value;
       if(!command.trim()||running)return;
-      if(pcAccess.mode!=='full_pc'){document.getElementById('consoleHint').textContent=uiText('Activa Acceso completo en la ventana de Tools antes de ejecutar comandos.');return;}
+      if(pcAccess.mode!=='full_pc'){document.getElementById('consoleHint').textContent=uiText('Activa «Toda la PC» en el botón Acceso del chat antes de ejecutar comandos.');return;}
       document.getElementById('consoleHint').textContent='';
       if(history[history.length-1]!==command)history.push(command);
       historyIndex=history.length;

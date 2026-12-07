@@ -55,7 +55,7 @@
     if((m=text.match(/^No se pudo comprobar el modelo cargado: (.+)$/)))return L({en:'Could not check the loaded model: ',pt:'Não foi possível verificar o modelo carregado: ',fr:'Impossible de vérifier le modèle chargé : ',de:'Das geladene Modell konnte nicht geprüft werden: '})+m[1];
     if((m=text.match(/^No se pudo añadir el modelo: (.+)$/)))return L({en:'Could not add the model: ',pt:'Não foi possível adicionar o modelo: ',fr:'Impossible d’ajouter le modèle : ',de:'Das Modell konnte nicht hinzugefügt werden: '})+m[1];
     if((m=text.match(/^No se pudo iniciar la interfaz: (.+)$/)))return L({en:'Could not start the interface: ',pt:'Não foi possível iniciar a interface: ',fr:'Impossible de démarrer l’interface : ',de:'Die Oberfläche konnte nicht gestartet werden: '})+m[1];
-    if((m=text.match(/^No se pudo (cargar|guardar|descargar|cancelar|importar|adjuntar la imagen|comprobar la plantilla): (.+)$/)))return t('No se pudo '+m[1]+':')+' '+t(m[2]);
+    if((m=text.match(/^No se pudo (cargar|guardar|descargar|expulsar|cancelar|importar|adjuntar la imagen|comprobar la plantilla): (.+)$/)))return t('No se pudo '+m[1]+':')+' '+t(m[2]);
     if((m=text.match(/^No se pudo completar la respuesta: (.+)$/)))return t('No se pudo completar la respuesta:')+' '+t(m[1]);
     if((m=text.match(/^Plantilla jinja: (.+)$/)))return L({en:'Jinja template: ',pt:'Modelo Jinja: ',fr:'Modèle Jinja : ',de:'Jinja-Vorlage: '})+t(m[1]);
     if((m=text.match(/^Guardado pendiente; mantén la pestaña abierta\. (.+)$/)))return t('Guardado pendiente; mantén la pestaña abierta.')+' '+m[1];

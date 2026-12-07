@@ -12,7 +12,7 @@ function modelHasIntegratedMtp(id){return ['llama','rust'].includes(activeEngine
 function sameModelPath(a,b){if(!a||!b)return false;const norm=value=>String(value).replace(/\//g,'\\').toLowerCase();return norm(a)===norm(b);}
 function setupLoadSettings(){
   const group=document.createElement('section');group.id='modelLoadSettings';group.className='sec';group.innerHTML='<h4>Carga del motor</h4><div class="load-mode"><button type="button" data-load-auto="true">Automático</button><button type="button" data-load-auto="false">Personalizado</button></div>'+[['parallel','Slots paralelos','Un slot para un agente personal. Auto usa 1; más slots multiplican el contexto reservado.'],['batch','Tamaño de lote','Tokens máximos procesados juntos. Auto usa el valor del motor.'],['ubatch','Tamaño de microlote','Lote físico: bajarlo puede reducir memoria. No debe superar Batch.'],['checkpoints','Puntos de control del contexto','Estados reutilizables de contexto. Más checkpoints pueden consumir más memoria.'],['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 1024 MiB.'],['gpu_layers','Capas en GPU','Cuántas capas van a la VRAM (-ngl). Escribe un número o Todas; Auto usa el ajuste del motor.'],['cpu_moe','Capas con expertos en la CPU','Capas cuyos expertos se quedan en la RAM (--n-cpu-moe). Ideal para modelos MoE en GPU pequeña.']].map(([key,label,help])=>'<div class="setting-row" data-load-field="'+key+'"><label for="load_'+key+'" title="'+help+'">'+label+' <span class="load-help" aria-hidden="true">?</span></label><input id="load_'+key+'" inputmode="numeric" autocomplete="off" placeholder="Auto" aria-label="'+label+'" title="'+help+'"></div>').join('')+'<p id="loadSettingsStatus" class="mini" role="status"></p>';
-  const pane=document.getElementById('model-load-pane'),advanced=document.getElementById('loadAdvanced');if(advanced)advanced.before(group);else pane.append(group);
+  const pane=document.getElementById('model-load-pane');pane.append(group);
   const memory=document.createElement('details');memory.id='modelMemoryEstimate';memory.className='settings-group';memory.open=false;memory.innerHTML='<summary><span>Desglose de memoria</span><span id="memoryHeadline" class="mini"></span></summary><div class="memory-estimate-body"><div class="memory-total"><span id="memoryGpuLabel">GPU</span><strong id="memoryGpu">—</strong><span>Total</span><strong id="memoryTotal">—</strong></div><div id="memoryBreakdown"></div><p id="memoryShape" class="mini"></p><p id="memoryWarning" role="status"></p><p id="memoryNotes" class="mini memory-notes"></p></div>';
   const contextBlock=document.getElementById('contextBlock'),contextWarn=document.getElementById('contextMemoryWarning');
   if(contextBlock){if(contextWarn)contextWarn.before(memory);else contextBlock.append(memory);}else pane.prepend(memory);
@@ -29,7 +29,7 @@ function setupLoadSettings(){
   }
   const draft=document.createElement('div');draft.id='modelDraftSettings';draft.className='draft-speculative';
   draft.innerHTML='<h5>Modelo borrador (especulativo)</h5><label class="chk"><input id="llamaDraftEnabled" type="checkbox"> Usar modelo borrador</label>'+
-    '<div class="draft-path"><input id="llamaDraftPath" type="text" readonly placeholder="Ningún GGUF draft" aria-label="Archivo draft"><button id="llamaDraftBrowse" type="button">Elegir…</button><button id="llamaDraftClear" type="button" hidden>Quitar</button></div>'+
+    '<div class="draft-path"><input id="llamaDraftPath" type="text" readonly placeholder="Ningún GGUF borrador" aria-label="Archivo del borrador"><button id="llamaDraftBrowse" type="button">Elegir…</button><button id="llamaDraftClear" type="button" hidden>Quitar</button></div>'+
     '<div class="setting-row"><label for="llamaDraftType">Tipo de borrador</label><select id="llamaDraftType"><option value="auto">Automático</option><option value="draft-simple">Simple</option><option value="draft-eagle3">Eagle3</option><option value="draft-mtp">MTP</option><option value="draft-dflash">DFlash</option><option value="draft-dspark">DSpark</option></select></div>'+
     '<div class="setting-row"><label for="llamaDraftMax">Tokens propuestos (máx.)</label><input id="llamaDraftMax" type="number" min="1" max="32" inputmode="numeric"></div>'+
     '<div class="setting-row"><label for="llamaDraftMin">Tokens propuestos (mín.)</label><input id="llamaDraftMin" type="number" min="0" inputmode="numeric"></div>'+
@@ -119,9 +119,8 @@ function syncLoadSettings(estimate=true){
     draftCurrent={...DRAFT_DEFAULTS};
   }
   const isRust=activeEngine==='rust';
-  // The draft has its own section now (arrangeLoadPane): "Memoria y GPU" is for the engines with load settings.
+  // The load settings (in the engine window) are for the engines that have them.
   group.hidden=!['llama','strata'].includes(activeEngine);
-  const loadGroup=document.getElementById('engineLoadGroup');if(loadGroup)loadGroup.hidden=group.hidden;
   const loadMode=group.querySelector('.load-mode');if(loadMode)loadMode.hidden=isRust;
   document.getElementById('modelMemoryEstimate').hidden=activeEngine==='api';
   const draftBox=document.getElementById('modelDraftSettings');
@@ -129,11 +128,14 @@ function syncLoadSettings(estimate=true){
     draftBox.hidden=activeEngine!=='llama'&&!(isRust&&hasIntegratedMtp);
     const enabled=document.getElementById('llamaDraftEnabled'),path=document.getElementById('llamaDraftPath'),clearBtn=document.getElementById('llamaDraftClear'),type=document.getElementById('llamaDraftType'),max=document.getElementById('llamaDraftMax'),min=document.getElementById('llamaDraftMin');
     const pathRow=draftBox.querySelector('.draft-path'),typeRow=type.closest('.setting-row'),minRow=min.closest('.setting-row');
-    if(pathRow)pathRow.hidden=isRust;if(typeRow)typeRow.hidden=isRust;if(minRow)minRow.hidden=isRust;
+    // Off, only the switch and its one-line status show: the file, the kind and the token counts appear when it is
+    // turned on (they were greyed out but always there, a wall of settings for someone who does not use a draft).
+    const off=!draftCurrent.enabled,maxRow=max.closest('.setting-row');
+    if(pathRow)pathRow.hidden=isRust||off;if(typeRow)typeRow.hidden=isRust||off;if(minRow)minRow.hidden=isRust||off;if(maxRow)maxRow.hidden=off;
     max.max=isRust?'16':'32';
     enabled.checked=!!draftCurrent.enabled;
     path.value=draftCurrent.path||'';
-    path.placeholder=hasIntegratedMtp&&!draftCurrent.path?uiText('MTP integrado en el modelo'):uiText('Ningún GGUF draft');
+    path.placeholder=hasIntegratedMtp&&!draftCurrent.path?uiText('MTP integrado en el modelo'):uiText('Ningún GGUF borrador');
     if(clearBtn){clearBtn.hidden=isRust||!draftCurrent.path;clearBtn.disabled=busy||engineBusy;}
     type.value=draftCurrent.type||'auto';max.value=draftCurrent.max||3;min.value=draftCurrent.min||0;
     enabled.disabled=busy||engineBusy;
@@ -141,9 +143,9 @@ function syncLoadSettings(estimate=true){
     const label=type.options[type.selectedIndex]?.textContent||uiText('Automático');
     const status=document.getElementById('llamaDraftStatus');
     const builtInMtp=draftCurrent.enabled&&!draftCurrent.path&&draftCurrent.type==='draft-mtp';
-    status.textContent=!draftCurrent.enabled?uiText('Sin draft: el modelo principal responde solo.')
+    status.textContent=!draftCurrent.enabled?uiText('Sin borrador: el modelo principal responde solo.')
       :builtInMtp?(uiText('MTP integrado')+' · '+draftCurrent.max+' '+uiText('tokens')+' · '+uiText('sin memoria adicional.'))
-      :!draftCurrent.path?uiText('Elige un GGUF draft compatible.')
+      :!draftCurrent.path?uiText('Elige un GGUF borrador compatible.')
       :(draftCurrent.path.split(/[\\/]/).pop()+' · '+uiText(label)+' · '+draftCurrent.max+' '+uiText('tokens')+' · '+uiText('suma memoria y debe ser compatible con el modelo principal.'));
   }
   if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
@@ -191,11 +193,11 @@ function paintMemory(data,resync=true){
     return;
   }
   if(resync)syncLoadSettings();const m=data.memory,h=m.hardware||{};document.getElementById('memoryHeadline').textContent=memoryGiB(m.total);{const cm=document.getElementById('contextMemory');if(cm)cm.textContent=uiText('Memoria')+' '+memoryGiB(m.total);}document.getElementById('memoryTotal').textContent=memoryGiB(m.total);
-  document.getElementById('memoryGpuLabel').textContent=uiText(['strata','rust'].includes(activeEngine)?'GPU (base)':'GPU con descarga completa');document.getElementById('memoryGpu').textContent=memoryGiB(m.gpu_full_offload);
+  document.getElementById('memoryGpuLabel').textContent=uiText(['strata','rust'].includes(activeEngine)?'GPU (base)':'Todo en la GPU');document.getElementById('memoryGpu').textContent=memoryGiB(m.gpu_full_offload);
   const breakdown=document.getElementById('memoryBreakdown');breakdown.replaceChildren();for(const [label,key] of [['Pesos','weights'],['Caché KV','kv'],['Estados y checkpoints','recurrent'],['Buffers','buffers']]){const row=document.createElement('div'),title=document.createElement('span'),value=document.createElement('span');row.className='memory-detail';title.textContent=uiText(label);value.textContent=memoryGiB(m[key]);row.append(title,value);breakdown.append(row);}
   document.getElementById('memoryShape').textContent=m.kv_type+' · '+m.context_per_slot.toLocaleString(window.VALI18n?.locale||undefined)+' tokens/slot · '+m.slots+' slots';
   const warning=document.getElementById('memoryWarning'),gpu=document.getElementById('memoryGpu');const isLlama=activeEngine==='llama';const freeGpu=typeof h.gpu_effective_available==='number'?h.gpu_effective_available:h.gpu_available;const exceeds=isLlama&&typeof freeGpu==='number'&&m.gpu_full_offload>freeGpu;gpu.dataset.exceeds=String(exceeds);
-  showMemoryWarning(exceeds?uiText('La descarga completa supera la VRAM libre. Automático puede dejar capas en CPU; la generación será más lenta.'):typeof h.ram_available==='number'&&m.total>h.ram_available+(freeGpu||0)?uiText('La estimación supera la memoria libre del equipo. Reduce contexto o cambia la caché KV.'):'');
+  showMemoryWarning(exceeds?uiText('Todo en la GPU no cabe en la VRAM libre. Automático puede dejar capas en CPU; la generación será más lenta.'):typeof h.ram_available==='number'&&m.total>h.ram_available+(freeGpu||0)?uiText('La estimación supera la memoria libre del equipo. Reduce contexto o cambia la caché KV.'):'');
   document.getElementById('memoryNotes').textContent=uiText('Estimación, no reserva de memoria.')+' '+m.notes.map(note=>uiText(note)).join(' ');
 }
 window.refreshLoadSettingsTranslations=()=>{syncLoadSettings(false);if(memoryLast&&document.getElementById('modelMemoryEstimate'))paintMemory(memoryLast,false);};
@@ -230,8 +232,8 @@ function setupEngineOptions(){
 }
 function syncEngineOptionsButton(){
   const open=!!window.VALWindows?.isOpen('engineOptions');
-  // Both buttons open the same window: the one on the engine card and the one in the Load tab.
-  for(const button of document.querySelectorAll('#mayaQuickAdvanced,#engineOptionsOpen'))button.setAttribute('aria-expanded',String(open));
+  // The engine card's button opens this window: it shows whether the window is open.
+  document.getElementById('mayaQuickAdvanced')?.setAttribute('aria-expanded',String(open));
   const count=engineOptionsChanged();
   for(const badge of document.querySelectorAll('#composerControls .engine-advanced-badge')){badge.hidden=!count;badge.textContent=count?String(count):'';badge.title=count?uiText('Cambiadas')+': '+count:'';}
   const counter=document.getElementById('engineOptionsCount');

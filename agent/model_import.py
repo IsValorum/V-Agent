@@ -326,5 +326,9 @@ def pick_local_file(kind='model'):
     flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     result = subprocess.run(command('pick',kind),capture_output=True,text=True,encoding='utf-8',timeout=300,creationflags=flags)
     if result.returncode:
-        raise RuntimeError('No se pudo abrir el selector de archivos. Puedes pegar la ruta del archivo.')
+        # ValueError: the UI shows the message as is (a RuntimeError was wrapped in "Could not add the model: ...",
+        # even when the user was picking a project folder).
+        if kind in ('project','plugin','maya','models'):
+            raise ValueError('No se pudo abrir el selector de carpetas. Puedes pegar la ruta de la carpeta.')
+        raise ValueError('No se pudo abrir el selector de archivos. Puedes pegar la ruta del archivo.')
     return json.loads(result.stdout)

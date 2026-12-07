@@ -180,18 +180,43 @@
       current=data;hardware=data.hardware||hardware;
       const chips=[[ICONS.down,count(data.downloads)+' '+T('descargas')],[ICONS.heart,count(data.likes)],[ICONS.clock,date(data.updated)],
         data.architecture&&[ICONS.chip,data.architecture],data.context&&[null,count(data.context)+' '+T('de contexto')],data.parameters&&[null,count(data.parameters).replace(' ','')+' '+T('parámetros')],data.license&&[null,data.license]].filter(Boolean);
+      // "Recomendado": the largest model file that fits in the GPU; without one, the largest that fits in GPU + RAM
+      // with room left for the system.  Draft and vision files are add-ons, never the recommendation.
+      const main=data.files.filter(file=>!file.mmproj&&!file.draft);
+      const vramBytes=(hardware.vram_mib||0)*2**20,ramBytes=(hardware.ram_gib||0)*2**30;
+      // A per-layer n-gram table is read from the disk or RAM, never placed in the GPU: it does not count for the fit.
+      const fitSize=file=>file.size-(file.table_size||0);
+      const inGpu=main.filter(file=>fit(fitSize(file))[0]==='gpu'),inBoth=main.filter(file=>fit(fitSize(file))[0]==='mixed'&&fitSize(file)<=vramBytes*0.85+ramBytes*0.4);
+      const best=(inGpu.length?inGpu:inBoth).reduce((top,file)=>!top||file.size>top.size?file:top,null);
       const files=data.files.length?data.files.map(file=>{
-        const [kind,label]=fit(file.size);const job=jobs.find(j=>j.repo===data.id&&j.name===file.name);
-        return '<tr data-file="'+esc(file.name)+'"><td><strong>'+esc(file.quant||file.name.split('/').pop().replace(/\.gguf$/i,''))+'</strong><small>'+esc(file.name.split('/').pop())+(file.parts.length>1?' · '+file.parts.length+' '+T('partes'):'')+'</small></td>'+
-          '<td class="num">'+bytes(file.size)+'</td><td>'+(file.mmproj?'<span class="fit-badge" data-fit="vision">'+esc(T('Visión (mmproj)'))+'</span>':'<span class="fit-badge" data-fit="'+kind+'">'+esc(label)+'</span>')+'</td>'+
+        const [kind,label]=fit(fitSize(file));const job=jobs.find(j=>j.repo===data.id&&j.name===file.name);
+        // Other published versions of a part (e.g. the n-gram table at more precision): one selector per part.
+        const swaps=(file.swaps||[]).map(swap=>'<label class="hub-swap"><span>'+esc(swap.table?T('Tabla n-gram'):T('Parte {}').replace('{}',swap.part))+'</span>'+
+          '<select data-swap-part="'+swap.part+'" data-included-size="'+swap.included_size+'" data-table="'+(swap.table?1:0)+'"><option value="" data-size="'+swap.included_size+'">'+esc((swap.included?swap.included+' · ':'')+T('incluida')+' · '+bytes(swap.included_size))+'</option>'+
+          swap.options.map(option=>'<option value="'+esc(option.name)+'" data-size="'+option.size+'">'+esc(option.quant+' · '+bytes(option.size))+'</option>').join('')+'</select></label>').join('');
+        const badge=file.mmproj?'<span class="fit-badge" data-fit="vision">'+esc(T('Visión (mmproj)'))+'</span>':file.draft?'<span class="fit-badge" data-fit="vision">'+esc(T('Borrador (MTP)'))+'</span>':'<span class="fit-badge" data-fit="'+kind+'">'+esc(label)+'</span>';
+        return '<tr data-file="'+esc(file.name)+'"'+(file===best?' data-recommended="1"':'')+'><td><strong>'+esc(file.quant||file.name.split('/').pop().replace(/\.gguf$/i,'').replace(/-\d{5}-of-\d{5}$/,''))+'</strong>'+(file===best?'<span class="fit-badge" data-fit="recommended">'+esc(T('Recomendado'))+'</span>':'')+'<small>'+esc(file.name.split('/').pop())+(file.parts.length>1?' · '+file.parts.length+' '+T('partes'):'')+'</small>'+swaps+'</td>'+
+          '<td class="num">'+bytes(file.size)+'</td><td>'+badge+'</td>'+
           '<td class="act">'+downloadCell(job)+'</td></tr>';
       }).join(''):'<tr><td colspan="4" class="mini">'+esc(T('Este repositorio no tiene archivos GGUF.'))+'</td></tr>';
       box.innerHTML='<header class="hub-detail-head"><div><span class="hub-detail-author">'+esc(data.author)+'</span><h3>'+esc(data.id.split('/')[1]||data.id)+'</h3></div>'+
         '<a class="hub-open" href="'+esc(data.url)+'" target="_blank" rel="noopener noreferrer">'+icon(ICONS.ext)+'<span>'+esc(T('Abrir en Hugging Face'))+'</span></a></header>'+
         '<div class="hub-chips">'+chips.map(([path,text])=>'<span class="hub-chip">'+(path?icon(path):'')+esc(text)+'</span>').join('')+(data.gated?'<span class="hub-chip" data-warn="1">'+esc(T('Acceso restringido'))+'</span>':'')+'</div>'+
+        (main.length?'<p class="mini hub-files-hint">'+esc(T('Descarga solo uno de los archivos del modelo: «Recomendado» es el más completo que va bien en tu equipo. Los de borrador y visión son complementos opcionales.'))+'</p>':'')+
         '<table class="hub-files"><thead><tr><th>'+esc(T('Archivo'))+'</th><th class="num">'+esc(T('Tamaño'))+'</th><th>'+esc(T('Tu equipo'))+'</th><th></th></tr></thead><tbody>'+files+'</tbody></table>'+
         '<div class="hub-readme markdown-prose">'+(data.readme?readmeHTML(data.readme,data.id):'<p class="mini">'+esc(T('Este modelo no publica una ficha (README).'))+'</p>')+'</div>';
-      box.querySelectorAll('[data-download]').forEach(button=>button.onclick=()=>download(data.id,button.closest('tr').dataset.file));
+      const chosenSwaps=row=>[...row.querySelectorAll('select[data-swap-part]')].map(select=>select.value).filter(Boolean);
+      box.querySelectorAll('[data-download]').forEach(button=>button.onclick=()=>{const row=button.closest('tr');download(data.id,row.dataset.file,chosenSwaps(row));});
+      // Choosing another version of a part changes the download size; the n-gram table never changes what the GPU
+      // needs (it stays in RAM or on the disk), any other part does.
+      box.querySelectorAll('select[data-swap-part]').forEach(select=>select.onchange=()=>{
+        const row=select.closest('tr'),file=data.files.find(item=>item.name===row.dataset.file);if(!file)return;
+        let size=file.size,gpu=fitSize(file);
+        for(const item of row.querySelectorAll('select[data-swap-part]')){const delta=Number(item.selectedOptions[0].dataset.size)-Number(item.dataset.includedSize);size+=delta;if(item.dataset.table!=='1')gpu+=delta;}
+        row.querySelector('td.num').textContent=bytes(size);
+        const [kind,label]=fit(gpu),badge=row.querySelector('td:nth-child(3) .fit-badge');
+        if(badge){badge.dataset.fit=kind;badge.textContent=label;}
+      });
       box.querySelectorAll('[data-cancel]').forEach(button=>button.onclick=()=>cancel(button.dataset.cancel));
       box.scrollTop=0;
     }catch(error){if(seq===detailSeq)box.innerHTML='<div class="hub-empty"><p data-error="1">'+esc(T(error.message))+'</p></div>';}
@@ -204,8 +229,8 @@
     const pct=job.total?Math.floor(job.received*100/job.total):0;
     return '<div class="hub-progress"><progress max="100" value="'+pct+'"></progress><span>'+(job.state==='verifying'?esc(T('Verificando…')):pct+'%')+'</span><button type="button" class="text-btn" data-cancel="'+esc(job.id)+'">'+esc(T('Cancelar'))+'</button></div>';
   }
-  async function download(repo,file){
-    try{const data=await api('/api/harness/hub/download',{repo,file});applyJobs(data);startPolling();}catch(error){note(error.message);}
+  async function download(repo,file,swaps=[]){
+    try{const data=await api('/api/harness/hub/download',{repo,file,swaps});applyJobs(data);startPolling();}catch(error){note(error.message);}
   }
   async function cancel(id){try{applyJobs(await api('/api/harness/hub/cancel',{id}));}catch(error){note(error.message);}}
   function applyJobs(data){

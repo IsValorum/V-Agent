@@ -61,6 +61,11 @@
 .fit-badge[data-fit=gpu]{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--text);}
 .fit-badge[data-fit=mixed]{background:var(--soft-fill,color-mix(in srgb,var(--text) 8%,transparent));color:var(--text);}
 .fit-badge[data-fit=big]{background:transparent;color:var(--muted);border:1px dashed color-mix(in srgb,var(--muted) 60%,transparent);}
+.fit-badge[data-fit=recommended]{margin-left:8px;background:var(--accent);color:var(--accent-ink,#1b1408);font-weight:600;}
+.hub-files tr[data-recommended] td{background:color-mix(in srgb,var(--accent) 7%,transparent);}
+.hub-files-hint{margin:10px 0 2px;}
+.hub-swap{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11.5px;color:var(--muted);}
+.hub-swap select{min-height:28px;padding:3px 8px;font-size:12px;max-width:220px;}
 .fit-badge[data-fit=vision]{background:transparent;color:var(--muted);border:1px solid var(--soft-line,var(--border));}
 .hub-progress{display:inline-flex;align-items:center;gap:6px;}
 .hub-progress progress,.hub-job progress{width:90px;height:6px;accent-color:var(--accent);}
@@ -152,7 +157,6 @@
 #composerControls .context-block #kvSettings .row>.field-label{flex:1;}
 #composerControls .context-block #kvSettings select{max-width:58%;min-width:88px;}
 #composerControls .context-block #kvStatus{margin:4px 0 0;font-size:10px;line-height:1.4;}
-#composerControls #modelSectionTabs{margin-top:12px;}
 #composerControls .context-memory-warning{margin:6px 0 0;font-size:11px;line-height:1.4;color:#e0a458;}
 #composerControls .context-memory-warning[hidden]{display:none;}
 #composerControls #controls-response label[for=workProfile]{font-size:11px;color:var(--muted);} /* was 14 px beside 11 px labels */

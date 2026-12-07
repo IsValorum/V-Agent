@@ -36,10 +36,13 @@ def _dspark_unsupported_types(candidate):
 
 
 def _compatible(candidate, main):
-    """True when `candidate` is a valid Strata MTP head, Q8_0/F16/BF16 DSpark drafter, or Gemma 4 assistant for `main`."""
+    """True when `candidate` is a valid Strata MTP head, a DSpark or DFlash drafter, or a Gemma 4 assistant for `main`."""
     if candidate["head"] and candidate["signature"] == main["signature"]:
         return True
-    if candidate.get("arch") == "dflash" and candidate.get("markov_rank"):
+    if candidate.get("arch") == "dflash":
+        # Strata loads both kinds of drafter with --draft-model: a DSpark one (it declares dspark.markov_rank) and
+        # a plain DFlash one (Qwen4's DFlash2, or a drafter that only names itself "dspark").  Both must speak the
+        # model's embedding and tokenizer, and be quantized in a format the drafter takes.
         if candidate.get("embedding") is None or candidate.get("embedding") != main.get("embedding"):
             return False
         c_pre, m_pre = candidate.get("pre"), main.get("pre")
@@ -104,7 +107,7 @@ def describe(config_path):
 
 def save(config_path, source, tokens):
     if type(tokens) is not int or not 0 <= tokens <= 3:
-        raise ValueError("Draft tokens debe estar entre 0 y 3.")
+        raise ValueError("Los tokens del borrador deben estar entre 0 y 3.")
     if not isinstance(source, str):
         raise ValueError("Selecciona una fuente MTP.")
     path = Path(config_path)

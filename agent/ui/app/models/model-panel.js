@@ -1,9 +1,7 @@
-let modelSection='load';
-function setModelSection(section){
-  if(activeEngine==='api')section='generation';
-  modelSection=section;
-  document.querySelectorAll('[data-model-section]').forEach(panel=>panel.hidden=panel.dataset.modelSection!==section);
-  for(const id of ['load','generation']){const button=$('#tab-'+id);if(button){button.setAttribute('aria-selected',String(id===section));button.tabIndex=id===section?0:-1;}}
+function setModelSection(){
+  // One panel, no tabs: the generation settings always show; the old load pane is only a holder (arrangeLoadPane
+  // moves what it had to the main panel or the engine's window).
+  document.querySelectorAll('[data-model-section]').forEach(panel=>panel.hidden=panel.dataset.modelSection!=='generation');
 }
 
 function setupCompactSections(){
@@ -57,13 +55,13 @@ function setupModelWindow(){
   const grid=document.createElement('div');grid.className='model-grid';
   const load=document.createElement('section'),generation=document.createElement('section');
   load.id='model-load-pane';generation.id='model-generation-pane';load.dataset.modelSection='load';generation.dataset.modelSection='generation';
-  load.setAttribute('role','tabpanel');generation.setAttribute('role','tabpanel');load.setAttribute('aria-labelledby','tab-load');generation.setAttribute('aria-labelledby','tab-generation');
   const context=$('#controls-context'),response=$('#controls-response');
   for(const pane of [context,response]){pane.hidden=false;delete pane.dataset.controlsPane;}
   const cache=$('#kvSettings');
   load.append(context,$('#draftSettings'));generation.append(response);
   cache.querySelector('#kvCache').onchange=()=>{queueModelPreferences();syncKVSettings();};
-  response.querySelector('details').open=true;
+  // Sampling is for those who want it: the profile above already sets it, so it starts folded.
+  const samplingGroup=response.querySelector('details');samplingGroup.open=false;
   const notice=document.createElement('div');notice.id='creatorNotice';notice.setAttribute('role','status');
   const actions=document.createElement('div');
   const reset=document.createElement('button');reset.id='creatorReset';reset.textContent='Valores del autor';reset.type='button';
@@ -75,13 +73,12 @@ function setupModelWindow(){
   const safe=document.createElement('button');safe.id='codeProtection';safe.textContent='Repetición 1,0 · código';safe.type='button';
   safe.title='Desactiva la penalización de repetición para conservar símbolos y patrones de código.';
   safe.onclick=()=>{S.sampling.repetition_penalty=1;syncProfileControls();queueModelPreferences();saveSettings();};
-  actions.append(reset,safe);generation.prepend(notice,actions);generation.append($("#p_rounds").closest(".row"));
-  const tabs=document.createElement('div');tabs.className='section-tabs';tabs.id='modelSectionTabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Ajustes del modelo');
-  for(const [id,label] of [['load','Carga'],['generation','Generación']]){const button=document.createElement('button');button.type='button';button.id='tab-'+id;button.setAttribute('role','tab');button.setAttribute('aria-controls',id==='load'?load.id:generation.id);button.textContent=label;button.onclick=()=>setModelSection(id);tabs.append(button);}
-  tabs.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const id=event.key==='Home'?'load':event.key==='End'?'generation':modelSection==='load'?'generation':'load';setModelSection(id);$('#tab-'+id).focus();});
-  grid.append(load,generation);model.insertBefore(tabs,base);model.insertBefore(grid,base);setupVisionSettings(load);
+  // The author's values and the code shortcut change the sampling: they live inside it, not above the profile.
+  actions.className='sampling-shortcuts';actions.append(reset,safe);
+  samplingGroup.querySelector('.group-body')?.prepend(notice,actions);generation.append($("#p_rounds").closest(".row"));
+  grid.append(load,generation);model.insertBefore(grid,base);setupVisionSettings(load);
   const template=document.createElement('details');template.className='settings-group';template.innerHTML='<summary>Plantilla del modelo</summary>';template.append($('#templateRow'));load.append(template);template.id='templateSettings';
-  setupEngineControls();setModelSection('load');
+  setupEngineControls();setModelSection();
   base.classList.add('model-footer-static');base.querySelector('.row').classList.add('loaded-row');
   simplifyModelPanel();  // after the footer is marked: it holds the old duplicate load buttons
   $('#responseBtn').removeAttribute('title');$('#ctxBtn').removeAttribute('title');
@@ -119,14 +116,9 @@ function simplifyModelPanel(){
   compactBox.querySelector('#ctxCompact').textContent=uiText('Comprimir contexto');
   block.after(compactBox);
   if(compactBox.querySelector('#ctxCompact'))compactBox.querySelector('#ctxCompact').onclick=()=>window.compactConversationContext?.();
-  const tabs=$('#modelSectionTabs'),loadTab=$('#tab-load'),genTab=$('#tab-generation');
-  // "Carga": how the model is loaded on this PC. It was called "Avanzado" although it holds the basic load
-  // settings, while the engine card's "Ajustes avanzados" opened something else (the engine's own options).
-  if(loadTab)loadTab.textContent=uiText('Carga');
-  if(tabs&&loadTab&&genTab)tabs.insertBefore(genTab,loadTab);
   attachLoadSettingsToPanel();
   root.querySelector('.model-footer-static')?.classList.add('model-footer-hidden');
-  setModelSection('generation');syncModelSelectionSummary();
+  setModelSection();syncModelSelectionSummary();
 }
 function attachLoadSettingsToPanel(){
   const memory=$('#contextMemory'),headline=$('#memoryHeadline');
@@ -142,13 +134,15 @@ function attachLoadSettingsToPanel(){
     estimate.open=false;
   }
 }
-/* The "Carga" tab, the same for every engine and with nothing folded away, in the order a user needs it:
-   1. Memoria y GPU — automatic or custom placement, batches, GPU layers, VRAM margin (llama.cpp, Strata).
-   2. Borrador especulativo (MTP) — the draft model or the model's built-in MTP head.
-   3. Visión y plantilla.
-   4. Todas las opciones de <motor> — every option of the engine's executable, in its own window.
-   Before, the basic load settings sat folded at the end of a tab called "Avanzado", next to a section
-   "Opciones avanzadas" (vision and template) and a card button "Ajustes avanzados" that opened a third thing. */
+/* Where each setting lives, the same for every engine (one panel, no tabs):
+   - Main panel, in the order a user needs it: engine, model, context, draft model (Borrador especulativo),
+     vision, history compaction, then profile, reasoning and the sampling (folded: the profile sets it).
+   - The engine's window ("Opciones de <motor>", from the engine card) holds everything about the engine: the load
+     settings V-Agent manages (automatic or custom, slots, batches, context checkpoints, GPU layers, CPU experts,
+     VRAM margin), Strata's template fix, then every other option of the executable.  Project Maya's settings
+     were already there.
+   Before, draft and vision were behind a "Carga"/"Avanzado" tab whose last block repeated the engine card's
+   button, and the checkpoint count and the checkpoint spacing sat in different places. */
 function loadSection(id,title,hint){
   let section=document.getElementById(id);
   if(!section){
@@ -161,40 +155,36 @@ function loadSection(id,title,hint){
 }
 function arrangeLoadPane(){
   const pane=$('#model-load-pane');if(!pane)return;
-  const loadSettings=$('#modelLoadSettings');
-  const memory=loadSection('engineLoadGroup','Memoria y GPU','Cómo se reparte el modelo entre la GPU y la memoria. En Automático lo decide el motor.');
-  if(loadSettings&&loadSettings.parentElement!==memory){memory.append(loadSettings);loadSettings.querySelector(':scope>h4')?.setAttribute('hidden','');}
-  const draft=loadSection('draftSection','Borrador especulativo (MTP)','Un modelo pequeño propone tokens y el principal los confirma: responde más rápido con el mismo resultado.');
-  for(const id of ['modelDraftSettings','draftSettings']){const node=$('#'+id);if(node&&node.parentElement!==draft)draft.append(node);}
-  draft.querySelector('#modelDraftSettings > h5')?.setAttribute('hidden','');
-  const extras=$('#loadAdvanced');
-  // Nothing folded away in this tab (vision and template were closed until clicked).
-  if(extras&&!extras.dataset.opened){extras.dataset.opened='1';for(const details of extras.querySelectorAll(':scope>details'))details.open=true;}
-  const engine=loadSection('engineOptionsCard','Todas las opciones del motor','Hilos, Flash Attention, RoPE, LoRA, ubicación de expertos… todo lo que acepta el ejecutable. Auto = lo decide el motor; lo que cambies se guarda para este modelo.');
-  if(!engine.querySelector('#engineOptionsOpen')){
-    const open=document.createElement('button');open.type='button';open.id='engineOptionsOpen';open.className='engine-advanced-btn';
-    open.setAttribute('aria-controls','engineOptionsWindow');
-    open.setAttribute('aria-expanded','false');
-    open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="engine-options-open-label"></span><span class="engine-advanced-badge" hidden></span><svg class="engine-advanced-go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-    open.onclick=()=>{if(typeof toggleEngineOptions==='function')toggleEngineOptions();};
-    engine.append(open);
+  const loadSettings=$('#modelLoadSettings'),engineWindow=$('#engineOptions'),status=$('#engineOptionsStatus');
+  // The engine's load settings go first in the engine's window, with the rest of its options.
+  if(loadSettings&&engineWindow&&loadSettings.parentElement!==engineWindow){
+    engineWindow.insertBefore(loadSettings,status);loadSettings.querySelector(':scope>h4')?.removeAttribute('hidden');
   }
-  for(const node of [memory,draft,extras,engine])if(node)pane.append(node);
+  // Strata's template fix ("Reaplicar del repo") is a repair tool: it goes to the engine's window too.
+  const template=$('#templateSettings');
+  if(template&&engineWindow){
+    if(loadSettings?.parentElement===engineWindow){if(loadSettings.nextElementSibling!==template)loadSettings.after(template);}
+    else if(template.parentElement!==engineWindow)engineWindow.insertBefore(template,status);
+    template.open=true;
+  }
+  const draft=loadSection('draftSection','Borrador especulativo (MTP)','Un modelo pequeño propone tokens y el principal los confirma: responde más rápido con el mismo resultado.');
+  for(const id of ['modelDraftSettings','draftSettings','mayaDraftSettings']){const node=$('#'+id);if(node&&node.parentElement!==draft)draft.append(node);}
+  draft.querySelector('#modelDraftSettings > h5')?.setAttribute('hidden','');
+  // The draft model and vision sit in the main panel right under the context, nothing to open to reach them
+  // (the history compaction goes after them: syncEngineUi puts it below the vision).
+  const vision=$('#visionSettings'),context=$('#contextBlock');
+  if(vision)vision.open=true;
+  if(context){if(context.nextElementSibling!==draft)context.after(draft);if(vision&&draft.nextElementSibling!==vision)draft.after(vision);}
+  else{pane.append(draft);if(vision)pane.append(vision);}
+  const compact=$('#contextCompactBox'),last=vision||draft;
+  if(compact&&context&&compact.parentElement===context.parentElement&&last.parentElement===context.parentElement&&last.nextElementSibling!==compact)last.after(compact);
+  pane.hidden=true;
   syncLoadPaneTexts();
 }
-function engineDisplayName(){return ({llama:'llama.cpp',strata:'Strata',rust:'Strata Rust',maya:'Project Maya'})[activeEngine]||'';}
 function syncLoadPaneTexts(){
-  for(const node of document.querySelectorAll('#model-load-pane [data-text]'))node.textContent=uiText(node.dataset.text);
-  const name=engineDisplayName();
-  const label=document.querySelector('#engineOptionsOpen .engine-options-open-label');
-  if(label)label.textContent=name?uiText('Opciones de {}').replace('{}',name):uiText('Opciones del motor');
-  const cardTitle=document.querySelector('#engineOptionsCard .load-section-title');
-  if(cardTitle)cardTitle.textContent=name?uiText('Todas las opciones de {}').replace('{}',name):uiText('Todas las opciones del motor');
-  const card=$('#engineOptionsCard');if(card)card.hidden=!name;
+  for(const node of document.querySelectorAll('.load-section [data-text]'))node.textContent=uiText(node.dataset.text);
   const draft=$('#draftSection');
-  if(draft)draft.hidden=[...draft.querySelectorAll('#modelDraftSettings,#draftSettings')].every(node=>node.hidden);
-  const extras=$('#loadAdvanced');
-  if(extras)extras.hidden=[...extras.querySelectorAll(':scope>details,:scope>section')].every(node=>node.hidden);
+  if(draft)draft.hidden=[...draft.querySelectorAll('#modelDraftSettings,#draftSettings,#mayaDraftSettings')].every(node=>node.hidden);
 }
 function updateCreatorNotice(){
   const notice=$('#creatorNotice'),pref=modelPreferences[$('#model').value];if(!notice||!pref)return;

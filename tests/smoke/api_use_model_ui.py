@@ -151,7 +151,7 @@ def main():
         print(f"  {'OK  ' if good else 'FAIL'} preferences with a local KV value on an API model: {status} {str(data)[:200]}", flush=True)
         # A provider model is not "loaded" in memory: it must not block updates with "unload the model".
         status, data = core.request('POST', '/api/harness/app-update', {'action': 'launch'})
-        good = 'Descarga el modelo' not in str(data)
+        good = 'Expulsa el modelo' not in str(data)
         passed = passed and good
         print(f"  {'OK  ' if good else 'FAIL'} app update not blocked by an API model: {status} {str(data)[:200]}", flush=True)
     print('RESULT', 'OK' if passed else 'FAIL')

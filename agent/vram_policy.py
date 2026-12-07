@@ -1,17 +1,21 @@
-"""Politica de VRAM dinamica para el Strata Agent (tarjetas pequenas, 6 GB aqui).
+"""Politica de VRAM para el Strata Agent (tarjetas pequenas, 6 GB aqui).
 
 Que hace y por que:
 
 * El motor reparte la VRAM libre entre tres cosas: la cache de expertos, el KV y el
   buffer de paso (staging). Lo que se deja apartado para otros programas es
   `--vram-reserve-mib` (suelo duro 256 MiB: `src/poly/engine.cpp:1364`).
-* Medido en este PC (RTX 4050 6 GB, Qwen3.6-35B-A3B APEX, `POST /v1/vram` en caliente):
-      reserva 256 -> 1567 expertos en cache (1889 MiB) | 512 -> 1354 (1633) | 768 -> 1140 (1376)
-  o sea ~1,205 MiB por experto: cada 256 MiB de reserva cuestan ~212 expertos (-13,6%).
-* Con contexto largo pasa lo contrario que con uno corto: la KV crece en piezas de 4096
-  filas (46,6 MiB con q8_0, 11.968 B/token medidos: `q8_0 KV cache: 544 bytes a row` x 22)
-  y con 128K y reserva 256 el motor da `cudaGraphInstantiate: out of memory`; con 512
-  desaparece (`docs/Q8_KV.md:110-119`). La tabla sigue ese ancla.
+* **Strata usa toda la VRAM que puede**: la reserva queda siempre en el suelo del motor
+  (256 MiB) y la cache de expertos se queda con el resto. Medido en este PC (RTX 4050 6 GB,
+  Qwen3.6-35B-A3B APEX, `POST /v1/vram` en caliente): reserva 256 -> 1567 expertos en cache
+  (1889 MiB) | 512 -> 1354 (1633) | 768 -> 1140 (1376); o sea ~1,205 MiB por experto y cada
+  256 MiB de reserva cuestan ~212 expertos (-13,6%).
+* Una reserva mayor solo se aplica si se fija a mano (`POST /api/vram`): se conserva mientras
+  el modelo siga cargado (ni el turno siguiente ni la liberacion en reposo la bajan) y la
+  siguiente carga vuelve al suelo. Con un contexto muy largo la KV crece en piezas de 4096
+  filas (46,6 MiB con q8_0) y el motor puede quedarse sin sitio para los grafos de CUDA
+  (`cudaGraphInstantiate: out of memory` con 128K y reserva 256, `docs/Q8_KV.md:110-119`):
+  ese es el caso para subirla a mano.
 * `--stage-mib 1024` fija el buffer de paso para siempre y apaga `--stage-read-mib`
   (`src/poly/engine.hpp:66-74`: con el default de 128 vale 2048). Sin la flag, el staging
   vale 128 MiB y solo se presta del cache mientras se lee un prompt, que es lo que midio
@@ -22,12 +26,25 @@ Nada de esto toca los ficheros del modelo ni las demas opciones del config.
 from __future__ import annotations
 
 import json
+import threading
 import urllib.request
 
-# MiB de VRAM que el motor deja libres, por contexto maximo. Suelo 256 (el del motor),
-# techo 768 (mas cache no se paga con contextos cortos y el escritorio necesita aire).
-RESERVE_TABLE = ((32768, 256), (65536, 384), (98304, 448), (131072, 512), (262144, 768))
-FLOOR_MIB, CEIL_MIB = 256, 768
+# MiB de VRAM que el motor deja libres: su suelo (el motor refuses menos).
+FLOOR_MIB = 256
+# A reserve set by hand (POST /api/vram) for the model now loaded; None = the floor.
+_MANUAL_MIB = None
+
+
+def set_manual(reserve_mib):
+    """Keep `reserve_mib` while this model stays loaded (None: back to the floor).  Without it the next turn and
+    the idle release would take a hand-set reserve straight back down to the floor."""
+    global _MANUAL_MIB
+    _MANUAL_MIB = None if reserve_mib is None else max(FLOOR_MIB, int(reserve_mib))
+
+
+def wanted_mib() -> int:
+    """The reserve the engine should keep now: the one set by hand, or the engine's floor."""
+    return _MANUAL_MIB if _MANUAL_MIB is not None else FLOOR_MIB
 KV_BYTES_PER_TOKEN = {"q8_0": 11968, "fp16": 22528, "fp8": 11264, "q4_0": 6400, "int8": 11264, "int8k": 11552}
 KV_CHUNK_ROWS = 4096                     # cover() crece de 4096 en 4096 filas + 1024 por delante
 
@@ -40,53 +57,52 @@ def kv_mib(tokens: int, kv: str = "q8_0") -> float:
 
 
 def reserve_for(tokens: int, kv: str = "q8_0") -> int:
-    """Reserva en MiB para un contexto maximo dado, interpolando la tabla y redondeando a 64.
+    """The VRAM the engine keeps back: its own floor, always.
 
-    Con q8_0 la KV de todo el contexto pesa menos que la tabla; se anade un minimo que
-    crece con el contexto para que la pieza de 4096 filas y los grafos de CUDA puedan
-    aparecer sin pelearse con el cache de expertos.
+    Strata is to use every MiB the card has: the expert cache gets what a "reserve for the context that might
+    come" policy used to keep (up to 768 MiB here).  The floor is the engine's (256 MiB,
+    `src/poly/engine.cpp:1364`): a smaller value is refused.  A very long context can then find no room for its
+    CUDA graphs (seen at 128K with 256 MiB in `docs/Q8_KV.md`); `POST /api/vram` raises the reserve of the running
+    engine for as long as it stays up.
     """
-    if tokens <= 0:
-        return FLOOR_MIB
-    prev_t, prev_r = RESERVE_TABLE[0]
-    out = prev_r
-    if tokens <= prev_t:
-        out = prev_r
-    else:
-        for t, r in RESERVE_TABLE[1:]:
-            if tokens <= t:
-                out = prev_r + (r - prev_r) * (tokens - prev_t) / (t - prev_t)
-                break
-            prev_t, prev_r = t, r
-        else:
-            out = RESERVE_TABLE[-1][1]
-    need = max(0, kv_mib(tokens, kv) - kv_mib(32768, kv)) / 4.0      # cabezal para piezas + grafos
-    out = max(out, FLOOR_MIB + need)
-    out = int(round(out / 64.0) * 64)
-    return max(FLOOR_MIB, min(CEIL_MIB, out))
+    return FLOOR_MIB
+
+
+def argument_value(args: list, flag: str):
+    """The value `flag` has in `args`, or None when it is not there."""
+    return args[args.index(flag) + 1] if flag in args[:-1] else None
+
+
+def set_reserve(args: list, reserve: int) -> list:
+    """`args` with `--vram-reserve-mib` set to `reserve`; nothing else in the list is touched."""
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a == '--vram-reserve-mib':
+            skip = True
+            continue
+        out.append(a)
+    return out + ['--vram-reserve-mib', str(int(reserve))]
 
 
 def plan(max_context: int, kv: str = "q8_0", current_reserve: int | None = None) -> dict:
     """Los argumentos que la politica quiere para ese contexto, y por que.
 
-    `current_reserve`: la reserva que ya tenia el config. Se respeta si era MAS alta que
-    la del plan (un modelo de 65 GB que pidio 1024 MiB de margen no se lo quita quien
-    cambia el contexto); si era mas baja, manda el plan.
+    `current_reserve` (la reserva que ya tenia el config) ya no manda: Strata usa toda la VRAM que puede, y una
+    reserva mayor solo se sostiene mientras el motor esta en marcha (`POST /api/vram`); la siguiente carga la
+    vuelve al suelo.
     """
     reserve = reserve_for(max_context, kv)
-    kept = ""
-    if current_reserve and current_reserve > reserve:
-        reserve, kept = int(current_reserve), " (se conserva la del config, pedia mas margen)"
-    else:
-        reserve = max(reserve, FLOOR_MIB)
     return {
         "max_context": max_context,
         "kv": kv,
         "vram_reserve_mib": reserve,
         "kv_total_mib": round(kv_mib(max_context, kv), 1),
         "drop": list(DROP_ARGS),
-        "note": ("el staging vuelve al default del motor (128 MiB fijos + 2048 MiB prestados "
-                 "mientras se lee), y la reserva deja %d MiB libres para el escritorio%s" % (reserve, kept)),
+        "note": ("Strata usa toda la VRAM que puede: la reserva queda en el suelo del motor (%d MiB) y el "
+                 "staging vuelve a su default (128 MiB fijos + 2048 MiB prestados mientras se lee)" % reserve),
     }
 
 
@@ -172,36 +188,49 @@ def current(port: int, timeout: float = 8.0) -> dict:
 
 
 
-def estimate_tokens(messages) -> int:
-    """Tokens de un historial, sin tokenizador: 3,6 caracteres por token y 60 de plantilla por turno.
-
-    Sirve para decidir la reserva; para el numero fino esta lo que mide el motor (context_usage).
-    """
-    n = 0
-    for m in messages or []:
-        c = m.get("content") if isinstance(m, dict) else None
-        if isinstance(c, str):
-            n += len(c) / 3.6
-        elif isinstance(c, list):
-            n += sum(len(x.get("text", "")) / 3.6 for x in c if isinstance(x, dict))
-        n += 60
-    return int(n)
-
-
 def auto_reserve(messages, max_context: int, used_tokens: int = 0, kv: str = "q8_0",
                  step_mib: int = 128) -> int:
-    """Reserva para ESTE turno: lo que pide el contexto que se va a ocupar, no el techo.
+    """The reserve for this turn: the engine's floor (see reserve_for), or the one set by hand."""
+    return wanted_mib()
 
-    Con 5K tokens de conversacion la reserva baja al suelo (256 MiB) y la cache coge
-    ~213 expertos mas (+13,6% medidos); cuando la charla crece se sube antes de que la
-    KV y los grafos tengan que pelearse con el cache, que es lo que daba el
-    `cudaGraphInstantiate: out of memory` con 128K y reserva 256 (`docs/Q8_KV.md:110-119`).
-    `step_mib` es la histéresis: solo se cambia cuando la diferencia vale la pena, porque
-    recolmar la cache cuesta 11 ms soltar y ~262 ms recuperar.
-    """
-    need = max(used_tokens, estimate_tokens(messages)) + 2048      # el turno nuevo + aire
-    want = reserve_for(min(max(4096, need), max_context), kv)
-    return int(want // step_mib * step_mib) if want >= FLOOR_MIB + step_mib else FLOOR_MIB
+
+_IDLE_TIMER = None
+_IDLE_LOCK = threading.Lock()
+
+
+def keep_reserve():
+    """A request is about to run: a pending idle release must not take the headroom away under it."""
+    global _IDLE_TIMER
+    with _IDLE_LOCK:
+        if _IDLE_TIMER is not None:
+            _IDLE_TIMER.cancel()
+            _IDLE_TIMER = None
+
+
+def release_when_idle(port: int, delay: float = 3.0):
+    """Nothing is running: the headroom the engine keeps for a request (the KV growing and the CUDA graphs) is
+    not needed while the model only waits, so it goes back to the expert cache and the next reply starts with a
+    fuller cache.  The next turn asks for what it needs again (`tune`).  The delay keeps two quick turns from
+    paying the 262 ms refill twice."""
+    global _IDLE_TIMER
+    with _IDLE_LOCK:
+        if _IDLE_TIMER is not None:
+            _IDLE_TIMER.cancel()
+        _IDLE_TIMER = threading.Timer(delay, _release_now, args=(port,))
+        _IDLE_TIMER.daemon = True
+        _IDLE_TIMER.start()
+
+
+def _release_now(port: int):
+    global _IDLE_TIMER
+    with _IDLE_LOCK:
+        _IDLE_TIMER = None
+    try:
+        now = current(port)
+        if now.get('loaded') and (now.get('reserve_mib') or 0) > wanted_mib():
+            resize(port, wanted_mib())
+    except Exception:
+        pass          # the engine may be busy, stopped or restarting: the reserve simply stays as it is
 
 
 def tune(port: int, messages, max_context: int, used_tokens: int = 0, kv: str = "q8_0",

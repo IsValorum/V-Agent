@@ -278,7 +278,7 @@ function setupEngineControls(){
     if(kind==='maya'&&!lastMayaStatus)refreshMayaPrereqs(true);
     syncEngineVersions();$('#applyEngine').disabled=busy||engineBusy||!engineFormDirty();
     $('#load').disabled=busy||engineBusy||!modelStateKnown||!$('#model').value||!!loadedModel||engineFormDirty();
-    $('#engineHint').textContent=engineFormDirty()?(loadedModel?uiText(activeEngine==='api'?'Deja de usar el modelo actual antes de cambiar la conexión.':'Descarga el modelo actual antes de cambiar de motor.'):uiText('Pendiente de aplicar.')):(kind==='rust'?uiText('Strata Rust: cada versión amplía las familias de modelos que admite; si un modelo no es compatible, se indica al cargarlo.'):kind==='maya'?uiText('Project Maya: GLM-5.3, DeepSeek-V4.1, MiniMax-M3.1 y Qwen-3.8 locales.'):'');
+    $('#engineHint').textContent=engineFormDirty()?(loadedModel?uiText(activeEngine==='api'?'Deja de usar el modelo actual antes de cambiar la conexión.':'Expulsa el modelo actual antes de cambiar de motor.'):uiText('Pendiente de aplicar.')):(kind==='rust'?uiText('Strata Rust: cada versión amplía las familias de modelos que admite; si un modelo no es compatible, se indica al cargarlo.'):kind==='maya'?uiText('Project Maya: GLM-5.3, DeepSeek-V4.1, MiniMax-M3.1 y Qwen-3.8 locales.'):'');
     const power=$('#engineToggle').closest('.power-row');if(power)power.hidden=['llama','rust','maya'].includes(activeEngine)||engineFormDirty();
     $('#composerControls').dataset.source=kind==='api'?'api':'local';if(window.VALWindows?.isOpen('engineConfig'))window.VALWindows.arrange();
   };
@@ -350,9 +350,59 @@ function setupEngineControls(){
   });
   return form;
 }
+// The draft file itself (a traditional MTP head, or a DFlash/DSpark drafter): "Elegir…" fills its path.
+function bindMayaDraftBrowse(root,status){
+  const input=root.querySelector('[data-maya-key="draft_file"]');
+  root.querySelector('#mayaDraftBrowse')?.addEventListener('click',async()=>{
+    if(busy||engineBusy||!input)return;
+    try{
+      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'draft'})});
+      if(picked&&!picked.cancelled&&picked.path)input.value=picked.path;
+    }catch(error){if(status)status.textContent=error.message;}
+  });
+}
+// Project Maya's draft rows, moved from its settings into the draft section under the context, with their own
+// save (only what changed is sent, as the main save does).  Returns the box, or null when the section is missing.
+function syncMayaDraftBox(disclosure,modelId,model){
+  const section=$('#draftSection');if(!section)return null;
+  let box=$('#mayaDraftSettings');
+  if(!box){box=document.createElement('div');box.id='mayaDraftSettings';box.className='maya-draft-settings';section.append(box);}
+  box.replaceChildren();
+  const rows=['draft','draft_file','dspark_conf'].map(key=>disclosure.querySelector(`[data-maya-field="${key}"]`)).filter(Boolean);
+  box.hidden=!rows.length;
+  if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
+  if(!rows.length)return box;
+  const grid=document.createElement('div');grid.className='maya-model-grid';grid.append(...rows);
+  const foot=document.createElement('div');foot.className='maya-model-foot';
+  const save=document.createElement('button');save.type='button';save.id='saveMayaDraft';save.className='soft-btn primary';save.textContent=uiText('Guardar');
+  const status=document.createElement('span');status.id='mayaDraftStatus';status.className='mini';status.setAttribute('role','status');
+  foot.append(save,status);box.append(grid,foot);
+  bindMayaDraftBrowse(box,status);
+  const initial=new Map(Array.from(box.querySelectorAll('[data-maya-key]'),el=>[el,el.value]));
+  save.onclick=async()=>{
+    if(busy||engineBusy)return;
+    const settings={};
+    for(const el of box.querySelectorAll('[data-maya-key]')){
+      if(el.disabled||el.value===initial.get(el))continue;
+      settings[el.dataset.mayaKey]=el.type==='number'&&el.value!==''?Number(el.value):el.value;
+    }
+    // A file chosen together with a strategy that needs one: the strategy is checked against the new file.
+    if(settings.draft!==undefined&&settings.draft_file===undefined){const file=box.querySelector('[data-maya-key="draft_file"]');if(file?.value)settings.draft_file=file.value;}
+    if(!Object.keys(settings).length)return;
+    try{
+      const res=await requestJSON('/api/harness/maya/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:modelId,settings})});
+      if(model)model.maya_config=res.maya_config;
+      await loadModels();
+      const now=$('#mayaDraftStatus');if(now)now.textContent=uiText(res.pending_reload?'Guardado. Se aplicará al recargar.':'Configuración de Maya guardada.');
+    }catch(error){const now=$('#mayaDraftStatus');if(now)now.textContent=uiText(error.message);}
+  };
+  window.VALI18n?.observe(box);
+  return box;
+}
 function syncMayaModelSettings(){
   const host=$('#mayaModelSettings');if(!host)return;
-  if(activeEngine!=='maya'){host.hidden=true;host.replaceChildren();delete host.dataset.configSignature;return;}
+  const mayaDraft=$('#mayaDraftSettings');
+  if(activeEngine!=='maya'){host.hidden=true;host.replaceChildren();delete host.dataset.configSignature;if(mayaDraft){mayaDraft.hidden=true;mayaDraft.replaceChildren();}return;}
   host.hidden=false;
   const modelId=$('#model')?.value||'';
   const model=(typeof modelCatalog!=='undefined'?modelCatalog:[]).find(item=>item.id===modelId);
@@ -362,6 +412,7 @@ function syncMayaModelSettings(){
   const signature=JSON.stringify([modelId,cfg]);
   if(host.dataset.configSignature===signature)return;
   host.dataset.configSignature=signature;
+  if(mayaDraft){mayaDraft.hidden=true;mayaDraft.replaceChildren();}
   if(!cfg){
     host.innerHTML='<p class="mini">'+uiText('Selecciona o configura un modelo de Project Maya (maya-*.json) para editar sus opciones avanzadas por familia.')+'</p>';
     return;
@@ -382,6 +433,7 @@ function syncMayaModelSettings(){
       ${row('reserve_gb','Reserva VRAM (GB)',`<input type="number" min="0" step="0.5" data-maya-key="reserve_gb" value="${escAttr(cfg.reserve_gb)}" placeholder="auto">`)}
       ${row('cache_gb','Caché de expertos (GB)',`<input type="number" min="0" step="1" data-maya-key="cache_gb" value="${escAttr(cfg.cache_gb)}" placeholder="auto">`)}
       ${row('draft','Estrategia Draft / MTP',`<select data-maya-key="draft">${opt(cfg.schema?.draft_options||['auto','none'],cfg.draft)}</select>`)}
+      ${row('draft_file','Archivo del borrador',`<span class="maya-draft-file"><input type="text" data-maya-key="draft_file" value="${escAttr(cfg.draft_file)}" placeholder="${escAttr(uiText('Ninguno'))}"><button type="button" id="mayaDraftBrowse" class="soft-btn">${uiText('Elegir…')}</button></span>`)}
       ${row('dspark_conf','Umbral DSpark (0–1)',`<input type="number" min="0" max="1" step="0.05" data-maya-key="dspark_conf" value="${escAttr(cfg.dspark_conf)}" placeholder="auto">`)}
       ${row('tp','Paralelismo tensorial (TP)',`<input type="number" min="1" max="16" data-maya-key="tp" value="${escAttr(cfg.tp)}" placeholder="1">`)}
       ${row('mmap','Memoria mapeada (mmap)',`<select data-maya-key="mmap">${opt(cfg.schema?.mmap_options||['auto','on','off'],cfg.mmap)}</select>`)}
@@ -395,7 +447,7 @@ function syncMayaModelSettings(){
       ${row('ram_gb','RAM para expertos (GB)',`<input type="number" min="0" step="1" data-maya-key="ram_gb" value="${escAttr(cfg.ram_gb)}" placeholder="auto">`)}
       ${row('reasoning_effort','Razonamiento por defecto',`<select data-maya-key="reasoning_effort">${opt(['default',...(cfg.schema?.effort_options||[])],cfg.reasoning_effort)}</select>`)}
       ${row('thinking_budget','Presupuesto de pensamiento (tokens)',`<input type="number" min="0" max="262144" step="256" data-maya-key="thinking_budget" value="${escAttr(cfg.thinking_budget)}">`)}
-      ${row('idle_unload_s','Descarga automática en reposo (s)',`<input type="number" min="0" max="86400" step="10" data-maya-key="idle_unload_s" value="${escAttr(cfg.idle_unload_s)}">`)}
+      ${row('idle_unload_s','Expulsión automática en reposo (s)',`<input type="number" min="0" max="86400" step="10" data-maya-key="idle_unload_s" value="${escAttr(cfg.idle_unload_s)}">`)}
     </div>
     <div class="maya-model-checks">
       ${chk('fast_prefill','Lectura rápida de prompt (DeepSeek)',cfg.fast_prefill)}
@@ -409,9 +461,12 @@ function syncMayaModelSettings(){
     ${fields.has('env')?`<details class="maya-env-box"><summary>${uiText('Variables de entorno de Maya (MAYA_*)')}</summary><textarea id="mayaEnvInput" rows="3" spellcheck="false" placeholder="MAYA_EXPERT_RAM_GB=64">${escAttr(envText)}</textarea></details>`:''}
     <div class="maya-model-foot"><button id="saveMayaModel" type="button" class="soft-btn primary">${uiText('Guardar configuración de Maya')}</button><span id="mayaModelStatus" class="mini" role="status"></span></div></div></details>`;
   const disclosure=host.querySelector('.maya-disclosure-body');
+  // The draft (strategy, file, DSpark threshold) sits with every engine's draft in the main panel, under the
+  // context (#draftSection), with its own save; the rest of Maya's settings stay in the engine's window.
+  const draftBox=syncMayaDraftBox(disclosure,modelId,model);
   const groups=[
     ['Carga y memoria',['gpus','parallel','reserve_mib','reserve_gb','cache_gb','expert_cache','ram_gb','tp','mmap','kv','kv_cache','kv_streaming','kv_resident','cpu_threads','idle_unload_s']],
-    ['Generación y caché',['draft','dspark_conf','prefill','prefill_chunk','prompt_lookup','fast_prefill','reasoning_effort','thinking_budget','ablate']],
+    ['Generación y caché',['draft','draft_file','dspark_conf','prefill','prefill_chunk','prompt_lookup','fast_prefill','reasoning_effort','thinking_budget','ablate']],
     ['Visión',['images','vision_resident']]
   ];
   for(const [title,keys] of groups){
@@ -427,6 +482,8 @@ function syncMayaModelSettings(){
   disclosure.querySelector('.maya-model-checks:empty')?.remove();
   const initialValues=new Map(Array.from(host.querySelectorAll('[data-maya-key]'),el=>[el,el.type==='checkbox'?el.checked:el.value]));
   const initialEnv=host.querySelector('#mayaEnvInput')?.value;
+  // Without the draft box (the panel is not built yet) the draft rows stay here and are saved with the rest.
+  if(!draftBox)bindMayaDraftBrowse(host,$('#mayaModelStatus'));
   host.querySelector('#saveMayaModel').onclick=async()=>{
     if(busy||engineBusy)return;
     const settings={};
@@ -466,7 +523,7 @@ function syncEngineCapabilities(){
   if(!$('#engineSettings'))return;
   syncLoadSettings();
   const remote=activeEngine==='api',strata=activeEngine==='strata',maya=activeEngine==='maya';
-  $('#controls-context').hidden=remote;if($('#contextBlock'))$('#contextBlock').hidden=remote;if($('#openTransferWindow'))$('#openTransferWindow').hidden=remote;if(remote&&window.VALWindows?.isOpen('transfer'))window.VALWindows.close('transfer');if($('#modelSectionTabs'))$('#modelSectionTabs').hidden=remote;if(remote)setModelSection('generation');$('#effort').closest('.row').hidden=false;$('#kvSettings').hidden=remote||maya;$('#draftSettings').hidden=!strata;$('#visionSettings').hidden=remote||activeEngine==='rust'||maya;
+  $('#controls-context').hidden=remote;if($('#contextBlock'))$('#contextBlock').hidden=remote;if($('#openTransferWindow'))$('#openTransferWindow').hidden=remote;if(remote&&window.VALWindows?.isOpen('transfer'))window.VALWindows.close('transfer');$('#effort').closest('.row').hidden=false;$('#kvSettings').hidden=remote||maya;$('#draftSettings').hidden=!strata;$('#visionSettings').hidden=remote||activeEngine==='rust'||maya;
   $('#templateRow').hidden=!strata;if($('#templateSettings'))$('#templateSettings').hidden=!strata;
   // Each section's own visibility follows its children, so it is computed after the flags above are set.
   if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
@@ -476,7 +533,7 @@ function syncEngineCapabilities(){
   for(const id of ['creatorNotice','creatorReset','codeProtection'])if($('#'+id))$('#'+id).hidden=remote;
   if($('#p_temp'))$('#p_temp').closest('details').hidden=hideSampling;
   if(remote){$('#load').textContent=uiText('Usar modelo');$('#unload').textContent=uiText('Dejar de usar');$('#engineToggle').textContent=uiText(engineOnline?'Desconectar API':'Conectar API');}
-  else if(!engineBusy){$('#load').textContent=uiText('Cargar modelo');$('#unload').textContent=uiText('Descargar modelo');}
+  else if(!engineBusy){$('#load').textContent=uiText('Cargar modelo');$('#unload').textContent=uiText('Expulsar modelo');}
   $('#engineSettings').querySelectorAll('input,select,button').forEach(el=>el.disabled=busy||engineBusy);$('#modelSourceTabs').querySelectorAll('button').forEach(el=>el.disabled=busy||engineBusy);
   window.syncMayaActionButtons?.();
   $('#applyEngine').disabled=busy||engineBusy||!engineFormDirty();if(engineFormDirty())$('#load').disabled=true;
@@ -484,7 +541,7 @@ function syncEngineCapabilities(){
   const add=$('#addModel');if(add){add.hidden=remote;add.textContent=uiText(maya?'Preparar modelo con Maya':'+ Añadir');if(maya)add.disabled=busy||engineBusy||!!loadedModel;}
   if($('#modelResults'))$('#modelResults').setAttribute('aria-label',uiText(remote?'Modelos de la API':'Modelos instalados'));
   if($('#remoteModelInfo')){$('#remoteModelInfo').hidden=!remote;const usage=$('#contextUsage');if(usage){if(remote){$('#remoteModelInfo .remote-context-stats')?.after(usage);}else{$('#controls-context')?.prepend(usage);}}}
-  if($('#contextCompactBox')){if(remote&&$('#remoteModelInfo'))$('#remoteModelInfo').after($('#contextCompactBox'));else if($('#contextBlock'))$('#contextBlock').after($('#contextCompactBox'));$('#contextCompactBox').hidden=false;}
+  if($('#contextCompactBox')){if(remote&&$('#remoteModelInfo'))$('#remoteModelInfo').after($('#contextCompactBox'));else{const context=$('#contextBlock'),anchor=['visionSettings','draftSection','contextBlock'].map(id=>$('#'+id)).find(node=>node&&context&&node.parentElement===context.parentElement);if(anchor)anchor.after($('#contextCompactBox'));}$('#contextCompactBox').hidden=false;}
   $('#composerControls').dataset.activeSource=remote?'api':'local';if($('#engineQuickSettings')){const label=$('#engineQuickSettings span')||$('#engineQuickSettings');label.textContent=uiText(remote?'Gestionar conexiones':'Cambiar motor');}
   syncMayaModelSettings();syncModelSelectionSummary();syncSettingsSummary();
 }

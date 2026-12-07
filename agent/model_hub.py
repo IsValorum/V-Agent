@@ -5,6 +5,8 @@ SHA-256 that the Hub publishes for each LFS file before the model is added to V-
 from the user's own `hf auth login` is used only for gated repositories and is never sent to any
 other host (the CDN redirect is followed without it).
 """
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -67,12 +69,138 @@ def _repo(value):
     return value
 
 
-def _file(value):
+def _file(value, suffixes=('.gguf',)):
     value = str(value or '').strip().replace('\\', '/')
     parts = value.split('/')
-    if not value.lower().endswith('.gguf') or any(p in ('', '.', '..') for p in parts) or len(value) > 300:
+    if not value.lower().endswith(suffixes) or any(p in ('', '.', '..') for p in parts) or len(value) > 300:
         raise ValueError('Archivo no válido.')
     return value
+
+
+# A split part can be published in more than one version: Qwen4's quants, for example, put the per-layer n-gram
+# table alone in part 2 and offer that table at other precisions in a folder (often as `.gguf_file`, so the Hub
+# does not list it as a model).  Any loose GGUF whose header says "part k of n" is such an alternative.
+ALT_SUFFIXES = ('.gguf', '.gguf_file')
+HEADER_BYTES = 2**20
+MAX_ALTERNATIVES = 16
+
+
+def _gguf_split_header(data):
+    """split.no / split.count / split.tensors.count and the first tensor's name from a GGUF's first bytes."""
+    import struct
+    view, pos = memoryview(data), 0
+
+    def take(size):
+        nonlocal pos
+        if pos + size > len(view):
+            raise EOFError
+        chunk = view[pos:pos + size]
+        pos += size
+        return chunk
+
+    def u32():
+        return struct.unpack('<I', take(4))[0]
+
+    def u64():
+        return struct.unpack('<Q', take(8))[0]
+
+    def text():
+        return bytes(take(u64())).decode('utf-8', 'replace')
+
+    fixed = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    ints = {0: '<B', 1: '<b', 2: '<H', 3: '<h', 4: '<I', 5: '<i', 10: '<Q', 11: '<q'}
+
+    def skip(kind):
+        if kind in fixed:
+            take(fixed[kind])
+        elif kind == 8:
+            take(u64())
+        elif kind == 9:
+            inner, count = u32(), u64()
+            if inner in fixed:
+                take(fixed[inner] * count)
+            else:
+                for _ in range(count):
+                    skip(inner)
+        else:
+            raise ValueError('unknown GGUF value type')
+
+    if bytes(take(4)) != b'GGUF' or u32() < 2:
+        return None
+    tensors, entries = u64(), u64()
+    found = {}
+    for _ in range(entries):
+        key, kind = text(), u32()
+        if key in ('split.no', 'split.count', 'split.tensors.count') and kind in ints:
+            found[key] = struct.unpack(ints[kind], take(struct.calcsize(ints[kind])))[0]
+        else:
+            skip(kind)
+    first = text() if tensors else ''
+    if not found.get('split.count'):
+        return None
+    return {'no': int(found.get('split.no', 0)), 'count': int(found['split.count']),
+            'tensors': int(found.get('split.tensors.count', 0)), 'tensor': first}
+
+
+@lru_cache(maxsize=256)
+def _remote_split_header(repo, name, sha256):
+    """Read only the first MiB of a Hub file (a Range request) to learn whether it is a split part."""
+    headers = {'User-Agent': USER_AGENT, 'Range': 'bytes=0-%d' % (HEADER_BYTES - 1)}
+    token = _token()
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    try:
+        url = HUB + '/' + repo + '/resolve/main/' + urllib.parse.quote(name)
+        with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=20) as response:
+            data = response.read(HEADER_BYTES)
+        return _gguf_split_header(data)
+    except (OSError, ValueError, EOFError, urllib.error.URLError):
+        return None
+
+
+def _alternatives(repo, candidates, files):
+    """Attach to each split model the other published versions of its parts:
+    {'part', 'table', 'included', 'included_size', 'options'}."""
+    items = candidates[:MAX_ALTERNATIVES]
+    with ThreadPoolExecutor(max_workers=8) as pool:    # one small read per file, side by side
+        headers = list(pool.map(lambda item: _remote_split_header(repo, item['name'], item.get('sha256') or ''), items))
+    found = [dict(item, **header) for item, header in zip(items, headers)
+             if header and 1 < header['count'] and 0 <= header['no'] < header['count']]
+    for group in files:
+        if group['mmproj'] or group['draft'] or len(group['parts']) < 2:
+            continue
+        swaps = {}
+        for alt in found:
+            if alt['count'] != len(group['parts']):
+                continue
+            index = alt['no']
+            original = group['parts'][index]
+            swap = swaps.setdefault(index, {'part': index + 1, 'table': False, 'included': '', 'options': []})
+            swap['table'] = swap['table'] or 'per_layer_token_embd' in alt['tensor']
+            option = {'name': alt['name'], 'size': alt['size'], 'sha256': alt.get('sha256'),
+                      'quant': _quant(alt['name']) or Path(alt['name']).stem}
+            if alt['size'] == original['size'] and not swap['included']:
+                swap['included'] = option['quant']    # the bundled part is this same version
+                continue
+            swap['options'].append(option)
+        group['swaps'] = [swap for swap in swaps.values() if swap['options']]
+        for swap in group['swaps']:
+            swap['included_size'] = group['parts'][swap['part'] - 1]['size']
+            swap['options'].sort(key=lambda option: option['size'])
+
+
+MAX_TABLE_CHECKS = 40
+
+
+def _mark_tables(repo, files):
+    """Split models whose last part holds only the per-layer n-gram table (Qwen4 and any model built the same way):
+    engines read that table from RAM or the disk, never from the GPU, so the window leaves it out of the fit."""
+    groups = [g for g in files if not g['mmproj'] and not g['draft'] and len(g['parts']) > 1][:MAX_TABLE_CHECKS]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        headers = list(pool.map(lambda g: _remote_split_header(repo, g['parts'][-1]['name'], g['parts'][-1].get('sha256') or ''), groups))
+    for group, header in zip(groups, headers):
+        if header and 'per_layer_token_embd' in header['tensor']:
+            group['table_size'] = group['parts'][-1]['size']
 
 
 KINDS = {'text': 'text-generation', 'vision': 'image-text-to-text'}
@@ -98,22 +226,32 @@ def _quant(name):
 def details(repo):
     repo = _repo(repo)
     info = json.loads(_request(HUB + '/api/models/' + repo + '?blobs=true', 8 * 2**20, auth=True))
-    files, groups = [], {}
+    files, groups, candidates = [], {}, []
     for sibling in info.get('siblings', []):
         name = sibling.get('rfilename', '')
-        if not name.lower().endswith('.gguf'):
+        low = name.lower()
+        if not low.endswith(ALT_SUFFIXES):
             continue
         lfs = sibling.get('lfs') or {}
         size = sibling.get('size') or lfs.get('size') or 0
         split = SPLIT.match(Path(name).name)
+        low_name = Path(name).name.lower()
+        # A loose file that is not a model of its own (in a folder, or hidden from the Hub as `.gguf_file`) may be
+        # another version of a split part: its header says so (checked below).
+        if low.endswith('.gguf_file') or ('/' in name and not split and 'mmproj' not in low_name):
+            candidates.append({'name': name, 'size': size, 'sha256': lfs.get('sha256')})
+            if low.endswith('.gguf_file'):
+                continue
+        if not low.endswith('.gguf'):
+            continue
         key = str(Path(name).parent / split['base']) if split else name
         group = groups.get(key)
-        low_name = Path(name).name.lower()
         is_mmproj = 'mmproj' in low_name
         is_draft = any(tok in low_name for tok in ('dspark', 'dflash', 'eagle', 'draft', 'assistant')) or '-mtp-' in low_name or low_name.startswith('mtp-') or low_name.endswith('-mtp.gguf')
         if group is None:
             group = groups[key] = {'name': name, 'size': 0, 'parts': [], 'quant': _quant(split['base'] if split else name),
-                                   'mmproj': is_mmproj, 'auxiliary': is_mmproj or is_draft}
+                                   'mmproj': is_mmproj, 'draft': is_draft and not is_mmproj,
+                                   'auxiliary': is_mmproj or is_draft}
             files.append(group)
         group['parts'].append({'name': name, 'size': size, 'sha256': lfs.get('sha256')})
         group['size'] += size
@@ -121,7 +259,15 @@ def details(repo):
             group['name'] = name
     for group in files:
         group['parts'].sort(key=lambda p: p['name'])
-    files.sort(key=lambda f: (f['mmproj'], f['size']))
+    if candidates:
+        _alternatives(repo, candidates, files)
+        # A loose `.gguf` that turned out to be a split part is not a model to download on its own.
+        alternative_names = {option['name'] for group in files for swap in group.get('swaps', []) for option in swap['options']}
+        alternative_names |= {item['name'] for item in candidates if (_remote_split_header(repo, item['name'], item.get('sha256') or '') or {}).get('count', 0) > 1}
+        files = [group for group in files if not (len(group['parts']) == 1 and group['name'] in alternative_names)]
+    _mark_tables(repo, files)
+    # The model files first (smallest to largest), then the add-ons: draft (MTP) heads, then vision projectors.
+    files.sort(key=lambda f: (2 if f['mmproj'] else 1 if f['draft'] else 0, f['size']))
     readme = ''
     if any(s.get('rfilename') == 'README.md' for s in info.get('siblings', [])):
         try:
@@ -171,18 +317,32 @@ class Downloads:
         with self.lock:
             return {'folder': str(self.folder()), 'jobs': [dict(job) for job in self.jobs.values()]}
 
-    def start(self, repo, name):
+    def start(self, repo, name, swaps=None):
         repo, name = _repo(repo), _file(name)
         info = details(repo)
         group = next((f for f in info['files'] if f['name'] == name or any(p['name'] == name for p in f['parts'])), None)
         if group is None:
             raise ValueError('Ese archivo no está en el repositorio.')
-        ident = hashlib.sha256((repo + '/' + group['name']).encode()).hexdigest()[:16]
+        # Another published version of a part (e.g. a more precise n-gram table): downloaded in its place, saved
+        # under the part's own name so every engine loads the set as usual.
+        parts, chosen = [dict(part) for part in group['parts']], []
+        for value in (swaps or []):
+            value = _file(value, ALT_SUFFIXES)
+            match = next(((swap, option) for swap in group.get('swaps', []) for option in swap['options'] if option['name'] == value), None)
+            if match is None:
+                raise ValueError('Esa versión de la parte no es de este modelo.')
+            swap, option = match
+            original = parts[swap['part'] - 1]
+            parts[swap['part'] - 1] = {'name': option['name'], 'size': option['size'], 'sha256': option.get('sha256'),
+                                       'save_as': Path(original.get('save_as') or original['name']).name}
+            chosen.append(option['name'])
+        ident = hashlib.sha256((repo + '/' + group['name'] + '|' + '|'.join(sorted(chosen))).encode()).hexdigest()[:16]
         with self.lock:
             current = self.jobs.get(ident)
             if current and current['state'] in ('queued', 'downloading', 'verifying'):
                 return self.snapshot()
-            self.jobs[ident] = {'id': ident, 'repo': repo, 'name': group['name'], 'parts': group['parts'], 'total': group['size'],
+            self.jobs[ident] = {'id': ident, 'repo': repo, 'name': group['name'], 'parts': parts, 'total': sum(p['size'] for p in parts),
+                                'swaps': chosen,
                                 'received': 0, 'state': 'queued', 'error': '', 'path': '', 'model': None, 'started': time.time(),
                                 'mmproj': group['mmproj'], 'auxiliary': group.get('auxiliary', group['mmproj'])}
             self.queue.append(ident)
@@ -250,7 +410,7 @@ class Downloads:
         done = 0
         first = None
         for part in job['parts']:
-            final = target_dir / Path(part['name']).name
+            final = target_dir / Path(part.get('save_as') or part['name']).name
             first = first or final
             if final.is_file() and part['size'] and final.stat().st_size == part['size']:
                 done += part['size']

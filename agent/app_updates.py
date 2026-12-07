@@ -204,6 +204,14 @@ __V_AGENT_UPDATE_UI__
 # the one the core set.  An environment variable still wins when it does arrive, and the built-in English is the last
 # resort (a helper started without either).
 $ui = try { $uiText | ConvertFrom-Json } catch { $null }
+# Waits keep the window drawn and its bar moving (a plain sleep would freeze it as "not responding").
+function Wait-VaUi([int]$milliseconds) {
+    $until = (Get-Date).AddMilliseconds($milliseconds)
+    do {
+        if ($uiForm) { try { [System.Windows.Forms.Application]::DoEvents() } catch {} }
+        Start-Sleep -Milliseconds 30
+    } while ((Get-Date) -lt $until)
+}
 function New-VaColor($rgb, [int[]]$fallback) {
     if ($rgb -and $rgb.Count -ge 3) { return [System.Drawing.Color]::FromArgb([int]$rgb[0], [int]$rgb[1], [int]$rgb[2]) }
     return [System.Drawing.Color]::FromArgb($fallback[0], $fallback[1], $fallback[2])
@@ -224,66 +232,85 @@ try {
         $uiForm.Text = $uiTitle
         $uiForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
         $uiForm.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-        $uiForm.ClientSize = New-Object System.Drawing.Size(420, 152)
-        $uiForm.BackColor = New-VaColor $ui.bg @(46, 53, 72)
+        $uiForm.ClientSize = New-Object System.Drawing.Size(440, 160)
+        # The whole window is one of the app's panels: its colour, its edge, its corners and its font.
+        $uiForm.BackColor = New-VaColor $ui.card @(18, 21, 29)
         $uiForm.TopMost = $true
         $uiForm.ShowInTaskbar = $true
         if ($ui -and $ui.rtl) { $uiForm.RightToLeft = [System.Windows.Forms.RightToLeft]::Yes; $uiForm.RightToLeftLayout = $true }
-
-        $card = New-Object System.Windows.Forms.Panel
-        $card.Location = New-Object System.Drawing.Point(1, 1)
-        $card.Size = New-Object System.Drawing.Size(418, 150)
-        $card.BackColor = New-VaColor $ui.card @(18, 21, 29)
-        $uiForm.Controls.Add($card)
+        $uiFont = if ($ui -and $ui.font) { [string]$ui.font } else { 'Segoe UI' }
+        $uiRadius = if ($ui -and $null -ne $ui.radius) { [int]$ui.radius } else { 12 }
+        $uiLine = New-VaColor $ui.line @(52, 56, 66)
 
         $lblHead = New-Object System.Windows.Forms.Label
         $lblHead.Text = $uiTitle
-        $lblHead.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
+        $lblHead.Font = New-Object System.Drawing.Font($uiFont, 11.5, [System.Drawing.FontStyle]::Bold)
         $lblHead.ForeColor = New-VaColor $ui.text @(240, 243, 250)
-        $lblHead.Location = New-Object System.Drawing.Point(20, 16)
-        $lblHead.Size = New-Object System.Drawing.Size(378, 24)
-        $card.Controls.Add($lblHead)
+        $lblHead.Location = New-Object System.Drawing.Point(24, 18)
+        $lblHead.Size = New-Object System.Drawing.Size(392, 24)
+        $uiForm.Controls.Add($lblHead)
 
         $lblSub = New-Object System.Windows.Forms.Label
         $lblSub.Text = $uiSubtitle
-        $lblSub.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+        $lblSub.Font = New-Object System.Drawing.Font($uiFont, 9.5)
         $lblSub.ForeColor = New-VaColor $ui.accent @(226, 194, 125)
-        $lblSub.Location = New-Object System.Drawing.Point(20, 44)
-        $lblSub.Size = New-Object System.Drawing.Size(378, 20)
-        $card.Controls.Add($lblSub)
+        $lblSub.Location = New-Object System.Drawing.Point(24, 46)
+        $lblSub.Size = New-Object System.Drawing.Size(392, 20)
+        $uiForm.Controls.Add($lblSub)
 
-        $bar = New-Object System.Windows.Forms.ProgressBar
-        $bar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
-        $bar.MarqueeAnimationSpeed = 28
-        $bar.Location = New-Object System.Drawing.Point(20, 72)
-        $bar.Size = New-Object System.Drawing.Size(378, 12)
-        $card.Controls.Add($bar)
+        # A thin bar in the theme's colours with a stretch of accent moving along it, like the app's own loaders.
+        $track = New-Object System.Windows.Forms.Panel
+        $track.Location = New-Object System.Drawing.Point(24, 76)
+        $track.Size = New-Object System.Drawing.Size(392, 6)
+        $track.BackColor = New-VaColor $ui.track @(40, 44, 54)
+        $uiForm.Controls.Add($track)
+        $chunk = New-Object System.Windows.Forms.Panel
+        $chunk.Size = New-Object System.Drawing.Size(110, 6)
+        $chunk.Location = New-Object System.Drawing.Point(-110, 0)
+        $chunk.BackColor = New-VaColor $ui.accent @(226, 194, 125)
+        $track.Controls.Add($chunk)
+        $uiTimer = New-Object System.Windows.Forms.Timer
+        $uiTimer.Interval = 16
+        $uiTimer.add_Tick({ try { $x = $chunk.Left + 5; if ($x -gt $track.Width) { $x = -$chunk.Width }; $chunk.Left = $x } catch {} })
+        $uiForm.add_FormClosed({ try { $uiTimer.Stop(); $uiTimer.Dispose() } catch {} })
+        $uiTimer.Start()
 
         $uiStageLabel = New-Object System.Windows.Forms.Label
         $uiStageLabel.Text = $uiClosing
-        $uiStageLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+        $uiStageLabel.Font = New-Object System.Drawing.Font($uiFont, 9)
         $uiStageLabel.ForeColor = New-VaColor $ui.stage @(198, 205, 220)
-        $uiStageLabel.Location = New-Object System.Drawing.Point(20, 94)
-        $uiStageLabel.Size = New-Object System.Drawing.Size(378, 18)
-        $card.Controls.Add($uiStageLabel)
+        $uiStageLabel.Location = New-Object System.Drawing.Point(24, 96)
+        $uiStageLabel.Size = New-Object System.Drawing.Size(392, 18)
+        $uiForm.Controls.Add($uiStageLabel)
 
         $lblHint = New-Object System.Windows.Forms.Label
         $lblHint.Text = $uiHint
-        $lblHint.Font = New-Object System.Drawing.Font('Segoe UI', 8.2)
+        $lblHint.Font = New-Object System.Drawing.Font($uiFont, 8.25)
         $lblHint.ForeColor = New-VaColor $ui.dim @(140, 149, 168)
-        $lblHint.Location = New-Object System.Drawing.Point(20, 118)
-        $lblHint.Size = New-Object System.Drawing.Size(378, 18)
-        $card.Controls.Add($lblHint)
+        $lblHint.Location = New-Object System.Drawing.Point(24, 122)
+        $lblHint.Size = New-Object System.Drawing.Size(392, 18)
+        $uiForm.Controls.Add($lblHint)
+
+        # Windows 11 draws rounded corners and a coloured edge for the window itself (smooth, unlike a clipped
+        # region).  Where it cannot (Windows 10), the edge is painted on the form and the corners stay square.
+        $uiNativeEdge = $false
+        try {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VaDwm { [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size); }' -ErrorAction Stop
+            $corner = if ($uiRadius -le 0) { 1 } elseif ($uiRadius -le 6) { 3 } else { 2 }
+            $edge = [int]$uiLine.R -bor ([int]$uiLine.G -shl 8) -bor ([int]$uiLine.B -shl 16)
+            $okCorner = [VaDwm]::DwmSetWindowAttribute($uiForm.Handle, 33, [ref]$corner, 4)
+            $okEdge = [VaDwm]::DwmSetWindowAttribute($uiForm.Handle, 34, [ref]$edge, 4)
+            $uiNativeEdge = ($okCorner -eq 0 -and $okEdge -eq 0)
+        } catch {}
+        if (-not $uiNativeEdge) {
+            $uiForm.add_Paint({ param($sender, $paint)
+                $pen = New-Object System.Drawing.Pen($uiLine, 1)
+                try { $paint.Graphics.DrawRectangle($pen, 0, 0, $sender.ClientSize.Width - 1, $sender.ClientSize.Height - 1) } finally { $pen.Dispose() }
+            })
+        }
 
         $uiForm.Show()
         $uiForm.Refresh()
-        # The marquee bar is drawn with the system's colours; without the visual style it takes the theme's accent.
-        try {
-            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VaTheme { [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string subApp, string subIdList); }' -ErrorAction Stop
-            [VaTheme]::SetWindowTheme($bar.Handle, '', '') | Out-Null
-            $bar.ForeColor = New-VaColor $ui.accent @(226, 194, 125)
-            $bar.BackColor = New-VaColor $ui.card @(18, 21, 29)
-        } catch {}
         [System.Windows.Forms.Application]::DoEvents()
     } catch {
         $uiForm = $null
@@ -302,20 +329,24 @@ try {
         if (-not [int]::TryParse($pidText, [ref]$processId) -or $processId -lt 0) { throw 'Invalid process identifier.' }
         if ($processId -eq 0) { continue }  # Not known (a core left by an earlier session): found by path below.
         $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
-        if ($process -and -not $process.WaitForExit(90000)) { throw 'V-Agent did not close in time; the update was not installed.' }
+        if ($process) {
+            $deadline = (Get-Date).AddSeconds(90)
+            while (-not $process.HasExited -and (Get-Date) -lt $deadline) { Wait-VaUi 100 }
+            if (-not $process.HasExited) { throw 'V-Agent did not close in time; the update was not installed.' }
+        }
     }
     $deadline = (Get-Date).AddSeconds(90)
-    while ((Get-AppProcesses | Where-Object { $_.ProcessName -eq 'V-Agent' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    while ((Get-AppProcesses | Where-Object { $_.ProcessName -eq 'V-Agent' }) -and (Get-Date) -lt $deadline) { Wait-VaUi 500 }
     if (Get-AppProcesses | Where-Object { $_.ProcessName -eq 'V-Agent' }) { throw 'V-Agent did not close in time; the update was not installed.' }
     # The window is closed. A core it did not own (left by an earlier session) would keep the
     # program files locked and the installer would fail: give it a moment, then stop its tree.
     $deadline = (Get-Date).AddSeconds(10)
-    while ((Get-AppProcesses) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    while ((Get-AppProcesses) -and (Get-Date) -lt $deadline) { Wait-VaUi 500 }
     foreach ($left in @(Get-AppProcesses)) {
         Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) Stopping $($left.ProcessName) ($($left.Id)) left running from the program folder"
         & taskkill.exe /F /T /PID $left.Id 2>&1 | Out-Null
     }
-    Start-Sleep -Milliseconds 500
+    Wait-VaUi 500
     & $setUpdateStage $uiVerify
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $stream = [System.IO.File]::OpenRead($env:V_AGENT_UPDATE_INSTALLER)
@@ -323,10 +354,7 @@ try {
     if ($actualHash -ne $env:V_AGENT_UPDATE_SHA256) { throw 'The downloaded installer changed after verification.' }
     & $setUpdateStage $uiInstall
     $setup = Start-Process -FilePath $env:V_AGENT_UPDATE_INSTALLER -ArgumentList '/S','/UPDATE' -PassThru
-    while (-not $setup.HasExited) {
-        if ($uiForm) { try { [System.Windows.Forms.Application]::DoEvents() } catch {} }
-        Start-Sleep -Milliseconds 60
-    }
+    while (-not $setup.HasExited) { Wait-VaUi 60 }
     if ($setup.ExitCode -ne 0) { throw "The installer failed (exit code $($setup.ExitCode))." }
     & $setUpdateStage $uiLaunch
     $exe = Get-Item -LiteralPath $env:V_AGENT_UPDATE_EXE
@@ -355,7 +383,10 @@ def _sha256(path):
 
 # The update window's own colours, for a theme that does not say (the dark window it always had).
 DEFAULT_UI_COLORS = {'bg': [46, 53, 72], 'card': [18, 21, 29], 'text': [240, 243, 250],
-                     'accent': [226, 194, 125], 'stage': [198, 205, 220], 'dim': [140, 149, 168]}
+                     'accent': [226, 194, 125], 'stage': [198, 205, 220], 'dim': [140, 149, 168],
+                     'line': [52, 56, 66], 'track': [40, 44, 54], 'radius': 12, 'font': 'Segoe UI'}
+# The app's three fonts (startup.js --ui-font), as the window can name them.
+UI_FONTS = {'system': 'Segoe UI', 'rounded': 'Trebuchet MS', 'mono': 'Consolas'}
 
 
 def _rgb(color, fallback):
@@ -372,17 +403,26 @@ def _blend(first, second, share):
 
 def ui_colors(theme):
     """The update window's colours from the theme the user chose (its night or day palette), or the built-in dark
-    ones.  The window is a plain WinForms form: it takes the page background, the panel, the text and the accent,
-    and mixes the two greys it uses for the stage line and the hint."""
+    ones.  The window is a WinForms form drawn as one of the app's panels: the panel colour, the text, the accent, the
+    edge at the theme's border strength, its corners and its font; the greys for the stage line, the hint and the
+    bar's track are mixes of the text, so they stay readable in any theme."""
     colors = dict(DEFAULT_UI_COLORS)
     mode = (theme or {}).get('mode')
     palette = (theme or {}).get(mode) if mode in ('night', 'day') else None
     if isinstance(palette, dict):
         background = _rgb(palette.get('bg'), colors['bg'])
         text = _rgb(palette.get('text'), colors['text'])
-        colors.update(bg=background, card=_rgb(palette.get('panel'), colors['card']), text=text,
+        card = _rgb(palette.get('panel'), colors['card'])
+        border = palette.get('border')
+        border = border if isinstance(border, (int, float)) and not isinstance(border, bool) and 0 <= border <= 35 else 12
+        radius = palette.get('radius')
+        colors.update(bg=background, card=card, text=text,
                       accent=_rgb(palette.get('accent'), colors['accent']),
-                      stage=_blend(text, background, 0.85), dim=_blend(text, background, 0.55))
+                      stage=_blend(text, background, 0.85), dim=_blend(text, background, 0.55),
+                      # the app's edge is the text at the theme's border strength over the panel
+                      line=_blend(text, card, max(border, 6) / 100), track=_blend(text, card, 0.1),
+                      radius=int(radius) if isinstance(radius, (int, float)) and not isinstance(radius, bool) and 0 <= radius <= 28 else 12,
+                      font=UI_FONTS.get(palette.get('font'), 'Segoe UI'))
     return colors
 
 

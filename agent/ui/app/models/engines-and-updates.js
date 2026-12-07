@@ -46,7 +46,9 @@ function setupAgentProfilesAndUpdates(){
       const card=document.createElement('article');card.className='engine-recommendation';card.dataset.engine=row.key;
       const head=document.createElement('div');head.className='engine-recommendation-head';
       const name=document.createElement('strong');name.textContent=row.name;
-      const badge=document.createElement('span');badge.className='recommendation-badge';badge.textContent=uiText(row.recommended?'Recomendado':'Opcional');head.append(name,badge);
+      const badge=document.createElement('span');badge.className='recommendation-badge';// An engine with no published version cannot be recommended yet: it would point a beginner at nothing.
+      const unpublished=!row.tag&&!release.tag&&!row.asset&&!release.asset&&!installedHere&&row.status!=='optional';
+      badge.textContent=uiText(unpublished?'Aún no disponible':row.recommended?'Recomendado':'Opcional');head.append(name,badge);
       const reason=document.createElement('p');reason.className='mini';reason.textContent=uiParts(row.reason);
       const asset=document.createElement('div');asset.className='engine-asset';
       const tag=document.createElement('code');tag.textContent=row.tag||release.tag||uiText('Sin versión publicada');asset.append(tag);
@@ -55,7 +57,7 @@ function setupAgentProfilesAndUpdates(){
       const actions=document.createElement('div');actions.className='engine-recommendation-actions';
       const status=document.createElement('span');status.className='engine-recommendation-status';
       const optionalSource=row.status==='optional';
-      status.textContent=release.error?uiText(release.error):installedHere&&release.available?uiText('Actualización disponible'):installedHere?uiText('Instalado'):row.status==='available'?uiText('Actualización disponible'):optionalSource?uiText('Compilación local opcional'):(row.asset||release.asset)?uiText('Disponible'):uiText('Comprueba las versiones');
+      status.textContent=release.error?uiText(release.error):installedHere&&release.available?uiText('Actualización disponible'):installedHere?uiText('Instalado'):row.status==='available'?uiText('Disponible'):optionalSource?uiText('Compilación local opcional'):(row.asset||release.asset)?uiText('Disponible'):uiText('Comprueba las versiones');
       status.dataset.state=row.status;
       actions.append(status);
       if(release.url){
@@ -229,7 +231,7 @@ function setupAgentProfilesAndUpdates(){
         const card=stack.querySelector('.update-card'),progress=progressFor(key);if(!card)continue;
         if(progress){const [percent,text]=progressText(progress);const label=card.querySelector('.update-progress span'),bar=card.querySelector('.update-progress progress');if(label&&label.textContent!==text)label.textContent=text;if(bar)bar.value=percent;}
         else{card.querySelector('.update-progress')?.remove();}
-        const install=card.querySelector('.update-install');if(install){install.disabled=installDisabled;install.title=localModelLoaded()?uiText('Descarga el modelo antes de actualizar.'):'';}
+        const install=card.querySelector('.update-install');if(install){install.disabled=installDisabled;install.title=localModelLoaded()?uiText('Expulsa el modelo antes de actualizar.'):'';}
       }
       return;
     }
@@ -274,7 +276,7 @@ function setupAgentProfilesAndUpdates(){
       }
       const install=document.createElement('button');install.type='button';install.className='update-install';install.textContent=uiText('Actualizar');
       install.disabled=installDisabled;
-      if(localModelLoaded())install.title=uiText('Descarga el modelo antes de actualizar.');
+      if(localModelLoaded())install.title=uiText('Expulsa el modelo antes de actualizar.');
       if(key==='maya'){
         install.onclick=async()=>{
           install.disabled=true;

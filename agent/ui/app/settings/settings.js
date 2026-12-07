@@ -451,7 +451,7 @@ async function syncProjectButton(){
 }
 function setupProjectControl(){
   const dialog=document.createElement('section');dialog.id='projectDialog';dialog.hidden=true;dialog.setAttribute('role','dialog');
-  dialog.innerHTML='<div class="fw-head"><h2>Proyecto</h2><button id="closeProject" class="icon-btn" type="button" data-fw-close aria-label="Cerrar">×</button></div><div class="fw-body"><div id="projectList" class="project-list"></div><div class="project-path"><input id="projectPath" type="text" placeholder="Carpeta del proyecto" aria-label="Ruta del proyecto"><button id="browseProject" type="button">Elegir carpeta…</button></div><p class="mini" id="projectStatus" role="status">Los MCP usarán esta carpeta. Los comandos siguen requiriendo Acceso completo.</p><button id="useProjectPath" type="button">Usar carpeta</button></div>';
+  dialog.innerHTML='<div class="fw-head"><h2>Proyecto</h2><button id="closeProject" class="icon-btn" type="button" data-fw-close aria-label="Cerrar">×</button></div><div class="fw-body"><div id="projectList" class="project-list"></div><div class="project-path"><input id="projectPath" type="text" placeholder="Carpeta del proyecto" aria-label="Ruta del proyecto"><button id="browseProject" type="button">Elegir carpeta…</button></div><p class="mini" id="projectStatus" role="status">El agente trabajará en esta carpeta. Para ejecutar comandos necesita «Toda la PC».</p><button id="useProjectPath" type="button">Usar carpeta</button></div>';
   document.body.append(dialog);window.VALWindows?.register('project',dialog);
   const closeProject=()=>window.VALWindows?.close('project');
   const choose=async value=>{
@@ -476,7 +476,7 @@ function setupProjectControl(){
       if(item.id){const remove=document.createElement('button');remove.type='button';remove.className='project-remove';remove.textContent=uiText('Quitar');remove.setAttribute('aria-label',uiText('Quitar proyecto'));remove.onclick=()=>removeProject(item);row.append(remove);}
       $('#projectList').append(row);
     }
-    $('#projectStatus').textContent='Los MCP usarán esta carpeta. Los comandos siguen requiriendo Acceso completo.';window.VALWindows?.open('project');
+    $('#projectStatus').textContent=uiText('El agente trabajará en esta carpeta. Para ejecutar comandos necesita «Toda la PC».');window.VALWindows?.open('project');
   };
   $('#closeProject').onclick=closeProject;
   window.__chooseProject=choose;

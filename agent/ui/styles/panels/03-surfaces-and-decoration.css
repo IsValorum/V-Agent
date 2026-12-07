@@ -103,7 +103,7 @@ body[data-theme-mode=day]{--outside-surface:rgba(255,255,255,.82);--outside-text
 .welcome h2{display:inline-block;padding:9px 16px;border-radius:12px;width:fit-content;max-width:calc(100% - 28px);font-size:clamp(18px,2.1vw,29px);}
 .project-strip{gap:8px;flex-wrap:wrap;}@media(max-width:520px){.api-form-grid{grid-template-columns:1fr;}.api-form-grid .api-wide{grid-column:1;}#agentModeSegments button{padding-inline:7px;font-size:10px;}}
 #composerControls[data-source=api][data-active-source=local] .model-top{display:none;}
-#composerControls[data-source=api][data-active-source=local] :is(.model-grid,.model-footer-static,#modelSectionTabs,#contextCompactBox,#contextBlock),#composerControls[data-source=local][data-active-source=api] :is(.model-top,.model-grid,.model-footer-static,#remoteModelInfo,#contextCompactBox,#contextBlock){display:none!important;}
+#composerControls[data-source=api][data-active-source=local] :is(.model-grid,.model-footer-static,#contextCompactBox,#contextBlock,#draftSection,#visionSettings),#composerControls[data-source=local][data-active-source=api] :is(.model-top,.model-grid,.model-footer-static,#remoteModelInfo,#contextCompactBox,#contextBlock,#draftSection,#visionSettings){display:none!important;}
 
 /* One roundness scale for every application surface. Native switches/indicators stay circular. */
 :root{--control-radius:clamp(2px,calc(var(--radius) * .65),18px);--panel-radius:max(2px,var(--radius));}

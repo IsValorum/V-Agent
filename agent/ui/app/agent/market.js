@@ -17,7 +17,7 @@ function setupMarket() {
   page.dataset.ready = '1';
   page.innerHTML =
     '<h3>' + uiText('Mercado y MCPs') + '</h3>' +
-    '<p class="mini">' + uiText('Añade servidores MCP personalizados (stdio o Streamable HTTP) o explora catálogos públicos. Los MCPs externos requieren Acceso completo.') + '</p>' +
+    '<p class="mini">' + uiText('Añade servidores MCP personalizados (stdio o Streamable HTTP) o explora catálogos públicos. Los MCPs externos requieren «Toda la PC».') + '</p>' +
     '<div class="ext-section-head"><h4>' + uiText('Mis MCPs') + '</h4>' +
       '<button id="mcpNewBtn" type="button" class="soft-btn">' + uiText('+ Añadir MCP') + '</button></div>' +
     '<p id="marketStatus" class="mini ext-status" role="status"></p>' +
@@ -62,6 +62,7 @@ function setupMarket() {
       '</div>' +
     '</details>' +
     '<div class="ext-section-head"><h4>' + uiText('Catálogo público') + '</h4></div>' +
+    '<p id="marketCatalogStatus" class="mini ext-status" role="status"></p>' +
     '<div class="market-toolbar">' +
       '<input id="marketSearch" type="search" placeholder="' + uiText('Buscar plugins y MCPs…') + '">' +
       '<select id="marketSource"><option value="">' + uiText('Todos') + '</option><option value="mcp">MCP Registry</option><option value="claude">' + uiText('Claude oficial') + '</option></select>' +
@@ -78,6 +79,13 @@ function setupMarket() {
     if (!statusEl) return;
     statusEl.textContent = text || '';
     statusEl.dataset.error = err ? '1' : '';
+  };
+  // Catalog messages (count, search, refresh) go under "Catálogo público"; `status` is for the user's own MCPs.
+  const catalogStatus = (text, err = false) => {
+    const el = document.getElementById('marketCatalogStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    el.dataset.error = err ? '1' : '';
   };
 
   async function action(body) {
@@ -380,11 +388,12 @@ function setupMarket() {
       const data = await requestJSON('/api/harness/market', { cache: 'no-store' });
       items = data.catalog.items || [];
       if (!fromFastPoll) {
-        status(
+        catalogStatus(
           data.catalog.busy
             ? uiText('Actualizando catálogo…')
             : data.catalog.errors?.join(' · ') ||
-              (items.length + ' ' + uiText('entradas') + (data.catalog.checked_at ? ' · ' + new Date(data.catalog.checked_at * 1000).toLocaleString(window.VALI18n?.locale || undefined) : ''))
+              (items.length + ' ' + uiText('entradas') + (data.catalog.checked_at ? ' · ' + new Date(data.catalog.checked_at * 1000).toLocaleString(window.VALI18n?.locale || undefined) : '')),
+          !data.catalog.busy && !!data.catalog.errors?.length
         );
       }
       paintCatalog();
@@ -508,9 +517,9 @@ function setupMarket() {
       const data = await action({ action: 'search', query: document.getElementById('marketSearch').value });
       items = [...items.filter(i => i.source !== 'mcp'), ...data.items];
       paintCatalog();
-      status(data.items.length + ' ' + uiText('MCPs encontrados en el registro.'));
+      catalogStatus(data.items.length + ' ' + uiText('MCPs encontrados en el registro.'));
     } catch (error) {
-      status(error.message, true);
+      catalogStatus(error.message, true);
     } finally {
       button.disabled = false;
     }
@@ -526,7 +535,7 @@ function setupMarket() {
       await action({ action: 'refresh' });
       await load();
     } catch (error) {
-      status(error.message, true);
+      catalogStatus(error.message, true);
     } finally {
       btn.disabled = false;
     }

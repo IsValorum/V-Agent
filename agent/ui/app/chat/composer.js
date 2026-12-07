@@ -89,7 +89,7 @@ function modelLoading(){return engineBusy||localPreparing();}
 // A click that cannot act now says why (and returns true) instead of doing nothing.
 function refuseWhileBusy(){const why=busy?'Espera a que termine la respuesta en curso o detenla.':engineBusy?'Espera a que termine la operación del motor.':localPreparing()?'Espera a que termine la carga del modelo.':'';if(why)note(why);return !!why;}
 function modelIsReady(){return !localPreparing()&&modelStateKnown&&engineOnline===true&&loadedModel&&loadedModel===$('#model').value;}
-function requireModelForChat(){if(modelIsReady())return true;if(!loadedModel&&$('#model')?.value&&typeof window.openModelPromptDialog==='function'){window.openModelPromptDialog();return false;}note(loadedModel?'Descarga el modelo en memoria y carga el seleccionado en Motor.':'Selecciona un modelo y pulsa Cargar modelo en Motor.');if(!document.querySelector('dialog[open]'))setChatControls('model');return false;}
+function requireModelForChat(){if(modelIsReady())return true;if(!loadedModel&&$('#model')?.value&&typeof window.openModelPromptDialog==='function'){window.openModelPromptDialog();return false;}note(loadedModel?'Expulsa el modelo en memoria y carga el seleccionado en Motor.':'Selecciona un modelo y pulsa Cargar modelo en Motor.');if(!document.querySelector('dialog[open]'))setChatControls('model');return false;}
 function updateControls() {
   const loading=modelLoading();
   const blocked=loading||accessChanging||draftSaving;
@@ -116,9 +116,9 @@ function updateControls() {
   $('#send').classList.toggle('needs-model',!busy&&!modelIsReady());
   $('#workProfile').disabled=busy||blocked||!profilesReady;
   $('#load').disabled=busy||blocked||!modelStateKnown||!$('#model').value||!!loadedModel;
-  $('#load').title=loadedModel?uiText('Descarga primero el modelo en memoria.'):uiText('Cargar el modelo seleccionado');
+  $('#load').title=loadedModel?uiText('Expulsa primero el modelo en memoria.'):uiText('Cargar el modelo seleccionado');
   $('#unload').disabled=blocked||!modelStateKnown||!loadedModel||engineOnline===false;
-  $('#unload').title=busy?uiText('Detener la respuesta y descargar el modelo'):uiText('Descargar el modelo y liberar su memoria');
+  $('#unload').title=busy?uiText('Detener la respuesta y expulsar el modelo'):uiText('Expulsar el modelo y liberar su memoria');
   for(const id of ['engineToggle'])$('#'+id).disabled=busy||blocked||engineOnline===null;
   const compactBtn=$('#ctxCompact'),compactBox=$('#contextCompactBox');
   if(compactBox)compactBox.hidden=false;

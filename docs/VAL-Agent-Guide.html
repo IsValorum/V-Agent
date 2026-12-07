@@ -92,8 +92,9 @@
       <b>More info → Run anyway</b>, only for installers from the official GitHub releases.</p></div>
       <div class="step"><p><b>Choose a language.</b> The installer offers the 14 interface languages; you can change it
       later in <b>Settings → General</b>.</p></div>
-      <div class="step"><p><b>Follow the tour (optional).</b> It shows each part of the window and helps you pick an
-      engine for your hardware or connect an API. You can repeat it from Settings.</p></div>
+      <div class="step"><p><b>Follow the tour (optional).</b> Six short steps show what you need to start and help
+      you pick an engine for your hardware or connect an API; <b>See more</b> on the last one goes through every other
+      button. You can repeat it from Settings.</p></div>
       <div class="step"><p><b>Add a model.</b> Open <b>Models</b> in the sidebar: download a GGUF from Hugging Face, or
       use <b>Models on this PC</b> to bring in models you already have. With an API, connect it and its models appear
       in the list.</p></div>
@@ -165,6 +166,11 @@
     <p>In <b>Models</b>, search Hugging Face and see how each quantization fits your GPU and RAM. Downloads are checked
     against their published SHA-256 and added to the list automatically. They go to
     <code>V-Agent-Data\models\&lt;creator&gt;\&lt;model&gt;</code>, or to a folder you choose.</p>
+    <p>Download just one model file: <b>Recommended</b> marks the most complete one that runs well on your computer.
+    Draft (MTP) and vision (mmproj) files are listed after the models, as optional add-ons. Models split into
+    several files are downloaded whole. When a repository publishes other versions of one part (for example Qwen4's
+    per-layer n-gram table at higher precision), a selector under the model lets you pick it, and V-Agent saves it in
+    that part's place. The n-gram table is read from RAM or the disk, so it does not count against your GPU.</p>
     <h3>Models on this PC</h3>
     <p>V-Agent finds the GGUF files you already have: LM Studio's folder, Unsloth Studio, the Hugging Face cache and
     any folder you add with <b>Add folder…</b>. Each model is shown in its real folder. Importing a list takes seconds:
@@ -178,9 +184,14 @@
     <ul>
       <li><b>Context</b>: how much text the model keeps in mind. Changing it on a loaded model reloads it.</li>
       <li><b>KV cache</b>: fewer bits use less memory; only the formats the engine and model support are shown.</li>
-      <li><b>Vision</b>: add an <code>mmproj</code> file (llama.cpp) to send images.</li>
-      <li><b>Draft model</b>: a small model that speeds up generation (speculative decoding).</li>
-      <li><b>Engine options</b>: the options the installed engine lists (threads, expert placement and more).</li>
+      <li><b>Draft model</b>, right under the context: a small model that speeds up generation (speculative
+        decoding), for every engine.</li>
+      <li><b>Vision</b>, below the draft model: add an <code>mmproj</code> file (llama.cpp) to send images.</li>
+      <li>Then the profile and reasoning level, with <b>Sampling</b> folded below them (the profile already sets it).</li>
+      <li><b>Engine options</b> (the button on the engine card): everything about the engine in one window. Its load
+        settings come first (automatic or custom, parallel slots, batches, context checkpoints, GPU layers, CPU
+        experts), then every other option the installed engine lists (threads, Flash Attention, RoPE, LoRA, expert
+        placement and more). Everything starts at Auto.</li>
     </ul>
     <div class="note ok">Before loading, V-Agent estimates weights, KV cache and the memory it can reclaim, and while a
     reply runs it shows the speeds the engine itself reports.</div>

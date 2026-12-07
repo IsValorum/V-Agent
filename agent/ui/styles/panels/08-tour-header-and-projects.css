@@ -75,3 +75,4 @@ body.desktop-frame #chatwrap .topbar{pointer-events:auto;}
 .project-chats{padding-inline-start:14px;margin-inline-start:15px;border-inline-start:1px solid var(--soft-line,var(--border));}
 .project-chats .history-empty{padding:4px 8px;}
 @media(hover:none){.project-new,.project-entry .conv-project-more{opacity:1;}}
+.tour-body .tour-more{margin-top:10px;}

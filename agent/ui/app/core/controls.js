@@ -21,8 +21,8 @@ function setChatControls(pane,toggle=false){
     return;
   }
   restoreInspectorContent();
-  // The technical tab is never the landing page; the context block is always visible above the tabs.
-  setModelSection('generation');
+  // One panel, no tabs: the generation settings always show under the context, draft model and vision.
+  setModelSection();
   if(requested==='context')requestAnimationFrame(()=>(activeEngine==='api'?document.getElementById('remoteModelInfo'):document.getElementById('contextBlock'))?.scrollIntoView({block:'nearest'}));
   const origin=document.querySelector('[data-controls="'+requested+'"]');
   if(toggle&&window.VALWindows?.isOpen('model')&&chatControlsFocus===origin){window.VALWindows?.close('model');syncControlButtons();return;}

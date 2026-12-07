@@ -607,7 +607,7 @@ class EngineManager:
         return {'status':'unloaded','loaded':False,'loaded_model':None,'engine_online':self.online}
     def load(self,model,context,preparation):
         # A provider model is only a selection: choosing another one simply switches to it.
-        if self.loaded and self.loaded!=model['id'] and self.kind!='api':raise ValueError('Descarga primero el modelo actual.')
+        if self.loaded and self.loaded!=model['id'] and self.kind!='api':raise ValueError('Expulsa primero el modelo actual.')
         if self.kind=='api':
             if not self.online:raise ValueError('Conecta la API antes de elegir un modelo.')
             if model['id'] not in {self.remote_identifier(m) for m in self.remote_models}:raise ValueError('Ese modelo no aparece en la API conectada.')

@@ -97,8 +97,6 @@
   padding:11px 14px;border-radius:var(--panel-radius,14px);
   border:1px solid color-mix(in srgb,var(--accent) 22%,transparent);
 }
-#composerControls #modelSectionTabs{margin-top:10px;}
-#composerControls #modelSectionTabs button{font-size:12px;padding:6px 11px;min-height:30px;}
 
 /* Tools & MCP Window (#toolsWindow) & Models Hub (#modelsWindow) & Console */
 #toolsWindow .fw-body{padding:12px 16px 16px;gap:10px;}

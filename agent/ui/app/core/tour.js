@@ -2,33 +2,37 @@
    Texts are Spanish base phrases translated through uiText (locales.json), so the tour follows the
    language picked in the installer. */
 const VAL_TOUR=(()=>{
-  const STEPS=[
-    {title:'Bienvenido a V-Agent',text:'Un agente de IA que funciona en tu equipo. Este recorrido te muestra dónde está cada cosa y para qué sirve. Puedes salir con Esc y repetirlo desde Configuración.'},
+  // The first run shows only what is needed to start (ESSENTIAL); "Ver más" on its last card goes on with every
+  // other button (MORE).  Before, all 24 steps came in one go, too long for someone who just wants to start.
+  const ESSENTIAL=[
+    {title:'Bienvenido a V-Agent',text:'Un agente de IA que funciona en tu equipo. En unos pocos pasos verás lo necesario para empezar. Puedes salir con Esc y repetirlo desde Configuración.'},
     {engine:true},
+    {sel:'#modelBtn',title:'Modelo',text:'Aquí eliges el modelo y lo cargas. Si aún no tienes ninguno, ábrelo desde Modelos en la barra lateral: te marca el recomendado para tu equipo.'},
+    {sel:'#input',title:'Escribe aquí',text:'Pide lo que necesites y pulsa Enter (o la flecha) para enviar; Mayús+Enter añade una línea. Puedes pegar o arrastrar archivos e imágenes. Mientras responde, la flecha lo detiene.'},
+    {sel:'#scopeBtn',title:'Acceso y permisos',text:'Decide si el agente trabaja en su carpeta aislada o en todo tu equipo, y cuándo debe pedirte permiso.'},
+    {title:'¡Listo!',text:'Ya puedes empezar: carga un modelo y escribe tu primera petición. Si quieres conocer el resto de botones (modos, herramientas, contexto, atajos…), pulsa Ver más.',more:true}
+  ];
+  const MORE=[
+    {sel:'#agentModeSegments',title:'Modo del agente',text:'Chat solo conversa y puede buscar en la web; Ligero, Estándar y Completo dan al agente más herramientas y autonomía. El acceso y los permisos se eligen aparte.'},
     {sel:'#newchat',title:'Nuevo chat',text:'Empieza una conversación. Cada chat tiene su propia carpeta de trabajo aislada, donde el agente guarda los archivos que crea.'},
     {sel:'#newTempChat',title:'Chat temporal',text:'Una conversación que no se guarda en el historial. Si quieres conservarla, pulsa Guardar chat.'},
     {sel:'#convs',title:'Tus conversaciones',text:'Se guardan solo en este equipo. Con ⋯ puedes archivarlas, exportarlas o borrarlas; con muchas, aparece un buscador.'},
-    {sel:'#sidebarMarket',title:'Extensiones',text:'Instala plugins y servidores MCP para darle nuevas habilidades al agente.'},
-    {sel:'#engineCard',title:'Rendimiento',text:'Velocidad de generación y de lectura, memoria de la GPU y del sistema mientras el modelo trabaja.'},
     {sel:'#projectBtn',title:'Proyectos',text:'Trabaja sobre una carpeta tuya en lugar de la carpeta aislada del chat.'},
-    {sel:'#agentModeSegments',title:'Modo del agente',text:'Chat solo conversa y puede buscar en la web; Ligero, Estándar y Completo dan al agente más herramientas y autonomía. El acceso y los permisos se eligen aparte.'},
-    {sel:'#input',title:'Escribe aquí',text:'Pide lo que necesites. Enter envía y Mayús+Enter añade una línea. Puedes pegar o arrastrar archivos e imágenes.'},
     {sel:'#attach',title:'Añadir',text:'Adjunta archivos de texto, código o imágenes (si el modelo admite visión).'},
-    {sel:'#searchToggle',title:'Búsqueda web',text:'Activa o desactiva WebSearch/WebVisit: el agente busca en internet y lee las páginas antes de responder. Es lo único que se puede usar en modo Chat.'},
-    {sel:'#modelBtn',title:'Modelo',text:'Elige o importa un modelo GGUF, cárgalo, cambia el motor (llama.cpp, Strata, Strata Rust o Project Maya) y sus opciones avanzadas, o conecta una API compatible con OpenAI o Claude.'},
+    {sel:'#searchToggle',title:'Búsqueda web',text:'Actívala o desactívala: el agente busca en internet y lee las páginas antes de responder. Es lo único que se puede usar en modo Chat.'},
     {sel:'#responseBtn',title:'Pensamiento',text:'Cuánto razona el modelo antes de responder. Más pensamiento es más preciso pero más lento.'},
-    {sel:'#scopeBtn',title:'Acceso y permisos',text:'Decide si el agente trabaja en su carpeta aislada o en todo tu equipo, y cuándo debe pedirte permiso.'},
     {sel:'#mcpBtn',title:'Tools',text:'Activa lo que el agente puede usar: internet, archivos, comandos, navegador, información del equipo y más.'},
     {sel:'#ctxBtn',title:'Contexto',text:'Cuánta memoria de la conversación usa el modelo. Al llenarse, conviene empezar un chat nuevo.'},
-    {sel:'#send',title:'Enviar',text:'Envía el mensaje. Mientras el modelo responde, este botón lo detiene.'},
     {sel:'.composer-tools',title:'Ordena los botones',text:'Puedes arrastrar cualquier botón de esta barra para reordenarlo o moverlo entre la izquierda y la derecha. También puedes ajustarlos o restablecerlos desde Configuración → Personalización → Distribución.'},
     {title:'Atajos',text:'Ctrl+K abre la paleta de comandos para buscar acciones, chats y modelos; Ctrl+F busca en la conversación y Ctrl+/ muestra todos los atajos.'},
     {sel:'#openConsole',title:'Consola',text:'Una terminal compartida con el agente cuando le das acceso a todo el equipo.'},
     {sel:'#openBrowser',title:'Navegador',text:'Un navegador integrado que tú y el agente pueden usar.'},
+    {sel:'#sidebarMarket',title:'Extensiones',text:'Instala plugins y servidores MCP para darle nuevas habilidades al agente.'},
+    {sel:'#engineCard',title:'Rendimiento',text:'Velocidad de generación y de lectura, memoria de la GPU y del sistema mientras el modelo trabaja.'},
     {sel:'#gear',title:'Configuración',text:'Idioma (14 disponibles), apariencia, instrucciones permanentes (AGENTS.md), herramientas, motores y actualizaciones. Cuando hay una versión nueva, aquí aparece una etiqueta. Desde General puedes repetir este recorrido.'},
     {title:'¡Listo!',text:'Ya conoces V-Agent. Carga un modelo y escribe tu primera petición.'}
   ];
-  let index=0,layer=null,ring=null,card=null,steps=STEPS,resizeHandler=null;
+  let index=0,layer=null,ring=null,card=null,steps=ESSENTIAL,resizeHandler=null;
 
   async function state(){try{return await requestJSON('/api/harness/state');}catch{return null;}}
   function hasEngine(snapshot){const found=snapshot?.installed_engines||{};return Object.values(found).some(Boolean)||(snapshot?.connections||[]).length>0;}
@@ -57,12 +61,20 @@ const VAL_TOUR=(()=>{
   }
   function render(){
     const step=steps[index],body=card.querySelector('.tour-body');
-    card.querySelector('.tour-count').textContent=(index+1)+' / '+steps.length;
+    const extra=index>=ESSENTIAL.length;
+    card.querySelector('.tour-count').textContent=extra?uiText('Más')+' · '+(index-ESSENTIAL.length+1)+' / '+MORE.length:(index+1)+' / '+ESSENTIAL.length;
     card.querySelector('.tour-back').disabled=index===0;
+    card.querySelector('.tour-skip').hidden=index===steps.length-1;   // on the last card it would do what Terminar does
     card.querySelector('.tour-next').textContent=uiText(index===steps.length-1?'Terminar':'Siguiente');
     body.replaceChildren();
     if(step.engine){renderEngine(body);place(null);return;}
     const h=document.createElement('h3');h.textContent=uiText(step.title);const p=document.createElement('p');p.textContent=uiText(step.text);body.append(h,p);
+    if(step.more&&steps===ESSENTIAL){
+      const more=document.createElement('button');more.type='button';more.className='soft-btn tour-more';
+      more.textContent=uiText('Ver más ({})').replace('{}',MORE.length);
+      more.onclick=()=>{steps=[...ESSENTIAL,...MORE];go(1);};
+      body.append(more);
+    }
     const target=step.sel?document.querySelector(step.sel):null;
     const visible=target&&target.getClientRects().length&&getComputedStyle(target).visibility!=='hidden';
     if(visible)target.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -137,7 +149,7 @@ const VAL_TOUR=(()=>{
   }
 
   function start(){
-    if(layer)return;index=0;steps=STEPS;
+    if(layer)return;index=0;steps=ESSENTIAL;
     layer=document.createElement('div');layer.className='tour-layer';layer.setAttribute('role','dialog');layer.setAttribute('aria-modal','true');layer.setAttribute('aria-label',uiText('Tutorial de V-Agent'));
     ring=document.createElement('div');ring.className='tour-ring';
     card=document.createElement('div');card.className='tour-card';
@@ -269,6 +281,6 @@ const VAL_TOUR=(()=>{
     let prefs={};try{prefs=await requestJSON('/api/harness/preferences');}catch{}
     if(!prefs.tour_done)setTimeout(start,900);
   }
-  return {start,boot,steps:STEPS};
+  return {start,boot,steps:[...ESSENTIAL,...MORE]};
 })();
 VAL_TOUR.boot();

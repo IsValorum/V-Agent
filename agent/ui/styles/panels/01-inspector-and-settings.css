@@ -32,7 +32,6 @@
 #modelPowerHome .power-row button {font-size:10px;min-height:23px;padding:2px 6px;}
 #composerControls #creatorReset,#composerControls #codeProtection {font-size:10px;padding:4px 6px;}
 #composerControls .stack-field .field-label {margin-bottom:4px;}
-#loadAdvanced .sec {padding-top:6px;}
 #composerControls .tool-group {padding:6px 0;gap:3px 6px;}
 #composerControls .chk {font-size:11px;min-height:22px;}
 #composerControls .tool-group>p {line-height:1.45;font-size:10px;}

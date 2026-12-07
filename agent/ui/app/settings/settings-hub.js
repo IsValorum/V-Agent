@@ -22,7 +22,7 @@ function setupSettingsHub(){
   navigation.innerHTML='<input id="settingsSearch" type="search" placeholder="Buscar ajustes…" aria-label="Buscar ajustes…"><div id="settingsNav" role="tablist" aria-orientation="vertical"></div>';
   drawer.insertBefore(navigation,body);
   const general=document.createElement('section');general.id='settings-general';general.className='settings-page';
-  general.innerHTML='<h3>General</h3><div class="setting-row"><label for="uiLanguage">Idioma de la interfaz</label><select id="uiLanguage" aria-label="Seleccionar idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="zh">简体中文</option><option value="ko">한국어</option><option value="hi">हिन्दी</option><option value="id">Bahasa Indonesia</option><option value="vi">Tiếng Việt</option><option value="th">ไทย</option><option value="tr">Türkçe</option><option value="ar">العربية</option></select></div><p id="languageSaveState" class="mini" role="status">Guardado en este equipo</p><label class="chk"><input id="notifyOnDone" type="checkbox" checked> Avisar al terminar una respuesta en segundo plano</label><div class="setting-row"><span>Versión</span><span id="appBuild"></span></div><div class="settings-data settings-instructions" id="instructionsBox"><h4>Instrucciones permanentes (AGENTS.md)</h4><p class="mini">Se aplican a todos tus chats. Si un proyecto tiene su propio archivo AGENTS.md, también se carga automáticamente.</p><textarea id="globalInstructions" rows="4" placeholder="Por ejemplo: responde de forma concisa, usa Python 3.12…" aria-label="Instrucciones permanentes" data-ui-aria="Instrucciones permanentes"></textarea><div class="instructions-actions"><button id="saveGlobalInstructions" type="button">Guardar instrucciones</button><span id="instructionsSaveState" class="mini" role="status"></span></div><p id="projectInstructionsHint" class="mini" hidden></p></div><div class="settings-data"><h4>Datos locales</h4><code id="settingsDataPath"></code><button id="copyDataPath" type="button">Copiar ruta</button><a id="userGuide" href="/guide.html" target="_blank" rel="noopener">Guía de uso</a></div>';
+  general.innerHTML='<h3>General</h3><div class="setting-row"><label for="uiLanguage">Idioma de la interfaz</label><select id="uiLanguage" aria-label="Seleccionar idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="zh">简体中文</option><option value="ko">한국어</option><option value="hi">हिन्दी</option><option value="id">Bahasa Indonesia</option><option value="vi">Tiếng Việt</option><option value="th">ไทย</option><option value="tr">Türkçe</option><option value="ar">العربية</option></select></div><p id="languageSaveState" class="mini" role="status">Guardado en este equipo</p><label class="chk"><input id="notifyOnDone" type="checkbox" checked> Avisar al terminar una respuesta en segundo plano</label><div class="settings-data settings-instructions" id="instructionsBox"><h4>Instrucciones permanentes (AGENTS.md)</h4><p class="mini">Se aplican a todos tus chats. Si un proyecto tiene su propio archivo AGENTS.md, también se carga automáticamente.</p><textarea id="globalInstructions" rows="4" placeholder="Por ejemplo: responde de forma concisa, usa Python 3.12…" aria-label="Instrucciones permanentes" data-ui-aria="Instrucciones permanentes"></textarea><div class="instructions-actions"><button id="saveGlobalInstructions" type="button">Guardar instrucciones</button><span id="instructionsSaveState" class="mini" role="status"></span></div><p id="projectInstructionsHint" class="mini" hidden></p></div><div class="settings-data"><h4>Datos locales</h4><code id="settingsDataPath"></code><button id="copyDataPath" type="button">Copiar ruta</button><a id="userGuide" href="/guide.html" target="_blank" rel="noopener">Guía de uso</a></div>';
   const notifyCheck=general.querySelector('#notifyOnDone');
   try{notifyCheck.checked=localStorage.getItem('valNotifyOnDone')!=='0';}catch{}
   notifyCheck.onchange=()=>{
@@ -107,9 +107,7 @@ function setupSettingsHub(){
   const sourceTabs=engineOptions.querySelector('#modelSourceTabs');
   $('#controls-model').prepend(sourceTabs,quick,powerHome);$('#engineQuickSettings').onclick=()=>window.openEngineConfigWindow(true);
   const remoteInfo=$('#remoteModelInfo');if(remoteInfo)$('#controls-model .model-top').after(remoteInfo);
-  const advanced=document.createElement('section');advanced.id='loadAdvanced';advanced.className='load-advanced';advanced.innerHTML='<h4 class="block-title">Visión y plantilla</h4>';
-  $('#model-load-pane').append(advanced);for(const id of ['visionSettings','templateSettings'])advanced.append($('#'+id));
-  if(typeof arrangeLoadPane==='function')arrangeLoadPane();   // the draft goes to its own section
+  if(typeof arrangeLoadPane==='function')arrangeLoadPane();   // draft and vision under the context, the template in the engine's window
   $('#controls-response details').open=false;
   $('#controls-tools .tool-group:last-child').append($('#p_rounds').closest('.row'));
   $('#copyDataPath').onclick=async()=>{try{await navigator.clipboard.writeText($('#settingsDataPath').textContent);note(uiText('Copiado.'));}catch{note(uiText('No se pudo copiar la ruta.'));}};
@@ -149,7 +147,8 @@ function restoreInspectorContent(){
 }
 function syncSettingsSummary(){
   if(!$('#engineQuickName')||!engineSnapshot)return;
-  $('#mayaQuickAdvanced').hidden=!['maya','llama','strata','rust'].includes(activeEngine);
+  // Hidden while the APIs tab is chosen too: "Opciones de llama.cpp" under an external API only confused.
+  $('#mayaQuickAdvanced').hidden=!['maya','llama','strata','rust'].includes(activeEngine)||$('#engineKind')?.value==='api';
   $('#mayaQuickAdvanced').setAttribute('aria-controls','engineOptionsWindow');
   // Named after the engine: it opens that engine's own options (it said "Ajustes avanzados", like two other things).
   {const label=$('#engineOptionsBtnLabel'),names={llama:'llama.cpp',strata:'Strata',rust:'Strata Rust',maya:'Project Maya'};if(label)label.textContent=names[activeEngine]?uiText('Opciones de {}').replace('{}',names[activeEngine]):uiText('Opciones del motor');}
@@ -162,7 +161,6 @@ function syncSettingsSummary(){
   const pending=chosen!==activeEngine;
   $('#engineQuickName').textContent=name+(pending?' · '+uiText('Pendiente de aplicar.'):'');
   $('#engineQuickName').dataset.pending=String(pending);
-  $('#appBuild').textContent='V-Agent '+(engineSnapshot.version||'');
   $('#settingsDataPath').textContent=engineSnapshot.data_dir||'';
 }
 function renderSystemMetrics(stats){

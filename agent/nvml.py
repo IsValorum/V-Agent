@@ -7,6 +7,7 @@ the already-loaded driver. When the library is missing or fails, callers fall ba
 import ctypes
 import os
 import threading
+import time
 from pathlib import Path
 
 _lock = threading.Lock()
@@ -87,6 +88,31 @@ def profile():
         return result or None
 
 
+_energy = {}       # handle value -> (monotonic seconds, total energy in mJ) of the previous sample
+
+
+def _power(lib, handle):
+    """Watts drawn since the previous sample, from the energy counter. Laptop GPUs that drop into a
+    low-power state answer nvmlDeviceGetPowerUsage with nonsense (590 W on an idle RTX 4050) while
+    reporting success; the energy counter stays right. The instant reading is only the fallback for
+    cards without that counter, and is dropped when it is beyond what any single GPU draws."""
+    energy, now = ctypes.c_ulonglong(), time.monotonic()
+    try:
+        ok = lib.nvmlDeviceGetTotalEnergyConsumption(handle, ctypes.byref(energy)) == 0
+    except AttributeError:
+        ok = False  # older driver
+    if ok:
+        prior = _energy.get(handle.value)
+        _energy[handle.value] = (now, energy.value)
+        if prior and now - prior[0] >= 0.5 and energy.value >= prior[1]:
+            return round((energy.value - prior[1]) / (now - prior[0]) / 1000, 2)
+        return None  # first sample: no interval yet
+    power = ctypes.c_uint()
+    if lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) != 0 or power.value > 1_500_000:
+        return None
+    return round(power.value / 1000, 2)
+
+
 def sample():
     """The most-used NVIDIA device as {'name','util','vram_mib','vram_total_mib','temp','power'},
     or None when NVML is not available (use nvidia-smi then)."""
@@ -97,12 +123,12 @@ def sample():
         devices = []
         for handle in _handles:
             name = ctypes.create_string_buffer(96)
-            util, memory, temp, power = _Utilization(), _Memory(), ctypes.c_uint(), ctypes.c_uint()
+            util, memory, temp = _Utilization(), _Memory(), ctypes.c_uint()
             device = {'name': name.value.decode('utf-8', 'replace') if lib.nvmlDeviceGetName(handle, name, 96) == 0 else '',
                       'util': float(util.gpu) if lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(util)) == 0 else None,
                       'vram_mib': None, 'vram_total_mib': None,
                       'temp': float(temp.value) if lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(temp)) == 0 else None,
-                      'power': round(power.value / 1000, 2) if lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) == 0 else None}
+                      'power': _power(lib, handle)}
             v2 = _MemoryV2(version=ctypes.sizeof(_MemoryV2) | (2 << 24))
             try:
                 ok_v2 = lib.nvmlDeviceGetMemoryInfo_v2(handle, ctypes.byref(v2)) == 0

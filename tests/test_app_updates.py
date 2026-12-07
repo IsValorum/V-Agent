@@ -39,7 +39,7 @@ class AppUpdateTests(unittest.TestCase):
                 helper = base64.b64decode(env['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
                 self.assertEqual(env['V_AGENT_UPDATE_VERSION'], '9.0.0')
                 self.assertIn("'/S','/UPDATE'", helper)
-                self.assertIn('WaitForExit', helper)
+                self.assertIn('HasExited', helper)  # waits for V-Agent to close
                 installer.write_bytes(b'tampered')
                 with self.assertRaises(ValueError): updater.launch()
                 self.assertEqual(run.call_count, 1)
@@ -160,7 +160,7 @@ class AppUpdateTests(unittest.TestCase):
                     seen[lang or 'default'] = env['V_AGENT_UPDATE_UI_SUBTITLE']
                 helper = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
                 self.assertIn('System.Windows.Forms', helper)
-                self.assertIn('Marquee', helper)
+                self.assertIn('$uiTimer.Start()', helper)  # the bar moves
                 self.assertIn('DoEvents', helper)
                 self.assertIn('Installing new V-Agent update...', helper)
             self.assertEqual(len({seen['en'], seen['es'], seen['pt'], seen['fr'], seen['de']}), 5)
@@ -200,6 +200,22 @@ class AppUpdateTests(unittest.TestCase):
         # the two greys are mixes of the text over the page background, so they stay readable in any theme
         self.assertEqual(colors['stage'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.85))
         self.assertEqual(colors['dim'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.55))
+
+    def test_the_window_takes_the_themes_edge_corners_and_font(self):
+        night = {'bg': '#19140f', 'panel': '#272016', 'text': '#f1e8d9', 'accent': '#d2ad78',
+                 'border': 10, 'radius': 4, 'font': 'rounded'}
+        colors = app_updates.ui_colors({'mode': 'night', 'night': night, 'day': {}})
+        self.assertEqual(colors['line'], app_updates._blend([241, 232, 217], [39, 32, 22], 0.10))
+        self.assertEqual(colors['track'], app_updates._blend([241, 232, 217], [39, 32, 22], 0.10))
+        self.assertEqual((colors['radius'], colors['font']), (4, 'Trebuchet MS'))
+        # values the theme does not hold, or holds wrong, fall back to the app's own
+        odd = app_updates.ui_colors({'mode': 'night', 'night': dict(night, radius=True, font='comic', border='x')})
+        self.assertEqual((odd['radius'], odd['font'], odd['line']),
+                         (12, 'Segoe UI', app_updates._blend([241, 232, 217], [39, 32, 22], 0.12)))
+        # the helper reads every one of them, and its waits keep the window drawn
+        for key in ('$ui.line', '$ui.track', '$ui.radius', '$ui.font'):
+            self.assertIn(key, app_updates.UPDATE_HELPER)
+        self.assertNotIn('WaitForExit(90000)', app_updates.UPDATE_HELPER)
 
 
 if __name__ == '__main__':

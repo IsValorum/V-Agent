@@ -29,14 +29,14 @@
 
 /* The engine's advanced settings: a full-width, accent-bordered row under the engine's name (it was a faint text
    button that was easy to miss), with the number of options changed. */
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen){grid-column:1 / -1;display:flex;align-items:center;gap:8px;width:100%;margin-top:9px;
+#composerControls #mayaQuickAdvanced{grid-column:1 / -1;display:flex;align-items:center;gap:8px;width:100%;margin-top:9px;
   padding:8px 11px;min-height:36px;border-radius:var(--control-radius);border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);
   background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text);font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;}
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen):hover:not(:disabled){background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent);}
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen) svg{width:16px;height:16px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen)>span:first-of-type{flex:1;}
-#composerControls :is(#mayaQuickAdvanced,#engineOptionsOpen) .engine-advanced-go{width:14px;height:14px;stroke:var(--muted);}
+#composerControls #mayaQuickAdvanced:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent);}
+#composerControls #mayaQuickAdvanced:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+#composerControls #mayaQuickAdvanced svg{width:16px;height:16px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
+#composerControls #mayaQuickAdvanced>span:first-of-type{flex:1;}
+#composerControls #mayaQuickAdvanced .engine-advanced-go{width:14px;height:14px;stroke:var(--muted);}
 #composerControls .engine-advanced-badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;display:inline-grid;place-items:center;
   background:var(--accent);color:var(--bg,#111);font-size:10.5px;font-weight:700;}
 #composerControls .engine-advanced-badge[hidden]{display:none;}
@@ -72,8 +72,6 @@
 .block-title{margin:14px 0 6px;font-size:12px;font-weight:600;color:var(--text);}
 h5.block-title{font-size:11px;color:var(--muted);margin:10px 0 4px;}
 #engineAdvanced{margin-top:8px;}
-#loadAdvanced{margin-top:6px;}
-#loadAdvanced>.block-title{margin-top:10px;}
 .memory-notes{margin:8px 0 0;}
 /* Help "?" buttons: 24px to click, same look. */
 .help-trigger{min-width:24px!important;min-height:24px!important;display:inline-flex!important;align-items:center;justify-content:center;}
@@ -171,3 +169,11 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 #composerControls .load-section-title{margin:0 0 4px;}
 #composerControls .load-section-hint{margin:0 0 10px;}
 #composerControls .load-section[hidden]{display:none;}
+/* Draft model and vision sit under the context in the main panel: same card as the context and the compaction. */
+#controls-model>:is(#draftSection,#visionSettings){
+  margin:10px 0 4px;padding:12px 14px;border-radius:var(--panel-radius,14px);
+  border:1px solid var(--soft-line,var(--border));background:color-mix(in srgb,var(--accent) 5%,var(--panel));
+}
+#controls-model>#visionSettings>summary{padding-top:0;}
+#composerControls .sampling-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;}
+#engineOptions #modelLoadSettings{margin:0 0 14px;}

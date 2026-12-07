@@ -101,7 +101,7 @@ class ModelPanelTests(unittest.TestCase):
         panel = ui_source('model-panel.js')
         marked = panel.index("base.classList.add('model-footer-static')")
         self.assertGreater(panel.index('simplifyModelPanel();', marked), marked)  # after the footer exists
-        self.assertIn("setModelSection('generation')", ui_source('controls.js'))
+        self.assertIn("setModelSection()", ui_source('controls.js'))  # one panel, no tabs to choose
 
     def test_switching_engine_keeps_the_same_model_file(self):
         controls = ui_source('model-controls.js')
@@ -127,23 +127,25 @@ class StateConsistencyTests(unittest.TestCase):
 
     def test_api_mode_hides_the_local_context_block(self):
         self.assertIn("$('#contextBlock').hidden=remote", ui_source('engine-controls.js'))
-        self.assertIn('#contextBlock){display:none!important;}', _joined_css(UI / 'styles/panels'))
+        # The draft and vision sections sit under the context in the same panel, so they hide with it.
+        self.assertIn('#contextBlock,#draftSection,#visionSettings){display:none!important;}', _joined_css(UI / 'styles/panels'))
 
     def test_a_refused_engine_change_resets_the_selector(self):
         engine = ui_source('engine-controls.js')
         self.assertIn("$('#engineKind').value=activeEngine", engine)
-        self.assertIn('Descarga el modelo actual antes de cambiar de motor.', engine)
+        self.assertIn('Expulsa el modelo actual antes de cambiar de motor.', engine)
 
     def test_the_memory_warning_is_shown_under_the_context(self):
         self.assertIn('contextMemoryWarning', ui_source('load-settings.js'))
 
     def test_kv_selector_stays_visible_with_context_controls(self):
         model_panel = ui_source('model-panel.js')
-        shell = ui_source('shell.js')
         self.assertIn("load.append(context,$('#draftSettings'));", model_panel)
-        # The Load tab: vision and template together, the draft in its own section (arrangeLoadPane).
-        self.assertIn("['visionSettings','templateSettings']", shell)
-        self.assertIn("for(const id of ['modelDraftSettings','draftSettings'])", model_panel)
+        # One panel: the draft (every engine's) and the vision right under the context; the engine's load
+        # settings and the template in the engine's window (arrangeLoadPane).
+        self.assertIn("for(const id of ['modelDraftSettings','draftSettings','mayaDraftSettings'])", model_panel)
+        self.assertIn("if(context){if(context.nextElementSibling!==draft)context.after(draft);if(vision&&draft.nextElementSibling!==vision)draft.after(vision);}", model_panel)
+        self.assertIn("engineWindow.insertBefore(loadSettings,status)", model_panel)
 
     def test_context_compaction_works_in_local_and_api_modes(self):
         model_panel = ui_source('model-panel.js')
@@ -204,7 +206,7 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertIn('<option value="deco">Art Déco</option>', palette)
         self.assertNotIn('líneas dobles', palette)
         self.assertNotIn('double lines', locales)
-        self.assertIn("showTip(searchBtn,'WebSearch/WebVisit'", shell)
+        self.assertIn("'Búsqueda web activada':'Búsqueda web desactivada'),{compact:true,center:true}", shell)
         self.assertIn('#agentModeTooltip[data-compact=true]', panels)
 
     def test_every_help_card_entry_has_all_translations(self):

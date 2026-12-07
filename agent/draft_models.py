@@ -124,12 +124,21 @@ def arguments(value, model_path=None):
     return args
 
 
+# A draft file is passed to an engine that lists one of these for it (Strata Rust included); an engine that only
+# knows its own built-in head keeps using that.
+DRAFT_MODEL_FLAGS = ('--draft-model', '--spec-draft-model', '--dflash2')
+
+
 def rust_arguments(value, model_path=None, help_text='', explicit_mtp=None):
-    """Built-in MTP speculative decoding for Strata Rust (--mtp N)."""
-    if explicit_mtp is not None or '--mtp' not in (help_text or ''):
-        return []
+    """Strata Rust speculative decoding: the built-in MTP head (--mtp N), or a draft file when the engine lists a
+    flag for one."""
     settings = effective(value, model_path)
-    if not settings['enabled'] or settings['path']:
+    if not settings['enabled']:
+        return []
+    if settings['path']:
+        flag = next((name for name in DRAFT_MODEL_FLAGS if name in (help_text or '')), None)
+        return [flag, str(Path(settings['path']).resolve())] if flag else []
+    if explicit_mtp is not None or '--mtp' not in (help_text or ''):
         return []
     if model_path and not has_head(model_path):
         return []

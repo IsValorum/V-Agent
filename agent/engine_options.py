@@ -297,14 +297,20 @@ _RESERVED_FLAGS = frozenset({
 })
 _EXTRA_KEY_RE = re.compile(r'^flag__[a-z0-9_]{2,64}$')
 # Flag lines in clap (Strata, Strata Rust: indented) and llama.cpp (column 0, short aliases like "-ctk, ") help.
-# Description continuation lines are indented far deeper, so they never match.
-_EXTRA_LINE_RE = re.compile(r'^\s{0,8}(?:-[a-zA-Z0-9][a-zA-Z0-9-]{0,7},\s*)*(--[a-z][a-z0-9-]{2,48})(?:,\s*--[a-z][a-z0-9-]{2,48})*(?:(?:\s+|=)(<[^>]+>|[A-Z][A-Z0-9_/.:|-]{0,20}|\[[^\]]+\]|\{[^}]+\}))?(?:\s{2,}(.+))?$')
-# Matched by the filters below but known to be harmless and useful (Strata Rust keeps earlier reasoning cached).
-_EXTRA_ALLOWED = frozenset({'--preserve-thinking'})
+# Description continuation lines are indented far deeper, so they never match.  The argument may be written
+# <TYPE>, TYPE, [a|b], {a|b}, a bare list such as "0|1" or a bare number: an engine that writes its values that
+# way used to be invisible here.
+_EXTRA_LINE_RE = re.compile(r'^\s{0,8}(?:-[a-zA-Z0-9][a-zA-Z0-9-]{0,7},\s*)*((?:--[a-z][a-z0-9-]{2,48})(?:,\s*--[a-z][a-z0-9-]{2,48})*)'
+                           r'(?:(?:\s+|=)(<[^>]+>|[A-Z][A-Z0-9_/.:|-]{0,20}|\[[^\]]+\]|\{[^}]+\}'
+                           r'|[A-Za-z0-9_.]+(?:[|/][A-Za-z0-9_.]+)+|[0-9]+(?:\.\.[0-9]+)?))?(?:\s{2,}(.+))?$')
+_EXTRA_FLAGS_RE = re.compile(r'--[a-z][a-z0-9-]{2,48}')
+# Matched by the filters below but known to be harmless and useful (Strata Rust keeps earlier reasoning cached;
+# Strata's 4-bit copy of the draft head is a quantisation knob, not a model path).
+_EXTRA_ALLOWED = frozenset({'--preserve-thinking', '--draft-head-q4'})
 # An argument that names a file, folder, address or secret: never offered as a free-text extra.
 _UNSAFE_ARG_RE = re.compile(r'(?i)(file|path|dir|fname|url|host|addr|port|key|token|secret|regex|json|cmd|prog|exe)')
 # Flags that read or write files, open network services or change logging, whatever their argument says.
-_UNSAFE_FLAG_RE = re.compile(r'(file|path|dir|url|host|addr|port|key|token|secret|log|save|load|dump|lora|control-vector|'
+_UNSAFE_FLAG_RE = re.compile(r'(file|path|url|host|addr|port|key|secret|bearer|log|save|load|dump|lora|control-vector|'
                              r'grammar|json-schema|override|chat-template|template|mmproj|model|hf-|draft|spec|slot|api|ssl|webui|'
                              r'embd|embedding|rerank|pooling|cls|image|audio|tts|vocoder|props|metrics|cache-type|rpc|'
                              # commands that print and exit, and sampling the request itself sets
@@ -312,9 +318,18 @@ _UNSAFE_FLAG_RE = re.compile(r'(file|path|dir|url|host|addr|port|key|token|secre
                              r'predict|sampler|top-|min-p|typical|xtc|repeat|penalty|mirostat|dry-|temp|seed|ignore-eos|'
                              r'logit|n-probs|verbos|sampling|adaptive|infill|video|'
                              # server exposure and remote access: never switched on from a generic list
-                             r'cors|mcp|tool|auth|connect|proxy|remote|public|listen|bind|tags|sse|ui-|'
+                             r'cors|mcp|tool|auth|connect|proxy|remote|public|listen|bind|tags|ui-|'
                              # what V-Agent reads back (reasoning split, chat parsing) and presets that download models
-                             r'reasoning|think|chat|parsing|prefill-assistant|default|fim|preset|sleep|idle)')
+                             r'reasoning|think|chat|parsing|prefill-assistant|default|fim|preset|sleep|idle|tokenizer)')
+# Two words of that list only ever match inside a longer one ("dir" in "--ple-direct", "sse" in "--loop-passes"),
+# which hid real engine options by accident.  For these two, only a whole hyphen-separated word counts, so a
+# directory flag such as "--pin-dir" is still refused.  "token" left the lists for the same reason (a count of
+# tokens is not a secret: "--image-max-tokens" and "--mtmd-batch-max-tokens" are numbers), while the flags that
+# carry a real token are refused by their own words ("--api-key", "--hf-token", "--auth-token") or by "bearer".
+_UNSAFE_SEGMENT_RE = re.compile(r'(?:^|-)(?:dir|sse)s?(?:-|$)')
+# A flag whose own help says not to switch it on ("--agent: enable CORS proxy and all built-in tools - do not
+# enable in untrusted environments") is never offered, whatever its name.
+_UNSAFE_DESC_RE = re.compile(r'(?i)(do not enable|untrusted|security reasons|for security)')
 
 
 def discover_extra_options(kind, text):
@@ -332,32 +347,37 @@ def discover_extra_options(kind, text):
         m = _EXTRA_LINE_RE.match(line)
         if not m:
             continue
-        flag, arg_tok, desc = m.group(1), m.group(2), (m.group(3) or '').strip()
-        if flag in known or flag in seen or flag.startswith('--no-'):
-            continue
-        if flag not in _EXTRA_ALLOWED and (_UNSAFE_FLAG_RE.search(flag[2:]) or (arg_tok and _UNSAFE_ARG_RE.search(arg_tok))):
-            continue
-        seen.add(flag)
-        key = 'flag__' + flag[2:].replace('-', '_')
-        if not _EXTRA_KEY_RE.fullmatch(key):
-            continue
-        # clap writes the description on the lines below the flag, deeper indented; llama.cpp continues its
-        # description the same way.  Read them for the text and a "possible values" list.
-        indent = len(line) - len(line.lstrip())
-        more = []
-        for follow in lines[index + 1:index + 8]:
-            if not follow.strip() or len(follow) - len(follow.lstrip()) <= indent or _EXTRA_LINE_RE.match(follow) and \
-                    len(follow) - len(follow.lstrip()) <= indent + 8:
-                break
-            more.append(follow.strip())
-        full = ' '.join([desc] + more).strip()
-        base = {'key': key, 'flag': flag, 'group': 'extra', 'label': flag, 'help': full[:180] or flag, 'supported': True}
-        opt = _extra_kind(arg_tok, full)
-        if opt is None:
-            continue
-        found.append({**base, **opt})
-        if len(found) >= 32:
-            break
+        arg_tok, desc = m.group(2), (m.group(3) or '').strip()
+        # A line may name several long flags ("--ple, --shard FNAME,..."): each one that is safe is offered.
+        for flag in _EXTRA_FLAGS_RE.findall(m.group(1)):
+            if flag in known or flag in seen or flag.startswith('--no-'):
+                continue
+            if flag not in _EXTRA_ALLOWED and (_UNSAFE_FLAG_RE.search(flag[2:]) or _UNSAFE_SEGMENT_RE.search(flag[2:])
+                                               or (arg_tok and _UNSAFE_ARG_RE.search(arg_tok))):
+                continue
+            seen.add(flag)
+            key = 'flag__' + flag[2:].replace('-', '_')
+            if not _EXTRA_KEY_RE.fullmatch(key):
+                continue
+            # clap writes the description on the lines below the flag, deeper indented; llama.cpp continues its
+            # description the same way.  Read them for the text and a "possible values" list.
+            indent = len(line) - len(line.lstrip())
+            more = []
+            for follow in lines[index + 1:index + 8]:
+                if not follow.strip() or len(follow) - len(follow.lstrip()) <= indent or _EXTRA_LINE_RE.match(follow) and \
+                        len(follow) - len(follow.lstrip()) <= indent + 8:
+                    break
+                more.append(follow.strip())
+            full = ' '.join([desc] + more).strip()
+            if flag not in _EXTRA_ALLOWED and _UNSAFE_DESC_RE.search(full):
+                continue
+            base = {'key': key, 'flag': flag, 'group': 'extra', 'label': flag, 'help': full[:180] or flag, 'supported': True}
+            opt = _extra_kind(arg_tok, full)
+            if opt is None:
+                continue
+            found.append({**base, **opt})
+            if len(found) >= 96:
+                return found
     return found
 
 
@@ -372,15 +392,20 @@ def _extra_kind(arg_tok, desc):
         # no value, or an optional one ("--flag [<X>]"): the flag alone turns it on
         return {'kind': 'bool'}
     listed = re.fullmatch(r'[\[{<]\s*([A-Za-z0-9_.-]+(?:\s*[|,/]\s*[A-Za-z0-9_.-]+)+)\s*[\]}>]', arg_tok)
-    if listed:
-        values = [v.strip() for v in re.split(r'[|,/]', listed.group(1)) if v.strip()]
+    # An engine that writes its values bare ("--stage-ring 0|1") is a list too.
+    bare = re.fullmatch(r'([A-Za-z0-9_.-]+(?:[|/][A-Za-z0-9_.-]+)+)', arg_tok)
+    source = listed or bare
+    if source:
+        values = [v.strip() for v in re.split(r'[|,/]', source.group(1)) if v.strip()]
     if values:
         if all(v in ('true', 'false') for v in values):
             return {'kind': 'choice', 'choices': ['true', 'false']}
         return {'kind': 'choice', 'choices': values[:24]}
-    span = re.fullmatch(r'<\s*(-?\d+)\s*\.{2,3}\s*(-?\d+)\s*>', arg_tok)
+    span = re.fullmatch(r'<\s*(-?\d+)\s*\.{2,3}\s*(-?\d+)\s*>', arg_tok) or re.fullmatch(r'(-?\d+)\s*\.{2,3}\s*(-?\d+)', arg_tok)
     if span and int(span.group(1)) <= int(span.group(2)):
         return {'kind': 'int', 'min': int(span.group(1)), 'max': int(span.group(2))}
+    if re.fullmatch(r'-?\d+', arg_tok):
+        return {'kind': 'int', 'min': -1, 'max': 2 ** 31 - 1}
     if arg_tok.strip('<>').upper() in _INT_TOKENS:
         # "N" with a decimal default, or described as a factor or a share, takes decimals
         if re.search(r'default:\s*-?\d+\.\d|\b(factor|scale|scaling|ratio|share|probability|fraction)\b', desc, re.I):

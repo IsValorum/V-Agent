@@ -359,6 +359,9 @@
 .composer-tools[data-fit~="ctx"] #ctxLabel,
 .composer-tools[data-fit~="tools"] #mcpBtn .tools-word,
 .composer-tools[data-fit~="response"] #responseBtnLabel{display:none;}
+/* The thinking button has no icon of its own: when its word is hidden for space, show a bulb instead of a lone chevron. */
+#responseBtn .response-icon{display:none;}
+.composer-tools[data-fit~="response"] #responseBtn .response-icon{display:block;}
 
 /* ===================== Header and sidebar icon buttons follow the chosen style =====================
    The five buttons at the top right and the temporary-chat button were plain transparent squares in every style. */

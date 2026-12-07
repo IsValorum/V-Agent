@@ -421,7 +421,7 @@ def strata_post(path, payload, timeout=600):
             detail = error_body.get("error")
             message = detail.get("message") if isinstance(detail, dict) else detail
             if not message and error_body.get("status") == "busy":
-                message = "El motor sigue ocupado. Detén la respuesta antes de descargar el modelo."
+                message = "El motor sigue ocupado. Detén la respuesta antes de expulsar el modelo."
         except (ValueError, AttributeError):
             message = None
         raise ModelStateError(message or f"Strata devolvió un error HTTP {e.code}", e.code) from None
@@ -510,18 +510,18 @@ def require_loaded_model(name):
         return actual
     target = selected_model(name)
     if target["id"] != actual:
-        raise ModelStateError("El modelo seleccionado no está cargado. Descarga el modelo en memoria y carga el seleccionado.")
+        raise ModelStateError("El modelo seleccionado no está cargado. Expulsa el modelo en memoria y carga el seleccionado.")
     return actual
 
 
 def unload_agent_model():
     health = engine_health()
     if health is None and port_pid():
-        raise ModelStateError("El motor no responde todavía. Espera a que termine su operación antes de descargar el modelo.", 503)
+        raise ModelStateError("El motor no responde todavía. Espera a que termine su operación antes de expulsar el modelo.", 503)
     if health and health.get("loaded"):
         result = strata_post("/api/models/unload", {}, timeout=120)
         if result.get("status") not in ("unloaded", "not loaded"):
-            raise ModelStateError("El motor no confirmó la descarga del modelo.")
+            raise ModelStateError("El motor no confirmó que expulsó el modelo.")
         health = engine_health()
         if health and health.get("loaded"):
             raise ModelStateError("El modelo sigue en memoria. Espera a que termine la operación e inténtalo de nuevo.")
@@ -578,13 +578,13 @@ def load_agent_model(name, context=None):
     health = engine_health()
     if health and health.get("loaded"):
         if health.get("model") != target["id"]:
-            raise ModelStateError("Descarga primero el modelo que está en memoria con Descargar modelo.")
+            raise ModelStateError("Expulsa primero el modelo que está en memoria con Expulsar modelo.")
         if context is not None and engine_context() != context:
             raise ModelStateError("El modelo está en memoria. Usa Aplicar y recargar para cambiar su contexto.")
         # Ya esta en memoria: la plantilla se leyo al hacer el switch, asi que si falta la
         # correccion se aplica al disco y se avisa de que hay que recargar para que cuente.
         est = plantilla_en_carga(target)
-        aviso = ("Descarga y vuelve a cargar el modelo para que use la plantilla re-aplicada."
+        aviso = ("Expulsa y vuelve a cargar el modelo para que use la plantilla re-aplicada."
                  if est.get("reaplicada") else None)
         return {"status": "loaded", "model": {**target, "status": "loaded", "current": True},
                 "loaded_model": target["id"], "loaded": True, "engine_online": True,
@@ -676,6 +676,9 @@ def load_agent_model(name, context=None):
     finally:
         done.set()
         watcher.join()
+    # The model is loaded and nothing is running: give the reserve back until the first request needs it.
+    if VRAM_AUTO:
+        vram_policy.release_when_idle(ENGINE_PORT)
     return {**result, "loaded_model": target["id"], "loaded": True, "engine_online": True,
             "context": actual_context, "preparation": PREPARATION.snapshot(), "template": plantilla}
 
@@ -1011,6 +1014,7 @@ def engine_context():
 def set_vram_reserve(reserve_mib):
     """`POST /v1/vram` en el motor: recolma la cache de expertos sin reiniciar nada."""
     out = vram_policy.resize(ENGINE_PORT, reserve_mib)
+    vram_policy.set_manual(reserve_mib)          # kept while this model stays loaded
     return {"status": "ok", "applied": out, "plan_16k_128k": [
         {"context": t, "reserve_mib": vram_policy.reserve_for(t)} for t in (16384, 32768, 65536, 98304, 131072)]}
 
@@ -1571,6 +1575,9 @@ def run_chat_stream(body, control=None):
     finally:
         stream.close()
         journal.flush()
+        # Nothing is running now: the headroom the engine keeps for a request goes back to the expert cache.
+        if VRAM_AUTO:
+            vram_policy.release_when_idle(ENGINE_PORT)
 
 
 def attach_turn_note(messages, note):
@@ -1817,6 +1824,7 @@ def _run_chat_stream(body, control=None):
     # una larga deja sitio para la KV y los grafos. STRATA_AGENT_VRAM_AUTO=0 lo apaga.
     if VRAM_AUTO:
         try:
+            vram_policy.keep_reserve()          # a pending idle release must not act under this request
             st = vram_policy.current(ENGINE_PORT)
             if st.get("loaded") and st.get("context"):
                 move = vram_policy.tune(ENGINE_PORT, messages, int(st["context"]))
