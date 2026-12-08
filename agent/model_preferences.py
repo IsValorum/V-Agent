@@ -163,8 +163,9 @@ class ModelPreferences:
                         if name in ('top_k','seed','max_tokens') and int(number)!=number:raise ValueError('Valor entero requerido: '+name)
                     entry[key] = {**entry.get(key,{}),**value}
                 elif key=='kv':
-                    from kv_settings import FORMATS
-                    if not isinstance(value,str) or value not in FORMATS:raise ValueError('Formato KV no válido.')
+                    # Any format name an engine lists (formats of newer engine builds too); whether this engine and
+                    # model take it is checked where it is applied (kv_settings.validate, the load).
+                    if not isinstance(value,str) or not re.fullmatch(r'[a-z0-9_]{2,16}',value):raise ValueError('Formato KV no válido.')
                     entry[key] = value
                 elif key=='effort':
                     # Any name a model's template gives its levels (thinking_policy.LEVEL), not a fixed list.

@@ -118,7 +118,7 @@ def register_llama_import(info, name=None):
     return {'status':'already_registered' if existing else 'registered','model':{'id':'llama--'+identifier}}
 
 
-def import_external_model(path,name,settings,kind,preference_store):
+def import_external_model(path,name,settings,kind,preference_store,exe=None):
     """Register a GGUF and its compatible settings for the specified local engine."""
     settings=settings or {};template_path=None;warnings=[]
     if not isinstance(settings,dict) or not isinstance(settings.get('sampling') or {},dict):raise ValueError('Ajustes de modelo no válidos.')
@@ -158,7 +158,10 @@ def import_external_model(path,name,settings,kind,preference_store):
         if kind=='strata':
             import kv_settings
             options={item['value'] for item in kv_settings.describe(result['model']['config']).get('options',[])}
-        else:options={'fp16','q8_0'} if kind=='rust' else {'fp16','bf16','q8_0','q4_0'}
+        else:
+            # The formats the installed build lists in its --help (f8_e4m3, q5_0, iq4_nl...), not a fixed short list.
+            import kv_settings
+            options=set(kv_settings.discover_engine_kv(kind,exe))
         if kv in options:preferences['kv']=kv
         else:warnings.append('La caché KV '+str(kv)+' no está disponible para este motor o modelo; se conservó el valor actual.')
     if preferences:preference_store.save(model,preferences)
@@ -559,7 +562,8 @@ def install(a):
     import model_hub,external_models,model_mover
 
     def add_gguf(path,name=None,settings=None,engine=None):
-        return import_external_model(path,name,settings,engine or manager.kind,a.MODEL_PREFERENCES)
+        kind=engine or manager.kind
+        return import_external_model(path,name,settings,kind,a.MODEL_PREFERENCES,manager.executable() if kind==manager.kind else None)
 
     def hub_register(path,job):
         """A downloaded model is added for every local engine, whichever is active and whether or not the

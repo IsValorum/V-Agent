@@ -467,7 +467,10 @@ def installed_models():
             'sampling':base['sampling'], 'effort':base['effort'], 'rounds':base['rounds'],
             'context':model.get('context') or 16384,'kv':model['kv']['current']},
             path=model.get('path'), name=model.get('display_name') or model.get('gguf_name'))
-    loaded = next((m["id"] for m in models if m.get("status") == "loaded"), None)
+        saved_kv = model['preferences'].get('kv')
+        if saved_kv == 'fp4' and any(o['value'] == 'nvfp4' for o in model['kv']['options']):
+            model['preferences'] = {**model['preferences'], 'kv': 'nvfp4'}  # the engine's alias, shown as what it is
+    loaded =next((m["id"] for m in models if m.get("status") == "loaded"), None)
     return {"loaded_model": loaded, "loaded": loaded is not None, "preparation": PREPARATION.snapshot(), "manual_loading": True, "data": models, "models": models, "current": next((m["id"] for m in models if m.get("current")), None), "engine_online": online, "default_model": default,
             "profiles": profile_data["profiles"], "profile_version": profile_data["version"]}
 

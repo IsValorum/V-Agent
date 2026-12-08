@@ -13,6 +13,7 @@ FORMATS = {
     'f8_e4m3': ('FP8 (E4M3)', '8 bits en coma flotante; reduce el consumo de memoria.'),
     'fp8': ('FP8', '8 bits en coma flotante; reduce el consumo de VRAM.'),
     'fp4': ('FP4', '4 bits en coma flotante; mínimo consumo de memoria.'),
+    'nvfp4': ('NVFP4', '4 bits en coma flotante de NVIDIA (GPU RTX 30 o posterior); cerca de la mitad de memoria que Q8_0.'),
     'q8_0': ('Q8_0', '8 bits para claves y valores; reduce el consumo de memoria.'),
     'q5_1': ('Q5_1', '5 bits (Q5_1); equilibrio intermedio de memoria y precisión.'),
     'q5_0': ('Q5_0', '5 bits (Q5_0); equilibrio intermedio de memoria y precisión.'),
@@ -93,22 +94,127 @@ def map_kv_for_engine(kind, value, exe_path=None):
     if kind == 'llama':
         canon = _LLAMA_TO_CANON.get(raw, raw)
         if canon not in allowed:
-            canon = {'fp8': 'q8_0', 'int8': 'q8_0', 'int8k': 'q8_0', 'k8v4': 'q4_0', 'fp4': 'q4_0'}.get(canon, 'fp16')
+            canon = {'fp8': 'q8_0', 'int8': 'q8_0', 'int8k': 'q8_0', 'k8v4': 'q4_0', 'fp4': 'q4_0', 'nvfp4': 'q4_0'}.get(canon, 'fp16')
         if canon not in allowed:
             canon = 'fp16' if 'fp16' in allowed else allowed[0]
         return _CANON_TO_LLAMA.get(canon, canon)
     if kind == 'rust':
         canon = _RUST_TO_CANON.get(raw, raw)
         if canon not in allowed:
-            canon = {'fp8': 'q8_0', 'int8': 'q8_0', 'int8k': 'q8_0', 'q4_0': 'q8_0', 'k8v4': 'q8_0', 'fp4': 'q8_0', 'bf16': 'fp16'}.get(canon, 'fp16')
+            canon = {'fp8': 'q8_0', 'int8': 'q8_0', 'int8k': 'q8_0', 'q4_0': 'q8_0', 'k8v4': 'q8_0', 'fp4': 'q8_0', 'nvfp4': 'q8_0', 'bf16': 'fp16'}.get(canon, 'fp16')
         if canon not in allowed:
             canon = 'fp16' if 'fp16' in allowed else allowed[0]
         return _CANON_TO_RUST.get(canon, canon)
     return raw
 
 
+# Other names PolyStrata takes for a format ("nvfp4 (alias fp4, ...)" in its --kv help).
+_POLY_ALIASES = {'fp4': 'nvfp4'}
+# Architectures PolyStrata runs as another one (engine.cpp: "Clover is a qwen35moe model"), so its messages name only that one.
+_ENGINE_FAMILY = {'clover_moe': 'qwen35moe'}
+
+
+def _arch_matches(arch, names):
+    """`names` as the engine writes them ('Inkling 2', 'Qwen4 (qwen4exp)', 'lfm2moe') against a GGUF architecture."""
+    arch = str(arch or '').lower()
+    candidates = {arch, _ENGINE_FAMILY.get(arch, arch)}
+    for name in names:
+        inner = re.search(r'\(([^)]+)\)', name)
+        key = re.sub(r'[\s\-]+', '', (inner.group(1) if inner else name)).lower()
+        if key and any(a == key or a.startswith(key + '_') for a in candidates):
+            return True
+    return False
+
+
+def _names(text):
+    return [part.strip() for part in re.split(r',\s*|\s+(?:and|or)\s+', text) if part.strip()]
+
+
+@lru_cache(maxsize=8)
+def _engine_kv_rules(path, size, modified):
+    """The KV contract PolyStrata itself enforces, read from its own messages (no process is started).
+
+    Its --help is prose and leaves models out (it does not name Qwen4 for q8_0), while the messages it prints when it
+    refuses a format are exact: 'unknown format (use fp16, q8_0, ...)', '--kv q4_0 is supported for qwen35moe, qwen4exp
+    and Inkling 2 models', '--kv fp8 is Inkling 2's', '--kv nvfp4 requires an NVIDIA ... SM80+ GPU'. Reading them keeps
+    the offer equal to what the installed build accepts, for every model, including formats added in later builds."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    lines = {m.group().decode('ascii', 'replace') for m in re.finditer(rb'--kv [\x20-\x7e]{4,300}', data)}
+    formats = []
+    for line in lines:
+        m = re.search(r'--kv %s: unknown format \(use ([^)]+)\)', line)
+        if m:
+            formats = [f.lower() for f in _names(m.group(1)) if re.fullmatch(r'[a-z0-9_]{2,16}', f.lower())]
+    if not formats:
+        return None
+    archs, min_sm = {}, {}
+    for line in lines:
+        m = re.match(r'--kv ([a-z0-9_]+) is (?:only )?supported for (.+?) models', line)
+        if m:
+            archs.setdefault(m.group(1), []).extend(_names(m.group(2)))
+            continue
+        m = re.match(r"--kv ([a-z0-9_]+)(?: and --kv ([a-z0-9_]+))? (?:is|are) ([^;']+)'s", line)
+        if m:
+            for fmt in filter(None, m.group(1, 2)):
+                archs.setdefault(fmt, []).extend(_names(m.group(3)))
+            continue
+        m = re.match(r'--kv ([a-z0-9_]+) requires an NVIDIA\b.*?\bSM(\d)(\d)\+', line)
+        if m:
+            min_sm[m.group(1)] = float(m.group(2) + '.' + m.group(3))
+    return {'formats': formats, 'archs': archs, 'min_sm': min_sm}
+
+
+def _cuda_capability():
+    """The best NVIDIA compute capability on this PC; None when it cannot be told (then nothing is hidden for it)."""
+    try:
+        import hardware_stats
+        gpus = hardware_stats.profile_snapshot().get('gpus') or []
+    except Exception:
+        return None
+    if not gpus:
+        return None
+    caps = [g.get('cuda_capability') for g in gpus if g.get('vendor') == 'NVIDIA']
+    if not caps:
+        return 0.0  # GPUs were found and none is NVIDIA: a CUDA-only format cannot run here.
+    known = [c for c in caps if isinstance(c, (int, float))]
+    return max(known) if known else None
+
+
+def _strata_poly_kv_from_engine(exe_path, arch, heads):
+    try:
+        stat = Path(exe_path).stat()
+    except OSError:
+        return None
+    rules = _engine_kv_rules(str(Path(exe_path).resolve()), stat.st_size, stat.st_mtime_ns)
+    if not rules:
+        return None
+    sizes = [d for d in heads if type(d) is int]
+    out = ['fp16']
+    for fmt in rules['formats']:
+        if fmt in out:
+            continue
+        owners = rules['archs'].get(fmt)
+        if owners is not None and not _arch_matches(arch, owners):
+            continue
+        need = rules['min_sm'].get(fmt)
+        if need is not None:
+            cap = _cuda_capability()
+            if cap is not None and cap < need:
+                continue
+        # Head-size rules the engine checks at load, so a format that would only fail there is not offered.
+        if fmt in ('int8', 'int8k') and not (sizes and all(d % 32 == 0 and (d == 64 or d >= 128) for d in sizes)):
+            continue
+        if fmt == 'nvfp4' and sizes and not all(d % 16 == 0 and d <= 256 for d in sizes):
+            continue
+        out.append(fmt)
+    return out
+
+
 def _discover_strata_poly_kv(help_txt, arch, heads):
-    """Parse PolyStrata's --kv help block so newly added KV formats appear automatically."""
+    """Fallback when the engine's own messages cannot be read: its --kv help block and known architectures."""
     formats = ['fp16']
     has_help = bool(help_txt)
     kv_block = ''
@@ -117,6 +223,7 @@ def _discover_strata_poly_kv(help_txt, arch, heads):
         kv_block = m.group(1) if m else help_txt
     has_q4 = 'q4_0' in kv_block
     has_fp8 = (not has_help) or ('fp8' in kv_block)
+    arch = _ENGINE_FAMILY.get(arch, arch)
     if arch == 'gemma4':
         if any(heads) and all(type(d) is int and d % 32 == 0 and (d == 64 or d >= 128) for d in heads if d is not None):
             formats += ['int8', 'int8k']
@@ -126,19 +233,21 @@ def _discover_strata_poly_kv(help_txt, arch, heads):
             formats += ['fp8']
         if has_q4:
             formats += ['q4_0']
-    elif arch in ('qwen35moe', 'clover_moe', 'kolibri1', 'flint'):
+    elif arch in ('qwen35moe', 'qwen4exp', 'kolibri1', 'flint', 'lfm2moe', 'laguna'):
         formats += ['q8_0']
-        if has_q4:
+        if has_q4 and arch in ('qwen35moe', 'qwen4exp'):
             formats += ['q4_0']
+        if arch == 'qwen4exp' and 'nvfp4' in kv_block:
+            formats += ['nvfp4']
     elif has_help:
         # Unknown/future architecture in a newer PolyStrata release: expose general quantized formats if advertised.
         if 'q8_0' in kv_block:
             formats += ['q8_0']
         if has_q4:
             formats += ['q4_0']
-    # Also surface any brand-new KV tokens introduced by future PolyStrata builds (e.g. q5_0, iq4_nl, fp4)
+    # Also surface brand-new KV tokens of future builds (fp4 is not one: it is nvfp4's alias, and Qwen4's only)
     if kv_block:
-        for extra in re.findall(r'\b(bf16|q5_0|q5_1|q4_1|iq4_nl|f8_e4m3|fp4|k8v4)\b', kv_block):
+        for extra in re.findall(r'\b(bf16|q5_0|q5_1|q4_1|iq4_nl|f8_e4m3|k8v4)\b', kv_block):
             if extra not in formats:
                 formats.append(extra)
     return formats
@@ -168,14 +277,19 @@ def describe(config_path):
         if exe == 'strata':
             formats = ['fp16', 'int8', 'q4_0', 'k8v4']
         elif 'strata-poly' in exe or 'polystrata' in exe or cfg.get('_val_managed_engine'):
-            help_txt = ''
-            if exe_path.is_file():
-                try:
-                    import engine_options
-                    help_txt = engine_options.help_text('strata', exe_path)
-                except Exception:
-                    help_txt = ''
-            formats = _discover_strata_poly_kv(help_txt, arch, heads)
+            formats = _strata_poly_kv_from_engine(exe_path, arch, heads) if exe_path.is_file() else None
+            if not formats:
+                help_txt = ''
+                if exe_path.is_file():
+                    try:
+                        import engine_options
+                        help_txt = engine_options.help_text('strata', exe_path)
+                    except Exception:
+                        help_txt = ''
+                formats = _discover_strata_poly_kv(help_txt, arch, heads)
+            # A config written with an alias the engine takes (--kv fp4 is nvfp4) shows as the format it is.
+            if current not in formats and _POLY_ALIASES.get(current) in formats:
+                current = _POLY_ALIASES[current]
         else:
             formats = []
         return {
@@ -188,13 +302,16 @@ def describe(config_path):
 
 
 def validate(config_path, value):
-    if not isinstance(value, str) or value not in {option['value'] for option in describe(config_path)['options']}:
+    options = {option['value'] for option in describe(config_path)['options']}
+    if isinstance(value, str) and value not in options and _POLY_ALIASES.get(value) in options:
+        value = _POLY_ALIASES[value]
+    if not isinstance(value, str) or value not in options:
         raise ValueError('Formato de caché KV no admitido por este modelo y motor.')
     return value
 
 
 def apply(config_path, value):
-    validate(config_path, value)
+    value = validate(config_path, value)
     path = Path(config_path)
     cfg = json.loads(path.read_text(encoding='utf-8-sig'))
     if argument(cfg.get('args', []), '--kv', 'fp16') == value:

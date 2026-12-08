@@ -36224,6 +36224,21 @@
     "tr": "4 bit kayan nokta; en düşük bellek kullanımı.",
     "ar": "فاصلة عائمة 4 بت؛ أقل استهلاك للذاكرة."
   },
+  "4 bits en coma flotante de NVIDIA (GPU RTX 30 o posterior); cerca de la mitad de memoria que Q8_0.": {
+    "en": "NVIDIA 4-bit floating point (RTX 30 or newer GPU); about half the memory of Q8_0.",
+    "pt": "Ponto flutuante de 4 bits da NVIDIA (GPU RTX 30 ou mais recente); cerca de metade da memória do Q8_0.",
+    "fr": "Virgule flottante 4 bits de NVIDIA (GPU RTX 30 ou plus récent) ; environ la moitié de la mémoire de Q8_0.",
+    "de": "NVIDIA-4-Bit-Gleitkomma (GPU ab RTX 30); etwa halb so viel Speicher wie Q8_0.",
+    "ja": "NVIDIA の 4 ビット浮動小数点（RTX 30 以降の GPU）。Q8_0 の約半分のメモリです。",
+    "zh": "NVIDIA 4 位浮点（RTX 30 或更新的 GPU）；内存约为 Q8_0 的一半。",
+    "ko": "NVIDIA 4비트 부동소수점(RTX 30 이상 GPU). Q8_0의 약 절반 메모리를 사용합니다.",
+    "hi": "NVIDIA 4-बिट फ़्लोटिंग पॉइंट (RTX 30 या नया GPU); Q8_0 की लगभग आधी मेमोरी।",
+    "id": "Floating point 4-bit NVIDIA (GPU RTX 30 atau lebih baru); sekitar setengah memori Q8_0.",
+    "vi": "Số thực 4-bit của NVIDIA (GPU RTX 30 trở lên); dùng khoảng một nửa bộ nhớ so với Q8_0.",
+    "th": "ทศนิยม 4 บิตของ NVIDIA (GPU RTX 30 ขึ้นไป) ใช้หน่วยความจำประมาณครึ่งหนึ่งของ Q8_0",
+    "tr": "NVIDIA 4 bit kayan nokta (RTX 30 veya daha yeni GPU); Q8_0'ın yaklaşık yarısı kadar bellek.",
+    "ar": "فاصلة عائمة 4 بت من NVIDIA (بطاقة RTX 30 أو أحدث)؛ نحو نصف ذاكرة Q8_0."
+  },
   "5 bits (Q5_1); equilibrio intermedio de memoria y precisión.": {
     "en": "5-bit (Q5_1); balanced memory and precision.",
     "pt": "5 bits (Q5_1); equilíbrio entre memória e precisão.",
