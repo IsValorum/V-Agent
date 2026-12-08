@@ -4,6 +4,19 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.20
+
+Web search options that work with every search engine, readable tool cards, recommended sampling per model family, and drafts found automatically next to a model.
+
+- **Web search (`web_mcp/busqueda_local.py`):** Exa is the first search engine, with Yahoo, Yandex and others as fallbacks. The tool server is now called `search`; saved settings and `mcp.json` entries move over on their own.
+- **Search options:** the content filter is off by default. When it is on, V-Agent filters the results itself, so it works with every search engine ("Moderate" removes explicit adult sites; "Strict" also removes nudity, erotic content and escorts). The age limit is applied to Exa's publication dates and only sent to fallbacks that honour it; a chosen region and language are a preference, sent first to the engines that apply them. The hint under the options says this.
+- **Tool cards in the chat (`agent/ui/app/chat/chat.js`):** search results as a list with each site's icon, file lists with sizes, parameters as a short table, a raw/readable switch and a copy button.
+- **Long replies:** streaming re-reads only the last paragraph and paces itself on slow frames; reply cards drop their blur while being written.
+- **Recommended sampling per model family (`agent/model_preferences.py`):** Qwen, Gemma, DeepSeek, GLM, LFM2, Llama, Mistral and MiniMax start from their published values; your own saved values always win.
+- **Drafts found automatically (`agent/draft_models.py`):** in llama.cpp, an `mtp-*.gguf` next to the model with the same architecture is used as its speculative draft (the most precise one when there are several), unless you turned the draft off.
+- **Clearer wording:** "Tools" is translated everywhere, the market is "Marketplace & MCPs", the GPU is shown once in System and engines, sizes are in GB with your language's decimal separator, and the Internet button no longer names DuckDuckGo.
+- **Fixes:** numbered lists split by a paragraph keep their numbering; the memory estimate counts a draft found next to the model only on llama.cpp, the engine that loads it; a truncated or damaged `.gguf` no longer breaks the model list; two missing translations added.
+
 ## 1.2.19
 
 Split models from Hugging Face with a choice of n-gram table, a single model panel, drafts on every engine, and a usability review of the whole app.
