@@ -142,7 +142,7 @@ function syncPreparationView(){
   $('#preparationLabel').title=loadingName;
   $('#preparationLabel').textContent=(loadingName&&!state?.cancel_requested?loadingName+' · ':'')+(state?.cancel_requested?uiText('Cancelando la carga…'):reading?uiText('Leyendo pesos')+' · '+Math.round(state.percent||0)+' %':state?.active?(state.message?uiText(state.message):uiText('Preparando modelo…')):state?.stage==='cancelled'?uiText('Carga cancelada.'):uiText('Preparando carga…'));
   const amount=[];
-  if(state?.total_bytes&&reading)amount.push(((state.done_bytes||0)/2**30).toFixed(1)+' / '+(state.total_bytes/2**30).toFixed(1)+' GiB');
+  if(state?.total_bytes&&reading)amount.push(uiDecimal((state.done_bytes||0)/2**30)+' / '+uiDecimal(state.total_bytes/2**30)+' GB');
   if(state?.started_at)amount.push(Math.max(0,Math.floor(Date.now()/1000-state.started_at))+' s');
   $('#preparationAmount').textContent=amount.join(' · ');
   const progress=$('#preparationProgress');if(reading){progress.value=state.percent||0;progress.setAttribute('aria-valuetext',Math.round(state.percent||0)+' '+uiText('% de los pesos leídos'));}else{progress.removeAttribute('value');progress.setAttribute('aria-valuetext',uiText(state?.message||'Preparando motor'));}
@@ -497,13 +497,17 @@ async function generateResponse(replaceIndex=null) {
       if(streamNote!==paintedBubble){bubble.textContent=streamNote;richViews.delete(bubble);paintedBubble=streamNote;}
     }
     scrollDown();
+    paintCost = performance.now() - lastPaint;
   }
+  let paintCost = 0;
   function queuePaint(){
     if (paintFrame || paintTimer) return;
+    // Keep the main thread responsive on long responses: pace paints if the previous frame took >12 ms.
+    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48;
     paintTimer = setTimeout(() => {
       paintTimer = 0;
       paintFrame = requestAnimationFrame(paintStream);
-    }, Math.max(0, 48 - (performance.now() - lastPaint)));
+    }, Math.max(0, minInterval - (performance.now() - lastPaint)));
   }
   think.addEventListener('toggle', () => { if (think.open && activeGeneration===generation) queuePaint(); });
   try {
@@ -647,7 +651,7 @@ function fitComposerRow(){
   for(const step of steps){if(!overflowing())break;applied.push(step);row.dataset.fit=applied.join(' ');}
   // With the word hidden the button would be announced as just its number, so it keeps a name of its own.
   const mcpBtn=document.getElementById('mcpBtn');
-  if(mcpBtn){if(applied.includes('tools'))mcpBtn.setAttribute('aria-label',uiText('Tools')+' '+(document.getElementById('toolCount')?.textContent||''));else mcpBtn.removeAttribute('aria-label');}
+  if(mcpBtn){if(applied.includes('tools'))mcpBtn.setAttribute('aria-label',uiText('Herramientas')+' '+(document.getElementById('toolCount')?.textContent||''));else mcpBtn.removeAttribute('aria-label');}
 }
 if(typeof window!=='undefined'&&typeof ResizeObserver==='function'){
   const startFit=()=>{

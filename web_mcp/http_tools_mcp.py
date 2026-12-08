@@ -1,6 +1,6 @@
 """Real HTTP tools for the standard/full agent modes.
 
-This server is deliberately separate from the DuckDuckGo reader: Light mode keeps
+This server is deliberately separate from the WebSearch reader: Light mode keeps
 the anonymous search/visit pair, while Standard/Fully may send headers, cookies and
 bodies, download files and call APIs. URLs are public-only unless allow_private=True.
 """
@@ -185,7 +185,7 @@ def _server_gate_hint(status: int, final_url: str, content_type: str, body_text:
         "gate_kind": gate_kind,
         "blocked_reason": reason,
         "alternatives": [
-            "duckduckgo__web_search for programmatic web search",
+            "search__web_search for programmatic web search",
             "pc__browser for interactive search/browsing in the visible browser",
             "Public JSON/REST APIs (e.g. Wikipedia/GitHub APIs) via web__http_request",
         ],

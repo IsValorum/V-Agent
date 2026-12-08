@@ -111,10 +111,13 @@ function syncLoadSettings(estimate=true){
   loadCurrent={...LOAD_DEFAULTS,...modelPreferences[currentModel]?.load};
   const savedDraft=modelPreferences[currentModel]?.draft;
   const hasIntegratedMtp=modelHasIntegratedMtp(currentModel);
+  const detectedMtp=activeEngine==='llama'?(modelDrafts[currentModel]?.detected_path||''):'';
   if(savedDraft&&typeof savedDraft.enabled==='boolean'){
     draftCurrent={...DRAFT_DEFAULTS,...savedDraft};
   }else if(hasIntegratedMtp){
     draftCurrent={...DRAFT_DEFAULTS,enabled:true,path:'',type:'draft-mtp'};
+  }else if(detectedMtp){
+    draftCurrent={...DRAFT_DEFAULTS,enabled:true,path:detectedMtp,type:'draft-mtp'};
   }else{
     draftCurrent={...DRAFT_DEFAULTS};
   }
@@ -176,7 +179,7 @@ function showMemoryWarning(text){
   if(shown){shown.textContent=text;shown.hidden=!text;}
   if(warning){warning.textContent=shown?'':text;warning.hidden=!!shown||!text;}
 }
-function memoryGiB(value){return typeof value==='number'?'≈ '+(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:2})+' GiB':uiText('No disponible');}
+function memoryGiB(value){return typeof value==='number'?'≈ '+(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:2})+' GB':uiText('No disponible');}
 function paintMemory(data,resync=true){
   memoryLast=data;loadCapabilities=data.capabilities;
   if(!data.memory){

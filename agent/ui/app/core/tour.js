@@ -21,7 +21,7 @@ const VAL_TOUR=(()=>{
     {sel:'#attach',title:'Añadir',text:'Adjunta archivos de texto, código o imágenes (si el modelo admite visión).'},
     {sel:'#searchToggle',title:'Búsqueda web',text:'Actívala o desactívala: el agente busca en internet y lee las páginas antes de responder. Es lo único que se puede usar en modo Chat.'},
     {sel:'#responseBtn',title:'Pensamiento',text:'Cuánto razona el modelo antes de responder. Más pensamiento es más preciso pero más lento.'},
-    {sel:'#mcpBtn',title:'Tools',text:'Activa lo que el agente puede usar: internet, archivos, comandos, navegador, información del equipo y más.'},
+    {sel:'#mcpBtn',title:'Herramientas',text:'Activa lo que el agente puede usar: internet, archivos, comandos, navegador, información del equipo y más.'},
     {sel:'#ctxBtn',title:'Contexto',text:'Cuánta memoria de la conversación usa el modelo. Al llenarse, conviene empezar un chat nuevo.'},
     {sel:'.composer-tools',title:'Ordena los botones',text:'Puedes arrastrar cualquier botón de esta barra para reordenarlo o moverlo entre la izquierda y la derecha. También puedes ajustarlos o restablecerlos desde Configuración → Personalización → Distribución.'},
     {title:'Atajos',text:'Ctrl+K abre la paleta de comandos para buscar acciones, chats y modelos; Ctrl+F busca en la conversación y Ctrl+/ muestra todos los atajos.'},

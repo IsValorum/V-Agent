@@ -24,7 +24,7 @@ class ControlsTests(unittest.TestCase):
         apply(payload,'medium',api_info);self.assertEqual(payload['reasoning_effort'],'medium')
         apply(payload,'none',api_info);self.assertEqual(payload['reasoning_effort'],'none')
     def test_permission_classification(self):
-        self.assertTrue(needs_approval('ask','duckduckgo__web_search',{}))
+        self.assertTrue(needs_approval('ask','search__web_search',{}))
         # Ask mode: isolated local reads pass, writes, sensitive names and full-PC reads still ask.
         self.assertFalse(needs_approval('ask','pc__fs_read',{'path':'notes.md'}))
         self.assertTrue(needs_approval('ask','pc__fs_read',{'path':'.env'}))

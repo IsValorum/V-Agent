@@ -15,10 +15,10 @@ class MCPOptionsTests(unittest.TestCase):
             path=Path(folder)/'options.json';writer=MCPOptions(path);worker=MCPOptions(path)
             self.assertEqual(worker.get(),defaults())
             writer.save({'duckduckgo':{'count':3,'visit_tokens':256},'pc':{'command_timeout':25}})
-            self.assertEqual(worker.get()['duckduckgo']['count'],3)
-            writer.save({'duckduckgo':{'count':7}})
-            self.assertEqual(worker.get()['duckduckgo']['count'],7)
-            self.assertEqual(worker.get()['duckduckgo']['visit_tokens'],256)
+            self.assertEqual(worker.get()['search']['count'],3)
+            writer.save({'search':{'count':7}})
+            self.assertEqual(worker.get()['search']['count'],7)
+            self.assertEqual(worker.get()['search']['visit_tokens'],256)
             self.assertEqual(worker.get()['pc']['command_timeout'],25)
     def test_validation_is_atomic(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -29,19 +29,19 @@ class MCPOptionsTests(unittest.TestCase):
     def test_visit_supports_unlimited_and_high_budgets(self):
         import buscador_mcp as web
         long_text='palabra larga '*3000  # ~42000 chars (> 11500 old cap)
-        settings_30k={**defaults()['duckduckgo'],'visit_tokens':30000,'max_result_chars':0}
+        settings_30k={**defaults()['search'],'visit_tokens':30000,'max_result_chars':0}
         with patch.object(web,'options',return_value=settings_30k),patch.object(web,'read_public_page',return_value=long_text):
             data=json.loads(web.web_visit('https://example.com/big'))
             self.assertEqual(data['content'],long_text)
             self.assertFalse(data['has_more'])
-        settings_inf={**defaults()['duckduckgo'],'visit_tokens':0,'max_result_chars':0}
+        settings_inf={**defaults()['search'],'visit_tokens':0,'max_result_chars':0}
         with patch.object(web,'options',return_value=settings_inf),patch.object(web,'read_public_page',return_value=long_text):
             data=json.loads(web.web_visit('https://example.com/inf'))
             self.assertEqual(data['content'],long_text)
             self.assertFalse(data['has_more'])
     def test_visit_preserves_json_and_continuation(self):
         import buscador_mcp as web
-        settings={**defaults()['duckduckgo'],'visit_tokens':256,'max_result_chars':1000}
+        settings={**defaults()['search'],'visit_tokens':256,'max_result_chars':1000}
         with patch.object(web,'options',return_value=settings),patch.object(web,'read_public_page',return_value='quoted "text"\n'*1000):
             first=web.web_visit('https://example.com')
             data=json.loads(first);self.assertLessEqual(len(first),1000);self.assertTrue(data['has_more'])
@@ -50,7 +50,7 @@ class MCPOptionsTests(unittest.TestCase):
             self.assertEqual(data['content']+second['content'],('quoted "text"\n'*1000)[:second['next_offset']])
     def test_search_defaults_and_explicit_overrides(self):
         import buscador_mcp as web
-        settings={**defaults()['duckduckgo'],'count':3,'region':'de-de','timelimit':'w','language':'en'}
+        settings={**defaults()['search'],'count':3,'region':'de-de','timelimit':'w','language':'en'}
         with patch.object(web,'options',return_value=settings),patch.object(web,'search',return_value=[]) as search:
             web.web_search('docs')
             self.assertEqual(search.call_args.kwargs['count'],3)

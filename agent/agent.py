@@ -187,7 +187,7 @@ def _parecido(a, b):
 READ_ONLY_TOOLS = {
     'pc__fs_read', 'pc__doc_read', 'pc__fs_list', 'pc__fs_search', 'pc__sys_info', 'pc__project_map',
     'pc__code_check', 'pc__web_render', 'pc__file_history', 'hf__hf_account',
-    'duckduckgo__web_search', 'duckduckgo__web_visit', 'web__http_request',
+    'search__web_search', 'search__web_visit', 'web__http_request',
     'autobrowser__snapshot', 'autobrowser__text', 'autobrowser__screenshot',
     'autobrowser__cookies', 'autobrowser__network', 'autobrowser__browser_console',
     'autobrowser__wait', 'pc__job_wait', 'pc__job_status', 'pc__job_list', 'admin__status', 'computer__screen_capture', 'computer__ocr_image', 'computer__window_list',
@@ -453,7 +453,8 @@ def installed_models():
         base = model['agent_profiles']['code']
         model['preferences'] = MODEL_PREFERENCES.get(model['id'], {
             'sampling':base['sampling'], 'effort':base['effort'], 'rounds':base['rounds'],
-            'context':model.get('context') or 16384,'kv':model['kv']['current']})
+            'context':model.get('context') or 16384,'kv':model['kv']['current']},
+            path=model.get('path'), name=model.get('display_name') or model.get('gguf_name'))
     loaded = next((m["id"] for m in models if m.get("status") == "loaded"), None)
     return {"loaded_model": loaded, "loaded": loaded is not None, "preparation": PREPARATION.snapshot(), "manual_loading": True, "data": models, "models": models, "current": next((m["id"] for m in models if m.get("current")), None), "engine_online": online, "default_model": default,
             "profiles": profile_data["profiles"], "profile_version": profile_data["version"]}
@@ -1310,7 +1311,7 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
     # The tool servers start in the background while the window opens; the first reply waits for
     # those still starting (each has its own start timeout), as the whole start-up used to.
     HUB.wait(None)
-    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","duckduckgo","web","autobrowser","admin","computer")) or t["function"]["name"].split("__")[0] in external])
+    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","autobrowser","admin","computer")) or t["function"]["name"].split("__")[0] in external])
     if not full_access:
         # The shell's own description already says what limited access allows ("only CMD built-ins and
         # python run, offline"); the path rule for files is said once in tool_rule.
@@ -1338,7 +1339,7 @@ def web_tool_aliases(allowed, routes):
     qualified = [name.split("__", 1) for name in routes if "__" in name]
     namespaces = {server for server, _ in qualified}
     aliases = {}
-    for canonical in ("duckduckgo__web_search", "duckduckgo__web_visit"):
+    for canonical in ("search__web_search", "search__web_visit"):
         if canonical not in allowed or canonical not in routes:
             continue
         server, suffix = canonical.split("__", 1)
@@ -1382,7 +1383,7 @@ def _filter_server_gate_result(name, text, allowed, blocked_tools=None):
     alts = []
     for item in (data.get("alternatives") if isinstance(data.get("alternatives"), list) else []):
         entry = str(item)
-        refs = re.findall(r"\b(?:pc|hf|duckduckgo|web|autobrowser|admin|computer)__[a-z0-9_]+\b", entry)
+        refs = re.findall(r"\b(?:pc|hf|search|duckduckgo|web|autobrowser|admin|computer)__[a-z0-9_]+\b", entry)
         if any(ref not in allowed or ref in blocked_set or ref == name for ref in refs):
             continue
         alts.append(entry)
@@ -2386,7 +2387,7 @@ def _run_chat_stream(body, control=None):
                         aviso = {"kind": "question", "outcome": outcome, "answer": answer}
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
-                    validate_tool_arguments(allowed[name], args, strict=name.startswith(("pc__","hf__","duckduckgo__","web__","autobrowser__","admin__","computer__")))
+                    validate_tool_arguments(allowed[name], args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
                     check_search_arguments(name, args)
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
@@ -2421,7 +2422,7 @@ def _run_chat_stream(body, control=None):
                         source_chars = res.get("chars")
                     else:
                         text, ok = str(res), True
-                    if name == "duckduckgo__web_search" and not ok:
+                    if name == "search__web_search" and not ok:
                         blocked_search_tools.add(name)
                     text = _filter_server_gate_result(name, text, allowed, blocked_search_tools)
                     if not ok and not text.lower().startswith("error:"):
@@ -3374,7 +3375,9 @@ class Handler(BaseHTTPRequestHandler):
                 from conversation_codec import model_history
                 profiles=json.loads(PROFILE_PATH.read_text(encoding='utf-8-sig'))
                 profile=profiles['models'].get(body['model'],{}).get('profiles',profiles['profiles'])['code']
-                preferences=MODEL_PREFERENCES.get(body['model'],{'sampling':profile['sampling'],'effort':profile['effort'],'rounds':profile['rounds']})
+                loaded_entry = next((m for m in installed_models().get('models', []) if m.get('id') == body['model']), {})
+                preferences=MODEL_PREFERENCES.get(body['model'],{'sampling':profile['sampling'],'effort':profile['effort'],'rounds':profile['rounds']},
+                    path=loaded_entry.get('path'), name=loaded_entry.get('display_name'))
                 body['sampling']={**preferences['sampling'],**(body.get('sampling') or {})}
                 body.setdefault('effort',preferences['effort']);body.setdefault('rounds',preferences['rounds'])
                 chat=SESSIONS.get(body['conversation_id']) or {'id':body['conversation_id'],'messages':[],'title':'Chat'}

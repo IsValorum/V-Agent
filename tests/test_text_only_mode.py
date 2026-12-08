@@ -28,8 +28,8 @@ class TextOnlyModeTests(unittest.TestCase):
 
     def test_rule_speaks_of_the_web_not_a_folder(self):
         import agent
-        tools = [{'type': 'function', 'function': {'name': 'duckduckgo__web_search', 'parameters': {}}},
-                 {'type': 'function', 'function': {'name': 'duckduckgo__web_visit', 'parameters': {}}}]
+        tools = [{'type': 'function', 'function': {'name': 'search__web_search', 'parameters': {}}},
+                 {'type': 'function', 'function': {'name': 'search__web_visit', 'parameters': {}}}]
         rule = agent.tool_rule(tools, full_access=True)
         self.assertIn('web', rule)
         self.assertNotIn('folder', rule)
@@ -38,9 +38,9 @@ class TextOnlyModeTests(unittest.TestCase):
         from tool_approvals import needs_approval
         for mode in ('ask', 'auto'):
             with self.subTest(mode=mode):
-                self.assertFalse(needs_approval(mode, 'duckduckgo__web_search', {'query': 'x'}, 'text'))
-                self.assertFalse(needs_approval(mode, 'duckduckgo__web_visit', {'url': 'https://a.b'}, 'text'))
-        self.assertTrue(needs_approval('ask', 'duckduckgo__web_visit', {'url': 'https://a.b'}, 'light'))
+                self.assertFalse(needs_approval(mode, 'search__web_search', {'query': 'x'}, 'text'))
+                self.assertFalse(needs_approval(mode, 'search__web_visit', {'url': 'https://a.b'}, 'text'))
+        self.assertTrue(needs_approval('ask', 'search__web_visit', {'url': 'https://a.b'}, 'light'))
 
 
 if __name__ == '__main__':

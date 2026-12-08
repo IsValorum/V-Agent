@@ -63,7 +63,7 @@ class AgentAuditTests(unittest.TestCase):
   # Server-side bot/captcha challenge surfaces working alternatives.
   gate=http._server_gate_hint(200,'https://www.mojeek.com/search?q=x','text/html','JavaScript is required to complete this challenge ALTCHA')
   self.assertTrue(gate['server_blocked'])
-  self.assertTrue(any('duckduckgo__web_search' in a for a in gate['alternatives']))
+  self.assertTrue(any('search__web_search' in a for a in gate['alternatives']))
   sorry_gate=http._server_gate_hint(429,'https://www.google.com/sorry/index','text/html','Our systems have detected unusual traffic')
   self.assertTrue(sorry_gate['server_blocked'])
   cf_gate=http._server_gate_hint(403,'https://example.org/','text/html','Just a moment... Cloudflare challenge-platform')
@@ -82,12 +82,12 @@ class AgentAuditTests(unittest.TestCase):
          {'function':{'name':'autobrowser__open','parameters':{'type':'object','properties':{}}}},
          {'function':{'name':'pc__browser','parameters':{'type':'object','properties':{}}}}]
   compacted={t['function']['name']:t['function']['description'] for t in mcp_prompt.compact_tools(tools)}
-  self.assertNotIn('duckduckgo__web_search',compacted['web__http_request'])
-  self.assertNotIn('duckduckgo__web_search',compacted['autobrowser__open'])
+  self.assertNotIn('search__web_search',compacted['web__http_request'])
+  self.assertNotIn('search__web_search',compacted['autobrowser__open'])
   self.assertIn('pc__browser',compacted['autobrowser__open'])
-  raw=json.dumps({'ok':True,'server_blocked':True,'gate_kind':'hard','blocked_reason':'gate','alternatives':['pc__browser (visible)','duckduckgo__web_search (search)','Public JSON APIs via web__http_request']})
-  filtered=json.loads(agent._filter_server_gate_result('autobrowser__open',raw,{'autobrowser__open':{},'web__http_request':{}},blocked_tools={'duckduckgo__web_search'}))
-  self.assertFalse(any('duckduckgo__web_search' in a for a in filtered['alternatives']))
+  raw=json.dumps({'ok':True,'server_blocked':True,'gate_kind':'hard','blocked_reason':'gate','alternatives':['pc__browser (visible)','search__web_search (search)','Public JSON APIs via web__http_request']})
+  filtered=json.loads(agent._filter_server_gate_result('autobrowser__open',raw,{'autobrowser__open':{},'web__http_request':{}},blocked_tools={'search__web_search'}))
+  self.assertFalse(any('search__web_search' in a for a in filtered['alternatives']))
   self.assertFalse(any('pc__browser' in a for a in filtered['alternatives']))
   self.assertIn('user_suggestion',filtered)
   self.assertIn('Do not retry',filtered['user_suggestion'])

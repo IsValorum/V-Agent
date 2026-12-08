@@ -46,7 +46,7 @@ CASES = {
             ('pc__code_check', {'path': 'falta.py'}), ('pc__file_history', {'path': 'falta.txt', 'revision': 'x'})],
            ('pc__fs_write', {'path': 'ok.txt', 'content': 'hola'})),
     'hf': ([('hf__hf_cli', {'args': '--no-existe'}), ('hf__hf_transfer', {})], ('hf__hf_account', {})),
-    'duckduckgo': ([('duckduckgo__web_visit', {'url': 'notaurl'}), ('duckduckgo__web_visit', {})], None),
+    'search': ([('search__web_visit', {'url': 'notaurl'}), ('search__web_visit', {})], None),
     'web': ([('web__http_request', {'url': 'file:///C:/Windows/win.ini'}), ('web__http_request', {})], None),
     'autobrowser': ([('autobrowser__click', {'selector': '#nada'}), ('autobrowser__navigate', {'url': 'javascript:alert(1)'})],
                     ('autobrowser__tabs', {})),

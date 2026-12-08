@@ -4,7 +4,7 @@
   const T=text=>typeof uiText==='function'?uiText(text):text;
   const api=(url,body)=>requestJSON(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const bytes=n=>{n=Number(n)||0;if(n<2**20)return Math.max(1,Math.round(n/1024))+' KB';if(n<2**30)return (n/2**20).toFixed(0)+' MB';return (n/2**30).toFixed(n<10*2**30?2:1)+' GB';};
+  const bytes=n=>{n=Number(n)||0;if(n<2**20)return uiNumber(Math.max(1,Math.round(n/1024)))+' KB';if(n<2**30)return uiNumber(Math.round(n/2**20))+' MB';return uiDecimal(n/2**30,n<10*2**30?2:1)+' GB';};
   const count=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(n>=1e10?0:1)+' B':n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+' M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+' k':String(n);};
   const date=value=>{if(!value)return '';const d=new Date(value);return isNaN(d)?'':d.toLocaleDateString(window.VALI18n?.language||undefined,{year:'numeric',month:'short',day:'numeric'});};
   const icon=path=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';

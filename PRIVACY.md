@@ -10,7 +10,7 @@ V-Agent connects to the internet only for things you start or enable:
 | GitHub releases (this repository) | checking for and downloading signed V-Agent updates |
 | GitHub releases of llama.cpp, Strata, Strata Rust | checking and installing engines |
 | The API you configure (OpenAI- or Claude-compatible) | when you chat with an API model; your key is stored encrypted with Windows DPAPI |
-| Web search / page reading / HTTP / browser tools | only when those tools are enabled and the agent uses them |
+| Web search / page reading / HTTP / browser tools | only when those tools are enabled and the agent uses them (Exa public MCP and Yahoo/DDGS fallbacks; expanding a search result card may load `/favicon.ico` directly from the result's own domain) |
 | Hugging Face | only when you use the Hugging Face tools |
 | MCP servers and plugins you install | according to each server |
 

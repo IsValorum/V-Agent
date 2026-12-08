@@ -34,12 +34,12 @@ class SearchTests(unittest.TestCase):
             def __exit__(self,*args):pass
             def text(self,query,**kwargs):
                 calls.append(kwargs)
-                if kwargs['backend']=='duckduckgo':return [{'title':'Ad','href':'https://googleadservices.com/x','is_ad':True}]
-                if kwargs['backend']=='yahoo':return [{'title':'Python','href':'https://python.org/','body':'Official docs'}]
+                if kwargs['backend']=='yahoo':return [{'title':'Ad','href':'https://googleadservices.com/x','is_ad':True}]
+                if kwargs['backend']=='auto':return [{'title':'Python','href':'https://python.org/','body':'Official docs'}]
                 raise AssertionError('Unnecessary fallback')
         with patch('ddgs.DDGS',Client):
             results=busqueda_local.search('Python',count=5,region='us-en',strict_errors=True)
-        self.assertEqual([c['backend'] for c in calls],['duckduckgo','yahoo'])
+        self.assertEqual([c['backend'] for c in calls],['yahoo','auto'])
         self.assertEqual(calls[0]['max_results'],8);self.assertEqual(results[0]['link'],'https://python.org/')
 
     def test_no_results_and_quoted_fallback(self):
@@ -80,7 +80,6 @@ class SearchTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 busqueda_local.search('Python',count=5,region='us-en',strict_errors=True)
         msg=str(ctx.exception)
-        self.assertIn('duckduckgo:',msg)
         self.assertIn('yahoo:',msg)
         self.assertIn('auto:',msg)
 

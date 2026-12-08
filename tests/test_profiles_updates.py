@@ -12,7 +12,7 @@ def wait(service):
 
 class ProfileUpdateTests(unittest.TestCase):
     def test_profiles_never_remove_manually_selected_tools_or_parameters(self):
-        tools=[{'function':{'name':name,'parameters':{'properties':{'path':{'type':'string'}}},'description':'Original'}} for name in ['pc__web_render','pc__fs_edit','hf__hf_transfer','duckduckgo__web_visit']]
+        tools=[{'function':{'name':name,'parameters':{'properties':{'path':{'type':'string'}}},'description':'Original'}} for name in ['pc__web_render','pc__fs_edit','hf__hf_transfer','search__web_visit']]
         for profile in PROFILES:
             result=tools_for_profile(tools,profile)
             self.assertEqual([t['function']['name'] for t in result],[t['function']['name'] for t in tools])

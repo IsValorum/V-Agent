@@ -83,7 +83,7 @@ Access (an isolated folder per chat or project, or the whole PC) and approvals (
 
 | MCP server | Capabilities |
 |---|---|
-| **`duckduckgo`** — WebSearch / WebVisit | Live web search and a page reader that also extracts PDF, Office, OpenDocument, EPUB and RTF documents. |
+| **`search`** — WebSearch / WebVisit | Live web search (Exa + Yahoo/DDGS fallbacks) and a page reader that also extracts PDF, Office, OpenDocument, EPUB and RTF documents. |
 | **`pc`** — files, documents, commands | Reading, writing and editing files with version history, project maps, draft recovery, document reading with OCR, and sandboxed or full-PC commands with a shared console. |
 | **`autobrowser`** | A headless browser the agent drives, plus the visible browser you share with it. |
 | **`web`** | Structured HTTP requests and verified downloads. |

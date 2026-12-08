@@ -1,8 +1,10 @@
 """Per-model user settings, separate from creator sources and engine lifecycle."""
 import copy
+from functools import lru_cache
 import json
 import math
 import re
+import sys
 from pathlib import Path
 import threading
 from ui_preferences import atomic_json
@@ -12,6 +14,79 @@ BASE = SETTINGS_ROOT
 RANGES = {'temperature':(0,2),'top_p':(0,1),'top_k':(0,1000),'min_p':(0,1),
           'repetition_penalty':(.8,2),'presence_penalty':(-2,2),'frequency_penalty':(-2,2),
           'max_tokens':(0,262144),'seed':(0,2147483647)}
+
+# Published sampling defaults per model family (official model cards; repetition_penalty stays 1.0).
+FAMILY_SAMPLING = {
+    'qwen4':    ('Qwen 4',   {'temperature': 1.0, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0, 'presence_penalty': 0.0, 'repetition_penalty': 1.0}),
+    'qwen3':    ('Qwen 3',   {'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'gemma':    ('Gemma',    {'temperature': 1.0, 'top_p': 0.95, 'top_k': 64, 'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'deepseek': ('DeepSeek', {'temperature': 0.6, 'top_p': 0.95, 'top_k': 0,  'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'glm':      ('GLM',      {'temperature': 1.0, 'top_p': 0.95, 'top_k': 0,  'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'lfm2':     ('LFM2',     {'temperature': 0.3, 'top_p': 0.95, 'top_k': 50, 'min_p': 0.15, 'repetition_penalty': 1.0}),
+    'llama':    ('Llama',    {'temperature': 0.6, 'top_p': 0.9,  'top_k': 0,  'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'mistral':  ('Mistral',  {'temperature': 0.3, 'top_p': 0.95, 'top_k': 0,  'min_p': 0.0, 'repetition_penalty': 1.0}),
+    'minimax':  ('MiniMax',  {'temperature': 1.0, 'top_p': 0.95, 'top_k': 40, 'min_p': 0.0, 'repetition_penalty': 1.0}),
+}
+
+_ARCH_FAMILY = {
+    'qwen4exp': 'qwen4',
+    'qwen3': 'qwen3', 'qwen3moe': 'qwen3', 'qwen3next': 'qwen3', 'qwen35': 'qwen3', 'qwen35moe': 'qwen3',
+    'gemma4': 'gemma', 'gemma3': 'gemma',
+    'deepseek': 'deepseek', 'deepseek2': 'deepseek', 'deepseek4': 'deepseek',
+    'glm4': 'glm', 'glm4moe': 'glm', 'glm5-next': 'glm', 'glm5next': 'glm',
+    'lfm2': 'lfm2', 'lfm2moe': 'lfm2',
+    'minimax': 'minimax',
+}
+
+_NAME_FAMILIES = (
+    (re.compile(r'\bqwen[\s._-]?4\b', re.I), 'qwen4'),
+    (re.compile(r'\bqwen[\s._-]?3(?:\.\d+)?\b', re.I), 'qwen3'),
+    (re.compile(r'\bgemma[\s._-]?[34]\b', re.I), 'gemma'),
+    (re.compile(r'\bdeepseek\b', re.I), 'deepseek'),
+    (re.compile(r'\bglm[\s._-]?[45]\b', re.I), 'glm'),
+    (re.compile(r'\blfm[\s._-]?2(?:\.\d+)?\b', re.I), 'lfm2'),
+    (re.compile(r'\b(?:mistral|ministral|devstral|codestral)\b', re.I), 'mistral'),
+    (re.compile(r'\bminimax\b', re.I), 'minimax'),
+    (re.compile(r'\bllama[\s._-]?[34]\b', re.I), 'llama'),
+)
+
+
+@lru_cache(maxsize=128)
+def _gguf_family_hints(path_str, size, modified):
+    tools_dir = str(SOURCE_ROOT / 'tools')
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from gguf_reader import GGUFFile
+    try:
+        gguf = GGUFFile(path_str, skip_tokenizer=True)
+        meta = gguf.metadata or {}
+        return str(meta.get('general.architecture') or '').lower(), str(meta.get('general.name') or '')
+    except Exception:
+        return '', ''
+
+
+def family_recommendation(model_id='', path=None, name=None):
+    """Return creator-style sampling defaults for a recognised model family, or None."""
+    arch, gguf_name = '', ''
+    if path:
+        try:
+            resolved = Path(path).resolve()
+            if resolved.is_file() and resolved.suffix.lower() == '.gguf':
+                stat = resolved.stat()
+                arch, gguf_name = _gguf_family_hints(str(resolved), stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            pass
+    family = _ARCH_FAMILY.get(arch)
+    if not family:
+        haystack = ' '.join(part for part in (gguf_name, name or '', str(model_id or '')) if part)
+        for pattern, candidate in _NAME_FAMILIES:
+            if pattern.search(haystack):
+                family = candidate
+                break
+    if not family:
+        return None
+    title, sampling = FAMILY_SAMPLING[family]
+    return {'sampling': dict(sampling), 'kind': 'family', 'label': f'Valores recomendados · {title}'}
 
 class ModelPreferences:
     def __init__(self, path=BASE/'model-preferences.json'):
@@ -34,9 +109,11 @@ class ModelPreferences:
         with self.lock:
             return copy.deepcopy((self.records.get(model) or {}).get('load') or {})
 
-    def get(self, model, baseline):
+    def get(self, model, baseline, path=None, name=None):
         with self.lock:
-            creator = self.creators.get(model, {'sampling':{},'kind':'unpublished','label':'Sin recomendación pública verificada'})
+            creator = (self.creators.get(model)
+                       or family_recommendation(model, path=path, name=name)
+                       or {'sampling':{},'kind':'unpublished','label':'Sin recomendación pública verificada'})
             default = copy.deepcopy(baseline)
             default['sampling'].update(creator['sampling'])
             default['effort'] = creator.get('effort',default['effort'])

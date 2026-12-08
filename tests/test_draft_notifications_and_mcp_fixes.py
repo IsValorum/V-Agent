@@ -433,7 +433,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 {'type': 'function', 'function': {'name': 'hf__' + t['name'], 'description': t['description'], 'parameters': t['inputSchema']}}
                 for t in hf_mcp.TOOLS
             ]
-            for prefix, mod in (('duckduckgo', buscador_mcp), ('web', http_tools_mcp)):
+            for prefix, mod in (('search', buscador_mcp), ('web', http_tools_mcp)):
                 for t in await mod.mcp.list_tools():
                     items.append({'type': 'function', 'function': {'name': prefix + '__' + t.name, 'description': t.description or '', 'parameters': t.inputSchema}})
             return items
@@ -473,7 +473,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                             self.assertGreaterEqual(len(fn['description'].strip()), len(raw_by_name[name]['function']['description'].strip()), f'{profile}/{name} shorter than raw')
                         if name == 'pc__fs_edit':
                             self.assertIn('appear once', fn['description'])
-                        if name == 'duckduckgo__web_visit':
+                        if name == 'search__web_visit':
                             self.assertIn('find_in_page', fn['parameters']['properties'])
             for name, light_fn in by_profile['light'].items():
                 if name not in routing_dynamic:

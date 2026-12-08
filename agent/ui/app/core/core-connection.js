@@ -87,7 +87,7 @@ async function watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSe
       title.textContent=uiText('Nueva versión de V-Agent disponible');
       const downloading=Boolean(u.busy&&u.progress?.total&&!u.ready);
       const percent=downloading?Math.min(100,Math.round(u.progress.received/u.progress.total*100)):0;
-      const mbText=downloading?' ('+(u.progress.received/1048576).toFixed(1)+' / '+(u.progress.total/1048576).toFixed(1)+' MB)':'';detail.textContent=(u.version?u.version+' → ':'')+version+(u.ready?' · '+uiText('Actualización descargada y verificada.'):downloading?' · '+uiText('Descargando')+' '+percent+' %'+mbText:'');
+      const mbText=downloading?' ('+uiDecimal(u.progress.received/1048576,1)+' / '+uiDecimal(u.progress.total/1048576,1)+' MB)':'';detail.textContent=(u.version?u.version+' → ':'')+version+(u.ready?' · '+uiText('Actualización descargada y verificada.'):downloading?' · '+uiText('Descargando')+' '+percent+' %'+mbText:'');
       progressBox.hidden=!downloading;progressBar.value=percent;
       errorEl.textContent=u.error&&!downloading?uiText(u.error):'';errorEl.hidden=!errorEl.textContent;
       installBtn.hidden=!u.ready;

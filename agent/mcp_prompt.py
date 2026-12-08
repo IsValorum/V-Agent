@@ -5,8 +5,8 @@ import re
 DESCRIPTIONS = {
     'pc__code_check': 'File: check syntax by default (returns structured JSON with ok:false when syntax issues exist). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
     'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(source=..., destination=..., mode="new") + fs_edit. Do not read drafts/ directly with fs_read.',
-    'duckduckgo__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
-    'duckduckgo__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
+    'search__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
+    'search__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
     'pc__fs_list': 'List a directory; "." is the working folder, or pass any relative or absolute directory path.',
     'pc__fs_read': 'Read a UTF-8 text file (relative or absolute path; for directories use fs_list). offset continues by character; line is a 1-based line, lines is the line count. Also reads saved outputs/ dumps in chunks.',
     'pc__doc_read': 'Extract text, tables and metadata from PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, RTF, HTML, XML and CSV (relative or absolute path).',
@@ -19,9 +19,9 @@ DESCRIPTIONS = {
     'admin__status': 'Report whether the elevated Administrator helper is running or on standby (ready to auto-start on admin__run or admin__start).',
     'admin__run': 'Run a PowerShell or CMD command with elevated Administrator privileges (auto-starts the UAC helper on first call if on standby).',
     'admin__stop': 'Stop the elevated Administrator helper session.',
-    'web__http_request': 'Call a URL/API directly, with explicit method, headers, cookies and body. Does not execute page JavaScript (use duckduckgo__web_search, pc__browser or JSON APIs instead of JS-gated search pages). Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.',
+    'web__http_request': 'Call a URL/API directly, with explicit method, headers, cookies and body. Does not execute page JavaScript (use search__web_search, pc__browser or JSON APIs instead of JS-gated search pages). Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.',
     'web__download': 'Stream a URL to a file atomically; returns path, bytes and sha256. No browser session cookies; use browser_download for authenticated browser downloads. Does not execute or validate the file.',
-    'autobrowser__open': 'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). Use pc__browser or duckduckgo__web_search if a site blocks headless browsers with a server-side CAPTCHA. Get selectors with snapshot before click/fill.',
+    'autobrowser__open': 'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). Use pc__browser or search__web_search if a site blocks headless browsers with a server-side CAPTCHA. Get selectors with snapshot before click/fill.',
     'autobrowser__snapshot': 'Return title, URL, text excerpt and compact interactive selectors (default max_items=50) from the autonomous browser.',
     'autobrowser__screenshot': 'Capture a PNG of the autonomous browser page and return its path.',
     'autobrowser__browser_console': 'Read console messages from the autonomous browser.',
@@ -65,8 +65,8 @@ def _dynamic_description(name, enabled_names):
     """Describe alternatives using only tools actually enabled in this request."""
     if name == 'web__http_request':
         alts = []
-        if 'duckduckgo__web_search' in enabled_names:
-            alts.append('duckduckgo__web_search')
+        if 'search__web_search' in enabled_names:
+            alts.append('search__web_search')
         if 'pc__browser' in enabled_names:
             alts.append('pc__browser')
         alts.append('public JSON APIs')
@@ -77,7 +77,7 @@ def _dynamic_description(name, enabled_names):
             'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.'
         )
     if name == 'autobrowser__open':
-        alts = [t for t in ('pc__browser', 'duckduckgo__web_search') if t in enabled_names]
+        alts = [t for t in ('pc__browser', 'search__web_search') if t in enabled_names]
         gate = (
             f"If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; use {' or '.join(alts)} or suggest the user open it in the visible browser."
             if alts
@@ -132,7 +132,7 @@ def compact_tools(tools):
                 fn['description'] = dyn_desc
             else:
                 fn['description'] = orig_desc if len(orig_desc) > len(dyn_desc) else dyn_desc
-            if name == 'duckduckgo__web_search' and {'query', 'region', 'timelimit'} <= props.keys() and not set(schema.get('required') or []) - {'query'}:
+            if name == 'search__web_search' and {'query', 'region', 'timelimit'} <= props.keys() and not set(schema.get('required') or []) - {'query'}:
                 # The search server also carries an old URL-reader alias. Visit owns
                 # reading/pagination in this agent, so preserve full search parameter schemas without 'url'.
                 fn['parameters'] = {'type': 'object', 'properties': {
@@ -150,7 +150,7 @@ def compact_tools(tools):
 
 def check_search_arguments(name, args):
     """The legacy search->visit alias must not bypass the separate Visit switch."""
-    if name == 'duckduckgo__web_search':
+    if name in ('search__web_search', 'duckduckgo__web_search'):
         if any(key not in ('query', 'region', 'timelimit') for key in args):
             raise ValueError('web_search accepts query, region, timelimit. Use web_visit to read URLs.')
         if not isinstance(args.get('query'), str) or not args['query'].strip():

@@ -7,7 +7,7 @@ ROOT=DATA_ROOT/'extensions'
 def _state_path():return ROOT/'installed.json'
 def _backup_path():return ROOT/'installed.json.bak'
 LOCK=threading.RLock()
-RESERVED={'pc','hf','duckduckgo','web','autobrowser','admin','computer'}
+RESERVED={'pc','hf','search','duckduckgo','web','autobrowser','admin','computer'}
 SOURCES={'mcp':'https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&version=latest','claude':'https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/.claude-plugin/marketplace.json'}
 def read(name,default):
     try:return json.loads((ROOT/name).read_text(encoding='utf8'))

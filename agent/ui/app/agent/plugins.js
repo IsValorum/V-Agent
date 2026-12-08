@@ -21,7 +21,7 @@ function setupPluginManager() {
     const extras = document.createElement('section');
     extras.id = 'sidebarExtras';
     extras.className = 'sidebar-extras';
-    extras.innerHTML = '<button id="sidebarMarket" type="button" class="sidebar-extra" title="' + uiText('Mercado y plugins') + '">' + pluginIcon('plugin') +
+    extras.innerHTML = '<button id="sidebarMarket" type="button" class="sidebar-extra" title="' + uiText('Servidores MCP y plugins') + '">' + pluginIcon('plugin') +
       '<span class="extra-text"><strong>' + uiText('Extensiones') + '</strong></span><span id="sidebarPluginBadge" class="extra-count" title="' + uiText('Extensiones activas') + '">0</span></button>';
     const conversationsHead = document.querySelector('#sidebar > .side-head');
     if (conversationsHead) conversationsHead.before(extras); else convs.before(extras);
@@ -32,7 +32,7 @@ function setupPluginManager() {
     page.dataset.ready = '1';
     page.innerHTML =
       '<h3>' + uiText('Plugins') + '</h3>' +
-      '<p class="mini">' + uiText('Plugins locales de instrucciones y comandos rápidos (Ctrl+K). Los servidores MCP se gestionan desde Mercado.') + '</p>' +
+      '<p class="mini">' + uiText('Plugins locales de instrucciones y comandos rápidos (Ctrl+K). Los servidores MCP se gestionan desde Mercado y MCPs.') + '</p>' +
       '<div class="plugin-toolbar">' +
         '<button id="pluginNewBtn" type="button" class="soft-btn">' + uiText('+ Nuevo plugin') + '</button>' +
         '<button id="pluginInstallFolder" type="button">' + uiText('Instalar desde carpeta') + '</button>' +
@@ -281,7 +281,7 @@ function pluginRender() {
 
     const meta = document.createElement('div');
     meta.className = 'plugin-meta';
-    const size = item.instruction_chars ? (item.instruction_chars / 1024).toFixed(1) + ' KB' : uiText('Sin instrucciones');
+    const size = item.instruction_chars ? uiDecimal(item.instruction_chars / 1024, 1) + ' KB' : uiText('Sin instrucciones');
     const cmdCount = item.commands ? item.commands.length : 0;
     meta.textContent = size + ' · ' + cmdCount + ' ' + uiText(cmdCount === 1 ? 'comando' : 'comandos') +
       (item.source && item.source !== 'local' ? ' · ' + item.source : '');

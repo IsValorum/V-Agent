@@ -34,7 +34,11 @@ function setupAgentProfilesAndUpdates(){
     chips.append(hardwareChip('RAM',profile.ram?.total_gib?uiNumber(profile.ram.total_gib)+' GB':'—'));
     chips.append(hardwareChip(uiText('Disco libre'),profile.disk?.free_gib?uiNumber(profile.disk.free_gib)+' GB':'—'));
     chips.append(hardwareChip(uiText('Sistema'),[profile.os?.product,profile.os?.display].filter(Boolean).join(' · ')||'—'));
-    const summary=$('#hwSummary');if(summary)summary.textContent=uiParts(state.hardware_summary||'');
+    const summary=$('#hwSummary');if(summary){
+      // Avoid repeating the GPU name and VRAM already shown in the hardware chips right above.
+      const parts=String(state.hardware_summary||'').split(' · ').filter(p=>p&&p!==gpu.name&&!/\bGB\b.*VRAM/i.test(p));
+      summary.textContent=uiParts(parts.join(' · '));
+    }
     const box=$('#engineRecommendations');if(!box)return;box.replaceChildren();
     const seen=new Set();
     for(const row of rows){
@@ -126,7 +130,7 @@ function setupAgentProfilesAndUpdates(){
       box.append(label,bar);const actions=card.querySelector('.update-actions');if(actions)actions.before(box);else card.append(box);
     }
     const label=box.querySelector('span'),bar=box.querySelector('progress');
-    label.textContent=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+percent.toFixed(1)+' % · '+(progress.received/1048576).toFixed(1)+' / '+(progress.total/1048576).toFixed(1)+' MB';
+    label.textContent=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
     bar.value=percent;
   }
   function paintUpdates(state){
@@ -221,7 +225,7 @@ function setupAgentProfilesAndUpdates(){
     // Progress polls arrive every 400 ms while installing. Rebuilding the card each time replayed its
     // entrance animation (the window "blinked"); rebuild only when what is shown changes.
     const progressFor=key=>state.progress&&state.progress.engine===key&&state.progress.phase!=='complete'&&state.progress.phase!=='error'?state.progress:null;
-    const progressText=progress=>{const percent=progress.total?Math.min(100,progress.received/progress.total*100):0;return [percent,uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+percent.toFixed(1)+' % · '+(progress.received/1048576).toFixed(1)+' / '+(progress.total/1048576).toFixed(1)+' MB'];};
+    const progressText=progress=>{const percent=progress.total?Math.min(100,progress.received/progress.total*100):0;return [percent,uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB'];};
     const installDisabled=!!state.busy||busy||localModelLoaded();
     const lang=window.VALI18n?.language||'es';
     const cardError=state.error||'';
@@ -336,6 +340,6 @@ function paintDownloadProgress(progress){
   box.hidden=!active;if(!active)return;
   const percent=progress.total?Math.min(100,progress.received/progress.total*100):0;
   const phaseLabel={download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando';
-  box.querySelector('label').textContent=progress.engine+' · '+uiText(phaseLabel)+' · '+percent.toFixed(1)+' % · '+(progress.received/1048576).toFixed(1)+' / '+(progress.total/1048576).toFixed(1)+' MB';
+  box.querySelector('label').textContent=progress.engine+' · '+uiText(phaseLabel)+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
   box.querySelector('progress').value=percent;
 }

@@ -12,6 +12,7 @@ function uiParts(text){
   }).join(' · ');
 }
 function uiNumber(value){return Number(value).toLocaleString(window.VALI18n?.locale||undefined);}
+function uiDecimal(value,digits=1){return Number(value).toLocaleString(window.VALI18n?.locale||undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits});}
 function setupSettingsHub(){
   const drawer=$('#drawer'),body=$('#drawer .drawer-body'),appearance=$('#settings-appearance');
   const layout=$('#settings-layout'),history=$('#settings-history');
@@ -56,9 +57,9 @@ function setupSettingsHub(){
   const visualLayout=layout.querySelector('details');if(visualLayout){visualLayout.open=false;appearance.append(visualLayout);}
   const system=document.createElement('section');system.id='settings-system';system.className='settings-page';
   system.innerHTML='<h3>Sistema y motores</h3><div class="system-metrics"><div><span>CPU</span><strong id="systemCPU">—</strong><meter id="systemCPUMeter" min="0" max="100" value="0"></meter></div><div><span>Memoria</span><strong id="systemRAM">—</strong><meter id="systemRAMMeter" min="0" max="100" value="0"></meter></div><div><span>Memoria gráfica</span><strong id="systemVRAM">—</strong><meter id="systemVRAMMeter" min="0" max="100" value="0"></meter></div><div><span>Almacenamiento</span><strong id="systemDisk">—</strong><meter id="systemDiskMeter" min="0" max="100" value="0"></meter></div></div><div id="settingsEngineHost"><button id="openModelSettings" type="button">Modelo y motor</button></div>';
-  const tools=document.createElement('section');tools.id='settings-tools';tools.className='settings-page';tools.innerHTML='<h3>Tools</h3><p class="mini">Ajusta cómo funcionan las herramientas y sus conexiones MCP. Para activarlas en un chat y elegir permisos, usa la ventana de Tools.</p><button id="openToolsWindow" type="button">Abrir ventana de Tools</button><div id="settingsToolsHost"></div>';
+  const tools=document.createElement('section');tools.id='settings-tools';tools.className='settings-page';tools.innerHTML='<h3>Herramientas</h3><p class="mini">Ajusta cómo funcionan las herramientas y sus conexiones MCP. Para activarlas en un chat y elegir permisos, usa la ventana de Herramientas.</p><button id="openToolsWindow" type="button">Abrir ventana de Herramientas</button><div id="settingsToolsHost"></div>';
   const historyPage=document.createElement('section');historyPage.id='settings-history-page';historyPage.className='settings-page';historyPage.innerHTML='<h3>Historial</h3>';historyPage.append(history);
-  const market=document.createElement('section');market.id='settings-market';market.className='settings-page';market.innerHTML='<h3>Mercado</h3>';
+  const market=document.createElement('section');market.id='settings-market';market.className='settings-page';market.innerHTML='<h3>Mercado y MCPs</h3>';
   const pluginsPage=document.createElement('section');pluginsPage.id='settings-plugins';pluginsPage.className='settings-page';pluginsPage.innerHTML='<h3>Plugins</h3>';
   const pages={general,appearance,system,chat,tools,market,plugins:pluginsPage,history:historyPage};
   appearance.classList.add('settings-page');appearance.insertAdjacentHTML('afterbegin','<h3>Apariencia</h3><div class="animation-setting"><div class="setting-row"><label for="animationSpeed">Velocidad de animación</label><output id="animationSpeedValue" for="animationSpeed">620 ms</output></div><input id="animationSpeed" type="range" min="100" max="1600" step="20" value="620"><div class="animation-endpoints mini"><span>Rápidas</span><span>Pausadas</span></div><label class="chk"><input type="checkbox" id="windowAnimations" checked> Animar apertura y cierre de ventanas flotantes</label><p class="mini">La velocidad de arriba también se usa en las ventanas flotantes.</p><p id="animationSaveState" class="mini" role="status"></p></div>');
@@ -66,7 +67,7 @@ function setupSettingsHub(){
   for(const element of appearance.querySelectorAll('.theme-actions,.theme-save-line'))appearance.append(element);
   body.replaceChildren(...Object.values(pages));
   // Ordered by how often people need them; names match the buttons they configure.
-  const entries=[['general','General','idioma language langue Sprache dados data datos AGENTS.md memoria memory instrucciones instructions notificaciones notifications avisos'],['appearance','Apariencia','colores colors cores couleurs Farben blur theme logo'],['chat','Cuadro de mensaje','layout font fuente letra botones buttons chat composer'],['tools','Tools','tools herramientas MCP Internet buscar arquivos files search'],['market','Mercado','plugins MCP marketplace extensions extensiones'],['plugins','Plugins','plugins extensiones comandos instructions commands'],['system','Sistema y motores','CPU RAM VRAM Strata llama.cpp API engine motor memory storage hardware actualizaciones updates'],['history','Historial','export import conversations chats historial histórico']];
+  const entries=[['general','General','idioma language langue Sprache dados data datos AGENTS.md memoria memory instrucciones instructions notificaciones notifications avisos'],['appearance','Apariencia','colores colors cores couleurs Farben blur theme logo'],['chat','Cuadro de mensaje','layout font fuente letra botones buttons chat composer'],['tools','Herramientas','tools herramientas MCP Internet buscar arquivos files search'],['market','Mercado y MCPs','plugins MCP marketplace extensions extensiones mercado'],['plugins','Plugins','plugins extensiones comandos instructions commands'],['system','Sistema y motores','CPU RAM VRAM Strata llama.cpp API engine motor memory storage hardware actualizaciones updates'],['history','Historial','export import conversations chats historial histórico']];
   for(const [id,label,keywords] of entries){
     const button=document.createElement('button');button.type='button';button.id='nav-'+id;button.dataset.category=id;button.dataset.keywords=label+' '+keywords;button.setAttribute('role','tab');button.setAttribute('aria-controls',pages[id].id);button.textContent=label;
     pages[id].setAttribute('role','tabpanel');pages[id].setAttribute('aria-labelledby',button.id);
@@ -166,7 +167,7 @@ function syncSettingsSummary(){
 function renderSystemMetrics(stats){
   if(!stats||!$('#systemCPU'))return;
   const cpu=stats.cpu||{},ram=stats.ram||{},gpu=stats.gpu||{},disk=stats.storage||{};
-  function memory(id,used,total){const known=typeof used==='number'&&total>0;$('#'+id).textContent=known?used.toFixed(1)+' / '+total.toFixed(1)+' GiB':'—';$('#'+id+'Meter').value=known?Math.min(100,used/total*100):0;}
+  function memory(id,used,total){const known=typeof used==='number'&&total>0;$('#'+id).textContent=known?uiDecimal(used)+' / '+uiDecimal(total)+' GB':'—';$('#'+id+'Meter').value=known?Math.min(100,used/total*100):0;}
   $('#systemCPU').textContent=typeof cpu.percent==='number'?Math.round(cpu.percent)+' %':'—';$('#systemCPUMeter').value=cpu.percent||0;
   memory('systemRAM',ram.used_gib,ram.total_gib);memory('systemVRAM',typeof gpu.vram_mib==='number'?gpu.vram_mib/1024:null,gpu.vram_total_mib/1024);memory('systemDisk',disk.used_gib,disk.total_gib);
 }

@@ -22,7 +22,7 @@ from mcp_options import options
 from doc_extractor import SUPPORTED_EXTENSIONS as _DOC_EXTS, extract_bytes as _extract_doc_bytes, infer_extension as _infer_doc_ext
 from busqueda_local import search, relevant_sections
 
-mcp = FastMCP('DuckDuckGo')
+mcp = FastMCP('WebSearch')
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
 
 # Immutable page snapshots keep continuation offsets stable if the site changes.
@@ -113,7 +113,7 @@ def _accept_language(setting):
 
 def read_public_page(url, find_in_page=None):
     session = _http_session()
-    settings = options('duckduckgo')
+    settings = options('search')
     req_headers = {'Accept-Language': _accept_language(settings['language'])}
     connect_timeout = min(4, settings['timeout'])
     current = url
@@ -187,7 +187,7 @@ def web_search(query: str | None = None, url: str | None = None,
         raise ValueError('query must contain a search string.')
     if timelimit not in (None, '', 'd', 'w', 'm', 'y'):
         raise ValueError('timelimit must be d, w, m, y, or omitted.')
-    settings=options('duckduckgo')
+    settings=options('search')
     target_region=region or settings['region']
     # DDGS uses a combined country-language locale. A chosen language selects
     # its supported locale when the selected country has another language.
@@ -234,7 +234,7 @@ def web_visit(url: str, find_in_page: str | None = None, offset: int = 0,
                 _pages.popitem(last=False)
     if offset > len(text):
         raise ValueError(f'offset exceeds page length: {len(text)} characters.')
-    visit_cfg = options('duckduckgo')
+    visit_cfg = options('search')
     visit_tokens = int(visit_cfg['visit_tokens'])
     max_result_chars = int(visit_cfg['max_result_chars'])
     end = len(text) if visit_tokens <= 0 else min(offset + visit_tokens * 4, len(text))

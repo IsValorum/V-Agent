@@ -123,22 +123,24 @@ def recommend(profile, releases):
     maya_cuda = nvidia and (capability is None or float(capability) >= 7.0)
     maya_hw = maya_cuda or amd_supported
     maya_reason = (
-        (gpu_facts if maya_hw else 'Project Maya necesita GPU NVIDIA (CC 7.0 o superior) o AMD Radeon compatible')
-        + ' · compilación local opcional desde GitHub (mw00/project-maya)'
+        'Compilación local opcional desde GitHub (mw00/project-maya)' if maya_hw
+        else 'Project Maya necesita GPU NVIDIA (CC 7.0 o superior) o AMD Radeon compatible · compilación local opcional desde GitHub (mw00/project-maya)'
     )
     rows = [
         _entry('llama-cuda', best == 'llama-cuda',
-               gpu_facts + ('' if best == 'llama-cuda' else (f' · necesita el controlador NVIDIA {CUDA_LLAMA_MIN_DRIVER:.2f} o posterior' if nvidia else ' · necesita una GPU NVIDIA')),
+               'Aceleración CUDA lista para tu GPU NVIDIA' if best == 'llama-cuda'
+               else (f'Necesita el controlador NVIDIA {CUDA_LLAMA_MIN_DRIVER:.2f} o posterior' if nvidia else 'Necesita una GPU NVIDIA'),
                releases, CUDA_LLAMA_MIN_DRIVER),
         _entry('llama-vulkan', best == 'llama-vulkan',
-               (gpu_facts + ' · Vulkan funciona en GPU AMD, Intel Arc y NVIDIA') if best == 'llama-vulkan'
+               'Aceleración Vulkan lista para tu GPU' if best == 'llama-vulkan'
                else 'Alternativa para GPU AMD, Intel Arc y NVIDIA (Vulkan)', releases, None),
         _entry('llama-cpu', best == 'llama-cpu',
                'Funciona en cualquier PC con Windows x64' + (' · la mejor opción sin GPU dedicada' if best == 'llama-cpu' else ' · alternativa de respaldo'),
                releases, None),
         _entry('strata', strata,
-               (gpu_facts if nvidia else 'Strata Poly necesita una GPU NVIDIA y un controlador CUDA 13')
-               + ('' if strata else ' · no recomendado para esta GPU o controlador'), releases, CUDA_STRATA_MIN_DRIVER),
+               'Compatible con tu GPU NVIDIA (CUDA 13)' if strata
+               else ('Necesita controlador NVIDIA 580 o posterior y GPU compatible' if nvidia else 'Strata Poly necesita una GPU NVIDIA y un controlador CUDA 13'),
+               releases, CUDA_STRATA_MIN_DRIVER),
         _entry('rust', True, 'Motor nativo en Rust para modelos MoE (Qwen, Gemma 4, DeepSeek, GLM, Inkling…); cada versión amplía las familias que admite', releases, None),
         _entry('maya', False, maya_reason, releases, None),
     ]

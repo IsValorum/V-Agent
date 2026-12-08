@@ -15,7 +15,7 @@ function fitVerdict(result){
   const m=result?.memory,h=m?.hardware||{};if(!m||typeof m.total!=='number')return null;
   const freeGpu=typeof h.gpu_effective_available==='number'?h.gpu_effective_available:h.gpu_available;
   const ram=typeof h.ram_available==='number'?h.ram_available:null;
-  const gib=value=>(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:1})+' GiB';
+  const gib=value=>(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:1})+' GB';
   const detail=uiText('Estimación con su contexto y caché guardados')+': '+gib(m.total)+(typeof freeGpu==='number'?' · '+uiText('VRAM libre')+' '+gib(freeGpu):'')+(ram!==null?' · '+uiText('RAM libre')+' '+gib(ram):'');
   if(typeof freeGpu==='number'&&typeof m.gpu_full_offload==='number'&&m.gpu_full_offload<=freeGpu)return {level:'gpu',label:'Cabe en la GPU',detail};
   if(ram!==null&&m.total<=ram+(freeGpu||0))return {level:'mixed',label:'GPU + RAM, más lento',detail};
@@ -447,7 +447,7 @@ function renderHardwareStats(s) {
   const pre=s?.loaded?number(live.prefill)??number(last.prefill)??(promptMs>0&&promptRead!==null?promptRead/(promptMs/1000):null):null;
   $('#st-speed-label').textContent=active?'Generación':'Última generación';
   $('#st-prefill-label').textContent=active?'Lectura':'Última lectura';
-  $('#st-speed').textContent=dec===null?'—':dec.toFixed(1);
+  $('#st-speed').textContent=dec===null?'—':uiDecimal(dec,1);
   $('#st-prefill').textContent=pre===null?'—':Math.round(pre).toLocaleString(window.VALI18n?.locale||'es-ES');
   const liveBox=activeGeneration?.box?.isConnected?activeGeneration.box:null;
   if(liveBox&&activeGeneration?.modelConfirmed&&active&&s.model===activeGeneration.provenance.model){const liveRates={};if(number(live.tok_s)>0)liveRates.predicted_per_second=live.tok_s;if(live.state==='reading'&&number(live.prefill)>0)liveRates.prompt_per_second=live.prefill;updateResponsePerformance(activeGeneration,liveRates,true);showResponseMetrics(liveBox,activeGeneration.performance);}
@@ -455,19 +455,19 @@ function renderHardwareStats(s) {
     used=number(used);total=number(total);
     const known=used!==null&&total>0, meter=$('#'+id+'-meter');
     const pct=known?Math.max(0,Math.min(100,used/total*100)):0;
-    $('#'+id).textContent=known?used.toFixed(1)+' / '+total.toFixed(1)+' GB':'—';
+    $('#'+id).textContent=known?uiDecimal(used,1)+' / '+uiDecimal(total,1)+' GB':'—';
     meter.style.setProperty('--fill',pct+'%');meter.dataset.high=String(known&&pct>=90);
-    meter.setAttribute('aria-valuetext',known?$('#'+id).textContent+' · '+pct.toFixed(1)+'%':'Sin datos');
+    meter.setAttribute('aria-valuetext',known?$('#'+id).textContent+' · '+uiDecimal(pct,1)+'%':uiText('Sin datos'));
     if(known)meter.setAttribute('aria-valuenow',pct.toFixed(1));else meter.removeAttribute('aria-valuenow');
   }
   memory('st-vram',number(g.vram_mib)===null?null:g.vram_mib/1024,number(g.vram_total_mib)===null?null:g.vram_total_mib/1024);
   memory('st-ram',ram.used_gib,ram.total_gib);
   $('#st-gpu').title=g.name||uiText('No disponible en este equipo');
   $('#st-gpu').textContent=[number(g.util)===null?null:g.util+'%',number(g.temp)===null?null:g.temp+' °C',number(g.power)===null?null:Math.round(g.power)+' W'].filter(v=>v!==null).join(' · ')||'—';
-  $('#st-disk').textContent=number(disk.read_mbs)===null?'—':disk.read_mbs.toFixed(1)+' MB/s';
+  $('#st-disk').textContent=number(disk.read_mbs)===null?'—':uiDecimal(disk.read_mbs,1)+' MB/s';
   $('#st-cache').title=uiText('Disponible solo si el motor informa de la caché de expertos.');
   $('#st-hit').title=uiText('Disponible solo si el motor informa de la caché de expertos.');
-  $('#st-cache').textContent=number(ex.slots)===null?uiText('No disponible'):ex.slots+' exp'+(number(ex.mib)===null?'':' · '+(ex.mib/1024).toFixed(1)+' GB');
+  $('#st-cache').textContent=number(ex.slots)===null?uiText('No disponible'):ex.slots+' exp'+(number(ex.mib)===null?'':' · '+uiDecimal(ex.mib/1024,1)+' GB');
   $('#st-hit').textContent=number(last.hit)===null?uiText('No disponible'):Math.round(Math.min(1,last.hit)*100)+'%';
   // Expert cache rows only mean something on engines that report them (Strata): hide them otherwise.
   for(const id of ['st-cache','st-hit']){const row=$('#'+id).closest('div');if(row)row.hidden=$('#'+id).textContent===uiText('No disponible');}

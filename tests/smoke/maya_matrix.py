@@ -143,7 +143,7 @@ def main():
                     if 'pc__console' in offered and access == 'sandbox':
                         check(f'{label}: no console in the Sandbox', False, 'pc__console offered')
                     if profile == 'light' and any(n.startswith(('web__', 'autobrowser__', 'admin__', 'computer__')) for n in offered):
-                        check(f'{label}: Light offers only its small set', False, [n for n in offered if not n.startswith(('pc__', 'duckduckgo__'))])
+                        check(f'{label}: Light offers only its small set', False, [n for n in offered if not n.startswith(('pc__', 'search__'))])
             light, std, full = (set(expected[f'{p}/full_pc']) for p in ('light', 'balanced', 'advanced'))
             check('profiles differ as designed (Light ⊆ Standard ⊆ Full on the whole PC)', light <= std <= full and len(light) < len(full),
                   f'light {len(light)}, standard {len(std)}, full {len(full)}')

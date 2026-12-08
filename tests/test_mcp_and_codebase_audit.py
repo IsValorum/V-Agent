@@ -155,7 +155,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
                         "args": runtime_paths.command("hf")[1:],
                         "env": {"STRATA_AGENT_DATA": env_data, "STRATA_PC_ACCESS_KEY": cls.pc_key},
                     },
-                    "duckduckgo": {
+                    "search": {
                         "command": runtime_paths.command("web")[0],
                         "args": runtime_paths.command("web")[1:],
                         "env": {"STRATA_AGENT_DATA": env_data},
@@ -231,7 +231,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
         allowed_light = {t["function"]["name"] for t in offered_light}
         self.assertEqual(allowed_adv, raw_names - {"autobrowser__navigate"})
         self.assertIn("autobrowser__evaluate", allowed_adv)
-        self.assertTrue({"duckduckgo__web_search", "pc__fs_read", "pc__sys_info", "pc__shell_run"}.issubset(allowed_light))
+        self.assertTrue({"search__web_search", "pc__fs_read", "pc__sys_info", "pc__shell_run"}.issubset(allowed_light))
         self.assertTrue(all("parameters" in t["function"] for t in compact_tools(offered_adv)))
 
         schemas = {t["function"]["name"]: t["function"]["parameters"] for t in all_raw}

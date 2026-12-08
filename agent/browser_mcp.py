@@ -519,7 +519,7 @@ def _server_gate_hint(url: str, title: str, text: str = "", link_count: int | No
         "blocked_reason": reason,
         "alternatives": [
             "pc__browser (visible browser with your session)",
-            "duckduckgo__web_search (text web search)",
+            "search__web_search (text web search)",
             "Public JSON/REST APIs via web__http_request",
         ],
         "user_suggestion": suggestion,

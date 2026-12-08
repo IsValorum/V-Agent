@@ -33,17 +33,19 @@ function mdHTML(text) {
       quoteLines.push(line.replace(/^>\s?/, "")); continue;
     }
     closeQuote();
-    const li = line.match(/^\s*(?:([-*])|\d+[.)])\s+(.*)$/);
+    const li = line.match(/^\s*(?:([-*])|(\d+)[.)])\s+(.*)$/);
     if (li) {
       pendingBreak = false;
       const kind = li[1] ? "ul" : "ol";
-      if (list !== kind) { closeList(); list = kind; html += "<"+kind+">"; }
-      const task = li[1] ? li[2].match(/^\[([ xX])\]\s+(.*)$/) : null;
+      // Keep the written number: a numbered list split by a paragraph continues instead of restarting at 1.
+      const start = kind === "ol" && Number(li[2]) > 1 ? ' start="'+Math.min(Number(li[2]), 99999)+'"' : "";
+      if (list !== kind) { closeList(); list = kind; html += "<"+kind+start+">"; }
+      const task = li[1] ? li[3].match(/^\[([ xX])\]\s+(.*)$/) : null;
       if (task) {
         const checked = task[1].toLowerCase() === "x";
         html += '<li class="task-item"><span class="task-box'+(checked?' checked':'')+'" aria-hidden="true">'+(checked?'✓':'')+'</span><span>'+inlineMD(task[2])+'</span></li>';
       } else {
-        html += "<li>"+inlineMD(li[2])+"</li>";
+        html += "<li>"+inlineMD(li[3])+"</li>";
       }
       lastWasBlock = true; continue;
     }
@@ -242,9 +244,38 @@ function coreNote(block){
     return T('(Se cortó la respuesta: {}. {})').replace('{}',()=>said).replace('{}',()=>T(cut[2]));}
   return CORE_NOTES.some(pattern=>pattern.test(text))?i18n.t(text):block;
 }
-function renderMarkdownProse(view,text){
-  const blocks=text.split(/\n[ \t]*\n/).map(coreNote),previous=view.proseBlocks||[],next=[];
+function renderMarkdownProse(view,text,streaming=false){
   view.node.className='markdown-prose';
+  const previous=view.proseBlocks||[];
+  // Fast incremental path while streaming: when text only grew at the end, keep all prior paragraphs untouched
+  // and only re-parse from the start of the last paragraph (turns O(N^2) streaming into O(1) per frame).
+  if(streaming&&previous.length>0&&typeof view.lastText==='string'&&text.startsWith(view.lastText)){
+    const tailStart=view.lastTailOffset||0;
+    const tailBlocks=text.slice(tailStart).split(/\n[ \t]*\n/).map(coreNote);
+    const keepCount=previous.length-1;
+    const next=previous.slice(0,keepCount);
+    let offset=tailStart;
+    const rawTail=text.slice(tailStart);
+    const sepRe=/\n[ \t]*\n/g;
+    const rawParts=[];let m,p=0;
+    while((m=sepRe.exec(rawTail))){rawParts.push({start:tailStart+p,len:m.index-p});p=m.index+m[0].length;}
+    rawParts.push({start:tailStart+p,len:rawTail.length-p});
+    tailBlocks.forEach((source,i)=>{
+      const idx=keepCount+i;
+      const block=previous[idx]||{node:document.createElement('div')};
+      if(block.source!==source){block.node.innerHTML=mdHTML(source);block.source=source;}
+      if(view.node.childNodes[idx]!==block.node)view.node.insertBefore(block.node,view.node.childNodes[idx]||null);
+      next.push(block);
+    });
+    while(view.node.childNodes.length>next.length)view.node.lastChild.remove();
+    view.proseBlocks=next;
+    view.lastText=text;
+    view.lastTailOffset=rawParts.at(-1)?.start??tailStart;
+    return;
+  }
+  const blocks=text.split(/\n[ \t]*\n/).map(coreNote),next=[];
+  const sepRe=/\n[ \t]*\n/g;let m,lastStart=0;
+  while((m=sepRe.exec(text)))lastStart=m.index+m[0].length;
   blocks.forEach((source,index)=>{
     const block=previous[index]||{node:document.createElement('div')};
     if(block.source!==source){block.node.innerHTML=mdHTML(source);block.source=source;}
@@ -253,23 +284,53 @@ function renderMarkdownProse(view,text){
   });
   while(view.node.childNodes.length>next.length)view.node.lastChild.remove();
   view.proseBlocks=next;
+  view.lastText=text;
+  view.lastTailOffset=lastStart;
 }
+const richStreamCache=new WeakMap();
 function renderRich(el,text,{streaming=false}={}){
   el.classList.add('md');text=String(text||'');
-  const parts=richSegments(text,streaming),previous=richViews.get(el)||[],next=[];
-  parts.forEach((part,index)=>{
+  const previous=richViews.get(el)||[],cache=richStreamCache.get(el);
+  let parts=null,prefixCount=0;
+  // While streaming, reuse closed leading segments when text only appends to the tail.
+  if(streaming&&cache&&previous.length>0&&text.startsWith(cache.text)&&cache.tailOffset>0&&cache.tailOffset<=text.length){
+    const tailParts=richSegments(text.slice(cache.tailOffset),true);
+    parts=[...cache.closedParts,...tailParts];
+    prefixCount=cache.closedParts.length;
+  }else{
+    parts=richSegments(text,streaming);
+  }
+  const next=[];
+  for(let index=0;index<parts.length;index++){
+    const part=parts[index];
     let view=previous[index];
+    if(index<prefixCount&&view&&view.kind===part.kind&&view.lang===part.lang&&view.text===part.text){
+      next.push(view);
+      continue;
+    }
     if(!view||view.kind!==part.kind||view.lang!==part.lang)view={kind:part.kind,lang:part.lang,node:part.kind==='code'?codeBlock(part.lang,part.text,part.partial):document.createElement('div')};
     if(view.text!==part.text||view.streaming!==streaming||view.partial!==part.partial){
       if(part.kind==='code')view.node._setCode(part.lang,part.text,part.partial);
-      else renderMarkdownProse(view,part.text);
+      else renderMarkdownProse(view,part.text,streaming);
       view.text=part.text;view.streaming=streaming;view.partial=part.partial;
     }
     if(el.childNodes[index]!==view.node)el.insertBefore(view.node,el.childNodes[index]||null);
     next.push(view);
-  });
+  }
   while(el.childNodes.length>next.length)el.lastChild.remove();
   richViews.set(el,next);
+  if(streaming&&parts.length>1){
+    // Compute the exact character offset where the last segment begins so the next tick only parses the tail.
+    const last=parts.at(-1);
+    const tailSearch=last.kind==='code'?null:text.lastIndexOf(last.text);
+    if(tailSearch>0&&tailSearch+last.text.length===text.length&&!parts.slice(0,-1).some(p=>p.partial)){
+      richStreamCache.set(el,{text,tailOffset:tailSearch,closedParts:parts.slice(0,-1)});
+    }else{
+      richStreamCache.delete(el);
+    }
+  }else{
+    richStreamCache.delete(el);
+  }
 }
 let viewerCode='',viewerLang='',viewerSource=null,viewerPreviewCode=null,viewerURL=null,viewerTicket=null,viewerWaiting=false;
 function previewStatus(text='',error=false){

@@ -5237,7 +5237,7 @@ class Service:
                             finish = "stop"
                             break
                         prompt = prompt + seg + extra
-                    if self.prompts is not None and not emb and prompt[:len(ids)] == ids:
+                    if self.prompts is not None and not emb and not nonfinite and prompt[:len(ids)] == ids:
                         # the engine holds this request's prompt and the reply's own ids: the next turn's history
                         # is given those ids (PromptEncoder.continued), not a re-encode that may differ in a few
                         # tokens and make a hybrid model read the whole reply again

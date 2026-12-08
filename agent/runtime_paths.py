@@ -207,7 +207,7 @@ def bootstrap():
             if changed!=cfg:dest.write_text(json.dumps(changed,ensure_ascii=False,indent=2),encoding='utf8')
     mcp=DATA_ROOT/'mcp.json'
     servers={}
-    for name,role in [('pc','pc'),('hf','hf'),('duckduckgo','web'),('web','webtools'),('autobrowser','autobrowser'),('admin','admin'),('computer','computer')]:
+    for name,role in [('pc','pc'),('hf','hf'),('search','web'),('web','webtools'),('autobrowser','autobrowser'),('admin','admin'),('computer','computer')]:
         argv=command(role)
         servers[name]={'command':argv[0],'args':argv[1:],'cwd':str(DATA_ROOT),
             'timeout_ms':900000 if role=='hf' else 315000 if role=='pc' else 60000,
@@ -217,6 +217,10 @@ def bootstrap():
         if not isinstance(existing,dict):existing={'mcpServers':{}}
     except (OSError,ValueError):
         existing={'mcpServers':{}}
+    # Migrate the old bundled 'duckduckgo' server entry to 'search' so existing installs do not run both.
+    old_ddg=existing.setdefault('mcpServers',{}).get('duckduckgo')
+    if isinstance(old_ddg,dict) and (old_ddg.get('_val_bundled') or 'VALHarness' in old_ddg.get('command','')):
+        existing['mcpServers'].pop('duckduckgo',None)
     # Refresh bundled worker locations after moving/updating the portable app;
     # keep manually registered servers and their options intact.
     for name,entry in servers.items():

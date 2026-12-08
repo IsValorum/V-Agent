@@ -6,13 +6,13 @@ function bindSampling(id, out, key, fmt) {
   o.textContent = fmt ? fmt(el.value) : el.value;
   el.oninput = () => { S.sampling[key] = Number(el.value); markCustomProfile(); o.textContent = fmt ? fmt(el.value) : el.value; saveSettings(); };
 }
-bindSampling("temp", "temp", "temperature", (v) => Number(v).toFixed(2));
-bindSampling("topp", "topp", "top_p", (v) => Number(v).toFixed(2));
+bindSampling("temp", "temp", "temperature", (v) => uiDecimal(v, 2));
+bindSampling("topp", "topp", "top_p", (v) => uiDecimal(v, 2));
 bindSampling("topk", "topk", "top_k");
-bindSampling("minp", "minp", "min_p", (v) => Number(v).toFixed(2));
-bindSampling("rep", "rep", "repetition_penalty", (v) => Number(v).toFixed(2));
-bindSampling("presence", "presence", "presence_penalty", v=>Number(v).toFixed(1));
-bindSampling("frequency", "frequency", "frequency_penalty", v=>Number(v).toFixed(1));
+bindSampling("minp", "minp", "min_p", (v) => uiDecimal(v, 2));
+bindSampling("rep", "rep", "repetition_penalty", (v) => uiDecimal(v, 2));
+bindSampling("presence", "presence", "presence_penalty", v=>uiDecimal(v, 1));
+bindSampling("frequency", "frequency", "frequency_penalty", v=>uiDecimal(v, 1));
 $("#p_max").value = S.sampling.max_tokens;
 $("#p_max").oninput = () => { S.sampling.max_tokens = Number($("#p_max").value) || 0; markCustomProfile(); saveSettings(); };
 $("#p_seed").value = S.sampling.seed;
@@ -51,7 +51,7 @@ $("#model").onchange = () => { S.model = $("#model").value; syncContextSelection
 $("#refreshModels").onclick=async()=>{if(refuseWhileBusy())return;if(activeEngine!=='api'){await loadModels();return;}setEngineBusy(true);try{engineSnapshot=await requestJSON('/api/harness/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(120000)});await loadModels();}catch(error){note(error.message);}finally{setEngineBusy(false);}};
 function syncProfileControls() {
   for (const [id,key,digits] of [["temp","temperature",2],["topp","top_p",2],["topk","top_k",0],["minp","min_p",2],["rep","repetition_penalty",2],["presence","presence_penalty",1],["frequency","frequency_penalty",1]]) {
-    $("#p_"+id).value=S.sampling[key]; $("#o_"+id).textContent=Number(S.sampling[key]).toFixed(digits);
+    $("#p_"+id).value=S.sampling[key]; $("#o_"+id).textContent=digits?uiDecimal(S.sampling[key],digits):String(Number(S.sampling[key]));
   }
   $("#p_max").value=S.sampling.max_tokens;$("#p_seed").value=S.sampling.seed;$("#p_rounds").value=S.rounds;$("#effort").value=S.effort;
   $("#workProfile").value=S.profile;
@@ -97,7 +97,7 @@ async function pollMCP() {
       dot.className = 'status-dot';
       dot.setAttribute('aria-hidden', 'true');
       const name = document.createElement('span');
-      name.textContent = {pc: 'Equipo local', duckduckgo: 'Internet',hf:'Hugging Face'}[server.name] || server.name;
+      name.textContent = {pc: 'Equipo local', search: 'Internet', duckduckgo: 'Internet', hf:'Hugging Face'}[server.name] || server.name;
       const state = document.createElement('small');
       state.textContent = server.status === 'ready' ? 'Conectado · ' + (server.tools?.length || 0) + ' herramientas'
         : server.error ? 'Error' : 'Sin conexión';

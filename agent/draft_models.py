@@ -8,24 +8,81 @@ DEFAULT = {'enabled': False, 'path': '', 'type': 'auto', 'max': 3, 'min': 0}
 
 
 @lru_cache(maxsize=128)
-def _has_head_cached(path_str, size, modified):
+def _inspect_cached(path_str, size, modified):
     try:
         from gguf_catalog import inspect
-        return bool(inspect(Path(path_str)).get('head'))
-    except (OSError, ValueError, KeyError, EOFError):
-        return False
+        info = inspect(Path(path_str))
+        meta = info.get('metadata') or {}
+        arch = meta.get('general.architecture')
+        return {
+            'head': bool(info.get('head')),
+            'arch': arch,
+            'signature': (arch, meta.get(f'{arch}.embedding_length'), meta.get(f'{arch}.expert_count')),
+        }
+    except Exception:  # a truncated or corrupt GGUF (struct.error, …) must not break the model list
+        return {'head': False, 'arch': None, 'signature': None}
 
 
-def has_head(path):
-    """True when the GGUF at `path` contains built-in MTP / NextN layers."""
+def _facts(path):
     if not path:
-        return False
+        return None
     try:
         resolved = Path(path).resolve()
         stat = resolved.stat()
     except OSError:
-        return False
-    return _has_head_cached(str(resolved), stat.st_size, stat.st_mtime_ns)
+        return None
+    return _inspect_cached(str(resolved), stat.st_size, stat.st_mtime_ns)
+
+
+def has_head(path):
+    """True when the GGUF at `path` contains built-in MTP / NextN layers."""
+    facts = _facts(path)
+    return bool(facts and facts['head'])
+
+
+def find_mtp_file(model_path):
+    """Find a sibling standalone MTP GGUF (e.g. mtp-*.gguf) compatible with `model_path`."""
+    if not model_path:
+        return ''
+    try:
+        resolved = Path(model_path).resolve()
+        if not resolved.is_file():
+            return ''
+    except OSError:
+        return ''
+    main = _facts(resolved)
+    if not main or main['head'] or not main.get('arch'):
+        return ''
+    main_key = os.path.normcase(str(resolved))
+    matches = []
+    try:
+        siblings = list(resolved.parent.glob('*.gguf'))
+    except OSError:
+        return ''
+    for candidate in siblings:
+        try:
+            cand_resolved = candidate.resolve()
+        except OSError:
+            continue
+        if os.path.normcase(str(cand_resolved)) == main_key:
+            continue
+        low = cand_resolved.name.lower()
+        if 'mmproj' in low or 'imatrix' in low or 'mtp' not in low:
+            continue
+        facts = _facts(cand_resolved)
+        if not facts or not facts['head'] or facts['signature'] != main['signature']:
+            continue
+        try:
+            size = cand_resolved.stat().st_size
+        except OSError:
+            size = 0
+        # Prefer higher-precision MTP heads (BF16/F16/Q8_0) and deterministic tie-break by size/name.
+        rank = 3 if ('bf16' in low or 'f16' in low) else 2 if 'q8_0' in low else 1 if 'mtp-' in low else 0
+        matches.append((rank, size, cand_resolved.name.lower(), str(cand_resolved)))
+    if not matches:
+        return ''
+    matches.sort(reverse=True)
+    return matches[0][3]
 
 
 def _same_file(first, second):
@@ -63,11 +120,12 @@ def validate(value, previous=None, require_file=False):
     return result
 
 
-def effective(value, model_path=None):
+def effective(value, model_path=None, allow_external=True):
     """Resolve effective draft settings for `model_path`.
 
     - Absent `value` (or no explicit `enabled` key): auto-enable built-in `draft-mtp`
-      when the model's GGUF carries MTP/NextN layers.
+      when the model's GGUF carries MTP/NextN layers, or a compatible sibling
+      standalone `mtp-*.gguf` file when `allow_external` is True.
     - Explicit `enabled: False`: stays disabled (user choice remembered).
     - `path` pointing at the main model itself: treated as the built-in MTP head
       rather than loading the target weights twice.
@@ -76,6 +134,11 @@ def effective(value, model_path=None):
         if model_path and has_head(model_path):
             merged = {**DEFAULT, **(value or {}), 'enabled': True, 'path': '', 'type': 'draft-mtp'}
             return validate(merged)
+        if allow_external and model_path:
+            mtp_file = find_mtp_file(model_path)
+            if mtp_file:
+                merged = {**DEFAULT, **(value or {}), 'enabled': True, 'path': mtp_file, 'type': 'draft-mtp'}
+                return validate(merged)
         return validate(value or {})
     settings = validate(value)
     if settings['enabled'] and settings['path'] and model_path and _same_file(settings['path'], model_path):
@@ -92,7 +155,7 @@ def infer_type(path):
         feature = inspect(Path(path))
         meta = feature.get('metadata') or {}
         architecture = str(meta.get('general.architecture') or '').lower()
-    except (OSError, ValueError, KeyError, EOFError):
+    except Exception:  # a corrupt GGUF only loses the guess
         architecture = ''
     if 'dspark' in architecture or any('dspark' in k.lower() for k in meta) or 'dspark' in Path(path).name.lower():
         return 'draft-dspark'
@@ -132,7 +195,7 @@ DRAFT_MODEL_FLAGS = ('--draft-model', '--spec-draft-model', '--dflash2')
 def rust_arguments(value, model_path=None, help_text='', explicit_mtp=None):
     """Strata Rust speculative decoding: the built-in MTP head (--mtp N), or a draft file when the engine lists a
     flag for one."""
-    settings = effective(value, model_path)
+    settings = effective(value, model_path, allow_external=False)
     if not settings['enabled']:
         return []
     if settings['path']:
@@ -145,14 +208,15 @@ def rust_arguments(value, model_path=None, help_text='', explicit_mtp=None):
     return ['--mtp', str(min(16, max(1, settings['max'])))]
 
 
-def weight_bytes(value, model_path=None):
-    """Conservative draft weight size for the memory estimate."""
-    settings = effective(value, model_path)
+def weight_bytes(value, model_path=None, allow_external=True):
+    """Conservative draft weight size for the memory estimate. `allow_external` as in effective(): only llama.cpp
+    loads a sibling MTP file on its own."""
+    settings = effective(value, model_path, allow_external=allow_external)
     if not settings['enabled'] or not settings['path']:
         return 0
     try:
         from gguf_catalog import inspect
         facts = inspect(Path(settings['path']))
         return int(facts.get('dense_bytes', 0)) + int(facts.get('expert_bytes', 0))
-    except (OSError, ValueError, KeyError, EOFError):
+    except Exception:  # a corrupt GGUF counts as no extra weights
         return 0

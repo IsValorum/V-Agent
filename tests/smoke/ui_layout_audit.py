@@ -92,7 +92,7 @@ async def audit(core, size, out):
         values = await browser.run("const w=ms=>new Promise(r=>setTimeout(r,ms));const $=id=>document.getElementById(id);"
             "document.querySelectorAll('.fw [data-fw-close]').forEach(b=>b.offsetParent&&b.click());await w(400);"
             "$('mcpBtn').click();await w(900);$('configureMCPs')?.click();await w(2000);"
-            "const n=$('mcpopt-duckduckgo-max_results')||document.querySelector('#mcpOptionsFields input[type=number]');"
+            "const n=$('mcpopt-search-max_results')||document.querySelector('#mcpOptionsFields input[type=number]');"
             "return {value:n?.value,focus:document.activeElement?.id||document.activeElement?.tagName};")
         if not values.get('value'):
             found[('MCP settings show no saved values', '#mcpOptionsFields')] = ('settings-tools', values)
