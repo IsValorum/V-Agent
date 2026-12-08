@@ -63,7 +63,8 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         with patch.object(browser_mcp,'_page',return_value=old_page),patch.object(browser_mcp,'_list_pages',side_effect=pages_calls),patch.object(browser_mcp,'_connect_target',return_value=new_page):
             clicked=json.loads(browser_mcp.click('[data-val-ref="r1"]'))
         self.assertTrue(clicked['new_tab']);self.assertEqual(clicked['url'],'https://www.idealo.es/');self.assertEqual(clicked['tab_index'],1);self.assertEqual(clicked['active_index'],1);self.assertEqual(clicked['tab_count'],2)
-        old_page.evaluate.side_effect=['https://www.bing.com/search?q=b',{'ok':True,'pressed':'Enter','submitted':False},'https://www.bing.com/search?q=new','complete','https://www.bing.com/search?q=new','Bing','Bing results']
+        # First evaluate: press checks that the named selector exists before sending the key.
+        old_page.evaluate.side_effect=[True,'https://www.bing.com/search?q=b',{'ok':True,'pressed':'Enter','submitted':False},'https://www.bing.com/search?q=new','complete','https://www.bing.com/search?q=new','Bing','Bing results']
         with patch.object(browser_mcp,'_page',return_value=old_page),patch.object(browser_mcp,'_list_pages',return_value=[{'id':'t0'}]):
             pressed=json.loads(browser_mcp.press('Enter','input[name=q]'))
         self.assertTrue(pressed['submitted']);self.assertTrue(pressed['navigated']);self.assertEqual(pressed['url'],'https://www.bing.com/search?q=new')

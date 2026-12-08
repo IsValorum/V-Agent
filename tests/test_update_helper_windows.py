@@ -1,8 +1,10 @@
 """Exercise the Windows update handoff with disposable executables, never a real install."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -10,19 +12,45 @@ import tempfile
 import time
 import unittest
 
+import psutil
+
 sys.path.insert(0, 'agent')
 import app_updates
 
-def wait_until_unused(path, seconds=15):
-    """The restarted fake app is launched by the helper and may still be closing when the test ends; its
-    folder cannot be deleted on Windows while the .exe is running (seen on GitHub's runners)."""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            os.rename(path, path)  # fails while the executable is still mapped by a running process
-            return
-        except OSError:
-            time.sleep(.2)
+@contextmanager
+def disposable_folder():
+    """A temporary folder for the fake installer and app, removed even when Windows still holds them.
+
+    The helper restarts the fake V-Agent.exe, which may still be closing when a test ends, and the runner's
+    antivirus may still be scanning the freshly compiled .exe files. Windows refuses to delete a running or
+    open .exe ("Access is denied"), which failed this test now and then on GitHub's runners. The old wait
+    renamed the .exe to itself to detect that, but Windows allows renaming a running .exe, so it never waited.
+    Anything still running from this folder is a fake from the test: it is stopped, and deletion is retried."""
+    root = Path(tempfile.mkdtemp(prefix='va-update-test-'))
+    try:
+        yield root
+    finally:
+        prefix = os.path.normcase(str(root.resolve())) + os.sep
+        deadline = time.monotonic() + 30
+        while True:
+            for process in psutil.process_iter(['exe']):
+                exe = process.info.get('exe') or ''
+                if exe and os.path.normcase(exe).startswith(prefix):
+                    try:
+                        process.kill()
+                        process.wait(timeout=5)
+                    except (psutil.Error, OSError):
+                        pass
+            try:
+                shutil.rmtree(root)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    # Cleaning a temporary folder is not what these tests check; Windows removes it later.
+                    break
+                time.sleep(.3)
 
 
 CSC = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -31,8 +59,7 @@ CSC = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Microsoft.NET/Framework64
 @unittest.skipUnless(sys.platform == 'win32' and CSC.is_file(), 'Windows .NET compiler required')
 class UpdateHelperWindowsTests(unittest.TestCase):
     def test_waits_for_shutdown_installs_silently_and_restarts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with disposable_folder() as root:
             source = root / 'fake.cs'
             source.write_text('using System;using System.IO;using System.Reflection;'
                 '[assembly:AssemblyVersion("9.0.0.0")][assembly:AssemblyInformationalVersion("9.0.0")]'
@@ -68,13 +95,11 @@ class UpdateHelperWindowsTests(unittest.TestCase):
             self.assertTrue((root / 'installed').exists(), log)
             self.assertEqual((root / 'installed').read_text(), '/S /UPDATE')
             self.assertTrue((root / 'started').exists(), log)
-            wait_until_unused(root / 'V-Agent.exe')
 
     def test_the_window_is_built_from_the_texts_and_colours_baked_into_the_script(self):
         """What launch() really sends: the chosen language and theme inside the script, no environment variables
         for them (the helper's environment is not always the core's)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with disposable_folder() as root:
             source = root / 'fake.cs'
             source.write_text('using System;using System.IO;using System.Reflection;'
                 '[assembly:AssemblyVersion("9.0.0.0")][assembly:AssemblyInformationalVersion("9.0.0")]'
@@ -118,11 +143,9 @@ class UpdateHelperWindowsTests(unittest.TestCase):
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
             self.assertTrue((root / 'installed').exists(), log)
             self.assertTrue((root / 'started').exists(), log)
-            wait_until_unused(root / 'V-Agent.exe')
 
     def test_core_left_by_an_earlier_session_is_stopped_before_installing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with disposable_folder() as root:
             fake = root / 'fake.cs'
             fake.write_text('using System;using System.IO;[assembly:System.Reflection.AssemblyInformationalVersion("9.0.0")]'
                 'class P{static int Main(string[] a){var o=Environment.GetEnvironmentVariable(a.Length>0?"TEST_INSTALL":"TEST_START");'
@@ -156,6 +179,5 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                     break
                 time.sleep(.1)
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
-            wait_until_unused(root / 'V-Agent.exe')
             self.assertIn('Stopping v-agent-core', log)
             self.assertTrue((root / 'installed').exists(), log)

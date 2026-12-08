@@ -185,7 +185,12 @@ def fit(messages, window_tokens, *, tools=None, archive=None, force=False):
     target = min(budget * 0.75, before * 0.5) if force and budget else before * 0.5 if force else budget * 0.75
     if force or not budget or chars(current, tools) > target:
         # Shorten everything but the latest steps; if that is not enough, keep only the last call/result.
+        shortened = current
         for keep, everywhere in (((4, False), (2, False), (2, True)) if force else ((6, False), (2, False), (1, True))):
+            if everywhere and not force and budget and shortened is not current and chars(shortened, tools) <= budget:
+                # Already inside the window: the latest call stays whole (the model copies from it for fs_edit).
+                # The last pass is for a latest step that alone does not fit, not for reaching the safety margin.
+                break
             shortened, removed = _shorten_old(current, keep, everywhere)
             if target and chars(shortened, tools) <= target:
                 break
