@@ -4,6 +4,18 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.22
+
+Honest tool messages: every language gets a syntax check, and no tool output misleads the model.
+
+- **Syntax checks for every language (`agent/syntax_fallback.py`):** files in languages with no compiler installed (Kotlin, C#, Go, TypeScript, Swift, Lua, Zig and more) get a generic tree-sitter read that points at likely mistakes, clearly marked as a hint and never as "verified". When the real compiler is installed (rustc, javac, zig, swiftc, glslangValidator...) it decides.
+- **Edits are checked in every language (`fs_edit`):** an edit that breaks a file is refused in all the languages V-Agent can check, fixing one of several errors is no longer refused, and the reply says when the file still has errors it already had.
+- **Clear errors in English for the model:** the visible browser, the shared console, Windows file errors, PowerShell and document reading now answer in English and say what went wrong (a folder that does not exist, a wrong file version id, a read past the end of a file, an unknown web host, an HTTP error, an invalid argument value).
+- **Background jobs and commands:** a stopped job says "stopped" instead of "completed"; a command that hits its time limit no longer shows an invented exit code; the administrator helper stops the whole process tree at its time limit and keeps the partial output.
+- **Documents (`doc_read`):** Excel formulas saved without a calculated value are shown instead of looking empty; page ranges outside the document are refused instead of reading page 1.
+- **Long tasks:** archived steps keep their call/result shape so models no longer imitate them as text; a reply that fills with blank lines is asked to continue once before stopping; shortened old tool output keeps its ending.
+- **Memory estimate:** the n-gram table inside a GGUF is no longer counted as VRAM.
+
 ## 1.2.21
 
 "Install and restart" works again in every language.
