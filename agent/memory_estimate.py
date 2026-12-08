@@ -153,11 +153,15 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
     weights=int(facts.get('dense_bytes',0)+facts.get('expert_bytes',0))
     split=facts.get('split') or {}
     if split.get('other_bytes'):weights+=split['other_bytes']     # the other parts of a split model hold more weights
+    # A table inside the model file (single-file Qwen4) is mapped and read on demand like a split one: not VRAM,
+    # not resident RAM. Without this a model that runs on 6 GB of VRAM was marked as not fitting at all.
+    main_table=min(int(split.get('main_table_bytes') or 0),int(facts.get('dense_bytes',0)))
+    weights-=main_table
     buffers=max(96*2**20,96*2**20+v['ubatch']*max(embed,1024)*32+v['batch']*max(embed,1024)*4)
     if kind=='strata':
         buffers=max(buffers,int((caps or {}).get('prompt_batch',1024)*1.4*2**20))
         # Expert streaming differs fundamentally from all-weights-on-GPU llama.cpp.
-        gpu_weights=int(facts.get('dense_bytes',weights));notes.append('Strata mueve expertos entre RAM y VRAM; la caché de expertos añade consumo variable.')
+        gpu_weights=max(0,int(facts.get('dense_bytes',weights))-main_table);notes.append('Strata mueve expertos entre RAM y VRAM; la caché de expertos añade consumo variable.')
     else:
         ratio=0 if str(gpu_layers)=='0' else min(1,max(0,int(gpu_layers))/max(1,layers)) if str(gpu_layers).isdigit() else 1
         gpu_weights=weights*ratio
@@ -172,7 +176,7 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
         notes.append('Faltan partes del modelo: '+', '.join(split['missing']));total=None;gpu=None
     elif split.get('table_bytes'):
         # Qwen4's n-gram table: mapped and read on demand, so it is neither VRAM nor resident RAM.
-        notes.append('La tabla n-gram (%.1f GB) se lee del disco bajo demanda y no ocupa VRAM.' % (split['table_bytes']/1e9))
+        notes.append('La tabla n-gram (%.1f GB) se lee del disco bajo demanda y no ocupa VRAM.' % (split['table_bytes']/2**30))  # same unit as every other size in the panel
     elif m.get('split.count',1)>1:notes.append('Archivo GGUF dividido: pesos sumados de todas las partes.')
     notes.append('Buffers aproximados; visión, draft, controladores y asignaciones temporales pueden añadir memoria.')
     return {'estimated':True,'weights':weights,'kv':cache,'recurrent':state,'buffers':buffers,'total':total,'gpu_full_offload':gpu,'cpu_weights':weights-gpu_weights,'context_per_slot':context,'slots':slots,'kv_type':kv,'effective':v,'notes':notes,'architecture':a,

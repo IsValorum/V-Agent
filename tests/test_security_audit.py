@@ -114,8 +114,10 @@ class LoopMessageTests(unittest.TestCase):
         text = agent._cierre_bucle(control, '', None)
         self.assertNotIn('Guardar', text)
         self.assertNotIn('versiones sucesivas', text)
-        control.bucle = 'repeated empty output'
-        self.assertIn('respuestas vacías', agent._cierre_bucle(control, '', None))
+        # One reply that turned into blank lines: the message must not say "several empty replies".
+        control.bucle = 'blank output'
+        self.assertIn('solo líneas en blanco', agent._cierre_bucle(control, '', None))
+        self.assertNotIn('varias veces', agent._cierre_bucle(control, '', None))
 
 
 if __name__ == '__main__':

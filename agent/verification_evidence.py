@@ -4,6 +4,8 @@ def evidence(report,kind):
     if kind=='syntax':
         checked=report.get('checked') is True
         status='passed' if checked and report.get('ok') is True else 'failed' if checked and report.get('ok') is False else 'not_run'
+        # A generic parser read the file: something ran, but its verdict is not the compiler's.
+        if status=='not_run' and str((report.get('info') or {}).get('checker') or '').startswith('tree-sitter'):status='inconclusive'
         scope='File syntax only; program behavior and requirements were not tested.'
     elif kind=='project':
         checked=report.get('executed') is True

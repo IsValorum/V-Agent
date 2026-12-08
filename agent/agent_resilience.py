@@ -129,9 +129,12 @@ def _shorten_old(messages, keep_last, calls_everywhere=False):
             continue
         if role == 'tool' and isinstance(message.get('content'), str) and len(message['content']) > 1200:
             text = message['content']
-            message['content'] = (text[:700] + '\n[Older tool output shortened to keep the conversation within the '
-                                  'model\'s context: %d characters removed. Run the tool again if you need the rest.]'
-                                  % (len(text) - 700))
+            # Start and end both stay (results, totals and errors are often at the end). "Run the tool again"
+            # sent Ling Tiny back to the same full read, which was shortened again (2026-12-07): ask for a part.
+            message['content'] = (text[:500] + '\n[... older tool output shortened: %d characters removed from the middle '
+                                  'to keep the conversation within the model\'s context. Repeating the same call brings back the same long '
+                                  'output; to see the missing part, ask for just that part (fs_read with line and '
+                                  'lines, or fs_search for the text you need).]\n' % (len(text) - 700) + text[-200:])
             removed += len(text) - 700
         elif role == 'assistant':
             for call in message.get('tool_calls') or []:
@@ -182,7 +185,7 @@ def fit(messages, window_tokens, *, tools=None, archive=None, force=False):
     target = min(budget * 0.75, before * 0.5) if force and budget else before * 0.5 if force else budget * 0.75
     if force or not budget or chars(current, tools) > target:
         # Shorten everything but the latest steps; if that is not enough, keep only the last call/result.
-        for keep, everywhere in (((4, False), (2, False), (2, True)) if force else ((6, False), (2, False))):
+        for keep, everywhere in (((4, False), (2, False), (2, True)) if force else ((6, False), (2, False), (1, True))):
             shortened, removed = _shorten_old(current, keep, everywhere)
             if target and chars(shortened, tools) <= target:
                 break

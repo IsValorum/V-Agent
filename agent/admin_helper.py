@@ -32,28 +32,53 @@ def execute(command: str, shell: str, timeout: int, cwd: str | None):
         executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         prelude = ("$ProgressPreference = 'SilentlyContinue'; "
                    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                   "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop';" + chr(10))
+                   "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+                   # Error messages in English for the model (Windows writes them in the system language).
+                   "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + chr(10))
         script = prelude + "try { & {" + chr(10) + command + chr(10) + "}" + chr(10) + \
                  "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + chr(10) + \
                  "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }"
         encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         argv = [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded]
     started = time.monotonic()
-    try:
-        result = subprocess.run(argv, cwd=cwd or None, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=timeout,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return {
-            "ok": result.returncode == 0,
-            "exit_code": result.returncode,
-            "stdout": (result.stdout or "")[-200_000:],
-            "stderr": (result.stderr or "")[-50_000:],
-            "elapsed_s": round(time.monotonic() - started, 2),
-            "shell": shell,
-        }
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "exit_code": None, "stdout": "", "stderr": "timeout", "elapsed_s": timeout, "shell": shell}
-
+    # Bytes, read like shell_run's: cmd writes in the console code page, and decoding it as UTF-8 turned every
+    # accented letter of its messages into a replacement character.
+    from shell_hygiene import decode
+    import tempfile
+    # subprocess.run(timeout=) killed only cmd/powershell and then waited for the pipes, which a child program
+    # (ping, a server) kept open: a 3 s limit ran the whole 30 s command. Output goes to files and the whole
+    # process tree is stopped at the limit.
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
+        process = subprocess.Popen(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        timed_out = False
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            subprocess.run([os.path.join(windows, "System32", "taskkill.exe"), "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        out_file.seek(0)
+        err_file.seek(0)
+        stdout, stderr = decode(out_file.read()), decode(err_file.read())
+    if timed_out:
+        return {"ok": False, "exit_code": None, "timed_out": True, "stdout": stdout[-200_000:],
+                "stderr": (stderr[-50_000:] + "\n" if stderr else "")
+                          + f"Timed out after {timeout} s; the command was stopped (the output above is what it printed until then).",
+                "elapsed_s": round(time.monotonic() - started, 2), "shell": shell}
+    return {
+        "ok": process.returncode == 0,
+        "exit_code": process.returncode,
+        "stdout": stdout[-200_000:],
+        "stderr": stderr[-50_000:],
+        "elapsed_s": round(time.monotonic() - started, 2),
+        "shell": shell,
+    }
 
 def main():
     parser = argparse.ArgumentParser()

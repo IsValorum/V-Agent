@@ -55,8 +55,13 @@ def _http_session():
 def validate_public_url(url):
     parsed = urlparse(url)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError('A public http/https URL without credentials is required.')
-    addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
+        raise ValueError(f'A public http/https URL without credentials is required (got {str(url)[:120]!r}).')
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
+    except OSError:
+        # The bare "[Errno 11001] getaddrinfo failed" did not say what was wrong.
+        raise ValueError(f'Could not find the host {parsed.hostname}: the domain does not exist, is misspelled, '
+                         'or there is no internet connection.') from None
     if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
         raise ValueError('Only public internet pages are allowed.')
 
@@ -123,7 +128,12 @@ def read_public_page(url, find_in_page=None):
             if response.is_redirect:
                 current = urljoin(current, response.headers['Location'])
                 continue
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except requests.HTTPError:
+                # "404 Client Error: Not Found for url" read like a tool failure rather than an answer about the page.
+                raise ValueError(f'The site answered HTTP {response.status_code} {response.reason or ""} for {current}: the '
+                                 'page is missing or refused this request; nothing was read.'.replace('  ', ' ')) from None
             content_type = response.headers.get('Content-Type', '').lower()
             url_path = urlparse(current).path
             doc_ext = _infer_doc_ext(url_path, content_type)

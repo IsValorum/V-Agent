@@ -49,7 +49,7 @@ from mcp_options import options
 TOOLS = [
     {"name":"project_map","description":"List project files and key symbols on demand, without reading whole files into context.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":[]}},
     {"name":"file_history","description":"List previous versions of a file, or restore one. Omit revision to list; use a listed revision ID to restore.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"}},"required":["path"]}},
-    {"name":"code_check","description":"Check a file without running it: syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). A directory, or a listed project check ID plus run=true, runs the project's own checks (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
+    {"name":"code_check","description":"Check a file without running it: syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). Languages without a compiler here get only a generic syntax read (ok:null, advisory). A directory lists the project's own checks without running them; run=true with a listed check ID runs one (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
     {"name": "draft_resume", "description": "Resume the latest saved draft in this conversation without regenerating it. Takes no arguments.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "fs_list", "description": "List a directory.",
@@ -89,7 +89,7 @@ TOOLS = [
                        "old_text": {"type": "string"}, "new_text": {"type": "string"},
                        "all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}}},
          "required": ["path"]}},
-    {"name": "web_render", "description": "Render HTML; report console errors and scene/camera/instance diagnostics. Not a visual quality guarantee.",
+    {"name": "web_render", "description": "Render HTML; report console errors, console.log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. index.html), or an absolute PC path when Full-PC access is enabled."},
          "wait_ms": {"type": "integer", "minimum": 500, "maximum": 40000,
@@ -115,7 +115,7 @@ TOOLS = [
          "recursive": {"type": "boolean", "description": "Required for non-empty directory delete/copy."},
          "overwrite": {"type": "boolean", "description": "Replace destination if it exists."}},
          "required": ["action", "path"]}},
-    {"name": "fs_copy", "description": "Copy existing text without retyping. mode: new=create, insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves. Omit line/end_line for the whole file.",
+    {"name": "fs_copy", "description": "Copy existing text without retyping. mode: new=create the destination (an existing destination is replaced whole), insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves. Omit line/end_line for the whole file.",
      "inputSchema": {"type": "object", "properties": {
          "source": {"type": "string", "description": "Source path."},
          "destination": {"type": "string", "description": "Destination path."},
@@ -227,7 +227,9 @@ def _background_argv(command: str, mode: str):
         nl = chr(10)
         script = ("$ProgressPreference = 'SilentlyContinue'; "
                   "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                  "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop';" + nl +
+                  "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+                  # Error messages in English for the model (Windows writes them in the system language).
+                  "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + nl +
                   "try { & {" + nl + command + nl + "}" + nl +
                   "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + nl +
                   "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
@@ -318,8 +320,10 @@ def _job_new_text(job):
 
 def _job_view(job, include_output=True):
     code = job["process"].poll()
-    view = {"job_id": job["id"], "status": "running" if code is None else "completed",
-            "exit_code": code, "chars": job["chars"], "elapsed_s": round(time.time() - job["started"], 1)}
+    # A job ended by job_stop was "completed" with taskkill's exit code 1, as if the program had finished and failed.
+    stopped = code is not None and job.get("stopped")
+    view = {"job_id": job["id"], "status": "running" if code is None else "stopped" if stopped else "completed",
+            "exit_code": None if stopped else code, "chars": job["chars"], "elapsed_s": round(time.time() - job["started"], 1)}
     if include_output:
         import shell_hygiene
         text = _job_new_text(job)
@@ -395,6 +399,7 @@ def job_list(args):
 def job_stop(args):
     job = _job(args.get("job_id"))
     if job["process"].poll() is None:
+        job["stopped"] = True
         try:
             subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
                             "/F", "/T", "/PID", str(job["process"].pid)],
@@ -515,7 +520,9 @@ def shell_run(args, policy=None):
             pass
     out = shell_hygiene.clean(shell_hygiene.decode(stdout)).strip()
     err = shell_hygiene.clean(shell_hygiene.decode(stderr)).strip()
-    result = f"exit={p.returncode}\nshell={mode}\ncwd={cwd}\n[stdout]\n" + (out or "(no output)")
+    # A command killed at its time limit has no exit code of its own: the 1 taskkill leaves read as the program's.
+    exit_text = "none (stopped at the time limit)" if timed_out else p.returncode
+    result = f"exit={exit_text}\nshell={mode}\ncwd={cwd}\n[stdout]\n" + (out or "(no output)")
     if err:
         result += "\n[stderr]\n" + err
     result = shell_hygiene.fit_output(result, options("pc")["max_result_chars"], lambda text: _save_output(policy, text))
@@ -587,9 +594,32 @@ def _cercanas(texto, viejo):
             "exact original text, including indentation." % "\n".join(pistas[:3]))
 
 
+def _sin_numeros(texto):
+    """The message without its line and column numbers: the same error moved by an edit is not a new one."""
+    return re.sub(r"\d+", "#", str(texto))
+
+
 def _errores_nuevos(antes, despues):
-    """Los errores de la version nueva que no estaban ya en la anterior (umbral de SWE-agent)."""
-    return [e for e in despues.get("errores", []) if e not in set(antes.get("errores", []))]
+    """Los errores de la version nueva que no estaban ya en la anterior (umbral de SWE-agent).
+
+    Compared without numbers: an edit that adds lines above an existing error moves its line number, and that
+    error was reported as "introduced" by the edit and the edit refused."""
+    # A compiler returns all its diagnostics in one text (rustc, javac): compared whole, fixing one of two errors
+    # changed the text and the fix was refused as "new errors". Compared line by line, only lines naming an error.
+    def partes(e):
+        # Only the lines that name an error, without the totals ("aborting due to 2 previous errors" became
+        # "1 previous error" when one of two errors was fixed, and that fix was refused as a new error).
+        lineas = [l.strip() for l in str(e).splitlines()
+                  if re.search(r"(?i)\berror\b", l) and not re.search(r"(?i)aborting due to|^\s*\d+\s+errors?\s*$|could not compile", l)]
+        return {_sin_numeros(l) for l in lineas} or {_sin_numeros(e)}
+    previos = set().union(*[partes(e) for e in antes.get("errores", [])]) if antes.get("errores") else set()
+    return [e for e in despues.get("errores", []) if not partes(e) <= previos]
+
+
+def syntax_fallback_caveat(path):
+    import syntax_fallback
+    nombre = syntax_fallback.GRAMMARS.get(os.path.splitext(str(path))[1].lower(), (None, None, "this language"))[2]
+    return syntax_fallback.CAVEAT % nombre
 
 
 def aviso_escritura(path, contenido):
@@ -961,6 +991,35 @@ def syntax_report(path):
     return '\nSyntax or static check failed; file is saved. Fix only the failing block with fs_edit: '+ ' | '.join(report.get('errores') or report.get('avisos') or [])[:1200]
 
 
+_UI_TEXT = None
+
+
+def _english(message):
+    """The visible browser and console report errors for the user (Spanish, or already translated by the page);
+    the model reads English, taken from the same UI catalog."""
+    global _UI_TEXT
+    message = str(message or '').strip()
+    if _UI_TEXT is None:
+        _UI_TEXT = {}
+        from runtime_paths import SOURCE_ROOT, UI_DIST
+        for file in (SOURCE_ROOT / 'agent' / 'ui' / 'locales.json', UI_DIST / 'assets' / 'locales.json'):
+            try:
+                catalog = json.loads(file.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            for key, row in catalog.items():
+                if isinstance(row, dict) and row.get('en'):
+                    for text in (key, *row.values()):
+                        _UI_TEXT.setdefault(str(text).strip(), row['en'])
+            break
+    if message in _UI_TEXT:
+        return _UI_TEXT[message]
+    for spanish, english in (('Respuesta de navegador no válida: ', 'Invalid browser response: '),):
+        if message.startswith(spanish):
+            return english + message[len(spanish):]
+    return message
+
+
 def _local_json(path, body=None, timeout=15):
     port = os.environ.get('STRATA_HARNESS_PORT', '19380')
     origin = 'http://127.0.0.1:' + str(port)
@@ -977,7 +1036,7 @@ def _local_json(path, body=None, timeout=15):
             payload = json.loads(error.read().decode('utf8'))
         except Exception:
             payload = {}
-        raise ValueError(payload.get('error') or ('HTTP ' + str(error.code)))
+        raise ValueError(_english(payload.get('error')) or ('HTTP ' + str(error.code)))
     except urllib.error.URLError as error:
         if '/console' in path:
             hint = 'Use pc__shell_run to run commands directly.'
@@ -985,7 +1044,10 @@ def _local_json(path, body=None, timeout=15):
         else:
             hint = 'Use autobrowser__* for headless browser automation or web__http_request to fetch URLs.'
             target = 'Visible V-Agent browser'
-        raise ValueError(f'{target} is unavailable at 127.0.0.1:{port} ({error.reason}). {hint}')
+        reason = ('connection refused: the V-Agent app is not running or not ready' if isinstance(error.reason, ConnectionRefusedError)
+                  else 'timed out' if isinstance(error.reason, TimeoutError)
+                  else error.reason if isinstance(error.reason, str) else type(error.reason).__name__)
+        raise ValueError(f'{target} is unavailable at 127.0.0.1:{port} ({reason}). {hint}')
 
 
 _TRACKING_PARAMS = frozenset({
@@ -1304,7 +1366,15 @@ def call(name, args, *, full_access=False, policy=None):
         return project_map(policy,args.get('path') or '.',full_access)
     if name == "file_history":
         path=policy.path(args.get('path'),full_access)
-        return json.dumps(VERSIONS.restore(path,policy.root,args['revision']) if args.get('revision') else VERSIONS.describe(path,policy.root),ensure_ascii=False)
+        if args.get('revision'):
+            known=[entry['id'] for entry in VERSIONS.history(path,policy.root)]
+            if not known:
+                raise ValueError(f"{args.get('path')} has no saved earlier versions in this conversation; nothing to restore.")
+            if args['revision'] not in known:
+                raise ValueError(f"Revision {args['revision']} is not a saved version of {args.get('path')}. "
+                                 "Call file_history without revision to list the versions and pick one of their ids.")
+            return json.dumps(VERSIONS.restore(path,policy.root,args['revision']),ensure_ascii=False)
+        return json.dumps(VERSIONS.describe(path,policy.root),ensure_ascii=False)
     if name == "code_check":
         import verify
         path=policy.path(args.get('path'),full_access)
@@ -1432,6 +1502,9 @@ def call(name, args, *, full_access=False, policy=None):
                     "line text (without its line number) into old_text of fs_edit.]"
                     % (inicio, inicio + len(corte) - 1, total, siguiente) if siguiente <= total else
                     "\n[end of file: %d lines]" % total)
+            if args.get("linea") is not None and int(args["linea"]) > total:
+                guia = ("\n[line %d is past the end of the file, which has %d lines; shown from line %d to the end.]"
+                        % (int(args["linea"]), total, inicio))
             return prefix_note + (cuerpo or "(empty)") + guia
         if args.get("max_chars") is not None and int(args["max_chars"]) < 1:
             raise ValueError("max_chars must be >= 1.")
@@ -1443,7 +1516,20 @@ def call(name, args, *, full_access=False, policy=None):
         offset = max(0, int(args.get("offset") or 0))
         content = texto_completo[offset:offset + n]
         more = offset + len(content) < len(texto_completo)
-        return prefix_note + content + (f"\n[Continue: fs_read offset={offset + len(content)} max_chars={n}]" if more else "")
+        if offset and offset >= len(texto_completo):
+            return prefix_note + (f"[offset {offset} is past the end of the file, which has {len(texto_completo)} "
+                                  "characters; nothing more to read.]")
+        if not more:
+            # The last part of a file read in parts says so; an empty-looking end was taken for a failed read.
+            return prefix_note + content + (f"\n[end of file: characters {offset}-{len(texto_completo)} of "
+                                            f"{len(texto_completo)}]" if offset else "")
+        # How much there is, not only where to continue: without the size Ling Tiny guessed offsets to reach a
+        # file's last line (2026-12-07).
+        total_lineas = texto_completo.count("\n") + (0 if texto_completo.endswith("\n") else 1)
+        return prefix_note + content + (
+            f"\n[characters {offset}-{offset + len(content)} of {len(texto_completo)} ({total_lineas} lines). "
+            f"Continue: fs_read offset={offset + len(content)} max_chars={n}; or read by line number, e.g. the last "
+            f"lines with fs_read(path, line={max(1, total_lineas - 19)}, lines=20).]")
     if name == "doc_read":
         path = policy.path(args["path"], full_access)
         from doc_extractor import extract_file
@@ -1465,6 +1551,10 @@ def call(name, args, *, full_access=False, policy=None):
         path = policy.path(args["path"], full_access)
         if os.path.isdir(path):
             raise ValueError(f"{path} is an existing directory, not a file; pass a file path to fs_write.")
+        if args["path"].rstrip().endswith(("/", "\\")):
+            # "newdir/" became a file named newdir.
+            raise ValueError(f"{args['path']} ends with a slash, which names a folder; give the file name (for example "
+                             f"{args['path'].rstrip().rstrip('/').rstrip(chr(92))}/index.html). Folders are created automatically.")
         existia = os.path.exists(path)
         VERSIONS.capture(path,policy.root)
         parent = os.path.dirname(os.path.abspath(path))
@@ -1494,9 +1584,13 @@ def call(name, args, *, full_access=False, policy=None):
         if not isinstance(args.get("path"), str) or not args["path"].strip():
             raise ValueError("path must be a non-empty file path")
         lote = args.get("edits")
+        en_lista = lote is not None
         if lote is None:
             lote = [{"old_text": args.get("old_text"), "new_text": args.get("new_text"),
                      "all": args.get("all")}]
+        elif isinstance(lote, list) and args.get("old_text") is not None:
+            # Both forms in one call: old_text/new_text used to be dropped without a word while edits ran.
+            lote = [{"old_text": args.get("old_text"), "new_text": args.get("new_text"), "all": args.get("all")}] + lote
         if not isinstance(lote, list) or not lote:
             raise ValueError('edits must be a non-empty list of {"old_text","new_text"}')
         if len(lote) > 12:
@@ -1520,7 +1614,7 @@ def call(name, args, *, full_access=False, policy=None):
         # en una, no se queda con el fichero a medias.
         candidato, detalles = texto, []
         for i, e in enumerate(lote, 1):
-            etiqueta = "edit %d of %d" % (i, len(lote)) if len(lote) > 1 else "old_text"
+            etiqueta = ("edit %d of %d" % (i, len(lote)) if len(lote) > 1 else "edits[0]" if en_lista else "this edit")
             if not isinstance(e, dict):
                 raise ValueError("%s: each edit must be an object with old_text and new_text" % etiqueta)
             viejo, nuevo = e.get("old_text"), e.get("new_text")
@@ -1530,13 +1624,26 @@ def call(name, args, *, full_access=False, policy=None):
                 raise ValueError("%s: new_text must be a string (use empty string to delete)" % etiqueta)
             spans, modo = _busca(candidato, viejo)
             if not spans:
-                raise ValueError("NOT APPLIED (%s): old_text was not found in %s (%d lines).%s"
-                                 % (etiqueta, os.path.basename(path), candidato.count(chr(10)) + 1,
-                                    _cercanas(candidato, viejo)))
+                # Lines and similar text from the file ON DISK: the batch is not written, so numbers from the
+                # half-edited copy (earlier edits of this batch applied) pointed the model at lines that do not
+                # exist in the file it then read (2026-12-07, a Qwen4 run that never finished).
+                antes_del_lote = _busca(texto, viejo)[0] if i > 1 else []
+                if antes_del_lote:
+                    pista = (" The text IS in the file (line %d), but an earlier edit of this same batch already "
+                             "changed it: merge those two edits into one." % _raya(texto, antes_del_lote[0][0]))
+                else:
+                    pista = _cercanas(texto, viejo)
+                raise ValueError("NOT APPLIED (%s): old_text was not found in %s (%d lines). Nothing was changed: "
+                                 "the file is exactly as it was before this call.%s"
+                                 % (etiqueta, os.path.basename(path), texto.count(chr(10)) + 1, pista))
             if len(spans) > 1 and not e.get("all"):
-                rayas = ", ".join(str(_raya(candidato, x)) for x, _ in spans[:8])
-                raise ValueError("NOT APPLIED (%s): old_text appears %d times (lines %s). Include more "
-                                 "surrounding context so it is unique, or pass all=true." % (etiqueta, len(spans), rayas))
+                # Count and lines from the file on disk, as the model will read it (earlier edits of the batch
+                # are not written); the half-edited copy only when the repeats come from those edits.
+                en_disco = _busca(texto, viejo)[0]
+                fuente, vistos = (texto, en_disco) if len(en_disco) > 1 else (candidato, spans)
+                rayas = ", ".join(str(_raya(fuente, x)) for x, _ in vistos[:8])
+                raise ValueError("NOT APPLIED (%s): old_text appears %d times (lines %s). Nothing was changed. Include "
+                                 "more surrounding context so it is unique, or pass all=true." % (etiqueta, len(vistos), rayas))
             cursor, partes, aplicadas = 0, [], 0
             for a, b in spans:
                 if a < cursor:
@@ -1553,22 +1660,51 @@ def call(name, args, *, full_access=False, policy=None):
         primera_linea = min(d[2] for d in detalles)
         aviso = ""
         extension = os.path.splitext(str(path))[1].lower()
-        if extension in (".html", ".htm", ".js", ".mjs", ".cjs", ".py", ".json"):
+        try:
+            import verify
+            # Every language verify.py knows, not only web and Python: an edit that broke a .rs file came back
+            # with no check line at all, and silence read as success (2026-12-08).
+            verificable = extension in (".html", ".htm") or extension in verify.COMPROBABLES
+        except ImportError:
+            verificable = False
+            aviso = " | (check skipped: missing agent/verify.py)"
+        if verificable:
             try:
-                import verify
                 antes = verify.verificar_contenido(texto, path)
                 despues = verify.verificar_contenido(candidato, path)
                 nuevos = _errores_nuevos(antes, despues)
                 if nuevos:
                     # SWE-agent: if the edit introduces errors, reject it and pinpoint where to fix.
-                    raise ValueError("NOT APPLIED: the change introduces errors not present in the original file: "
-                                     + " | ".join(str(n)[:180] for n in nuevos[:4])
-                                     + "\nYour edit is around line %d; inspect that region with "
+                    raise ValueError("NOT APPLIED (nothing was changed): the change would introduce errors not "
+                                     "present in the original file (line numbers of the edited version): "
+                                     + " | ".join(str(n)[:600 if len(nuevos) == 1 else 240] for n in nuevos[:4])
+                                     + "\nYour edit is around line %d of the file; inspect that region with "
                                        "fs_read(path, line=%d, lines=24) and fix only that block."
                                        % (primera_linea, max(1, primera_linea - 9)))
-                aviso = " | verified: no new errors"
-            except ImportError:
-                aviso = " | (check skipped: missing agent/verify.py)"
+                if despues.get("checked") is False or despues.get("ok") is None:
+                    # Nothing could check the new version (no browser, no compiler): saying "verified" here
+                    # was a claim with no check behind it.
+                    avisos = list(despues.get("avisos") or [])
+                    aviso = " | not checked: " + ((avisos[0] if avisos else "") or "no checker available")[:200]
+                    # Compared on the note's first line without numbers: the source line shown under it changes with
+                    # any edit nearby, and an old problem next to a correct edit was reported as new.
+                    clave = lambda a: _sin_numeros(str(a).split("\n", 1)[0])
+                    vistos = {clave(a) for a in antes.get("avisos") or []}
+                    nuevas = [a for a in avisos if str(a).startswith("line ") and "possible syntax problem" in a
+                              and clave(a) not in vistos]
+                    if nuevas:
+                        aviso += ("\nAfter this edit, a generic read (%s) finds possible syntax problems that were not "
+                                  "there before; look at:\n" % (syntax_fallback_caveat(path)) + "\n".join(nuevas[:3]))
+                elif despues.get("errores"):
+                    # "verified: no new errors" on a file that still fails read as "the file is fine".
+                    aviso = (" | no new errors, but the file still has errors that were already there before this "
+                             "edit: " + str(despues["errores"][0])[:400])
+                else:
+                    aviso = " | verified: no new errors"
+            except ValueError:
+                raise
+            except Exception as error:
+                aviso = " | (check could not run: %s)" % str(error)[:120]
         prueba = ""
         if extension in (".html", ".htm") and os.environ.get("STRATA_AGENT_EDIT_BROWSER", "0") == "1":
             try:
@@ -1641,7 +1777,8 @@ def call(name, args, *, full_access=False, policy=None):
             raise ValueError("test environment is unavailable: %s" % str(error)[:120])
         informe = render_check.resumen(path,
                                        espera_ms=int(args.get("espera_ms") or 2200),
-                                       pintura=bool(args.get("pintura")),diagnostics=args.get('diagnostics',True) is not False)
+                                       pintura=bool(args.get("pintura")),diagnostics=args.get('diagnostics',True) is not False,
+                                       page_output=True)
         texto = informe.get("resumen") or json.dumps(informe, ensure_ascii=False)[:600]
         if informe.get("error"):
             # NO es un fallo de la pagina: es el entorno, que no llego a verla terminar. Una escena
@@ -1658,11 +1795,18 @@ def call(name, args, *, full_access=False, policy=None):
     if name == "fs_search":
         import fnmatch
         base = policy.path(args.get("path") or ".", full_access)
+        if not os.path.exists(base):
+            # An empty result here read as "the text is not in the project".
+            raise ValueError(f"{args.get('path')} does not exist, so nothing was searched. Check the folder with fs_list.")
         pattern = str(args.get("glob") or "**/*")
         needle = args.get("contains")
         regex = bool(args.get("regex"))
         flags = 0 if args.get("case_sensitive") else re.IGNORECASE
-        matcher = re.compile(str(needle), flags) if regex and needle is not None else None
+        try:
+            matcher = re.compile(str(needle), flags) if regex and needle is not None else None
+        except re.error as error:
+            raise ValueError(f"contains is not a valid regular expression ({error}); escape special characters or "
+                             "leave regex off to search the literal text.") from None
         limit = max(1, min(int(args.get("max_results") or 80), 500))
         max_file = max(1024, min(int(args.get("max_file_bytes") or 2_000_000), 5_000_000))
         files, matches, truncated = [], [], False
@@ -1728,6 +1872,10 @@ def call(name, args, *, full_access=False, policy=None):
         action = str(args.get("action") or "")
         source = policy.path(args.get("path"), full_access)
         if action == "mkdir":
+            if source.is_dir():
+                return "already exists (nothing changed): " + str(source)
+            if source.exists():
+                raise ValueError(f"{source} already exists as a file, so no folder was created there.")
             source.mkdir(parents=True, exist_ok=True)
             return "created: " + str(source)
         if source == policy.root:
@@ -1849,10 +1997,24 @@ def call(name, args, *, full_access=False, policy=None):
         try:
             g = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
                                 "--format=csv,noheader"], capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            if g.stdout.strip():
-                lines.append("GPU: " + g.stdout.strip())
+            for row in g.stdout.strip().splitlines():
+                parts = [part.strip() for part in row.split(",")]
+                # Bare "0 MiB, 6141 MiB, 0 %" left the model to guess which number was used and which was total.
+                lines.append(f"GPU: {parts[0]}, VRAM used {parts[1]} of {parts[2]}, load {parts[3]}" if len(parts) == 4
+                             else "GPU: " + row.strip())
         except Exception:
             pass
+        if not any(line.startswith("GPU:") for line in lines) and os.name == "nt":
+            # Without nvidia-smi (AMD, Intel) the GPU was simply missing from the answer.
+            try:
+                g = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                    "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }"],
+                                   capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                for name in g.stdout.splitlines():
+                    if name.strip():
+                        lines.append("GPU: " + name.strip() + " (memory use not available without nvidia-smi)")
+            except Exception:
+                pass
         return "\n".join(lines)
     raise ValueError("unknown tool: " + name)
 
@@ -1888,10 +2050,29 @@ def _execute_request(params):
     except Exception as error:
         # A missing argument raised KeyError and reached the model as just "'path'": say what to fix.
         message = (f'Missing required argument "{error.args[0]}". Call the tool again with it.'
-                   if isinstance(error, KeyError) and error.args else str(error))
+                   if isinstance(error, KeyError) and error.args else _os_error_en(error) or _english(str(error)))
         result = ok(message)
         result['isError'] = True
         return result
+
+
+def _os_error_en(error):
+    """Windows writes its file errors in the system language ("El sistema no puede encontrar el archivo..."),
+    and the model reads English: the common ones are said in English with the path, the rest are left as they are."""
+    if not isinstance(error, OSError):
+        return None
+    where = error.filename if error.filename else ""
+    if isinstance(error, FileNotFoundError):
+        return "File or folder not found: %s. Check the name with fs_list or fs_search." % where
+    if isinstance(error, PermissionError):
+        return "Access denied by Windows: %s (the file may be open in another program or read-only)." % where
+    if isinstance(error, IsADirectoryError):
+        return "%s is a folder, not a file; use fs_list to see what it contains." % where
+    if isinstance(error, NotADirectoryError):
+        return "%s is not a folder." % where
+    if isinstance(error, FileExistsError):
+        return "%s already exists." % where
+    return None
 
 
 def main():

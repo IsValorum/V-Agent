@@ -183,6 +183,22 @@ class Qwen4SupportTests(unittest.TestCase):
         # Only the full-attention layers keep a KV cache (one of four here).
         self.assertTrue(any('híbrida' in note for note in result['notes']))
 
+    def test_a_table_inside_a_single_file_is_not_vram_or_resident_ram(self):
+        """Single-file Qwen4 quants carry the table next to the model: it was counted as VRAM and RAM, so a
+        model that runs on 6 GB of VRAM was marked as not fitting."""
+        single = write_gguf(self.folder / 'Qwen4-single.gguf', MODEL_META, MODEL_TENSORS + TABLE_TENSORS)
+        split = engram.describe(single)
+        self.assertEqual(split['parts'], 1)
+        self.assertGreater(split['main_table_bytes'], 0)
+        self.assertEqual(split['table_bytes'], split['main_table_bytes'])
+        caps = {'checkpoints': True, 'fit': True, 'batch': 512, 'ubatch': 128}
+        facts = gguf_catalog.inspect(single)
+        with_table = estimate_facts({**facts, 'split': split}, 32768, 'fp16', {}, 'strata', 'auto', caps)
+        counted = estimate_facts({**facts, 'split': {**split, 'main_table_bytes': 0}}, 32768, 'fp16', {}, 'strata', 'auto', caps)
+        self.assertEqual(counted['weights'] - with_table['weights'], split['main_table_bytes'])
+        self.assertEqual(counted['gpu_full_offload'] - with_table['gpu_full_offload'], split['main_table_bytes'])
+        self.assertTrue(any('tabla n-gram' in note for note in with_table['notes']))
+
     def test_a_missing_part_withholds_the_estimate(self):
         facts = {**gguf_catalog.inspect(self.model), 'split': {**engram.describe(self.model), 'missing': ['x.gguf']}}
         caps = {'checkpoints': True, 'fit': True, 'batch': 512, 'ubatch': 128}

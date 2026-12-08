@@ -18,6 +18,13 @@ datas+=collect_data_files('mcp');hidden+=collect_submodules('mcp',filter=lambda 
 for package in ('huggingface_hub','ddgs','trafilatura','websockets','pypdf','pdfplumber','pdfminer','pypdfium2','docx','openpyxl','pptx','et_xmlfile','xlsxwriter'):
     data,libs,modules=collect_all(package);datas+=data;binaries+=libs;hidden+=modules
 hidden+=collect_submodules('pyflakes')  # code_check: static analysis of Python
+# code_check without a compiler: tree-sitter and the grammars listed in agent/syntax_fallback.py (compiled .pyd each).
+hidden.append('syntax_fallback')
+for package in ('tree_sitter','tree_sitter_c','tree_sitter_cpp','tree_sitter_c_sharp','tree_sitter_rust','tree_sitter_go',
+                'tree_sitter_java','tree_sitter_kotlin','tree_sitter_swift','tree_sitter_typescript','tree_sitter_php',
+                'tree_sitter_ruby','tree_sitter_lua','tree_sitter_bash','tree_sitter_css','tree_sitter_zig','tree_sitter_scala',
+                'tree_sitter_haskell','tree_sitter_glsl','tree_sitter_sql'):
+    data,libs,modules=collect_all(package);datas+=data;binaries+=libs;hidden+=modules
 hidden+=collect_submodules('serve',filter=lambda name:not name.split('.')[-1].startswith('test_'))
 a=Analysis([str(root/'backend.py')],pathex=[str(root),str(root/'agent'),str(root/'tools'),str(root/'web_mcp')],
            binaries=binaries,datas=datas,hiddenimports=hidden,hookspath=[],runtime_hooks=[],excludes=['pytest','IPython','torch','tensorflow','matplotlib','PyQt5','PyQt6'])

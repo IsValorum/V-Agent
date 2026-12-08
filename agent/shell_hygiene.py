@@ -188,7 +188,8 @@ def failure_hint(command, output, timed_out=False, sandboxed=False):
     if _GIT_AUTH.search(text):
         return ('\n[hint] Git needs credentials and cannot ask for them here (no keyboard, no login window). Use a public '
                 'URL, or ask the user to sign in to Git first.')
-    if _NO_STDIN.search(text):
+    # cmd's own prompts (set /p, pause, choice) fail silently with no keyboard: only the prompt text was printed.
+    if _NO_STDIN.search(text) or re.search(r'(?im)(^\s*|[&|(]\s*)(set\s+/p\b|pause\b|choice\b)', stripped):
         return ('\n[hint] Commands run without keyboard input. Pass the answers as arguments or flags (for example '
                 '--yes / -y / --non-interactive), or pipe them in (echo y| command).')
     return ''

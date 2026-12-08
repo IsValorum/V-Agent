@@ -104,6 +104,10 @@ _CONT_RE = re.compile(
 )
 
 
+# What a reply looks like when the model writes a tool call as text in the shape of an archived batch.
+_FAKE_CALL_RE = re.compile(r'\[Archived tool data|\{\s*"file"\s*:\s*"context/[0-9a-f]+\.json"\s*,\s*"calls"\s*:')
+
+
 _PROMISE_TO_ACT_RE = re.compile(
     r"\b(?:"
     r"voy\s+a\s+(?:escribir|crear|editar|modificar|corregir|completar|leer|revisar|guardar|ejecutar|verificar|probar|copiar|buscar|investigar|intentar|reintentar|comprobar|actualizar|a[ñn]adir|abrir|reparar|terminar|continuar\s+con)|"
@@ -158,7 +162,14 @@ def _should_nudge_incomplete_turn(content, messages, tools, workspace, wrote_fil
                 return True, "draft", target_hint
             if not draft_nudged and (resume_draft_flag or _is_continuation_request(last_user, target_hint)):
                 return True, "draft", target_hint
+    # A call written as text in the format of an archived batch: not a call, and not an answer either.
+    if _FAKE_CALL_RE.search(clean):
+        return True, "fake_call", ""
     if _PROMISE_TO_ACT_RE.search(clean):
+        return True, "promise", ""
+    # "Let me compact the probe output to a summary that fits:" and nothing after it: a reply that ends by
+    # announcing a step is not an answer, whatever verb it uses.
+    if clean.endswith(":"):
         return True, "promise", ""
     if last_round_failed:
         return True, "failed", ""
@@ -312,8 +323,9 @@ def _cierre_bucle(control, previo, guardado_en_turno):
         cierre = ("No se guardó nada en este turno. Revisa el último resultado en la lista de "
                   "herramientas o pide el siguiente paso de forma concreta (qué archivo y qué cambio).")
     motivo = control.bucle or "un bucle"
-    if motivo == "repeated empty output":
-        motivo = "el modelo devolvió respuestas vacías varias veces seguidas"
+    if motivo in ("blank output", "repeated empty output"):
+        # One reply that turned into blank lines, not several empty replies: say what happened.
+        motivo = "el modelo se quedó escribiendo solo líneas en blanco"
     recado = "\n\n(Se cortó la respuesta: " + motivo + ". " + cierre + ")"
     return (previo + recado) if previo else recado.strip()
 
@@ -1870,6 +1882,7 @@ def _run_chat_stream(body, control=None):
     else:
         archivar = None
     reintentos_turno = 0
+    lineas_en_blanco = 0          # replies of this turn that ran into blank lines and were cut
     if user_suffix:
         yield {"type": "prompt_suffix", "text": user_suffix}
     for rnd in range(rounds):
@@ -1914,7 +1927,7 @@ def _run_chat_stream(body, control=None):
                     if b'"reasoning_content"' not in trozo and b'"reasoning"' not in trozo and re.search(rb'"content"\s*:\s*"(?:(?:\\[nrt])|\s)*"',trozo):empty_frames+=1
                     elif b'"content"' in trozo:empty_frames=0
                     if empty_frames>64:
-                        control.bucle='repeated empty output'
+                        control.bucle='blank output'
                         yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
                         return
                     yield trozo
@@ -1959,6 +1972,7 @@ def _run_chat_stream(body, control=None):
             finish_reason = None
             content_parts = []
             blank_tail = 0
+            corte_blanco = False
             reasoning_parts = []
             f_content, f_reason = CallFilter(), CallFilter()   # para que la marca cruda no se vea ni un instante
             stream = engine_chat_stream(payload, control)
@@ -2005,7 +2019,16 @@ def _run_chat_stream(body, control=None):
                         fragment=d["content"]
                         blank_tail=0 if fragment.strip() else blank_tail+fragment.count("\n")
                         if blank_tail>64:
-                            control.bucle="repeated empty output";finish_reason="tool_loop";break
+                            # A reply that runs into blank lines (Ling Tiny right after a context trim, 2026-12-07)
+                            # is cut there and the model is asked to go on: ending the whole turn at the first one
+                            # lost a task that was half done. A second one in the same turn ends it.
+                            lineas_en_blanco+=1;corte_blanco=True
+                            content_parts=["".join(content_parts).rstrip()]
+                            if lineas_en_blanco>=2 or not tools or rnd>=rounds-1:
+                                control.bucle="blank output";finish_reason="tool_loop"
+                            else:
+                                finish_reason="stop"
+                            break
                         content_parts.append(d["content"])
                         show = f_content.feed(d["content"])
                         if show:
@@ -2280,6 +2303,8 @@ def _run_chat_stream(body, control=None):
                     llamadas, last_round_failed, bool(body.get("resume_draft")), action_nudges,
                     draft_nudged=draft_nudged,
                 )
+                if corte_blanco and not should_nudge and action_nudges < 3:
+                    should_nudge, nudge_kind = True, "blank"
                 if should_nudge:
                     action_nudges += 1
                     last_round_failed = False
@@ -2290,6 +2315,19 @@ def _run_chat_stream(body, control=None):
                             "Do not narrate what you will do — call pc__draft_resume() or read the recovered file with "
                             "pc__fs_read right now, copy it with pc__fs_copy(source=..., destination=%r, mode='new'), "
                             "and finish the missing ending with pc__fs_edit.]" % (target_hint, target_hint)
+                        )
+                    elif nudge_kind == "fake_call":
+                        # Keep only what came before the imitation, so the history does not teach the format again.
+                        content = _FAKE_CALL_RE.split(content, 1)[0].rstrip()
+                        msg_nudge = (
+                            "[Recovery: you wrote a tool call as text (the archived-batch record), so nothing ran. "
+                            "Archived records only describe earlier rounds; they are not a way to call tools. "
+                            "Call the tool now through the normal tool-call interface.]"
+                        )
+                    elif nudge_kind == "blank":
+                        msg_nudge = (
+                            "[Recovery: your previous reply ran into blank lines and was cut off there. Continue the "
+                            "task now: call the next tool, or give your final answer if everything is done.]"
                         )
                     elif nudge_kind == "promise":
                         msg_nudge = (

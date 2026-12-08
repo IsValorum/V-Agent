@@ -731,7 +731,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
             for full_pc in (False, True):
                 chunk = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'offset': 0, 'max_chars': 12000}, full_access=full_pc, policy=policy)
                 self.assertLessEqual(len(chunk), 3600)
-                self.assertIn('[Continue: fs_read offset=', chunk)
+                self.assertIn('Continue: fs_read offset=', chunk)
                 paged = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'linea': 1, 'ventana': 200}, full_access=full_pc, policy=policy)
                 self.assertLessEqual(len(paged), 3600)
                 self.assertIn('To continue: fs_read(path, line=', paged)
@@ -788,7 +788,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
             read_res = [e for e in events if e.get('type') == 'tool_result' and e.get('name') == 'pc__fs_read'][0]
             self.assertTrue(read_res['ok'])
             self.assertFalse(read_res['truncated'])
-            self.assertIn('[Continue: fs_read offset=', read_res['model_result'])
+            self.assertIn('Continue: fs_read offset=', read_res['model_result'])
 
             # Without pc__fs_read enabled, must NOT tell the model to call fs_read
             tools_no_read = [t for t in tools_with_read if t['function']['name'] == 'pc__shell_run']

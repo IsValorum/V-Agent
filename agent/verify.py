@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+import syntax_fallback
+
 JAVASCRIPT_TYPES = {'', 'module', 'text/javascript', 'application/javascript',
                     'text/ecmascript', 'application/ecmascript', 'text/jscript', 'text/livescript'}
 
@@ -224,13 +226,34 @@ def verificar_contenido(texto, ruta):
         result = _css(texto, info)
         import code_insight
         result['avisos'] = result['avisos'] + code_insight.css(texto, ruta)[1]
+        if result.get('ok'):
+            lectura = syntax_fallback.check(texto, ruta)
+            if lectura and lectura.get('available') and lectura['notes']:
+                result['avisos'] += ['Braces, comments and strings are balanced. A generic read (%s) found possible problems '
+                                     'inside the rules:' % (syntax_fallback.CAVEAT % 'CSS')] + lectura['notes']
         return result
     if extension in ('.ps1', '.psm1', '.psd1'):
         return _powershell(texto, info)
     if extension in EXTERNOS:
         return _externo(texto, ruta, info)
+    if syntax_fallback.supported(ruta):
+        return _generico(texto, ruta, info, 'No compiler for this language is set up here.')
     note = 'No checker configured for this extension.'
     return {'ok':None,'checked':False,'errores':[],'avisos':[note],'info':info}
+
+
+def _generico(texto, ruta, info, why):
+    """No compiler here: the generic tree-sitter reading, never presented as a verdict (ok stays None)."""
+    lectura = syntax_fallback.check(texto, ruta)
+    if not lectura or not lectura.get('available'):
+        return {'ok':None,'checked':False,'errores':[],'avisos':[why] + ((lectura or {}).get('notes') or []),'info':info}
+    info['checker'] = 'tree-sitter (generic, not the compiler)'
+    alcance = syntax_fallback.CAVEAT % lectura['language']
+    if lectura['clean']:
+        avisos = [why, 'Generic read found no syntax problem (%s).' % alcance]
+    else:
+        avisos = [why, 'Generic read (%s) found possible syntax problems; look at these lines:' % alcance] + lectura['notes']
+    return {'ok':None,'checked':False,'errores':[],'avisos':avisos,'info':info}
 
 
 def _css(texto, info):
@@ -285,8 +308,12 @@ def _powershell(texto, info):
     with tempfile.TemporaryDirectory(prefix='val-ps-') as folder:
         source = Path(folder) / 'script.ps1'
         source.write_text(texto, encoding='utf-8-sig')
-        orden = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:VAL_PS_FILE,[ref]$t,[ref]$e);"
-                 "$e|%{'line '+$_.Extent.StartLineNumber+': '+$_.Message}")
+        # English messages (the model reads English; on a Spanish Windows they came back in Spanish) and the
+        # culture-neutral error id next to them.
+        orden = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                 "[Threading.Thread]::CurrentThread.CurrentUICulture=[Globalization.CultureInfo]::GetCultureInfo('en-US');"
+                 "$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:VAL_PS_FILE,[ref]$t,[ref]$e);"
+                 "$e|%{'line '+$_.Extent.StartLineNumber+', column '+$_.Extent.StartColumnNumber+': '+$_.Message+' ('+$_.ErrorId+')'}")
         try:
             result = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-Command', orden], capture_output=True,
                                     text=True, encoding='utf-8', errors='replace', timeout=60,
@@ -317,7 +344,20 @@ EXTERNOS = {
     '.lua': [('luac', ['-p', '{f}']), ('luac5.4', ['-p', '{f}'])],
     '.sh': [('sh', ['-n', '{f}'])],
     '.bash': [('sh', ['-n', '{f}'])],
+    '.zig': [('zig', ['ast-check', '{f}'])],
+    '.swift': [('swiftc', ['-parse', '{f}'])],
+    '.vert': [('glslangValidator', ['{f}'])],
+    '.frag': [('glslangValidator', ['{f}'])],
+    '.comp': [('glslangValidator', ['{f}'])],
 }
+
+
+def _sin_carpeta(salida, source, folder, ruta):
+    """Compiler output with the temporary copy's path shown as the file's own name."""
+    salida = (salida or '').replace(str(source), Path(ruta).name)
+    for sep in ('\\', '/'):
+        salida = salida.replace(folder + sep, '')
+    return salida.replace(folder, '').strip()
 
 
 def _externo(texto, ruta, info):
@@ -331,24 +371,31 @@ def _externo(texto, ruta, info):
             source = Path(folder) / Path(ruta).name
             source.write_text(texto, encoding='utf-8')
             orden = [exe] + [a.replace('{f}', str(source)).replace('{d}', folder) for a in argumentos]
+            if programa == 'rustc' and re.search(r'(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+main\s*\(', texto):
+                # A program, not a library: checked as a library, rustc warned "function `main` is never used"
+                # on every correct program (seen 2026-12-07).
+                orden[orden.index('lib')] = 'bin'
             try:
                 result = subprocess.run(orden, capture_output=True, text=True, encoding='utf-8', errors='replace',
                                         timeout=60, cwd=folder, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             except (OSError, subprocess.TimeoutExpired) as error:
                 return {'ok':None,'checked':False,'errores':[],'avisos':['%s did not finish: %s' % (programa, error)],'info':info}
-            salida = ((result.stderr or '') + (result.stdout or '')).replace(str(source), Path(ruta).name).replace(folder, '').strip()
+            salida = _sin_carpeta((result.stderr or '') + (result.stdout or ''), source, folder, ruta)
         info['checker'] = programa
         # gofmt -l imprime el nombre si el formato cambia: eso no es un error; -e los errores van a stderr.
         fallo = result.returncode != 0 or (programa == 'gofmt' and bool(result.stderr.strip()))
         avisos = [salida[:600]] if salida and not fallo and programa != 'gofmt' else []
         return {'ok':not fallo,'checked':True,'errores':[salida[:1200] or 'Check failed.'] if fallo else [],'avisos':avisos,'info':info}
     nombres = ', '.join(sorted({programa for programa, _ in EXTERNOS[extension]}))
-    return {'ok':None,'checked':False,'errores':[],'avisos':['Not checked: install %s to check %s files.' % (nombres, extension)],'info':info}
+    why = 'Not compiled: install %s for a definitive check of %s files.' % (nombres, extension)
+    if syntax_fallback.supported(ruta):
+        return _generico(texto, ruta, info, why)
+    return {'ok':None,'checked':False,'errores':[],'avisos':[why],'info':info}
 
 
 # Lo que se comprueba al escribir un archivo (pc_mcp.syntax_report).
-COMPROBABLES = ('.py', '.json', '.js', '.mjs', '.cjs', '.yaml', '.yml', '.toml', '.xml', '.svg', '.java',
-                '.css', '.ps1', '.psm1', '.psd1') + tuple(EXTERNOS)
+COMPROBABLES = tuple(sorted(set(('.py', '.json', '.js', '.mjs', '.cjs', '.yaml', '.yml', '.toml', '.xml', '.svg', '.java',
+                '.css', '.ps1', '.psm1', '.psd1') + tuple(EXTERNOS) + tuple(syntax_fallback.GRAMMARS))))
 
 
 def _java(texto, ruta, info):
@@ -356,7 +403,7 @@ def _java(texto, ruta, info):
     import subprocess, tempfile
     javac = shutil.which('javac')
     if not javac:
-        return {'ok':None,'checked':False,'errores':[],'avisos':['javac is not installed.'],'info':info}
+        return _generico(texto, ruta, info, 'Not compiled: install a JDK (javac) for a definitive check of .java files.')
     with tempfile.TemporaryDirectory(prefix='val-java-') as folder:
         source = Path(folder) / Path(ruta).name
         source.write_text(texto, encoding='utf-8')
@@ -366,7 +413,7 @@ def _java(texto, ruta, info):
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.TimeoutExpired) as error:
             return {'ok':None,'checked':False,'errores':[],'avisos':['javac did not finish: %s' % error],'info':info}
-    output = (result.stderr or result.stdout).replace(folder, '').strip()
+    output = _sin_carpeta(result.stderr or result.stdout, source, folder, ruta)
     return {'ok':result.returncode == 0,'checked':True,'errores':[] if result.returncode == 0 else [output[:1200]],'avisos':[],'info':info}
 
 

@@ -48,6 +48,33 @@ class ArchiveInBlocks(unittest.TestCase):
         self.assertEqual(a, b[:len(a)])
 
 
+class ArchivedBatchesKeepTheirShape(unittest.TestCase):
+    """Archived as assistant text ("[Archived tool data] {...calls...}"), Qwen4 copied that text as its next
+    "call" and the turn ended with nothing done (2026-12-07)."""
+
+    def test_the_call_and_its_result_stay_a_call_and_a_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, info = project_messages(history(6), Workspace(folder))
+        self.assertEqual(info['offloaded_batches'], 2)
+        self.assertEqual([m['role'] for m in out], [m['role'] for m in history(6)])
+        for message in out:
+            if message['role'] == 'assistant':
+                self.assertNotIn('[Archived', str(message.get('content')))
+                self.assertTrue(message.get('tool_calls'))
+        archived = [m for m in out if m['role'] == 'tool' and '[Archived tool data' in m['content']]
+        self.assertEqual(len(archived), 2)
+        self.assertLess(len(archived[0]['content']), 500)
+
+    def test_a_reply_that_writes_a_call_as_text_or_ends_announcing_a_step_is_not_final(self):
+        import agent
+        tools = [{'function': {'name': 'pc__fs_edit'}}]
+        nudge = lambda text: agent._should_nudge_incomplete_turn(text, [], tools, None, True, 3, False, False, 0)[:2]
+        self.assertEqual(nudge('Let me compact it:\n[Archived tool data; ...]\n{"file": "context/ab12.json", "calls": []}'),
+                         (True, 'fake_call'))
+        self.assertEqual(nudge('Let me compact the probe output to a summary that fits:'), (True, 'promise'))
+        self.assertEqual(nudge('Done: the file is ready. Let me know if you want changes.'), (False, ''))
+
+
 class TurnNotes(unittest.TestCase):
     def setUp(self):
         import agent

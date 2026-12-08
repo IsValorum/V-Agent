@@ -3,7 +3,7 @@ import copy
 import re
 
 DESCRIPTIONS = {
-    'pc__code_check': 'File: check syntax by default (returns structured JSON with ok:false when syntax issues exist). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
+    'pc__code_check': 'File: check syntax by default (structured JSON: ok:false when a real checker finds errors, ok:null when only a generic read was possible). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
     'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(source=..., destination=..., mode="new") + fs_edit. Do not read drafts/ directly with fs_read.',
     'search__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
     'search__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
@@ -32,7 +32,7 @@ DESCRIPTIONS = {
     'computer__mouse_click': 'Click absolute screen coordinates.',
     'computer__keyboard_type': 'Type Unicode text into the focused control.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
-    'pc__web_render': 'Execute HTML in a headless browser and report runtime errors plus available scene diagnostics. Timeouts are inconclusive. No console errors does not prove correct visuals, interactions or requirements.',
+    'pc__web_render': 'Execute HTML in a headless browser and report runtime errors, console.log output, visible text and available scene diagnostics. Timeouts are inconclusive. No console errors does not prove correct visuals, interactions or requirements.',
     'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access only CMD built-ins and python run, offline; use fs_list/fs_read for files. background=true starts a job for job_wait/job_status/job_stop. Environment is not kept between calls; use console for a persistent session.',
     'pc__sys_info': 'Exact CPU model, OS, RAM, disks and GPU.',
     'pc__browser': 'Control the visible V-Agent browser. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
@@ -222,6 +222,13 @@ def modern_tool_arguments(name, args):
     return args
 
 
+def _shown(value):
+    """A wrong value as the model sent it, short, so the error says what to change."""
+    kind = {str: 'text', bool: 'boolean', int: 'integer', float: 'number', list: 'array', dict: 'object'}.get(type(value), 'null' if value is None else type(value).__name__)
+    text = repr(value)
+    return '%s %s' % (kind, text if len(text) <= 60 else text[:57] + '...')
+
+
 def validate_tool_arguments(schema, args, strict=True):
     """Check the flat contracts used by the local MCPs before any side effects."""
     if not isinstance(args, dict):
@@ -278,7 +285,7 @@ def validate_tool_arguments(schema, args, strict=True):
                 except ValueError:
                     pass
         if kinds and not any(_matches_kind(value, kind) for kind in kinds):
-            raise ValueError(f'Argument {key}: expected {" or ".join(kinds)}.')
+            raise ValueError(f'Argument {key}: expected {" or ".join(kinds)}, got {_shown(value)}.')
         if 'enum' in field and value not in field['enum']:
             opts = ', '.join(repr(item) for item in field['enum'])
             raise ValueError(f'Argument {key}: invalid value {value!r}; expected one of: {opts}.')
@@ -298,16 +305,16 @@ def validate_tool_arguments(schema, args, strict=True):
         num_schema = matched_branch if matched_branch and ('minimum' in matched_branch or 'maximum' in matched_branch) else field
         if type(value) in (int, float):
             if 'minimum' in num_schema and value < num_schema['minimum']:
-                raise ValueError(f'Argument {key}: minimum {num_schema["minimum"]}.')
+                raise ValueError(f'Argument {key}: {value} is below the minimum {num_schema["minimum"]}.')
             if 'maximum' in num_schema and value > num_schema['maximum']:
-                raise ValueError(f'Argument {key}: maximum {num_schema["maximum"]}.')
+                raise ValueError(f'Argument {key}: {value} is above the maximum {num_schema["maximum"]}.')
         if isinstance(value, list):
             items_schema = (matched_branch.get('items') if matched_branch else None) or field.get('items')
             if isinstance(items_schema, dict) and isinstance(items_schema.get('type'), str):
                 item_kind = items_schema['type']
                 for idx, item in enumerate(value):
                     if not _matches_kind(item, item_kind):
-                        raise ValueError(f'Argument {key}[{idx}]: expected {item_kind}.')
+                        raise ValueError(f'Argument {key}[{idx}]: expected {item_kind}, got {_shown(item)}.')
 
 
 # The path rule every file tool used to repeat in its own "path" description (six to seven times a

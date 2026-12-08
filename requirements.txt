@@ -10,6 +10,27 @@ ddgs==9.14.4
 huggingface_hub==2.4.0
 PyYAML==6.0.3
 pyflakes==3.4.0  # code_check: undefined names and other static errors in Python
+# code_check for languages whose compiler is not installed (agent/syntax_fallback.py): a generic syntax reading.
+tree-sitter==0.27.0
+tree-sitter-c==0.24.2
+tree-sitter-cpp==0.23.4
+tree-sitter-c-sharp==0.24.0
+tree-sitter-rust==0.24.2
+tree-sitter-go==0.25.0
+tree-sitter-java==0.23.5
+tree-sitter-kotlin==1.1.0
+tree-sitter-swift==0.7.4
+tree-sitter-typescript==0.23.2
+tree-sitter-php==0.25.2
+tree-sitter-ruby==0.23.1
+tree-sitter-lua==0.5.0
+tree-sitter-bash==0.25.1
+tree-sitter-css==0.25.0
+tree-sitter-zig==1.1.2
+tree-sitter-scala==0.26.14
+tree-sitter-haskell==0.24.1
+tree-sitter-glsl==0.2.0
+tree-sitter-sql==0.3.13
 Pillow==13.0.0  # computer MCP: screen capture (ImageGrab)
 pypdf==7.1.0
 pdfplumber==0.11.10

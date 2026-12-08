@@ -80,21 +80,28 @@ SONDA_PINTURA = """new Promise((res) => requestAnimationFrame(() => {
   try { gl = c && (c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
   if (!gl) return res({pixeles_pintados: null});
   try {
-    const w = Math.min(gl.drawingBufferWidth, 400), h = Math.min(gl.drawingBufferHeight, 400);
+    // The whole canvas, on an even grid (it read only the bottom-left 400x400 corner, so a scene centred on a
+    // dark background could come out as "all black").
+    const w = Math.min(gl.drawingBufferWidth, 2048), h = Math.min(gl.drawingBufferHeight, 2048);
     const px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const step = Math.max(1, Math.floor(Math.sqrt(w * h / 600)));
     let distintos = 0;
-    for (let i = 0; i < px.length; i += 4 * 733) { if (px[i] || px[i+1] || px[i+2]) distintos++; }
+    for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
+      const i = (y * w + x) * 4; if (px[i] || px[i+1] || px[i+2]) distintos++;
+    }
     res({pixeles_pintados: distintos});
   } catch (e) { res({pixeles_pintados: -1}); }
 }))"""
 
 SONDA = """(() => {
   const c = document.querySelector('canvas');
-  let gl = null, version = null, contexto = 'ninguno';
+  let gl = null, version = null, contexto = 'none';
   if (c) {
     try { gl = c.getContext('webgl2'); if (gl) contexto = 'webgl2'; } catch (e) {}
     if (!gl) { try { gl = c.getContext('webgl'); if (gl) contexto = 'webgl'; } catch (e) {} }
+    // A 2D canvas is a working canvas too: "context none" made a drawn 2D page look broken.
+    if (!gl) { try { if (c.getContext('2d')) contexto = '2d'; } catch (e) {} }
     if (gl) version = String(gl.getParameter(gl.VERSION)) + ' | ' + String(gl.getParameter(gl.RENDERER));
   }
   let frames = null;
@@ -108,7 +115,7 @@ SONDA = """(() => {
     three: (window.THREE ? String(window.THREE.REVISION) : null),
     scripts: document.querySelectorAll('script').length,
     imagenes_rotas: Array.from(document.images || []).filter(i => i.complete && i.naturalWidth === 0).length,
-    cuerpo: (document.body ? (document.body.innerText || '').slice(0, 140) : '')
+    cuerpo: (document.body ? (document.body.innerText || '').slice(0, 600) : '')
   };
 })()"""
 
@@ -301,8 +308,14 @@ def _evento(msg, consola, errores):
     m = msg.get("method")
     if m == "Runtime.consoleAPICalled":
         p = msg.get("params", {})
-        texto = " ".join(str(a.get("value", a.get("description", a.get("type", ""))))[:150]
-                         for a in p.get("args", []))
+        def valor(a):
+            # An object logged with console.log arrives as "Object": its preview holds the fields.
+            vista = a.get("preview") or {}
+            if "value" not in a and vista.get("properties"):
+                campos = ", ".join("%s: %s" % (x.get("name"), x.get("value")) for x in vista["properties"][:12])
+                return ("[%s]" if vista.get("subtype") == "array" else "{%s}") % campos
+            return str(a.get("value", a.get("description", a.get("type", ""))))
+        texto = " ".join(valor(a)[:150] for a in p.get("args", []))
         consola.append("%s: %s" % (p.get("type", "log"), texto[:220]))
     elif m == "Runtime.exceptionThrown":
         d = msg.get("params", {}).get("exceptionDetails", {})
@@ -340,7 +353,7 @@ def _navega(url, espera_ms, captura, pintura=False, segundos=TECHO_S, diagnostic
             except (urllib.error.URLError, OSError, ValueError):
                 await asyncio.sleep(.08)
         if not target:
-            return {"_error": "la pestana del navegador no responde"}
+            return {"_error": "the browser tab did not respond"}
         async with websockets.connect(target["webSocketDebuggerUrl"], max_size=None,
                                       close_timeout=2, open_timeout=12) as ws:
             async def llama(metodo, params=None, escucha=None):
@@ -425,7 +438,7 @@ def _navega(url, espera_ms, captura, pintura=False, segundos=TECHO_S, diagnostic
                 expression=components.resource('scene_probe.js',RAIZ/'scene_probe.js').read_text(encoding='utf-8')
                 extra=await llama('Runtime.evaluate',{'expression':expression,'returnByValue':True,'awaitPromise':True},escucha=escucha)
                 info_val['scene_diagnostics']=(extra.get('result') or {}).get('value') or {'available':False,'reason':'Probe could not complete.'}
-            shot = await llama("Page.captureScreenshot", {"format": "jpeg", "quality": 55}) \
+            shot =await llama("Page.captureScreenshot", {"format": "jpeg", "quality": 55}) \
                 if captura else {}
             if inyectado:
                 # La sesion del navegador puede seguir viva: la siguiente URL no debe heredarlo.
@@ -458,12 +471,12 @@ def _con_plazo(trabajo, segundos):
     if hilo.is_alive():
         _SESION.cierra()
         hilo.join(6)
-        return {"_error": ("la pagina no termino de montarse en %d s (SwiftShader sin GPU: la escena "
-                           "es pesada). Reintenta con espera_ms mayor, comprueba otra cosa, o abrela "
-                           "tú en la Vista previa.") % segundos}
+        return {"_error": ("the page did not finish loading within %d s (this headless browser draws WebGL on the CPU, "
+                           "so heavy scenes are slow here). Retry with a larger wait_ms or check it in the "
+                           "V-Agent preview.") % segundos}
     if "e" in caja:
         return {"_error": "CDP: %s" % str(caja["e"])[:180]}
-    return caja.get("r") or {"_error": "sin resultado"}
+    return caja.get("r") or {"_error": "no result"}
 
 
 def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False, vista_previa=None):
@@ -477,7 +490,7 @@ def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantene
         if not _SESION.vivo() or (time.time() - _SESION.usado > INACTIVO_S):
             _SESION.cierra()
             if not _SESION.abre():
-                return {"ok": False, "error": _SESION.fallo or "no se pudo abrir el navegador"}
+                return {"ok": False, "error": _SESION.fallo or "the headless browser could not be opened"}
         # El techo va con lo que se pidio, sin suelo de 45 s: la comprobacion automatica que se
         # hace despues de escribir usa una espera corta (los errores de arranque - import que
         # falla, SyntaxError, variable sin definir en el modulo - salen en el primer segundo, y
@@ -520,14 +533,20 @@ def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantene
     if diagnostics:
         salida['scene_diagnostics']=info.get('scene_diagnostics') or {'available':False,'reason':'Not observed.'}
         if any(issue.get('severity')=='error' for issue in salida['scene_diagnostics'].get('issues',[])):salida['ok']=False
+    # Model-facing (English), and only what was observed: -1 means the pixels could not be read, not a black scene,
+    # and a 2D canvas is not a canvas "without context".
     if not info.get("canvas"):
-        salida["aviso"] = "la pagina no tiene canvas"
+        salida["aviso"] = "the page has no canvas"
+    elif info.get("contexto_webgl") == "2d":
+        salida["aviso"] = "2D canvas (no WebGL)"
     elif not info.get("webgl"):
-        salida["aviso"] = "hay canvas pero no abrio contexto WebGL"
+        salida["aviso"] = "there is a canvas but no WebGL or 2D context could be opened on it"
+    elif info.get("pixeles_pintados") == -1:
+        salida["aviso"] = "the canvas pixels could not be read, so whether it draws anything is unknown"
     elif info.get("pixeles_pintados") is not None and info["pixeles_pintados"] <= 0:
-        salida["aviso"] = "WebGL activo pero el lienzo no pinta ningun color: probable escena en negro"
+        salida["aviso"] = "WebGL is active but every sampled pixel is black (or transparent) in the frame that was read"
     if info.get("imagenes_rotas"):
-        salida["aviso"] = (salida.get("aviso", "") + " %d imagen(es) rotas" % info["imagenes_rotas"]).strip()
+        salida["aviso"] = (salida.get("aviso", "") + "; %d image(s) failed to load" % info["imagenes_rotas"]).strip("; ")
     if captura and resultado.get("captura"):
         destino = os.environ.get("STRATA_AGENT_RENDER_DIR")
         if destino:
@@ -539,7 +558,7 @@ def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantene
                 salida["captura"] = str(archivo)
                 salida["captura_bytes"] = archivo.stat().st_size
             except Exception as error:
-                salida["aviso_captura"] = "no se guardo la captura: %s" % str(error)[:70]
+                salida["aviso_captura"] = "the screenshot was not saved: %s" % str(error)[:70]
     return salida
 
 
@@ -576,7 +595,7 @@ def sintaxis_js(codigo, module=False, mantener=False):
                 break
             await asyncio.sleep(.1)
         if not destino:
-            return {"comprobado": False, "error": "la pestana del navegador no responde"}
+            return {"comprobado": False, "error": "the browser tab did not respond"}
         async with websockets.connect(destino["webSocketDebuggerUrl"], max_size=None, close_timeout=2,
                                       open_timeout=12) as ws:
             await ws.send(json.dumps({"id": 0, "method": "Runtime.enable"}))
@@ -603,7 +622,7 @@ def sintaxis_js(codigo, module=False, mantener=False):
         if not _SESION.vivo() or (time.time() - _SESION.usado > INACTIVO_S):
             _SESION.cierra()
             if not _SESION.abre():
-                return {"comprobado": False, "error": _SESION.fallo or "no se pudo abrir el navegador"}
+                return {"comprobado": False, "error": _SESION.fallo or "the headless browser could not be opened"}
         try:
             resultado = _con_plazo(lambda: asyncio.run(correr(_SESION.puerto)), 30)
         except Exception as error:
@@ -624,7 +643,7 @@ def render_de_archivo(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=Fa
                   mantener=mantener,diagnostics=diagnostics)
 
 
-def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False):
+def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False, page_output=False):
     """La evidencia en tres lineas cortas, para devolversela al modelo sin inflar el contexto."""
     r = render_de_archivo(ruta, espera_ms=espera_ms, captura=captura, pintura=pintura, mantener=mantener,diagnostics=diagnostics)
     from verification_evidence import evidence
@@ -665,8 +684,26 @@ def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mante
             lineas.append("  cause: " + r["pista"])
     else:
         lineas.append("  console errors: none")
+    # The page's own console.log lines and more of its text only when the model asked for a render: this summary is
+    # also appended to every write and edit of an .html, where it stays as short as it always was. Without them
+    # (80 characters of text, no log) a Qwen4 run spent its rounds squeezing debug numbers into a HUD label.
+    logs = list(r.get("consola") or []) if page_output else []
+    if logs:
+        shown = []
+        for line in logs[-8:]:
+            if sum(len(x) for x in shown) + len(line) > 900:
+                break
+            shown.append(line)
+        lineas.append("  console output (%d line(s)%s): %s" % (len(logs), ", last %d shown" % len(shown) if len(shown) < len(logs) else "",
+                                                             " | ".join(shown)))
     if r.get("texto_visible"):
-        lineas.append("  visible text: %r" % r["texto_visible"][:80])
+        texto, limite = r["texto_visible"], (400 if page_output else 80)
+        lineas.append("  visible text: %r%s" % (texto[:limite], " (first %d characters)" % limite if page_output and len(texto) > limite else ""))
+    texto_pagina = (r.get("texto_visible") or "") + " ".join(logs)
+    if r.get("webgl") and (page_output or "fps" in texto_pagina.lower()):
+        # The sakura run (2026-12-07) read "4 fps" from its own HUD here and took it as the page's speed.
+        lineas.append("  note: this check draws WebGL on the CPU (SwiftShader, no GPU), so frame rates and timings "
+                      "measured here are far below the real ones and say nothing about performance on the user's PC")
     if r.get("captura"):
         lineas.append("  jpeg screenshot: %s (%d KB)" % (r["captura"], max(1, r.get("captura_bytes", 0) // 1024)))
     if r.get("ruido_del_navegador"):

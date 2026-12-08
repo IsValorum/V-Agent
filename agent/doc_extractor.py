@@ -125,17 +125,20 @@ def _parse_page_spec(spec: str | None, total: int, max_pages: int) -> tuple[list
         token = part.strip()
         if not token:
             continue
-        if "-" in token:
-            left, right = token.split("-", 1)
-            start = max(1, int(left.strip())) if left.strip() else 1
-            end = min(total, int(right.strip())) if right.strip() else total
-            if start > end:
-                start, end = end, start
-            selected.update(range(max(1, start), min(total, end) + 1))
-        else:
-            num = int(token)
-            if 1 <= num <= total:
-                selected.add(num)
+        try:
+            if "-" in token:
+                left, right = token.split("-", 1)
+                start = int(left.strip()) if left.strip() else 1
+                end = int(right.strip()) if right.strip() else total
+            else:
+                start = end = int(token)
+        except ValueError:
+            raise ValueError(f"pages={spec!r} is not a page range; use numbers such as '1-3' or '2,5'.") from None
+        if start > end:
+            start, end = end, start
+        selected.update(range(max(1, start), min(total, end) + 1))
+    if not selected:
+        raise ValueError(f"pages={spec!r} is outside this document, which has {total} page(s)/sheet(s)/slide(s).")
     ordered = sorted(selected)
     truncated = False
     if max_pages and max_pages > 0 and len(ordered) > max_pages:
@@ -264,9 +267,13 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
     try:
         from pypdf import PdfReader
     except ImportError as exc:
-        raise RuntimeError("Falta la dependencia 'pypdf' para leer archivos PDF.") from exc
+        raise RuntimeError("The 'pypdf' package needed to read PDF files is not installed.") from exc
 
-    reader = PdfReader(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source))
+    try:
+        reader = PdfReader(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source))
+    except Exception as exc:
+        # pypdf's own words ("Stream has ended unexpectedly") did not say the file itself is the problem.
+        raise ValueError(f"This file is not a readable PDF (damaged, incomplete or not really a PDF): {exc}") from None
     if reader.is_encrypted:
         try:
             if reader.decrypt("") == 0:
@@ -276,7 +283,10 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
         except Exception as exc:
             raise ValueError("Password-protected PDF cannot be read.") from exc
 
-    total_pages = len(reader.pages)
+    try:
+        total_pages = len(reader.pages)
+    except Exception as exc:
+        raise ValueError(f"This file is not a readable PDF (damaged, incomplete or not really a PDF): {exc}") from None
     selected_pages, truncated_pages = _parse_page_spec(pages, total_pages, cfg["max_pages"])
     mode = cfg["extract_mode"]
     want_tables = bool(cfg["include_tables"] or mode == "tables")
@@ -390,7 +400,7 @@ def _extract_docx(source: pathlib.Path | bytes, cfg: dict) -> dict:
         from docx.table import Table
         from docx.text.paragraph import Paragraph
     except ImportError as exc:
-        raise RuntimeError("Falta la dependencia 'python-docx' para leer archivos Word (.docx).") from exc
+        raise RuntimeError("The 'python-docx' package needed to read Word (.docx) files is not installed.") from exc
 
     doc = Document(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source))
     mode = cfg["extract_mode"]
@@ -450,7 +460,7 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
     try:
         import openpyxl
     except ImportError as exc:
-        raise RuntimeError("Falta la dependencia 'openpyxl' para leer archivos Excel (.xlsx).") from exc
+        raise RuntimeError("The 'openpyxl' package needed to read Excel (.xlsx) files is not installed.") from exc
 
     wb = openpyxl.load_workbook(
         io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source),
@@ -469,16 +479,28 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
                 "Sheets": ", ".join(sheet_names[i - 1] for i in selected_indices),
             }
         sections: list[str] = []
+        formulas_wb = None
         for idx in selected_indices:
             name = sheet_names[idx - 1]
             ws = wb[name]
             rows = []
             for row in ws.iter_rows(values_only=True):
-                if any(v is not None and str(v).strip() for v in row):
-                    rows.append(["" if v is None else v for v in row])
+                rows.append(["" if v is None else v for v in row])
+            if any(v == "" for r in rows for v in r) and not isinstance(source, (bytes, bytearray)):
+                # A formula saved without its calculated value (a file written by a script, never opened in Excel)
+                # read as an empty cell: show the formula itself, marked as not calculated.
+                if formulas_wb is None:
+                    formulas_wb = openpyxl.load_workbook(str(source), read_only=True, data_only=False)
+                for r, frow in zip(rows, formulas_wb[name].iter_rows(values_only=True)):
+                    for i, v in enumerate(frow[:len(r)]):
+                        if r[i] == "" and isinstance(v, str) and v.startswith("="):
+                            r[i] = v + " (formula, not calculated)"
+            rows = [r for r in rows if any(v is not None and str(v).strip() for v in r)]
             header = f"[Sheet {idx}: {name}]" if mode == "text" else f"## Sheet {idx}: {name}"
             table_str = _format_table(rows, "text" if mode == "text" else "markdown") if rows else "(Empty sheet)"
             sections.append(f"{header}\n{table_str}")
+        if formulas_wb is not None:
+            formulas_wb.close()
         if truncated_pages:
             sections.append(f"[Limit max_pages={cfg['max_pages']} applied: read {len(selected_indices)} of {len(sheet_names)} sheets.]")
         body = "\n\n".join(sections) or "(Empty Excel workbook)"
@@ -500,7 +522,7 @@ def _extract_pptx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
     try:
         from pptx import Presentation
     except ImportError as exc:
-        raise RuntimeError("Falta la dependencia 'python-pptx' para leer presentaciones (.pptx).") from exc
+        raise RuntimeError("The 'python-pptx' package needed to read PowerPoint (.pptx) files is not installed.") from exc
 
     prs = Presentation(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source))
     mode = cfg["extract_mode"]
@@ -959,7 +981,8 @@ def extract_file(
     ext = file_path.suffix.lower()
     if ext and ext not in SUPPORTED_EXTENSIONS:
         raise ValueError(
-            f"Unsupported format '{ext}' in doc_read. Supported: {', '.join(SUPPORTED_EXTENSIONS)}"
+            f"Unsupported format '{ext}' in doc_read. Supported: {', '.join(SUPPORTED_EXTENSIONS)}. "
+            "For code and other plain-text files use fs_read."
         )
 
     cfg = _resolve_config(
@@ -999,9 +1022,14 @@ def extract_file(
         )
 
     full_text = extracted["text"]
+    if pages is not None and str(pages).strip() and extracted.get("pages_read") is None:
+        # Formats without pages read whole; the model asked for part of it and must know it got everything.
+        full_text = f"[pages does not apply to {ext.lstrip('.').upper() or 'this'} files; the whole document was read.]\n\n" + full_text
     limit = int(cfg["max_chars"])
+    if offset_i and offset_i >= len(full_text):
+        return f"[offset {offset_i} is past the end of the extracted text, which has {len(full_text)} characters; nothing more to read.]"
     if limit <= 0:
-        return full_text[offset_i:] if offset_i < len(full_text) else ""
+        return full_text[offset_i:]
     chunk = full_text[offset_i:offset_i + limit]
     next_off = offset_i + len(chunk)
     if next_off < len(full_text):

@@ -67,7 +67,7 @@ def inspect(path,run=False,check=None,full_access=False,timeout=60,root_limit=No
     root,checks=plans(path,root_limit)
     result={'root':str(root),'checks':checks,'executed':False,'coverage':'Syntax, configured static checks and project tests are separate; none guarantees semantic or visual correctness.'}
     if not run:return result
-    if not full_access:raise PermissionError('Project commands require Toda la PC. Syntax checks remain available without it.')
+    if not full_access:raise PermissionError('Project commands require Full-PC access. Syntax checks remain available without it.')
     plan=next((c for c in checks if c['id']==check),None)
     if not plan:raise ValueError('Choose a listed check ID; inspect the project first.')
     if not plan['available']:raise ValueError('Required tool is not installed: '+plan['command'][0])

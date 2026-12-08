@@ -118,11 +118,12 @@ def call(name,args,policy=POLICY,full_access=False):
         return output[:cap]+('\n[Output truncated; narrow the query.]' if len(output)>cap else '')
     if name=='hf_transfer':
         path=policy.path(args.get('path'),full_access);kind=args.get('repo_type') or 'model'
-        if kind not in ('model','dataset','space'):raise ValueError('Invalid repo_type.')
+        if kind not in ('model','dataset','space'):raise ValueError(f'Invalid repo_type {kind!r}; use model, dataset or space.')
         repo_id=str(args.get('repo_id') or '').strip()
         if not repo_id or repo_id.startswith(('http://','https://')) or ' ' in repo_id:
             raise ValueError("repo_id must be 'owner/name' (not a full URL), e.g. 'org/model'.")
         common={'repo_id':repo_id,'repo_type':kind,'revision':args.get('revision') or 'main'}
+        if args.get('action') not in ('download','upload'):raise ValueError(f"action must be download or upload (got {args.get('action')!r}).")
         if args['action']=='download':
             remote=str(args.get('filename') or '')
             # The file lands at path/filename: a name with .. or a drive would write outside the working folder.
@@ -144,7 +145,7 @@ def call(name,args,policy=POLICY,full_access=False):
                         continue
                     raise
         if args['action']!='upload':raise ValueError('Invalid action.')
-        if not path.exists():raise ValueError('Local source does not exist.')
+        if not path.exists():raise ValueError(f'Local source does not exist: {path}. Check the path with fs_list.')
         api=_hf_api();common['commit_message']=args.get('message') or 'Upload from V-Agent'
         if path.is_dir():
             for parent,dirs,files in os.walk(path,followlinks=False):
@@ -171,6 +172,7 @@ def execute_request(params):
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         return {'content':[{'type':'text','text':redact(text)}]}
     except Exception as error:
+        if isinstance(error,KeyError) and error.args:error=f'Missing required argument "{error.args[0]}". Call the tool again with it.'
         return {'isError':True,'content':[{'type':'text','text':redact(error)}]}
 
 

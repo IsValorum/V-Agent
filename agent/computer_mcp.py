@@ -369,7 +369,7 @@ def window_focus(title_contains: str) -> str:
 
     user32.EnumWindows(callback, 0)
     if not found:
-        raise ValueError("No visible window matched that title.")
+        raise ValueError(f"No visible window title contains {title_contains!r}. Call window_list to see the open windows.")
     hwnd, title = found[0]
     for attempt in range(2):
         user32.ShowWindow(hwnd, 9)
@@ -480,7 +480,8 @@ def keyboard_key(keys: str) -> str:
         if code is None and len(part) == 1:
             code = ord(part.upper())
         if code is None:
-            raise ValueError("Unsupported key: " + part)
+            raise ValueError(f"Unsupported key: {part}. Use names such as Enter, Tab, Esc, Backspace, Delete, F1-F12, arrows (Up/Down/Left/Right) "
+                             "or single characters, joined with + (Ctrl+L, Alt+F4).")
         codes.append(code)
     pressed = []
     try:

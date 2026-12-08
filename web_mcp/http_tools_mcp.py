@@ -67,7 +67,7 @@ def _http_session(allow_private: bool) -> requests.Session:
 def _url(value: str, allow_private: bool) -> str:
     parsed = urlparse(str(value or "").strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Valid http/https URL is required.")
+        raise ValueError(f"Valid http/https URL is required (got {str(value or '')[:120]!r}; include https://).")
     if parsed.username or parsed.password:
         raise ValueError("Credentials inside the URL are not allowed.")
     if not allow_private:
@@ -90,7 +90,9 @@ def _url(value: str, allow_private: bool) -> str:
             try:
                 addresses = socket.getaddrinfo(parsed.hostname, port)
             except OSError as error:
-                raise ValueError("Could not resolve host: " + str(error)) from None
+                # The bare "[Errno 11001] getaddrinfo failed" did not say what was wrong.
+                raise ValueError(f"Could not find the host {parsed.hostname}: the domain does not exist, is misspelled, "
+                                 "or there is no internet connection.") from None
             is_public = bool(addresses) and all(ipaddress.ip_address(item[4][0]).is_global for item in addresses)
             with _DNS_LOCK:
                 if len(_DNS_CACHE) >= 128:

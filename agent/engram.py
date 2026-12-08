@@ -61,6 +61,17 @@ def _part_bytes(path, size, modified):
     return total, table
 
 
+@lru_cache(maxsize=64)
+def _table_in(path, size, modified):
+    """Bytes of the table inside one file (a single-file Qwen4 quant carries it next to the model)."""
+    from gguf_reader import GGUFFile
+    try:
+        gguf = GGUFFile(Path(path), skip_tokenizer=True)
+    except (OSError, ValueError, KeyError, EOFError, OverflowError):
+        return 0
+    return sum(tensor.expected_bytes() or 0 for tensor in gguf.tensors if TABLE_TENSOR in tensor.name)
+
+
 def describe(path):
     """The table and the other parts of a split model: their bytes, whether they are the table, what is missing."""
     path = Path(path)
@@ -77,8 +88,16 @@ def describe(path):
             table_bytes += size
         else:
             other_bytes += size
+    # A table inside the model file itself: its bytes are in the model's own weights, read from disk on demand too.
+    main_table = 0
+    if has_table(path):
+        try:
+            stat = path.stat()
+            main_table = _table_in(str(path), stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            pass
     return {'table': has_table(path), 'ngram': ngram_table(path), 'parts': len(files), 'missing': missing,
-            'table_bytes': table_bytes, 'other_bytes': other_bytes}
+            'table_bytes': table_bytes + main_table, 'main_table_bytes': main_table, 'other_bytes': other_bytes}
 
 
 def llama_arguments(path, options, help_text):

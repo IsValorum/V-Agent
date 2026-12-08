@@ -125,7 +125,10 @@ class CdpPage:
             "userGesture": True,
         }, timeout=30)
         if result.get("exceptionDetails"):
-            raise CdpError(str(result["exceptionDetails"].get("text") or result["exceptionDetails"]))
+            details = result["exceptionDetails"]
+            # "text" is usually just "Uncaught"; the error itself (type, message, stack) is in exception.description.
+            described = str((details.get("exception") or {}).get("description") or "").strip()
+            raise CdpError("JavaScript error: " + (described.splitlines()[0] if described else str(details.get("text") or details)))
         return result.get("result", {}).get("value")
 
 
@@ -728,7 +731,7 @@ def click(selector: str) -> str:
         before_url = page.evaluate("location.href") or ""
     except CdpError:
         before_url = ""
-    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found'}; el.scrollIntoView({block:'center',inline:'center'}); el.focus({preventScroll:true}); el.click(); return {ok:true,tag:el.tagName.toLowerCase(),text:(el.innerText||'').slice(0,120)}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
+    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; take a new snapshot for current selectors'}; el.scrollIntoView({block:'center',inline:'center'}); el.focus({preventScroll:true}); el.click(); return {ok:true,tag:el.tagName.toLowerCase(),text:(el.innerText||'').slice(0,120)}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
     if isinstance(value, dict) and value.get("ok"):
         value.update(_await_load(page, before_url, before_ids, timeout=1.2))
     return _result(value)
@@ -772,7 +775,7 @@ def fill(selector: str, text: str) -> str:
     probe = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {found:false}; return {found:true,tag:el.tagName,type:(el.type||'').toLowerCase()}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
     if isinstance(probe, dict) and probe.get("found") and probe.get("tag") == "INPUT" and probe.get("type") == "file":
         return _result(_fill_file_input(page, selector, text))
-    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found'}; el.focus({preventScroll:true});
+    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; take a new snapshot for current selectors'}; el.focus({preventScroll:true});
       if(el.isContentEditable){el.textContent=%s;el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:%s}));}
       else {const w=el.ownerDocument.defaultView||window;const proto=el instanceof w.HTMLTextAreaElement?w.HTMLTextAreaElement.prototype:el instanceof w.HTMLSelectElement?w.HTMLSelectElement.prototype:w.HTMLInputElement.prototype;
         const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,%s);else el.value=%s;
@@ -784,8 +787,12 @@ def fill(selector: str, text: str) -> str:
 @mcp.tool(annotations=WRITE)
 def press(key: str = "Enter", selector: str | None = None) -> str:
     """Send a key to the page or to a selector. Enter submits its form (handles autocomplete popups that eat the first Enter)."""
-    selector = selector or "body"
     page = _page()
+    if selector and not page.evaluate(f"(() => {{ {_FIND_EL_JS} return !!findEl({json.dumps(selector)}); }})()"):
+        # The key used to go to the page body and report ok:true, as if the named field had received it.
+        return _result({"ok": False, "error": "selector not found on the current page; take a new snapshot for current "
+                                              "selectors", "selector": selector})
+    selector = selector or "body"
     before_ids = {item.get("id") for item in _list_pages() if item.get("id")}
     try:
         before_url = page.evaluate("location.href") or ""
@@ -845,7 +852,12 @@ def wait(milliseconds: int = 0, selector: str | None = None, timeout: int = 15) 
     """Wait for a selector or a number of milliseconds."""
     page = _page()
     if selector:
-        return _result({"ok": _wait_selector(page, selector, max(1, min(int(timeout), 120))), "selector": selector})
+        seconds = max(1, min(int(timeout), 120))
+        found = _wait_selector(page, selector, seconds)
+        reply = {"ok": found, "selector": selector}
+        if not found:
+            reply["error"] = f"the selector did not appear within {seconds} s"
+        return _result(reply)
     time.sleep(max(0, min(int(milliseconds), 120000)) / 1000)
     return _result({"ok": True, "waited_ms": max(0, min(int(milliseconds), 120000))})
 
@@ -999,12 +1011,12 @@ def tabs(action: Literal["list", "new", "switch", "close"] = "list", url: str | 
         return _result({"ok": True, "url": cur_url, "new_tab_index": new_idx, "active_index": active_idx, "tab_count": tab_count, "switched": bool(switch)})
     if action == "switch":
         if index is None or not 0 <= int(index) < len(pages):
-            raise ValueError("Invalid tab index.")
+            raise ValueError(f"Invalid tab index {index}: there are {len(pages)} tab(s), numbered 0 to {len(pages) - 1}.")
         _connect_target(pages[int(index)])
         return _result({"ok": True, "active_index": int(index), "tab_count": len(pages), "url": pages[int(index)].get("url")})
     if action == "close":
         if index is None or not 0 <= int(index) < len(pages):
-            raise ValueError("Invalid tab index.")
+            raise ValueError(f"Invalid tab index {index}: there are {len(pages)} tab(s), numbered 0 to {len(pages) - 1}.")
         target = pages[int(index)]
         closed_id = target.get("id")
         cached = STATE.setdefault("pages", {}).pop(closed_id, None) if closed_id else None
