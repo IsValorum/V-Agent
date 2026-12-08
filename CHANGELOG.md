@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.21
+
+"Install and restart" works again in every language.
+
+- **Updates (`agent/app_updates.py`):** the window that installs an update is started from a file next to the installer. In 1.2.19 and 1.2.20 it was passed on the command line, which had grown past the length Windows allows, so the button did nothing. If you are on 1.2.19 or 1.2.20, close V-Agent and run this installer by hand once; later updates install by themselves again.
+- **A failed installation says why:** if the update cannot start, Settings opens on the update section with the reason instead of nothing happening.
+
 ## 1.2.20
 
 Web search options that work with every search engine, readable tool cards, recommended sampling per model family, and drafts found automatically next to a model.

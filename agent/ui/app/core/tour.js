@@ -264,7 +264,11 @@ const VAL_TOUR=(()=>{
         clearTimeout(go._poll);
         const poll=async()=>{try{const s=await requestJSON('/api/harness/app-update');paint(s);document.dispatchEvent(new CustomEvent('v-agent-app-state',{detail:s}));if(s.busy)go._poll=setTimeout(poll,800);}catch(e){status.textContent=e.message;}};
         go._poll=setTimeout(poll,800);
-      }catch(e){go.disabled=false;status.textContent=e.message;}
+      }catch(e){
+        go.disabled=false;status.textContent=uiText(e.message);
+        // "Install and restart" in the notice runs this with Settings closed: show where the reason is written.
+        if(go.dataset.action==='launch'){window.setDrawer?.(true);selectSettingsCategory?.('general');box.scrollIntoView({block:'nearest'});}
+      }
     };
     // "Install and restart" from the update notice runs the same path as this button.
     document.addEventListener('v-agent-app-install',()=>{if(go.dataset.action==='launch'&&!go.disabled)go.click();else{window.setDrawer?.(true);selectSettingsCategory?.('general');box.scrollIntoView({block:'nearest'});}});

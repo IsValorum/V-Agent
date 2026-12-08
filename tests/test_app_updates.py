@@ -36,7 +36,11 @@ class AppUpdateTests(unittest.TestCase):
                 run.return_value.returncode = 0
                 self.assertTrue(updater.launch()['launched'])
                 env = run.call_args.kwargs['env']
-                helper = base64.b64decode(env['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                helper = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
+                # Only a short loader goes on the command line: the whole helper encoded is over Windows' 32,767.
+                loader = base64.b64decode(env['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                self.assertLess(len(env['V_AGENT_UPDATE_HELPER']), 2000)
+                self.assertIn(str((root / 'update-helper.ps1').resolve()), loader)
                 self.assertEqual(env['V_AGENT_UPDATE_VERSION'], '9.0.0')
                 self.assertIn("'/S','/UPDATE'", helper)
                 self.assertIn('HasExited', helper)  # waits for V-Agent to close
@@ -158,7 +162,7 @@ class AppUpdateTests(unittest.TestCase):
                     self.assertTrue(env['V_AGENT_UPDATE_UI_LAUNCH'])
                     self.assertTrue(env['V_AGENT_UPDATE_UI_HINT'])
                     seen[lang or 'default'] = env['V_AGENT_UPDATE_UI_SUBTITLE']
-                helper = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                helper = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
                 self.assertIn('System.Windows.Forms', helper)
                 self.assertIn('$uiTimer.Start()', helper)  # the bar moves
                 self.assertIn('DoEvents', helper)
@@ -179,9 +183,9 @@ class AppUpdateTests(unittest.TestCase):
             with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID': '123', 'V_AGENT_DESKTOP_EXE': str(exe)}), patch('subprocess.run') as run:
                 run.return_value.returncode = 0
                 self.assertTrue(updater.launch(language='es', theme=theme)['launched'])
-                helper = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                helper = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
                 self.assertTrue(updater.launch(language='ar')['launched'])
-                arabic = base64.b64decode(run.call_args.kwargs['env']['V_AGENT_UPDATE_HELPER']).decode('utf-16le')
+                arabic = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
             baked = json.loads(helper.split("$uiText = @'\n")[1].split("\n'@")[0])
             self.assertEqual(baked['title'], 'Actualización de V-Agent')
             self.assertEqual(baked['hint'], app_updates.UPDATE_HELPER_TEXTS['es']['hint'])
