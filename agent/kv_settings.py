@@ -69,7 +69,8 @@ def discover_engine_kv(kind, exe_path=None):
     if kind == 'rust':
         m = re.search(r'--kv\s+<[^>]+>[\s\S]{0,400}?\[possible values:\s*([^\]]+)\]', help_txt, re.I)
         if m:
-            raw = re.findall(r'\b[a-z][a-z0-9_]{1,12}\b', m.group(1).lower())
+            # Names such as turbo4-3 (K in turbo4, V in turbo3) have a hyphen: the list is split on commas.
+            raw = [item.strip() for item in m.group(1).lower().split(',') if re.fullmatch(r'[a-z][a-z0-9_\-]{1,15}', item.strip())]
             seen, out = set(), []
             for item in raw:
                 canon = _RUST_TO_CANON.get(item, item)
@@ -302,12 +303,11 @@ def describe(config_path):
 
 
 def validate(config_path, value):
-    options = {option['value'] for option in describe(config_path)['options']}
-    if isinstance(value, str) and value not in options and _POLY_ALIASES.get(value) in options:
-        value = _POLY_ALIASES[value]
-    if not isinstance(value, str) or value not in options:
-        raise ValueError('Formato de caché KV no admitido por este modelo y motor.')
-    return value
+    """The format name as given: whether this engine and model take it is the engine's own answer at load, in its
+    own words.  The list `describe` offers comes from the installed executable, so it needs no update here."""
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.\-]{1,24}', value.strip()):
+        raise ValueError('Formato de caché KV no válido.')
+    return value.strip()
 
 
 def apply(config_path, value):

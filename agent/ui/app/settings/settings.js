@@ -433,8 +433,8 @@ function syncVisionSettings(){
   if(visionDirty)return;
   const v=modelVision[model]||{};
   $('#visionEnabled').checked=!!v.enabled;$('#visionPath').value=v.mmproj||'';$('#visionEncoder').value=v.encoder||'';
-  $('#visionEnabled').disabled=!v.supported;$('#saveVision').disabled=busy||engineBusy||!model;
-  $('#visionStatus').textContent=!v.supported?'Visión no verificada para esta arquitectura.':!v.encoder_available?'Falta strata-vision. Puedes guardar el mmproj y seleccionar el codificador cuando lo instales.':'Usa un mmproj compatible con este modelo. Codificación en CPU, bajo demanda; elegir archivos no carga nada.';
+  $('#visionEnabled').disabled=false;$('#saveVision').disabled=busy||engineBusy||!model;
+  $('#visionStatus').textContent=!v.encoder_available?'Falta el codificador visual. Puedes guardar el mmproj y seleccionar el codificador cuando lo instales.':'Usa un mmproj compatible con este modelo. Codificación en CPU, bajo demanda; elegir archivos no carga nada. Si el motor no lo admite, lo dirá al cargar.';
 }
 async function syncProjectButton(){
   const request=++projectRequest,chat=currentId;

@@ -663,7 +663,7 @@ def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mante
         diag=r.get('scene_diagnostics') or {}
         if diag.get('issues'):
             # One plain line first: buried inside the JSON, small models overlooked collisions.
-            lineas.append('  SCENE ISSUES: '+' | '.join(('%s (%s): %s'%(i.get('kind'),i.get('severity'),i.get('message') or ''))[:240]
+            lineas.append('  SCENE ISSUES: '+' | '.join(('%s (%s): %s'%(i.get('kind'),i.get('severity'),i.get('message') or ''))[:420]
                                                         for i in diag['issues'][:4]))
         if diag.get('issues'):
             lineas.append('  scene diagnostics: '+json.dumps(diag,ensure_ascii=False,separators=(',',':')))
@@ -676,7 +676,13 @@ def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mante
                              diag.get('instanced_meshes', 0), diag.get('active_instances', 0)))
         if diag.get('issues'):
             source=pathlib.Path(ruta).read_text(encoding='utf-8',errors='replace').splitlines()
-            hints=[{'line':i,'text':line.strip()[:180]} for i,line in enumerate(source,1) if any(token in line for token in ('InstancedMesh','setMatrixAt','.count'))][:18]
+            kinds={i.get('kind') for i in diag['issues']}
+            tokens=['InstancedMesh','setMatrixAt','.count']
+            if kinds&{'inside_out_faces','missing_normals','non_voxel_mesh_in_voxel_scene'}:
+                # Hand-built surfaces: where their triangles, normals and sides are written.
+                tokens=["setAttribute('position'",'setAttribute("position"','setIndex(','computeVertexNormals',
+                        'BufferGeometry(']+([] if kinds<={'inside_out_faces','missing_normals','non_voxel_mesh_in_voxel_scene'} else tokens)
+            hints=[{'line':i,'text':line.strip()[:180]} for i,line in enumerate(source,1) if any(token in line for token in tokens)][:18]
             lineas.append('  source locations to inspect (not an automatic diagnosis): '+json.dumps(hints,ensure_ascii=False,separators=(',',':')))
     if r.get("errores"):
         lineas.append("  PAGE ERRORS (%d): %s" % (len(r["errores"]), " | ".join(r["errores"][:4])))

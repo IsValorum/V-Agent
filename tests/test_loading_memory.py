@@ -23,9 +23,12 @@ class LoadingMemoryTests(unittest.TestCase):
   a=arguments({'auto':False,'parallel':4,'batch':256,'ubatch':64,'checkpoints':2},8192,{'checkpoints':True})
   self.assertEqual(a[:4],['--ctx-size','32768','--parallel','4']);self.assertIn('--batch-size',a);self.assertEqual(a[-2:],['--ctx-checkpoints','2'])
  def test_invalid_and_unsupported_settings(self):
-  for v in ({'parallel':True},{'checkpoints':65},{'batch':32,'ubatch':64},{'auto':1},{'unknown':0}):
+  # Only the shape is V-Agent's: a value outside the old table, or a flag this build does not know, is the
+  # engine's own answer when it starts.
+  for v in ({'parallel':True},{'auto':1},{'unknown':0}):
    with self.assertRaises(ValueError):validate(v)
-  with self.assertRaises(ValueError):arguments({'auto':False,'checkpoints':4},8192,{'checkpoints':False})
+  self.assertEqual(validate({'checkpoints':65,'batch':32,'ubatch':64})['checkpoints'],65)
+  self.assertIn('--ctx-checkpoints',arguments({'auto':False,'checkpoints':4},8192,{'checkpoints':False}))
  def test_fit_mode_lets_llama_place_layers_with_a_margin(self):
   from load_settings import gpu_layers
   caps={'checkpoints':True,'fit':True,'fit_target':True,'cpu_moe':True}
@@ -38,8 +41,9 @@ class LoadingMemoryTests(unittest.TestCase):
   manual={'auto':False,'gpu_layers':30,'cpu_moe':12}
   self.assertEqual(gpu_layers(manual,'auto'),'30');self.assertEqual(gpu_layers({'auto':False},'99'),'99')  # -1 = engine setting
   a=arguments(manual,8192,caps);self.assertIn('--n-cpu-moe',a);self.assertEqual(a[a.index('--n-cpu-moe')+1],'12');self.assertEqual(a[-2:],['--fit','off'])
-  with self.assertRaises(ValueError):arguments(manual,8192,{'checkpoints':True,'fit':True})  # build without --n-cpu-moe
-  for bad in ({'gpu_layers':-2},{'cpu_moe':1000},{'fit_target':-1}):
+  # A build that does not know --n-cpu-moe says so itself; V-Agent passes it and shows what the engine wrote.
+  self.assertIn('--n-cpu-moe',arguments(manual,8192,{'checkpoints':True,'fit':True}))
+  for bad in ({'gpu_layers':True},{'cpu_moe':'many'},{'fit_target':1.5}):
    with self.assertRaises(ValueError):validate(bad)
   self.assertEqual(validate({'auto':True,'parallel':1})['gpu_layers'],-1)  # older saved settings keep working
  def test_moe_experts_on_cpu_lower_the_gpu_estimate(self):
@@ -136,7 +140,8 @@ class LoadingMemoryTests(unittest.TestCase):
    if 'memory.free' in q:return SimpleNamespace(stdout='1900, 6141\n')
    if 'compute-apps' in q:return SimpleNamespace(stdout='4242, 4050\n9999, 100\n')
    return SimpleNamespace(stdout='')
-  with patch('memory_estimate.subprocess.run',side_effect=fake_run):
+  # The WDDM budget is read from the real card; these cases are about nvidia-smi's figures alone.
+  with patch('memory_estimate.subprocess.run',side_effect=fake_run),patch('hardware_stats.gpu_budget_bytes',return_value=None):
    idle=memory_estimate.hardware(force=True)
    self.assertEqual(idle['gpu_reclaimable'],0)
    self.assertEqual(idle['gpu_effective_available'],1900*mib)
@@ -151,8 +156,21 @@ class LoadingMemoryTests(unittest.TestCase):
    if 'memory.free' in q:return SimpleNamespace(stdout='1800, 6141\n')
    if 'compute-apps' in q:return SimpleNamespace(stdout='4242, [N/A]\n')
    return SimpleNamespace(stdout='')
-  with patch('memory_estimate.subprocess.run',side_effect=fake_vulkan):
+  with patch('memory_estimate.subprocess.run',side_effect=fake_vulkan),patch('hardware_stats.gpu_budget_bytes',return_value=None):
    vulkan=memory_estimate.hardware(reclaimable_bytes=4000*mib,engine_pids=[4242],force=True)
    self.assertEqual(vulkan['gpu_effective_available'],min(6141*mib,1800*mib+4000*mib))
+  # Windows' WDDM budget (5152 of 5920 free MiB on a 6 GiB card) is reported, not used as a limit: the VRAM past it
+  # is real (measured at full speed), so what is usable is the physically free figure.
+  def fake_idle(cmd,**_kwargs):
+   q=cmd[1] if len(cmd)>1 else ''
+   if 'memory.free' in q:return SimpleNamespace(stdout='5920, 6141\n')
+   if 'compute-apps' in q:return SimpleNamespace(stdout='4242, 4050\n')
+   return SimpleNamespace(stdout='')
+  memory_estimate._idle_gpu_used=None;memory_estimate.invalidate_hardware_cache()
+  with patch('memory_estimate.subprocess.run',side_effect=fake_idle),patch('hardware_stats.gpu_budget_bytes',return_value=5152*mib):
+   budgeted=memory_estimate.hardware(force=True)
+   self.assertEqual(budgeted['gpu_budget'],5152*mib)
+   self.assertEqual(budgeted['gpu_available'],5920*mib)
+   self.assertEqual(budgeted['gpu_effective_available'],5920*mib)
   memory_estimate._idle_gpu_used=None;memory_estimate.invalidate_hardware_cache()
 if __name__=='__main__':unittest.main()

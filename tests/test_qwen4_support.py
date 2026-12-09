@@ -164,12 +164,10 @@ class Qwen4SupportTests(unittest.TestCase):
                            MODEL_TENSORS)
         self.assertEqual(engram.llama_arguments(plain, {}, LLAMA_HELP), [])
 
-    def test_the_build_gate_only_bites_for_the_ngram_table(self):
-        with patch.object(engram, 'llama_build', return_value=12931):
-            self.assertEqual(engram.needs_newer_llama(self.model, 'llama-server.exe'), (12931, 12969))
-        with patch.object(engram, 'llama_build', return_value=12973):
-            self.assertIsNone(engram.needs_newer_llama(self.model, 'llama-server.exe'))
-        self.assertIn('b12969', engram.llama_build_message(12931, 12969))
+    def test_v_agent_does_not_gate_a_model_on_the_build_number(self):
+        # No refusal of its own: llama.cpp answers for itself when it does not know the table.
+        self.assertFalse(hasattr(engram, 'needs_newer_llama'))
+        self.assertFalse(hasattr(engram, 'llama_build_message'))
 
     # ---- memory
     def test_a_split_model_gets_an_estimate_and_the_table_is_not_vram(self):
@@ -279,7 +277,9 @@ class Qwen4SupportTests(unittest.TestCase):
         import model_import
         import vision_settings
         self.assertIn('qwen4exp', model_import.SUPPORTED)
-        self.assertIn('qwen4exp', vision_settings._VISION_ARCHS)
+        # No list of its own for vision: the engine answers for the architecture it is given.
+        self.assertFalse(hasattr(vision_settings, '_VISION_ARCHS'))
+        self.assertNotIn('supported', vision_settings.describe.__doc__ or '')
 
     def test_strata_rust_reads_the_model_template(self):
         config = self.folder / 'strata-test.json'

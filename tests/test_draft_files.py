@@ -21,21 +21,44 @@ def header(path, **fields):
 
 
 class StrataDraftFileTests(unittest.TestCase):
-    def test_a_dflash_drafter_without_a_dspark_rank_is_accepted(self):
-        """The drafter that only names itself "dspark" (no dspark.markov_rank) used to be refused."""
-        main = header('main.gguf', arch='inkling2_loop', signature=('inkling2_loop', 2304, 128))
-        self.assertTrue(draft_settings._compatible(header('dflash.gguf'), main))
+    """V-Agent keeps no rules of its own about which draft fits: every draft goes to the engine, which says."""
 
-    def test_the_model_it_speaks_to_still_decides(self):
-        main = header('main.gguf', arch='inkling2_loop', embedding=2048, signature=('inkling2_loop', 2048, 128))
-        self.assertFalse(draft_settings._compatible(header('dflash.gguf'), main), 'another embedding')
-        self.assertFalse(draft_settings._compatible(header('dflash.gguf', types=['Q4_0']), main), 'a quant the drafter refuses')
-        self.assertFalse(draft_settings._compatible(header('dflash.gguf', pre='llama3'), main), 'another tokenizer')
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.dir = Path(self.folder.name).resolve()
+        self.main = self.dir / 'main.gguf'
+        self.main.write_bytes(b'GGUF')
+        self.cfg = self.dir / 'strata-main.json'
+        self.cfg.write_text(json.dumps({'args': ['--model', str(self.main)]}), encoding='utf-8')
+        patcher = mock.patch.object(draft_settings, 'header', side_effect=lambda p: header(
+            p, arch='qwen4exp', embedding=2048, signature=('qwen4exp', 2048, 256)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def test_a_traditional_mtp_head_with_the_model_dimensions_is_accepted(self):
-        main = header('main.gguf', arch='qwen4exp', head=False, embedding=2048, signature=('qwen4exp', 2048, 256))
-        head = header('mtp.gguf', arch='qwen4exp', head=True, embedding=2048, signature=('qwen4exp', 2048, 256))
-        self.assertTrue(draft_settings._compatible(head, main))
+    def saved_draft(self):
+        args = json.loads(self.cfg.read_text(encoding='utf-8'))['args']
+        return args[args.index('--draft-model') + 1]
+
+    def test_any_draft_file_is_passed_as_it_is(self):
+        for name in ('dflash2-Q4_K_M.gguf', 'dspark-Q4_0.gguf', 'mtp-other-model.gguf'):
+            file = self.dir / name
+            file.write_bytes(b'GGUF')
+            draft_settings.save(self.cfg, str(file), 3)
+            self.assertEqual(self.saved_draft(), str(file), name)
+
+    def test_a_dflash2_drafter_in_safetensors_goes_as_its_folder(self):
+        drafter = self.dir / 'Qwen4-35B-A3B-Dflash2'
+        drafter.mkdir()
+        (drafter / 'config.json').write_text(json.dumps({'hidden_size': 4096, 'dflash_config': {}}), encoding='utf-8')
+        (drafter / 'model.safetensors').write_bytes(b'x')
+        info = draft_settings.save(self.cfg, str(drafter / 'model.safetensors'), 3)[0]
+        self.assertEqual(self.saved_draft(), str(drafter))
+        self.assertIn({'path': str(drafter), 'name': 'Qwen4-35B-A3B-Dflash2 (DFlash2)'}, info['files'])
+
+    def test_only_a_missing_file_is_refused(self):
+        with self.assertRaises(ValueError):
+            draft_settings.save(self.cfg, str(self.dir / 'gone.gguf'), 3)
 
 
 class RustDraftFileTests(unittest.TestCase):

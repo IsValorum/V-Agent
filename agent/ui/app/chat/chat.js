@@ -683,7 +683,7 @@ function updateToolTrace(section,trace,full=section._full||trace) {
         const sent=document.createElement('details');sent.className='model-result';const summary=document.createElement('summary');summary.textContent=uiText('Ver lo enviado al modelo');const pre=document.createElement('pre');pre.tabIndex=0;pre.textContent=call.model_result;sent.append(summary,pre);body.append(sent);
       }
     }else{
-      const pending=document.createElement('p');pending.className='tool-note';pending.textContent=uiText(call.status==='running'?'Esperando resultado…':call.status==='interrupted'?'Se detuvo la respuesta antes de recibir el resultado.':call.status==='missing'?'No llegó el resultado de esta llamada.':'Este chat no guardó el resultado. Regenera la respuesta para registrar nuevas llamadas.');body.append(pending);
+      const pending=document.createElement('p');pending.className='tool-note';pending.textContent=uiText(call.status==='awaiting'?'Esperando permiso':['running','drafting','validating'].includes(call.status)?'Esperando resultado…':call.status==='interrupted'?'Se detuvo la respuesta antes de recibir el resultado.':call.status==='missing'?'No llegó el resultado de esta llamada.':'Este chat no guardó el resultado. Regenera la respuesta para registrar nuevas llamadas.');body.append(pending);
     }
   });
   const completedTargets=new Set(full.filter(c=>c.status==='completed'&&c.ok!==false&&(['fs_write','fs_edit'].includes(toolName(c))&&c.args?.path||toolName(c)==='fs_copy'&&(c.args?.destination||c.args?.destino))).map(c=>String(toolName(c)==='fs_copy'?(c.args.destination||c.args.destino):c.args.path).split(/[\\/]/).pop().toLowerCase()));

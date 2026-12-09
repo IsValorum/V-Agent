@@ -36,16 +36,22 @@ def _metadata(path):
     return gguf.metadata
 
 
-def _existing(path):
+def _existing(path, combination=False):
+    """The registered model for this file.  A combined model (combined_models) is a hard link of a part another
+    model may use too, so it is told apart by its path, and never answers for the file it links to."""
     for config_path in ROOT.glob('strata-*.json'):
         try:
             config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+            if bool(config.get('_val_combination')) != combination:
+                continue
             args = config.get('args') or []
             for flag in ('--model','--native'):
                 if flag not in args[:-1]:
                     continue
                 candidate = Path(config.get('cwd') or ROOT) / args[args.index(flag)+1]
-                if candidate.exists() and os.path.samefile(path, candidate):
+                same = (os.path.normcase(str(candidate.resolve())) == os.path.normcase(str(Path(path).resolve()))
+                        if combination else candidate.exists() and os.path.samefile(path, candidate))
+                if same:
                     return {'id':config.get('model_name') or config_path.stem.removeprefix('strata-'),
                             'display_name':config.get('display_name') or config.get('model_name') or path.stem,
                             'config':str(config_path),'tokenizer':config.get('tokenizer')}
@@ -74,6 +80,9 @@ def _template_source(path, metadata, template_path=None):
             raise ValueError('La plantilla debe estar guardada como UTF-8.') from None
     source = metadata.get('tokenizer.chat_template')
     if not isinstance(source,str) or not source.strip():
+        if not metadata.get('general.architecture'):
+            # Not a model file (a later part of a split one): registered as it is, so the engine says what it is.
+            return '', 'gguf'
         raise ValueError('El modelo no trae plantilla. Elige su archivo Jinja en «Plantilla».')
     return source, 'gguf'
 
@@ -92,33 +101,33 @@ def _validate_source(source):
         raise ValueError('La plantilla Jinja contiene un error: ' + str(error)) from None
 
 
-def inspect_local_model(value, template_path=None):
-    path = _path(value,('.gguf',))
-    existing = _existing(path)
+def inspect_local_model(value, template_path=None, combination=False):
+    from engram import display_stem, first_part, split_summary, total_size
+    # Any part of a split model may be picked: the model is its first part, when that one is beside it.
+    path = first_part(_path(value,('.gguf',)))
+    split = split_summary(path)
+    existing = _existing(path, combination)
     profiles = json.loads(PROFILES.read_text(encoding='utf-8'))
-    if existing and existing['id'] in profiles.get('ignored_models',[]):
-        raise ValueError('Ese modelo está oculto de tu lista.')
     if existing:
+        # A model taken off the list (forget_model) comes back when its file is added again.
         return {'path':str(path),'name':existing['display_name'],'already_registered':True,
-                'model':existing,'family':'Registrado','size_gib':round(path.stat().st_size/2**30,2)}
+                'hidden':existing['id'] in profiles.get('ignored_models',[]),
+                'model':existing,'family':'Registrado','size_gib':round(total_size(path)/2**30,2),
+                'parts':split['parts'],'missing':split['missing']}
     metadata = _metadata(path)
     arch = metadata.get('general.architecture')
-    count = int(metadata.get('split.count') or 1)
-    if count > 1:
-        match = re.fullmatch(r'(.+)-(\d{5})-of-(\d{5})\.gguf',path.name,re.I)
-        if not match or int(match[2]) != 1:
-            raise ValueError('Elige la primera parte del modelo: …-00001-of-….gguf.')
-        for index in range(1,count+1):
-            if not (path.parent/f'{match[1]}-{index:05d}-of-{count:05d}.gguf').is_file():
-                raise ValueError(f'Falta la parte {index} de {count}. Coloca todas las partes en la misma carpeta.')
+    # Nothing is refused here about a split model: whether this file is the one to load, and whether its parts are
+    # all there and match, is the engine's own answer when it loads (in its own words).
     source, origin = _template_source(path,metadata,template_path)
     _validate_source(source)
     context = metadata.get(str(arch)+'.context_length')
-    return {'path':str(path),'name':str(metadata.get('general.name') or path.stem),
-            'architecture':arch,'family':FAMILY_NAMES.get(arch,arch),'size_gib':round(path.stat().st_size/2**30,2),
+    return {'path':str(path),'name':str(metadata.get('general.name') or display_stem(path)),
+            'architecture':arch,'family':FAMILY_NAMES.get(arch,arch),'size_gib':round(total_size(path)/2**30,2),
             'template_source':origin,'template_name':Path(origin).name if origin!='gguf' else 'Incluida en el GGUF',
             'trained_context':int(context) if isinstance(context,(int,float)) and context>0 else None,
-            'warnings':([] if arch in SUPPORTED else ['La compatibilidad de esta arquitectura se comprobará al cargar el modelo.']),
+            'parts':split['parts'],'missing':split['missing'],
+            'warnings':([] if arch in SUPPORTED else ['La compatibilidad de esta arquitectura se comprobará al cargar el modelo.'])
+                       +(['Faltan partes de este modelo en su carpeta; el motor no podrá cargarlo hasta que estén.'] if split['missing'] else []),
             'already_registered':False}
 
 
@@ -189,15 +198,19 @@ def unsupported_message(architecture):
             '(Ajustes → Modelo → Motor) o busca una versión de Strata que la admita.' % architecture)
 
 
-def register_local_model(value, name=None, template_path=None):
+def register_local_model(value, name=None, template_path=None, combination=False):
     if not IMPORT_LOCK.acquire(blocking=False):
         raise ValueError('Ya se está añadiendo otro modelo. Espera a que termine.')
     committed_asset = None
     profiles_before = None
     config_path = None
     try:
-        info = inspect_local_model(value,template_path)
+        info = inspect_local_model(value,template_path,combination)
         if info.get('already_registered'):
+            if info.get('hidden'):
+                profiles = json.loads(PROFILES.read_text(encoding='utf-8'))
+                profiles['ignored_models'] = [item for item in profiles.get('ignored_models',[]) if item != info['model']['id']]
+                _atomic_json(PROFILES,profiles)
             return {'status':'already_registered','model':info['model']}
         # Whether the engine runs this architecture is asked when the model is loaded (desktop_runtime.load):
         # asking here started the engine for up to 2 s per model of a list being imported.
@@ -242,7 +255,7 @@ def register_local_model(value, name=None, template_path=None):
                       'log':str(LOG_ROOT/f'strata-{model_id}.log'),'lib_dirs':[str(engine.parent/'lib'),str(engine.parent)],
                       'host':'127.0.0.1','port':19382,'gpu':0,'gpus_asked':True,'fit_max_tokens':True,
                       'switch_on_request':True,'reasoning_effort':'high','preserve_thinking':True,'tool_call_recovery':True,
-                      '_val_prepare_pending':True,
+                      '_val_prepare_pending':True,'_val_combination':bool(combination),
                       'sampling':{key:value for key,value in presets['code']['sampling'].items() if key not in ('max_tokens','seed')}}
             asset.mkdir()
             committed_asset = asset
@@ -262,6 +275,31 @@ def register_local_model(value, name=None, template_path=None):
     finally:
         IMPORT_LOCK.release()
 
+
+
+def forget_model(model_id):
+    """Take a model of the shared registry off the list.  Its weights are never touched: one V-Agent registered loses
+    its registration (config, prepared tokenizer, profiles); any other is only hidden, and adding its file shows it again."""
+    model_id = str(model_id or '')
+    config_path = None
+    for candidate in ROOT.glob('strata-*.json'):
+        try:
+            cfg = json.loads(candidate.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(cfg, dict) and cfg.get('model_name') == model_id:
+            config_path = candidate
+            break
+    profiles = json.loads(PROFILES.read_text(encoding='utf-8'))
+    if config_path is not None and cfg.get('_val_managed_engine'):
+        config_path.unlink(missing_ok=True)
+        asset = ASSETS / model_id
+        if model_id and asset.is_dir() and asset.resolve().is_relative_to(ASSETS.resolve()):
+            shutil.rmtree(asset, ignore_errors=True)
+        (profiles.get('models') or {}).pop(model_id, None)
+    elif model_id not in profiles.setdefault('ignored_models', []):
+        profiles['ignored_models'].append(model_id)
+    _atomic_json(PROFILES, profiles)
 
 
 def prepare_local_model(config_path):
@@ -321,7 +359,7 @@ def prepare_local_model(config_path):
     return True
 
 def pick_local_file(kind='model'):
-    if kind not in ('model','template','draft','mmproj','encoder','project','engine','plugin','maya','models'):
+    if kind not in ('model','template','draft','strata-draft','shard','mmproj','encoder','project','engine','plugin','maya','models'):
         raise ValueError('Tipo de archivo no válido.')
     flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     result = subprocess.run(command('pick',kind),capture_output=True,text=True,encoding='utf-8',timeout=300,creationflags=flags)

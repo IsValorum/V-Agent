@@ -11,38 +11,40 @@ let loadCurrent={...LOAD_DEFAULTS},draftCurrent={...DRAFT_DEFAULTS},memoryTimer=
 function modelHasIntegratedMtp(id){return ['llama','rust'].includes(activeEngine)&&!!id&&!!modelDrafts[id]?.integrated;}
 function sameModelPath(a,b){if(!a||!b)return false;const norm=value=>String(value).replace(/\//g,'\\').toLowerCase();return norm(a)===norm(b);}
 function setupLoadSettings(){
-  const group=document.createElement('section');group.id='modelLoadSettings';group.className='sec';group.innerHTML='<h4>Carga del motor</h4><div class="load-mode"><button type="button" data-load-auto="true">Automático</button><button type="button" data-load-auto="false">Personalizado</button></div>'+[['parallel','Slots paralelos','Un slot para un agente personal. Auto usa 1; más slots multiplican el contexto reservado.'],['batch','Tamaño de lote','Tokens máximos procesados juntos. Auto usa el valor del motor.'],['ubatch','Tamaño de microlote','Lote físico: bajarlo puede reducir memoria. No debe superar Batch.'],['checkpoints','Puntos de control del contexto','Estados reutilizables de contexto. Más checkpoints pueden consumir más memoria.'],['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 1024 MiB.'],['gpu_layers','Capas en GPU','Cuántas capas van a la VRAM (-ngl). Escribe un número o Todas; Auto usa el ajuste del motor.'],['cpu_moe','Capas con expertos en la CPU','Capas cuyos expertos se quedan en la RAM (--n-cpu-moe). Ideal para modelos MoE en GPU pequeña.']].map(([key,label,help])=>'<div class="setting-row" data-load-field="'+key+'"><label for="load_'+key+'" title="'+help+'">'+label+' <span class="load-help" aria-hidden="true">?</span></label><input id="load_'+key+'" inputmode="numeric" autocomplete="off" placeholder="Auto" aria-label="'+label+'" title="'+help+'"></div>').join('')+'<p id="loadSettingsStatus" class="mini" role="status"></p>';
+  const group=document.createElement('section');group.id='modelLoadSettings';group.className='sec';group.innerHTML='<h4>Carga del motor</h4><div class="load-mode"><button type="button" data-load-auto="true">Automático</button><button type="button" data-load-auto="false">Personalizado</button></div>'+[['parallel','Slots paralelos','Un slot para un agente personal. Auto usa 1; más slots multiplican el contexto reservado.'],['batch','Tamaño de lote','Tokens máximos procesados juntos. Auto usa el valor del motor.'],['ubatch','Tamaño de microlote','Lote físico: bajarlo puede reducir memoria. El tamaño que acepta el motor lo dice el motor.'],['checkpoints','Puntos de control del contexto','Estados reutilizables de contexto. Más checkpoints pueden consumir más memoria.'],['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 1024 MiB.'],['gpu_layers','Capas en GPU','Cuántas capas van a la VRAM (-ngl). Escribe un número o Todas; Auto usa el ajuste del motor.'],['cpu_moe','Capas con expertos en la CPU','Capas cuyos expertos se quedan en la RAM (--n-cpu-moe). Ideal para modelos MoE en GPU pequeña.']].map(([key,label,help])=>'<div class="setting-row" data-load-field="'+key+'"><label for="load_'+key+'" title="'+help+'">'+label+' <span class="load-help" aria-hidden="true">?</span></label><input id="load_'+key+'" inputmode="numeric" autocomplete="off" placeholder="Auto" aria-label="'+label+'" title="'+help+'"></div>').join('')+'<p id="loadSettingsStatus" class="mini" role="status"></p>';
   const pane=document.getElementById('model-load-pane');pane.append(group);
   const memory=document.createElement('details');memory.id='modelMemoryEstimate';memory.className='settings-group';memory.open=false;memory.innerHTML='<summary><span>Desglose de memoria</span><span id="memoryHeadline" class="mini"></span></summary><div class="memory-estimate-body"><div class="memory-total"><span id="memoryGpuLabel">GPU</span><strong id="memoryGpu">—</strong><span>Total</span><strong id="memoryTotal">—</strong></div><div id="memoryBreakdown"></div><p id="memoryShape" class="mini"></p><p id="memoryWarning" role="status"></p><p id="memoryNotes" class="mini memory-notes"></p></div>';
   const contextBlock=document.getElementById('contextBlock'),contextWarn=document.getElementById('contextMemoryWarning');
   if(contextBlock){if(contextWarn)contextWarn.before(memory);else contextBlock.append(memory);}else pane.prepend(memory);
   pane.prepend(group);
   for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{loadCurrent=button.dataset.loadAuto==='true'?{...LOAD_DEFAULTS}:{...loadCurrent,auto:false};queueModelPreferences();syncLoadSettings();};
-  for(const [key,limit] of Object.entries({parallel:32,batch:65536,ubatch:8192,checkpoints:64,gpu_layers:999,cpu_moe:999,fit_target:65536})){
+  for(const key of ['parallel','batch','ubatch','checkpoints','gpu_layers','cpu_moe','fit_target']){
     const input=document.getElementById('load_'+key);
     input.onchange=()=>{const text=input.value.trim().toLowerCase(),automatic=text===''||text==='auto'||text===uiText('Auto').toLowerCase();
       const all=key==='gpu_layers'&&['todas','all',uiText('Todas').toLowerCase()].includes(text);
-      const value=all?999:automatic?(key==='checkpoints'?1:key==='gpu_layers'?-1:0):Number(text);const valid=Number.isInteger(value)&&(value>=0||(key==='gpu_layers'&&value===-1))&&value<=limit;
+      const value=all?999:automatic?(key==='checkpoints'?1:key==='gpu_layers'?-1:0):Number(text);const valid=Number.isSafeInteger(value);
       input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent='Escribe Auto o un número válido.';return;}
-      const next={...loadCurrent,[key]:value};if(next.batch&&next.ubatch>next.batch){input.setAttribute('aria-invalid','true');document.getElementById('loadSettingsStatus').textContent='Microbatch no puede superar Batch.';return;}
-      loadCurrent=next;queueModelPreferences();syncLoadSettings();};
+      loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();syncLoadSettings();};
   }
   const draft=document.createElement('div');draft.id='modelDraftSettings';draft.className='draft-speculative';
   draft.innerHTML='<h5>Modelo borrador (especulativo)</h5><label class="chk"><input id="llamaDraftEnabled" type="checkbox"> Usar modelo borrador</label>'+
     '<div class="draft-path"><input id="llamaDraftPath" type="text" readonly placeholder="Ningún GGUF borrador" aria-label="Archivo del borrador"><button id="llamaDraftBrowse" type="button">Elegir…</button><button id="llamaDraftClear" type="button" hidden>Quitar</button></div>'+
-    '<div class="setting-row"><label for="llamaDraftType">Tipo de borrador</label><select id="llamaDraftType"><option value="auto">Automático</option><option value="draft-simple">Simple</option><option value="draft-eagle3">Eagle3</option><option value="draft-mtp">MTP</option><option value="draft-dflash">DFlash</option><option value="draft-dspark">DSpark</option></select></div>'+
-    '<div class="setting-row"><label for="llamaDraftMax">Tokens propuestos (máx.)</label><input id="llamaDraftMax" type="number" min="1" max="32" inputmode="numeric"></div>'+
-    '<div class="setting-row"><label for="llamaDraftMin">Tokens propuestos (mín.)</label><input id="llamaDraftMin" type="number" min="0" inputmode="numeric"></div>'+
+    '<div class="setting-row"><label for="llamaDraftType">Tipo de borrador</label><input id="llamaDraftType" type="text" list="llamaDraftTypes" spellcheck="false" autocomplete="off"><datalist id="llamaDraftTypes"><option value="auto"></option><option value="draft-simple"></option><option value="draft-eagle3"></option><option value="draft-mtp"></option><option value="draft-dflash"></option><option value="draft-dflash2"></option><option value="draft-dspark"></option><option value="draft-lilicorr"></option></datalist></div>'+
+    '<div class="setting-row"><label for="llamaDraftMax">Tokens propuestos (máx.)</label><input id="llamaDraftMax" type="number" inputmode="numeric"></div>'+
+    '<div class="setting-row"><label for="llamaDraftMin">Tokens propuestos (mín.)</label><input id="llamaDraftMin" type="number" inputmode="numeric"></div>'+
     '<p id="llamaDraftStatus" class="mini" role="status"></p>';
   document.getElementById('loadSettingsStatus').before(draft);
+  // The types this build of llama.cpp lists for --spec-type, so a new one (ngram-simple, …) shows without a
+  // V-Agent update.  The field is free text: anything else typed goes to the engine as it is.
+  requestJSON('/api/harness/engine-options',{cache:'no-store',signal:AbortSignal.timeout(30000)}).then(cat=>{if(cat?.draft_types)fillDraftTypes(cat.draft_types);}).catch(()=>{});
   const saveDraftPreference=()=>{
     const id=document.getElementById('model')?.value;
     if(id)modelPreferences[id]={...modelPreferences[id],draft:structuredClone(draftCurrent)};
     queueModelPreferences();syncLoadSettings();requestMemoryEstimate(true);
   };
   const draftChanged=()=>{
-    draftCurrent={...draftCurrent,enabled:document.getElementById('llamaDraftEnabled').checked,type:document.getElementById('llamaDraftType').value,max:Number(document.getElementById('llamaDraftMax').value)||3,min:Number(document.getElementById('llamaDraftMin').value)||0};
-    if(draftCurrent.enabled&&!draftCurrent.path&&draftCurrent.type!=='draft-mtp'){syncLoadSettings(false);return;}
+    const type=String(document.getElementById('llamaDraftType').value||'').trim().toLowerCase()||'auto';
+    draftCurrent={...draftCurrent,enabled:document.getElementById('llamaDraftEnabled').checked,type,max:Number(document.getElementById('llamaDraftMax').value)||0,min:Number(document.getElementById('llamaDraftMin').value)||0};
     saveDraftPreference();
   };
   document.getElementById('llamaDraftEnabled').onchange=()=>{
@@ -50,7 +52,7 @@ function setupLoadSettings(){
     const id=document.getElementById('model')?.value;
     draftCurrent.enabled=checked;
     if(checked&&!draftCurrent.path){
-      if(modelHasIntegratedMtp(id)||draftCurrent.type==='draft-mtp'){
+      if(modelHasIntegratedMtp(id)){
         draftCurrent.type='draft-mtp';
         document.getElementById('llamaDraftType').value='draft-mtp';
         saveDraftPreference();
@@ -62,8 +64,9 @@ function setupLoadSettings(){
     draftChanged();
   };
   document.getElementById('llamaDraftType').onchange=draftChanged;
-  document.getElementById('llamaDraftMax').onchange=()=>{const cap=activeEngine==='rust'?16:32;const value=Math.max(1,Math.min(cap,Math.round(Number(document.getElementById('llamaDraftMax').value)||3)));document.getElementById('llamaDraftMax').value=value;if(draftCurrent.min>value){draftCurrent.min=value;document.getElementById('llamaDraftMin').value=value;}draftChanged();};
-  document.getElementById('llamaDraftMin').onchange=()=>{const max=Number(document.getElementById('llamaDraftMax').value)||3;const value=Math.max(0,Math.min(max,Math.round(Number(document.getElementById('llamaDraftMin').value)||0)));document.getElementById('llamaDraftMin').value=value;draftChanged();};
+  // No clamp of its own: whatever is typed goes to the engine, which answers with its own error when it does not take it.
+  document.getElementById('llamaDraftMax').onchange=draftChanged;
+  document.getElementById('llamaDraftMin').onchange=draftChanged;
   document.getElementById('llamaDraftClear').onclick=()=>{
     if(refuseWhileBusy())return;
     const id=document.getElementById('model')?.value;
@@ -79,14 +82,14 @@ function setupLoadSettings(){
   document.getElementById('llamaDraftBrowse').onclick=async()=>{
     if(refuseWhileBusy())return;
     try{
-      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'draft'}),signal:AbortSignal.timeout(310000)});
+      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:activeEngine==='rust'?'strata-draft':'draft'}),signal:AbortSignal.timeout(310000)});
       const id=document.getElementById('model')?.value;
       const mainPath=modelCatalog.find(item=>item.id===id)?.path;
       if(picked.path){
         if(sameModelPath(picked.path,mainPath)){
           draftCurrent={...draftCurrent,path:'',type:'draft-mtp',enabled:true};
         }else{
-          draftCurrent={...draftCurrent,path:picked.path,enabled:true};
+          draftCurrent={...draftCurrent,path:picked.path,type:'auto',enabled:true};
         }
         document.getElementById('llamaDraftEnabled').checked=true;
         document.getElementById('llamaDraftType').value=draftCurrent.type;
@@ -128,22 +131,23 @@ function syncLoadSettings(estimate=true){
   document.getElementById('modelMemoryEstimate').hidden=activeEngine==='api';
   const draftBox=document.getElementById('modelDraftSettings');
   if(draftBox){
-    draftBox.hidden=activeEngine!=='llama'&&!(isRust&&hasIntegratedMtp);
+    // Strata Rust drafts with its MTP head, an MTP head file (--mtp-model) or a DFlash / DFlash2 / DSpark draft file
+    // (--draft-model); it reads the kind from the file itself, so only llama.cpp shows the kind and the minimum.
+    draftBox.hidden=activeEngine!=='llama'&&!isRust;
     const enabled=document.getElementById('llamaDraftEnabled'),path=document.getElementById('llamaDraftPath'),clearBtn=document.getElementById('llamaDraftClear'),type=document.getElementById('llamaDraftType'),max=document.getElementById('llamaDraftMax'),min=document.getElementById('llamaDraftMin');
     const pathRow=draftBox.querySelector('.draft-path'),typeRow=type.closest('.setting-row'),minRow=min.closest('.setting-row');
     // Off, only the switch and its one-line status show: the file, the kind and the token counts appear when it is
     // turned on (they were greyed out but always there, a wall of settings for someone who does not use a draft).
     const off=!draftCurrent.enabled,maxRow=max.closest('.setting-row');
-    if(pathRow)pathRow.hidden=isRust||off;if(typeRow)typeRow.hidden=isRust||off;if(minRow)minRow.hidden=isRust||off;if(maxRow)maxRow.hidden=off;
-    max.max=isRust?'16':'32';
+    if(pathRow)pathRow.hidden=off;if(typeRow)typeRow.hidden=isRust||off;if(minRow)minRow.hidden=isRust||off;if(maxRow)maxRow.hidden=off;
     enabled.checked=!!draftCurrent.enabled;
     path.value=draftCurrent.path||'';
     path.placeholder=hasIntegratedMtp&&!draftCurrent.path?uiText('MTP integrado en el modelo'):uiText('Ningún GGUF borrador');
-    if(clearBtn){clearBtn.hidden=isRust||!draftCurrent.path;clearBtn.disabled=busy||engineBusy;}
-    type.value=draftCurrent.type||'auto';max.value=draftCurrent.max||3;min.value=draftCurrent.min||0;
+    if(clearBtn){clearBtn.hidden=!draftCurrent.path;clearBtn.disabled=busy||engineBusy;}
+    type.value=draftCurrent.type||'auto';max.value=draftCurrent.max??3;min.value=draftCurrent.min??0;
     enabled.disabled=busy||engineBusy;
     for(const input of [path,type,max,min])input.disabled=busy||engineBusy||!draftCurrent.enabled;
-    const label=type.options[type.selectedIndex]?.textContent||uiText('Automático');
+    const label=isRust?uiText('Automático'):(draftCurrent.type||'auto');
     const status=document.getElementById('llamaDraftStatus');
     const builtInMtp=draftCurrent.enabled&&!draftCurrent.path&&draftCurrent.type==='draft-mtp';
     status.textContent=!draftCurrent.enabled?uiText('Sin borrador: el modelo principal responde solo.')
@@ -224,6 +228,13 @@ const ENGINE_CHOICE_LABELS={auto:'Automático',on:'Activado',off:'Desactivado',n
 const ENGINE_OPTION_NAMES={llama:'llama.cpp',strata:'Strata',rust:'Strata Rust',maya:'Project Maya'};
 let engineOptionsCatalog=null,engineCurrent={};
 function engineOptionsChanged(){return Object.values(engineCurrent).filter(value=>value!==null&&value!==undefined).length;}
+// The types this build of llama.cpp lists for --spec-type, as suggestions for the free-text field.
+function fillDraftTypes(types){
+  const list=document.getElementById('llamaDraftTypes');
+  if(!list||!Array.isArray(types)||!types.length)return;
+  const values=[...new Set(['auto',...types.map(type=>String(type).trim().toLowerCase()).filter(Boolean)])];
+  list.replaceChildren(...values.map(value=>{const option=document.createElement('option');option.value=value;return option;}));
+}
 function setupEngineOptions(){
   const win=document.getElementById('engineOptionsWindow');if(!win)return;
   window.VALWindows?.register('engineOptions',win);
@@ -273,7 +284,7 @@ async function loadEngineOptions(){
   if(engineOptionsCatalog?.engine===activeEngine&&(engineOptionsCatalog.model||'')===forModel){renderEngineOptions();return;}
   const status=document.getElementById('engineOptionsStatus');if(status)status.textContent=uiText('Leyendo las opciones del motor…');
   try{engineOptionsCatalog=await requestJSON('/api/harness/engine-options'+(forModel?'?model='+encodeURIComponent(forModel):''),{cache:'no-store',signal:AbortSignal.timeout(30000)});
-    engineOptionsCatalog.model=forModel;}
+    engineOptionsCatalog.model=forModel;if(engineOptionsCatalog.draft_types)fillDraftTypes(engineOptionsCatalog.draft_types);}
   catch(error){if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+error.message;return;}
   renderEngineOptions();
 }

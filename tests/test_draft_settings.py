@@ -13,7 +13,7 @@ import draft_settings
 
 
 class DraftSettingsTests(unittest.TestCase):
-    def test_strata_accepts_q8_dspark_and_rejects_q4_dspark(self):
+    def test_strata_offers_and_passes_q8_and_q4_dspark_alike(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             main_gguf = d / 'Inkling-2-Mini.gguf'
@@ -44,18 +44,19 @@ class DraftSettingsTests(unittest.TestCase):
 
             with mock.patch.object(draft_settings, 'header', side_effect=lambda p: headers[str(Path(p).resolve())]):
                 info = draft_settings.describe(cfg)
-                self.assertEqual([f['name'] for f in info['files']], ['dspark-Inkling-2-Mini-Q8_0.gguf'])
+                # Which quantization the drafter takes is the engine's call: both are offered and passed.
+                self.assertEqual(sorted(f['name'] for f in info['files']),
+                                 ['dspark-Inkling-2-Mini-Q4_0.gguf', 'dspark-Inkling-2-Mini-Q8_0.gguf'])
 
                 saved, _before, changed = draft_settings.save(cfg, str(q8_gguf), 2)
                 self.assertTrue(changed)
                 self.assertEqual(saved['source'], str(q8_gguf.resolve()))
 
-                with self.assertRaises(ValueError) as ctx:
-                    draft_settings.save(cfg, str(q4_gguf), 2)
-                self.assertIn('Q8_0', str(ctx.exception))
-                self.assertIn('Q4_0', str(ctx.exception))
+                saved, _before, changed = draft_settings.save(cfg, str(q4_gguf), 2)
+                self.assertTrue(changed)
+                self.assertEqual(saved['source'], str(q4_gguf.resolve()))
 
-    def test_dspark_inferred_as_dspark_and_treated_as_companion(self):
+    def test_dspark_inferred_as_dflash_family_and_treated_as_companion(self):
         import draft_models
         import model_mover
         import external_models
@@ -63,7 +64,7 @@ class DraftSettingsTests(unittest.TestCase):
             'metadata': {'general.architecture': 'dflash', 'dflash.dspark.markov_rank': 256},
             'head': False,
         }):
-            self.assertEqual(draft_models.infer_type('dspark-Inkling-2-Mini-Q4_0.gguf'), 'draft-dspark')
+            self.assertEqual(draft_models.infer_type('dspark-Inkling-2-Mini-Q4_0.gguf'), 'draft-dflash')
         with mock.patch('gguf_catalog.inspect', return_value={
             'metadata': {'general.architecture': 'dflash'},
             'head': False,

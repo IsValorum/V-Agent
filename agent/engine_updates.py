@@ -18,7 +18,31 @@ FEEDS={'llama-cpu':('ggml-org/llama.cpp',r'^llama-.*-bin-win-cpu-x64\.zip$','lla
        'llama-cuda':('ggml-org/llama.cpp',r'^llama-.*-bin-win-cuda-12\.4-x64\.zip$','llama-server.exe'),
        'llama-vulkan':('ggml-org/llama.cpp',r'^llama-.*-bin-win-vulkan-x64\.zip$','llama-server.exe'),
        'strata':('simplexai-labs/PolyStrata',r'^strata-poly-windows-x64-.*\.zip$','strata-poly.exe'),
-       'rust':('RustingStudio/RustingStrata',r'^strata-windows-x86_64\.exe$','strata.exe')}
+       # Published as rustingstrata-windows-x86_64.exe (older builds: strata-windows-x86_64.exe); installed as strata.exe.
+       'rust':('RustingStudio/RustingStrata',r'^(?:rusting)?strata-windows-x86_64\.exe$','strata.exe')}
+# When the exact name is not there any more (a publisher that renames its asset would otherwise look like "nothing
+# published"): every word must be in the name, none of the forbidden ones, and it must end with the same kind of
+# file.  One such asset is taken; several different ones are not guessed between - the message names them.
+_LOOSE={'llama-cpu':(('llama','win','cpu','64'),('.zip',),('arm','cudart')),
+        'llama-cuda':(('llama','win','cuda','64'),('.zip',),('arm','cudart')),
+        'llama-vulkan':(('llama','win','vulkan','64'),('.zip',),('arm','cudart')),
+        'strata':(('strata-poly','win','64'),('.zip',),('arm',)),
+        'rust':(('strata','win','64'),('.exe',),('arm',))}
+
+
+def _pick_asset(key,releases):
+    """((release, asset) of the newest build for `key`, None), or (None, the asset names the releases carry)."""
+    _,pattern,_=FEEDS[key]
+    published=[r for r in releases if not r.get('draft') and (not r.get('prerelease') or key.startswith('llama-'))]
+    strict=[(r,a) for r in published for a in r.get('assets',[]) if re.fullmatch(pattern,a['name'])]
+    if strict:
+        return max(strict,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or '')),None
+    words,suffixes,forbidden=_LOOSE.get(key,((),(),()))
+    loose=[(r,a) for r in published for a in r.get('assets',[])
+           if a['name'].lower().endswith(suffixes) and all(w in a['name'].lower() for w in words) and not any(w in a['name'].lower() for w in forbidden)]
+    if len({a['name'] for _,a in loose})==1:
+        return max(loose,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or '')),None
+    return None,sorted({a['name'] for r in published for a in r.get('assets',[])})[:12]
 
 def active_installations():
     try:return json.loads((DATA_ROOT/'engine-updates/active.json').read_text(encoding='utf8'))
@@ -143,7 +167,7 @@ class Updates:
         def work():
             try:
                 repos={};releases={};builds=self.builds();installed=active_installations()
-                for key,(repo,pattern,exe) in FEEDS.items():
+                for key,(repo,_pattern,exe) in FEEDS.items():
                     try:
                         if repo not in repos:
                             import app_updates
@@ -151,14 +175,18 @@ class Updates:
                             with urllib.request.urlopen(req,timeout=15) as response:repos[repo]=json.load(response)
                         # The newest compatible build by publication date, straight to it (no stepping through
                         # the ones in between); GitHub's list order is by creation, not publication.
-                        matches=[(release,asset) for release in repos[repo] if not release.get('draft') and (not release.get('prerelease') or key.startswith('llama-')) for asset in release.get('assets',[]) if re.fullmatch(pattern,asset['name'])]
-                        candidate=max(matches,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or ''),default=None)
-                        if candidate is None:releases[key]={'available':False,'message':'No hay un precompilado compatible publicado.','repository':repo};continue
+                        candidate,names=_pick_asset(key,repos[repo])
+                        if candidate is None:
+                            # Not "nothing published": what the releases do carry goes with it, so a renamed asset
+                            # is visible instead of a bare refusal.
+                            releases[key]={'available':False,'repository':repo,'assets':names,
+                                           'message':'No hay un precompilado de este motor con el nombre que V-Agent conoce.'}
+                            continue
                         release,asset=candidate;tag=release['tag_name']
                         inst=installed.get(key,{})
                         inst_tag=inst.get('tag') if inst.get('executable') and Path(inst['executable']).is_file() else ''
                         current=inst_tag or builds.get({'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan','rust':'rust'}.get(key,key),{}).get('build') or builds.get(key,{}).get('version') or ''
-                        deps=[a for a in release.get('assets',[]) if key=='llama-cuda' and a['name']=='cudart-llama-bin-win-cuda-12.4-x64.zip']
+                        deps=[a for a in release.get('assets',[]) if key=='llama-cuda' and a['name'].lower().startswith('cudart') and a['name'].lower().endswith('.zip')]
                         releases[key]={'tag':tag,'development':bool(release.get('prerelease')),'current':current,'available':tag.lstrip('v')!=str(current).lstrip('v'),'notes':str(release.get('body') or '')[:100000],'url':release['html_url'],'repository':repo,'asset':asset,'dependencies':deps}
                     except Exception as error:
                         import app_updates
@@ -303,7 +331,13 @@ class Updates:
                     files.append({'name':asset['name'],'sha256':digest.hexdigest(),'upstream_digest':expected,'extracted':extracted})
                 with self.lock:self.progress['phase']='verify'
                 found=list((folder/'bin').rglob(FEEDS[key][2]))
-                if len(found)!=1:raise ValueError('No se encontró un único ejecutable compatible.')
+                if not found:
+                    # A build that renamed its executable: one .exe in the package is it; several are not guessed.
+                    exes=sorted(p for p in (folder/'bin').rglob('*.exe'))
+                    if len(exes)==1:found=exes
+                if len(found)!=1:
+                    names=', '.join(sorted(p.name for p in (folder/'bin').rglob('*.exe'))[:8]) or 'ninguno'
+                    raise ValueError('El precompilado no trae un único ejecutable. Los que trae: '+names+'.')
                 exe=found[0]
                 verify_env={**os.environ,'PATH':str(exe.parent)+os.pathsep+os.environ.get('PATH','')}
                 result=None

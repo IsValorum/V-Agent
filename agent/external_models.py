@@ -16,6 +16,7 @@ import sqlite3
 from pathlib import Path
 
 from runtime_paths import DATA_ROOT
+from engram import display_stem, is_later_part, total_size
 
 HOME = Path(os.path.expanduser('~'))
 LMSTUDIO = HOME / '.lmstudio'
@@ -41,7 +42,9 @@ def _skip(path):
         or '-mtp-' in name or name.startswith('mtp-') or name.endswith('-mtp.gguf') or name.endswith('_mtp.gguf')
         or 'dspark' in name or 'dflash' in name or 'eagle' in name or 'draft' in name or 'assistant' in name
         or 'imatrix' in name
-        or ('-of-' in name and not name.split('-of-')[0].endswith('-00001'))
+        or is_later_part(path)
+        # The links of a combined model (combined_models.LINK_FOLDER): that model is already in the list.
+        or any(part == '.v-agent-combinaciones' for part in path.parts)
     )
 
 
@@ -103,11 +106,11 @@ def scan_lmstudio():
         if _skip(gguf):
             continue
         try:
-            size = gguf.stat().st_size
+            size = total_size(gguf)
         except OSError:
             continue
         settings = _lm_settings(_json(_lm_config_path(root, gguf)) or {})
-        found.append({'source': 'lmstudio', 'path': str(gguf), 'name': gguf.stem, 'size': size,
+        found.append({'source': 'lmstudio', 'path': str(gguf), 'name': display_stem(gguf), 'size': size,
                       'group': str(gguf.parent.relative_to(root)).replace('\\', '/'), **settings})
     return found
 
@@ -210,10 +213,10 @@ def scan_unsloth():
         if not isinstance(params, dict):
             params = {}
         try:
-            size = gguf.stat().st_size
+            size = total_size(gguf)
         except OSError:
             continue
-        item = {'source': 'unsloth', 'path': str(gguf), 'name': gguf.stem, 'size': size, 'group': gguf.parent.name}
+        item = {'source': 'unsloth', 'path': str(gguf), 'name': display_stem(gguf), 'size': size, 'group': gguf.parent.name}
         sampling = _unsloth_sampling(params)
         if sampling:
             item['sampling'] = sampling
@@ -291,10 +294,10 @@ def _scan_tree(folder, source):
         if _skip(gguf):
             continue
         try:
-            size = gguf.stat().st_size
+            size = total_size(gguf)
         except OSError:
             continue
-        found.append({'source': source, 'path': str(gguf), 'name': gguf.stem, 'size': size, 'group': gguf.parent.name})
+        found.append({'source': source, 'path': str(gguf), 'name': display_stem(gguf), 'size': size, 'group': gguf.parent.name})
     return found
 
 
@@ -308,11 +311,11 @@ def scan_hf_cache():
         if _skip(gguf) or len(found) >= LIMIT:
             continue
         try:
-            size = gguf.stat().st_size
+            size = total_size(gguf)
         except OSError:
             continue
         repo = gguf.relative_to(HF_CACHE).parts[0][len('models--'):].replace('--', '/')
-        found.append({'source': 'hf_cache', 'path': str(gguf), 'name': gguf.stem, 'size': size, 'group': repo})
+        found.append({'source': 'hf_cache', 'path': str(gguf), 'name': display_stem(gguf), 'size': size, 'group': repo})
     return found
 
 

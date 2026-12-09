@@ -61,14 +61,17 @@ class CatalogTests(unittest.TestCase):
 
 
 class ValidationTests(unittest.TestCase):
-    def test_values_are_checked_and_empty_means_engine_default(self):
+    def test_the_shape_is_checked_and_empty_means_engine_default(self):
         saved = E.validate({'flash_attn': 'off', 'threads': 8, 'kv_offload': False, 'rope_freq_scale': 0.25, 'lora': 'C:/a.gguf'})
         self.assertEqual(saved, {'flash_attn': 'off', 'threads': 8, 'kv_offload': False, 'rope_freq_scale': 0.25, 'lora': 'C:/a.gguf'})
         self.assertEqual(E.validate({'threads': None, 'lora': ''}, saved), {'flash_attn': 'off', 'kv_offload': False, 'rope_freq_scale': 0.25})
-        for bad in ({'threads': 0}, {'threads': 2.5}, {'threads': True}, {'flash_attn': 'maybe'}, {'kv_offload': 'yes'},
-                    {'tensor_split': '3;1'}, {'nonsense': 1}, {'mtp': 99}):
+        # The shape only: a number out of the catalogue's range, or a value its list does not have, is the engine's
+        # own answer when it starts.
+        for bad in ({'threads': 2.5}, {'threads': True}, {'kv_offload': 'yes'}, {'tensor_split': '3;1'}, {'nonsense': 1}):
             with self.assertRaises(ValueError, msg=bad):
                 E.validate(bad)
+        self.assertEqual(E.validate({'threads': 0, 'flash_attn': 'maybe', 'mtp': 99}),
+                         {'threads': 0, 'flash_attn': 'maybe', 'mtp': 99})
 
     def test_model_preferences_keep_engine_options(self):
         from model_preferences import ModelPreferences
@@ -77,16 +80,14 @@ class ValidationTests(unittest.TestCase):
             store.save('llama--x', {'engine': {'flash_attn': 'on', 'threads': 6}})
             store.save('llama--x', {'engine': {'threads': None}})
             self.assertEqual(store.records['llama--x']['engine'], {'flash_attn': 'on'})
-            with self.assertRaises(ValueError):
-                store.save('llama--x', {'engine': {'threads': -3}})
+            store.save('llama--x', {'engine': {'threads': -3}})
+            self.assertEqual(store.records['llama--x']['engine'], {'flash_attn': 'on', 'threads': -3})
 
 
 class ConflictTests(unittest.TestCase):
-    def test_quantized_kv_cache_needs_flash_attention(self):
-        self.assertIsNotNone(E.conflicts('llama', {'flash_attn': 'off'}, 'q8_0'))
-        self.assertIsNone(E.conflicts('llama', {'flash_attn': 'auto'}, 'q8_0'))
-        self.assertIsNone(E.conflicts('llama', {'flash_attn': 'off'}, 'fp16'))
-        self.assertIsNone(E.conflicts('rust', {'flash_attn': 'off'}, 'q8_0'))
+    def test_v_agent_has_no_conflict_rules_of_its_own(self):
+        # A combination the engine refuses is said by the engine when it starts, in its own words.
+        self.assertFalse(hasattr(E, 'conflicts'))
 
 
 class ArgumentTests(unittest.TestCase):

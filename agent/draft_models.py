@@ -2,9 +2,22 @@
 from functools import lru_cache
 import os
 from pathlib import Path
+import re
 
-TYPES = ('auto', 'draft-simple', 'draft-eagle3', 'draft-mtp', 'draft-dflash', 'draft-dspark')
+# What the interface offers when the executable's own list cannot be read.  It is a starting point, never a rule:
+# any name is passed to the engine, which answers with its own error when it does not know it.
+TYPES = ('auto', 'draft-simple', 'draft-eagle3', 'draft-mtp', 'draft-dflash', 'draft-dflash2', 'draft-dspark', 'draft-lilicorr')
 DEFAULT = {'enabled': False, 'path': '', 'type': 'auto', 'max': 3, 'min': 0}
+
+
+def types_from_help(help_text):
+    """The speculative types this build of llama.cpp lists for --spec-type (b13056: none, draft-simple,
+    draft-eagle3, draft-mtp, draft-dflash, draft-dspark, draft-dflash2, draft-lilicorr, ngram-simple, ngram-map-k,
+    ngram-map-k4v, ngram-mod, ngram-cache), so a new one shows without a V-Agent update.  TYPES when it cannot be read."""
+    match = re.search(r'--spec-type\s+([^\n]+)', help_text or '')
+    found = [item.strip() for item in match.group(1).split(',')] if match else []
+    found = [item for item in found if re.fullmatch(r'[a-z0-9\-]{2,32}', item)]
+    return tuple(found) or TYPES
 
 
 @lru_cache(maxsize=128)
@@ -95,6 +108,8 @@ def _same_file(first, second):
 
 
 def validate(value, previous=None, require_file=False):
+    """The saved shape only.  The type, the token counts and whether the file is one this model takes are the
+    engine's own answer when it loads; V-Agent keeps no list of its own that a new build could outdate."""
     if not isinstance(value, dict) or set(value) - DEFAULT.keys():
         raise ValueError('Ajustes de draft no válidos.')
     result = {**DEFAULT, **(previous or {}), **value}
@@ -102,21 +117,14 @@ def validate(value, previous=None, require_file=False):
         raise ValueError('Estado de draft no válido.')
     if not isinstance(result['path'], str) or len(result['path']) > 1024:
         raise ValueError('Ruta de draft no válida.')
-    if result['path'] and Path(result['path']).suffix.lower() != '.gguf':
-        raise ValueError('El draft debe ser un archivo GGUF.')
-    if result['type'] not in TYPES:
-        raise ValueError('Tipo de draft no admitido.')
-    if type(result['max']) is not int or not 1 <= result['max'] <= 32:
-        raise ValueError('Tokens de draft fuera de rango (1–32).')
-    if type(result['min']) is not int or not 0 <= result['min'] <= result['max']:
-        raise ValueError('Mínimo de draft fuera de rango.')
-    if result['enabled']:
-        if result['path']:
-            path = Path(result['path'])
-            if not path.is_file():
-                raise ValueError('El archivo draft seleccionado no existe.')
-        elif result['type'] != 'draft-mtp':
-            raise ValueError('El archivo draft seleccionado no existe.')
+    if not isinstance(result['type'], str) or not re.fullmatch(r'[a-z0-9,\-]{1,64}', result['type']):
+        raise ValueError('Tipo de draft no válido.')
+    for key in ('max', 'min'):
+        if type(result[key]) is not int or result[key] < 0:
+            raise ValueError('Tokens de draft no válidos.')
+    # A folder counts: a DFlash2 drafter in safetensors is a folder (config.json + weights).
+    if result['enabled'] and result['path'] and not Path(result['path']).exists():
+        raise ValueError('El archivo draft seleccionado no existe.')
     return result
 
 
@@ -157,9 +165,10 @@ def infer_type(path):
         architecture = str(meta.get('general.architecture') or '').lower()
     except Exception:  # a corrupt GGUF only loses the guess
         architecture = ''
-    if 'dspark' in architecture or any('dspark' in k.lower() for k in meta) or 'dspark' in Path(path).name.lower():
-        return 'draft-dspark'
-    if 'dflash' in architecture:
+    # llama.cpp's draft-dflash runs every DFlash-family draft (DFlash, DFlash2, DSpark, LiliCorr) with the driver the
+    # draft's own head picks; the exact types must match that head or the load is refused, so auto never guesses them.
+    family = ('dflash', 'dspark', 'lilicorr')
+    if any(name in architecture for name in family) or any(k.lower().startswith(tuple(n + '.' for n in family)) for k in meta):
         return 'draft-dflash'
     if 'eagle' in architecture:
         return 'draft-eagle3'
@@ -173,9 +182,10 @@ def arguments(value, model_path=None):
     if not settings['enabled']:
         return []
     if not settings['path']:
-        if model_path and not has_head(model_path):
-            return []
-        args = ['--spec-type', 'draft-mtp', '--spec-draft-n-max', str(settings['max'])]
+        # No file: the model's own head, whatever this build calls it.  A model without one is the engine's to
+        # refuse, with its own words: V-Agent does not read the GGUF to decide for it.
+        spec = settings['type'] if settings['type'] not in ('', 'auto') else 'draft-mtp'
+        args = ['--spec-type', spec, '--spec-draft-n-max', str(settings['max'])]
         if settings['min']:
             args += ['--spec-draft-n-min', str(settings['min'])]
         return args
@@ -187,25 +197,30 @@ def arguments(value, model_path=None):
     return args
 
 
-# A draft file is passed to an engine that lists one of these for it (Strata Rust included); an engine that only
-# knows its own built-in head keeps using that.
+# A draft file is passed to an engine that lists one of these for it; an engine that only knows its own built-in head
+# keeps using that.
 DRAFT_MODEL_FLAGS = ('--draft-model', '--spec-draft-model', '--dflash2')
 
 
 def rust_arguments(value, model_path=None, help_text='', explicit_mtp=None):
-    """Strata Rust speculative decoding: the built-in MTP head (--mtp N), or a draft file when the engine lists a
-    flag for one."""
+    """Strata Rust speculative decoding (USAGE.md, 1.7.0): the built-in MTP head (--mtp N); an MTP head in its own
+    file (--mtp-model PATH --mtp N); or a DFlash / DFlash2 / DSpark draft or a smaller model with the same vocabulary
+    (--draft-model PATH, with --mtp N as the cap of draft tokens a step)."""
     settings = effective(value, model_path, allow_external=False)
     if not settings['enabled']:
         return []
+    text = help_text or ''
+    cap = [] if explicit_mtp is not None or '--mtp' not in text else ['--mtp', str(settings['max'])]
     if settings['path']:
-        flag = next((name for name in DRAFT_MODEL_FLAGS if name in (help_text or '')), None)
-        return [flag, str(Path(settings['path']).resolve())] if flag else []
-    if explicit_mtp is not None or '--mtp' not in (help_text or ''):
-        return []
-    if model_path and not has_head(model_path):
-        return []
-    return ['--mtp', str(min(16, max(1, settings['max'])))]
+        path = str(Path(settings['path']).resolve())
+        # The engine itself refuses a draft that does not fit the model, with its own reason.
+        if infer_type(path) == 'draft-mtp' and '--mtp-model' in text:
+            return ['--mtp-model', path] + cap
+        # With --parallel it refuses a draft model (USAGE.md): the engine says so itself at load.
+        flag = next((name for name in DRAFT_MODEL_FLAGS if name in text), None)
+        return [flag, path] + cap if flag else []
+    # No file: the model's own head.  A model without one is the engine's to refuse, in its own words.
+    return cap
 
 
 def weight_bytes(value, model_path=None, allow_external=True):
@@ -214,6 +229,14 @@ def weight_bytes(value, model_path=None, allow_external=True):
     settings = effective(value, model_path, allow_external=allow_external)
     if not settings['enabled'] or not settings['path']:
         return 0
+    path = Path(settings['path'])
+    if path.is_dir() or path.suffix.lower() == '.safetensors':
+        # A safetensors drafter: its files' size (an engine may quantize it smaller at load).
+        try:
+            files = sorted(path.glob('*.safetensors')) if path.is_dir() else [path]
+            return sum(item.stat().st_size for item in files)
+        except OSError:
+            return 0
     try:
         from gguf_catalog import inspect
         facts = inspect(Path(settings['path']))

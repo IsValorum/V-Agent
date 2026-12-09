@@ -457,6 +457,9 @@ def installed_models():
     models = [model for model in models if model["id"] not in ignored]
     for model in models:
         model["gguf_name"] = Path(model["path"]).name if model.get("path") and Path(model["path"]).suffix.lower() == ".gguf" else None
+        # A combined model's file is only a link named after its id: it is shown by the name the user gave it.
+        if model.get("path") and ".v-agent-combinaciones" in Path(model["path"]).parts:
+            model["gguf_name"] = model.get("display_name") or model["gguf_name"]
         model["agent_profiles"] = profile_data["models"].get(model["id"], {}).get("profiles", profile_data["profiles"])
         model["vision_settings"] = vision_settings.describe(model["config"])
         model["text_only"] = profile_data["models"].get(model["id"], {}).get("text_only", True)

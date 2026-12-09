@@ -258,8 +258,12 @@ function syncDraftSettings() {
   if(info.source&&!options.some(option=>option.value===info.source))options.push(new Option(info.source,info.source));
   select.replaceChildren(...options);
   select.value=info.source||'';
-  $('#draftTokens').value=String(info.tokens||0);
-  $('#draftStatus').textContent=info.pending?'Guardado. Se aplicará al recargar.':info.integrated?'MTP integrado':info.source?'Cabeza MTP externa':'Sin MTP integrado';
+  // A count saved outside the list (the engine takes what its own block guesses) is shown as it is.
+  const tokens=$('#draftTokens'),saved=String(info.tokens||0);
+  if(![...tokens.options].some(option=>option.value===saved))tokens.add(new Option(saved,saved));
+  tokens.value=saved;
+  const dflash2=(info.files||[]).some(file=>file.path===info.source&&/\(DFlash2\)$/.test(file.name));
+  $('#draftStatus').textContent=info.pending?'Guardado. Se aplicará al recargar.':info.source==='integrated'?'MTP integrado':dflash2?'Borrador DFlash2 externo':info.source?'Cabeza MTP externa':info.integrated?'MTP integrado':'Sin MTP integrado';
   updateControls();
 }
 async function saveDraftSettings(reload=false) {
@@ -276,6 +280,8 @@ async function saveDraftSettings(reload=false) {
       body:JSON.stringify({model,source,tokens,reload}),signal:AbortSignal.timeout(reload?910000:15000)
     });
     modelDrafts[model]={...result.draft,pending:result.pending};
+    // A DFlash2 drafter is kept as its folder: the list shows it by name, not as the model.safetensors picked.
+    if($('#model').value===model)syncDraftSettings();
     if($('#model').value===model)$('#draftStatus').textContent=result.cancelled?'Carga cancelada. Ajustes guardados.':result.reloaded?'Configuración aplicada.':result.pending?'Guardado. Se aplicará al recargar.':'Guardado para la próxima carga.';
     if(result.reloaded||result.cancelled)await loadModels();
   } catch(error) {$('#draftStatus').textContent='No se pudo guardar: '+error.message;}
@@ -295,7 +301,7 @@ $('#draftBrowse').onclick=async()=>{
   if(busy||engineBusy||draftSaving)return;
   const model=$('#model').value;
   try {
-    const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'draft'})});
+    const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'strata-draft'})});
     if(result.cancelled||!result.path||$('#model').value!==model)return;
     const select=$('#draftSource');
     if(![...select.options].some(option=>option.value===result.path))select.add(new Option(result.path.split(/[\\/]/).pop(),result.path));

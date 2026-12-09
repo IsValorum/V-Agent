@@ -24,11 +24,15 @@ def log_for_append(path,limit=8*2**20):
     return path
 
 
-def log_tail(path,size=2200):
-    """The last `size` characters without reading a large log into memory."""
+def log_tail(path,size=2200,since=0):
+    """The last `size` characters without reading a large log into memory.  `since` is where the process being
+    reported started writing — the size of the log taken before it launched, like `_ready` uses: without it, a load
+    that dies in a second answers with the previous session's lines."""
     try:
         with open(path,'rb') as stream:
-            stream.seek(0,2);stream.seek(max(0,stream.tell()-size*4))
+            stream.seek(0,2);end=stream.tell()
+            if end<=since:return ''
+            stream.seek(max(0,since,end-size*4))
             return stream.read().decode('utf-8','replace')[-size:]
     except OSError:return ''
 

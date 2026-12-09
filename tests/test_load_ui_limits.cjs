@@ -1,0 +1,72 @@
+/* The load controls keep only the shape: a value the installed engine does not take is the engine's own answer. */
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const src = fs.readFileSync(path.join(ROOT, 'agent/ui/app/models/load-settings.js'), 'utf8');
+const begin = src.indexOf("  for(const key of ['parallel'");
+const end = src.indexOf('  const draft=document.createElement', begin);
+assert(begin >= 0 && end > begin, 'the load fields loop is still built inside setupLoadSettings');
+
+const FIELDS = ['parallel', 'batch', 'ubatch', 'checkpoints', 'gpu_layers', 'cpu_moe', 'fit_target'];
+
+function harness() {
+  const inputs = {};
+  for (const key of FIELDS) inputs[key] = {value: '', attrs: {}, setAttribute(name, value) { this.attrs[name] = String(value); }};
+  const status = {textContent: ''};
+  let saves = 0;
+  const ctx = {
+    document: {getElementById: id => inputs[id.replace('load_', '')] || (id === 'loadSettingsStatus' ? status : null)},
+    uiText: text => text,
+    queueModelPreferences: () => { saves++; },
+    syncLoadSettings: () => {},
+    loadCurrent: {auto: false, parallel: 1, batch: 0, ubatch: 0, checkpoints: 1, gpu_layers: -1, cpu_moe: 0, fit_target: 0},
+    Number,
+    Object,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(begin, end), ctx);
+  return {
+    ctx, inputs, status,
+    set(key, value) { inputs[key].value = String(value); inputs[key].onchange(); },
+    invalid(key) { return inputs[key].attrs['aria-invalid']; },
+    saves: () => saves,
+  };
+}
+
+// Anything the catalogue only suggested used to be refused here: 64 slots (cap 32) and a microbatch over the batch.
+{
+  const t = harness();
+  t.set('parallel', 64);
+  assert.equal(t.ctx.loadCurrent.parallel, 64, 'slots above the old cap go to the engine');
+  assert.equal(t.invalid('parallel'), 'false');
+  t.set('batch', 4);
+  t.set('ubatch', 16);
+  assert.equal(t.ctx.loadCurrent.ubatch, 16, 'a microbatch over the batch is the engine\'s to refuse');
+  assert.equal(t.status.textContent, '', 'no rejection message of our own');
+  assert.ok(t.saves() >= 3, 'every accepted value is saved');
+}
+// The shape stays ours: a decimal or a word is not a number of slots.
+{
+  const t = harness();
+  t.set('checkpoints', '2.5');
+  assert.equal(t.ctx.loadCurrent.checkpoints, 1, 'a decimal is not saved');
+  assert.equal(t.invalid('checkpoints'), 'true');
+  assert.match(t.status.textContent, /Escribe Auto/);
+  t.set('checkpoints', 'muchos');
+  assert.equal(t.ctx.loadCurrent.checkpoints, 1, 'a word is not saved');
+}
+// Auto and Todas keep their meaning, and a negative stays usable for the fields that use it.
+{
+  const t = harness();
+  t.set('parallel', 'Auto');
+  assert.equal(t.ctx.loadCurrent.parallel, 0, 'Auto means the engine default');
+  t.set('gpu_layers', 'Todas');
+  assert.equal(t.ctx.loadCurrent.gpu_layers, 999, 'Todas is every layer');
+  t.set('gpu_layers', -1);
+  assert.equal(t.ctx.loadCurrent.gpu_layers, -1, 'the automatic sentinel is still writable');
+}
+
+console.log('ok  load settings check the shape and let the engine decide the values');

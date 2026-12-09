@@ -202,6 +202,100 @@ def _dxgi_adapters():
     return result
 
 
+_display_cache=(0.0,None)
+
+
+def gpu_drives_display(max_age=60.0):
+    """True when an NVIDIA card has a display attached and active, False when none does, None when unknown.
+
+    A laptop GPU behind the integrated one (Optimus) or a second card draws no desktop, so an engine can leave
+    it a smaller free margin."""
+    global _display_cache
+    if time.monotonic()-_display_cache[0]<max_age:
+        return _display_cache[1]
+    answer=None
+    command=_nvidia_command()
+    if command:
+        try:
+            proc=subprocess.run([command,'--query-gpu=display_active,display_attached','--format=csv,noheader'],
+                                capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=5,
+                                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            rows=[[part.strip().lower() for part in line.split(',')] for line in proc.stdout.splitlines() if line.strip()]
+            if not proc.returncode and rows and all(len(row)>=2 for row in rows):
+                answer=any(row[0]=='enabled' or row[1]=='yes' for row in rows)
+        except (OSError,subprocess.SubprocessError,ValueError):
+            answer=None
+    _display_cache=(time.monotonic(),answer)
+    return answer
+
+
+_budget_cache=(0.0,None)
+
+
+def gpu_budget_bytes(max_age=30.0):
+    """Windows' WDDM local-memory budget for one program on the NVIDIA card, or None.
+
+    It is less than what nvidia-smi shows as free: on a 6 GiB RTX 4050 the budget is 5152 MiB while 5920 MiB are
+    free. CUDA's own free figure follows the budget, so an engine that sizes itself from it stops there, but the
+    memory past it is real VRAM: measured at full speed up to 5824 MiB, held for 2 minutes under load on that card
+    with no display attached. Reported as information next to the physically free figure, not as a limit."""
+    global _budget_cache
+    if os.name!='nt':
+        return None
+    if time.monotonic()-_budget_cache[0]<max_age:
+        return _budget_cache[1]
+    import ctypes
+    from ctypes import wintypes
+    class GUID(ctypes.Structure):
+        _fields_=[('Data1',wintypes.DWORD),('Data2',wintypes.WORD),('Data3',wintypes.WORD),('Data4',ctypes.c_ubyte*8)]
+    class LUID(ctypes.Structure):
+        _fields_=[('LowPart',wintypes.DWORD),('HighPart',wintypes.LONG)]
+    class DESC1(ctypes.Structure):
+        _fields_=[('Description',wintypes.WCHAR*128),('VendorId',wintypes.UINT),('DeviceId',wintypes.UINT),
+                  ('SubSysId',wintypes.UINT),('Revision',wintypes.UINT),('DedicatedVideoMemory',ctypes.c_size_t),
+                  ('DedicatedSystemMemory',ctypes.c_size_t),('SharedSystemMemory',ctypes.c_size_t),
+                  ('AdapterLuid',LUID),('Flags',wintypes.UINT)]
+    class MEMINFO(ctypes.Structure):
+        _fields_=[('Budget',ctypes.c_uint64),('CurrentUsage',ctypes.c_uint64),
+                  ('AvailableForReservation',ctypes.c_uint64),('CurrentReservation',ctypes.c_uint64)]
+    def method(pointer,index,*argtypes):
+        vtable=ctypes.cast(pointer,ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.HRESULT,ctypes.c_void_p,*argtypes)(vtable[index])
+    best=None
+    try:
+        iid_factory=GUID(0x770aae78,0xf26f,0x4dba,(ctypes.c_ubyte*8)(0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87))
+        # IID_IDXGIAdapter3 {645967a4-1392-4310-a798-8053ce3e93fd}
+        iid_adapter3=GUID(0x645967a4,0x1392,0x4310,(ctypes.c_ubyte*8)(0xa7,0x98,0x80,0x53,0xce,0x3e,0x93,0xfd))
+        factory=ctypes.c_void_p()
+        if ctypes.WinDLL('dxgi').CreateDXGIFactory1(ctypes.byref(iid_factory),ctypes.byref(factory))!=0 or not factory.value:
+            return None
+        try:
+            for index in range(16):
+                adapter=ctypes.c_void_p()
+                try:method(factory,12,wintypes.UINT,ctypes.POINTER(ctypes.c_void_p))(factory,index,ctypes.byref(adapter))
+                except OSError:break
+                if not adapter.value:break
+                try:
+                    desc=DESC1()
+                    method(adapter,10,ctypes.POINTER(DESC1))(adapter,ctypes.byref(desc))
+                    if desc.VendorId!=0x10DE or desc.Flags & 2:continue
+                    third=ctypes.c_void_p()
+                    try:method(adapter,0,ctypes.POINTER(GUID),ctypes.POINTER(ctypes.c_void_p))(adapter,ctypes.byref(iid_adapter3),ctypes.byref(third))
+                    except OSError:continue
+                    if not third.value:continue
+                    try:
+                        info=MEMINFO()
+                        method(third,14,wintypes.UINT,ctypes.c_int,ctypes.POINTER(MEMINFO))(third,0,0,ctypes.byref(info))  # QueryVideoMemoryInfo, LOCAL
+                        if info.Budget:best=max(best or 0,int(info.Budget))
+                    finally:method(third,2)(third)
+                finally:method(adapter,2)(adapter)
+        finally:method(factory,2)(factory)
+    except (OSError,AttributeError,ValueError):
+        best=None
+    _budget_cache=(time.monotonic(),best)
+    return best
+
+
 def _registry_adapters():
     """(DriverDesc, MiB) from the display class key's HardwareInformation.qwMemorySize (REG_QWORD)."""
     if os.name!='nt':

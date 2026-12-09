@@ -39,6 +39,17 @@ def hardware(reclaimable_bytes=0,engine_pids=None,force=False):
                 r=subprocess.run(['nvidia-smi','--query-gpu=memory.free,memory.total','--format=csv,noheader,nounits'],capture_output=True,text=True,timeout=2,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 parts=r.stdout.splitlines()[0].split(',');base.update(gpu_available=int(parts[0])*2**20,gpu_total=int(parts[1])*2**20)
             except (OSError,ValueError,IndexError,subprocess.TimeoutExpired):pass
+            if base.get('gpu_available') is not None:
+                # What is usable is the card's physically free VRAM (nvidia-smi), not Windows' WDDM budget: measured on
+                # a 6 GiB RTX 4050 that draws no desktop, memory past the 5152 MiB budget ran at full VRAM speed (190
+                # GB/s held for 2 minutes under load) up to 5824 MiB. The budget is kept as information only: an engine
+                # that sizes itself from cudaMemGetInfo is capped by it (PolyStrata issue #579).
+                try:
+                    import hardware_stats
+                    budget=hardware_stats.gpu_budget_bytes()
+                except Exception:
+                    budget=None
+                if budget:base['gpu_budget']=budget
             pid_vram,pid_matched=_pid_vram(pid_sig) if base.get('gpu_total') is not None else (0,False)
             base['_pid_vram']=pid_vram;base['_pid_matched']=pid_matched
             if base.get('gpu_available') is not None and base.get('gpu_total') is not None and not pid_sig and not reclaimable_bytes:
@@ -58,7 +69,9 @@ def hardware(reclaimable_bytes=0,engine_pids=None,force=False):
     result['gpu_reclaimable']=reclaim
     return result
 
-_KV_BPE={'fp16':(2,2),'f16':(2,2),'bf16':(2,2),'f32':(4,4),'fp8':(1,1),'f8_e4m3':(1,1),'fp4':(0.5,0.5),'nvfp4':(9/16,9/16),'q8_0':(34/32,34/32),'q5_1':(24/32,24/32),'q5_0':(22/32,22/32),'q4_1':(20/32,20/32),'q4_0':(18/32,18/32),'iq4_nl':(18/32,18/32),'int8':(1,1),'int8k':(1,2),'k8v4':(1,18/32)}
+# Bytes per value of K and V. Strata Rust's q2 and turbo* are its USAGE.md shares of f16 (q2 19%, turbo4 28%); turbo3
+# and turbo2 are estimates from their bit widths, and turbo4-3 style names are K in the first type, V in the second.
+_KV_BPE={'fp16':(2,2),'f16':(2,2),'bf16':(2,2),'f32':(4,4),'fp8':(1,1),'f8_e4m3':(1,1),'fp4':(0.5,0.5),'nvfp4':(9/16,9/16),'q2':(0.38,0.38),'turbo4':(0.56,0.56),'turbo3':(0.44,0.44),'turbo2':(0.31,0.31),'turbo4-3':(0.56,0.44),'turbo4-2':(0.56,0.31),'turbo3-2':(0.44,0.31),'q8_0':(34/32,34/32),'q5_1':(24/32,24/32),'q5_0':(22/32,22/32),'q4_1':(20/32,20/32),'q4_0':(18/32,18/32),'iq4_nl':(18/32,18/32),'int8':(1,1),'int8k':(1,2),'k8v4':(1,18/32)}
 
 def _meta_num(meta,arch,key,default=0):
     val=meta.get(arch+'.'+key,default)
@@ -150,9 +163,12 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
             live_state=recurrent*per_layer_rec*4*slots;state=live_state*(1+v['checkpoints'])
         if used_swa:notes.append('Caché SWA acotada a la ventana deslizante del modelo.')
     else:notes.append('No hay metadatos suficientes para estimar la caché KV.')
-    weights=int(facts.get('dense_bytes',0)+facts.get('expert_bytes',0))
     split=facts.get('split') or {}
-    if split.get('other_bytes'):weights+=split['other_bytes']     # the other parts of a split model hold more weights
+    # The other parts of a split model hold more weights: their MoE experts and the rest count like the first part's
+    # (before, all of it was dense, so the experts --n-cpu-moe or Strata keep in RAM were counted as VRAM).
+    other=int(split.get('other_bytes') or 0);other_experts=min(other,int(split.get('other_expert_bytes') or 0))
+    facts={**facts,'dense_bytes':int(facts.get('dense_bytes',0))+other-other_experts,'expert_bytes':int(facts.get('expert_bytes',0))+other_experts}
+    weights=int(facts['dense_bytes']+facts['expert_bytes'])
     # A table inside the model file (single-file Qwen4) is mapped and read on demand like a split one: not VRAM,
     # not resident RAM. Without this a model that runs on 6 GB of VRAM was marked as not fitting at all.
     main_table=min(int(split.get('main_table_bytes') or 0),int(facts.get('dense_bytes',0)))

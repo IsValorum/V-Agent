@@ -336,6 +336,9 @@ function setupEngineControls(){
       if(!connect&&$('#engineKind').value!==activeEngine){$('#engineKind').value=activeEngine;$('#engineKind').onchange?.();}
       $('#engineHint').textContent=error.message;
     }finally{setEngineBusy(false);pollStats();}
+    // The result line sits under the buttons, just past the bottom of the window when they are in view: the
+    // answer to the button just pressed is brought into view.
+    if($('#engineHint').textContent)$('#engineHint').scrollIntoView({block:'nearest',behavior:'smooth'});
   }
   $('#applyEngine').onclick=()=>apply();$('#connectApi').onclick=()=>apply(true);
   const remote=document.createElement('section');remote.id='remoteModelInfo';remote.hidden=true;remote.innerHTML='<div class="remote-context-stats"><span>Contexto permitido</span><strong id="remoteContextValue">No informado</strong><small id="remoteContextOrigin"></small></div><details><summary>Configurar límite de contexto</summary><p class="mini">Solo informa al agente del límite. No amplía el contexto del proveedor.</p><label>Tokens<input id="remoteContextInput" type="number" min="1" max="100000000" placeholder="No informado"></label><button type="button" id="saveRemoteContext">Guardar límite</button><button type="button" id="resetRemoteContext">Usar dato de la API</button></details>';
@@ -419,7 +422,7 @@ function syncMayaModelSettings(){
   }
   const fields=new Set(cfg.schema?.fields||[]);
   const escAttr=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const optionLabels={auto:'Automático',default:'Por defecto',on:'Activado',off:'Desactivado',none:'Ninguno',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo'};
+  const optionLabels={auto:'Automático',default:'Por defecto',on:'Activado',off:'Desactivado',none:'Ninguno',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',mtp:'MTP',dflash2:'DFlash2'};
   const opt=(arr,cur)=>arr.map(v=>`<option value="${escAttr(v)}"${String(cur)===String(v)?' selected':''}>${escAttr(optionLabels[v]||v.toUpperCase())}</option>`).join('');
   const row=(key,label,controlHtml)=>fields.has(key)?`<label class="maya-field" data-maya-field="${key}"><span>${uiText(label)}</span>${controlHtml}</label>`:'';
   const chk=(key,label,checked,disabled=false,title='')=>fields.has(key)?`<label class="chk maya-chk" data-maya-field="${key}"${title?` title="${escAttr(uiText(title))}"`:''}><input type="checkbox" data-maya-key="${key}"${checked?' checked':''}${disabled?' disabled':''}> ${uiText(label)}</label>`:'';

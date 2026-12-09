@@ -89,7 +89,7 @@ def _url(value: str, allow_private: bool) -> str:
             import socket
             try:
                 addresses = socket.getaddrinfo(parsed.hostname, port)
-            except OSError as error:
+            except OSError:
                 # The bare "[Errno 11001] getaddrinfo failed" did not say what was wrong.
                 raise ValueError(f"Could not find the host {parsed.hostname}: the domain does not exist, is misspelled, "
                                  "or there is no internet connection.") from None

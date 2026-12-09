@@ -80,9 +80,12 @@ async function inspectImport(){
   try {
     const info=await requestJSON('/api/models/inspect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(importPayload()),signal:AbortSignal.timeout(120000)});
     if(version!==importVersion)return;
-    importInfo=info;$('#modelInspection').hidden=false;$('#modelName').value=info.name;$('#modelName').parentElement.hidden=!!info.already_registered;
-    $('#modelInfo').textContent=info.already_registered?'Este modelo ya está en tu lista.':`${info.family||info.architecture||info.backend} · ${info.size_gib??(info.size_bytes/2**30).toFixed(2)} GB · Plantilla: ${info.template_name||info.template_source}`;
-    $('#registerModel').textContent=info.already_registered?'Seleccionar':'Añadir';$('#importStatus').textContent=(info.warnings||[]).join(' ');
+    importInfo=info;$('#modelInspection').hidden=false;$('#modelName').value=info.name;
+    // Any part of a split model may be picked: the server answers with the model's first part, shown in the field.
+    if(info.path&&info.path!==$('#modelPath').value.trim())$('#modelPath').value=info.path;
+    const split=info.parts>1?' · '+info.parts+' '+uiText('partes')+(info.missing?.length?' ('+uiText('faltan')+': '+info.missing.join(', ')+')':''):'';$('#modelName').parentElement.hidden=!!info.already_registered;
+    $('#modelInfo').textContent=info.already_registered?uiText('Este modelo ya está en tu lista.')+split:`${info.family||info.architecture||info.backend} · ${info.size_gib??(info.size_bytes/2**30).toFixed(2)} GB${split} · ${uiText('Plantilla')}: ${info.template_name||info.template_source}`;
+    $('#registerModel').textContent=info.already_registered?'Seleccionar':'Añadir';$('#importStatus').textContent=(info.warnings||[]).map(text=>uiText(text)).join(' ');
   }catch(error){$('#importStatus').textContent=error.message;}finally{setImportBusy(false);}
 }
 $('#addModel').onclick=()=>{if(refuseWhileBusy())return;if(activeEngine==='maya'){window.prepareMayaModel?.();return;}hideHelp();resetInspection();$('#modelPath').value='';$('#modelTemplate').value='';$('#modelName').value='';window.VALWindows?.open('import');$('#modelPath').focus();};
@@ -118,7 +121,7 @@ setupModelWindow();
 setupCompactSections();
 setupSettingsHub();
 window.VALModels?.setupTransfer();
-watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSettingsCategory,showReleaseNotes});
+watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes});
 watchNotices({requestJSON,uiText,note});
 setupLoadSettings();
 setupPluginManager();

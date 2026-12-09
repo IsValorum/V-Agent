@@ -15,6 +15,7 @@
     const exact=catalog[text]?.[language];if(exact)return raw.replace(raw.trim(),exact);
     let m;
     if((m=text.match(/^(\d+) modelos$/)))return m[1]+' '+t('modelos');
+    if((m=text.match(/^(\d+) modelos disponibles$/)))return m[1]+' '+t('modelos disponibles');
     if((m=text.match(/^([\d.,]+) tokens de contexto$/)))return m[1]+' '+t('tokens de contexto');
     if((m=text.match(/^Conectado · (\d+) herramientas$/)))return t('Conectado')+' · '+m[1]+' '+t('herramientas');
     if((m=text.match(/^(\d[\d.,]*) caracteres$/)))return m[1]+' '+t('caracteres');

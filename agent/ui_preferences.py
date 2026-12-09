@@ -14,7 +14,9 @@ COLORS = ('accent','bg','panel','text','g1','g2','g3','codeBg','userBg')
 RANGES = {'messageRadius':(0,36),'composerRadius':(0,40),'lineHeight':(130,210),'blur':(0,48),'alpha':(40,100),'composerAlpha':(40,100),'drawerAlpha':(60,100),'radius':(0,28),'strength':(0,100),'angle':(0,360),'backgroundBlur':(0,100),'outsideOpacity':(0,100),'textShadow':(0,100),'responseOpacity':(0,100),'responseBlur':(0,32),'responseRadius':(0,36),'grain':(0,30),'border':(0,35),'shadow':(0,100),'sidebarWidth':(200,340),'chatWidth':(560,1200),'fontSize':(12,20)}
 ENUMS = {'gradient':('none','linear','radial','mesh'),'font':('system','rounded','mono'),'density':('compact','normal','airy')}
 FIELDS = (*COLORS,*RANGES,*ENUMS,'showMark')
-CONTROL_IDS = ('attach','modelBtn','responseBtn','ctxBtn','mcpBtn','scopeBtn','send')
+# Same list and order as COMPOSER_IDS in ui/app/core/startup.js. 1.2.0 added searchToggle to the interface but
+# not here, so every appearance save was refused (400) and nothing reached the disk.
+CONTROL_IDS = ('attach','modelBtn','responseBtn','ctxBtn','searchToggle','mcpBtn','scopeBtn','send')
 DEFAULT_COMPOSER = {'left':list(CONTROL_IDS[:-1]),'right':['send'],'emptyRaised':True}
 PATHS = {'mode','name','composerLayout'} | {mode+'.'+field for mode in ('night','day') for field in FIELDS}
 
@@ -24,10 +26,14 @@ def validate_composer(value):
     left,right=value.get('left'),value.get('right')
     if not isinstance(left,list) or not isinstance(right,list):raise ValueError('Faltan los lados del cuadro de mensaje.')
     controls=left+right
-    if len(controls)!=len(CONTROL_IDS) or any(not isinstance(key,str) for key in controls) or set(controls)!=set(CONTROL_IDS):
+    if any(not isinstance(key,str) for key in controls) or len(set(controls))!=len(controls) or not set(controls)<=set(CONTROL_IDS):
         raise ValueError('Los botones deben aparecer una sola vez.')
     if not isinstance(value.get('emptyRaised'),bool):raise ValueError('Posición del chat vacío no válida.')
-    return {'left':left.copy(),'right':right.copy(),'emptyRaised':value['emptyRaised']}
+    left,right=left.copy(),right.copy()
+    # A layout saved before a button existed gets it where the interface puts it (normalizeComposer).
+    for key in CONTROL_IDS:
+        if key not in controls:(right if key=='send' else left).append(key)
+    return {'left':left,'right':right,'emptyRaised':value['emptyRaised']}
 
 def validate_theme(value):
     if not isinstance(value,dict) or value.get('mode') not in ('night','day'):

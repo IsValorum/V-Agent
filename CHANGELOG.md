@@ -4,6 +4,18 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.23
+
+Combined models, a "Remove from list" button for any model, and the engine's own word on what it accepts.
+
+- **Combined models (`agent/combined_models.py`):** put the main part of any model published in two parts together with the second part you choose (another n-gram table or the other half), under the name you choose. Parts are recognised by their GGUF header, never by their names; nothing is copied or renamed (hard links in a hidden folder), and llama.cpp, Strata and Strata Rust load the result as an ordinary split model. A "+ Combine" button sits next to the model selector, and the selected model's card shows its parts with a "Change parts" button.
+- **Remove from list:** a button on the model card removes any model from the list in llama.cpp, Strata and Strata Rust without deleting its files; adding the file again brings it back.
+- **Split models:** any part of a split model can be picked when adding it; a missing part is a warning, not a refusal. Hugging Face variants keep their published file names.
+- **The engine decides:** V-Agent no longer refuses load options, KV formats, drafts or files by its own rules; when a load fails it shows what the engine wrote. DFlash2 draft folders and safetensors drafts are accepted.
+- **Strata Rust 1.7.0:** releases with the new executable name are found again; dashed KV formats, more parallel slots and a larger request body are supported.
+- **Interface:** floating windows open on screen in right-to-left languages, tools waiting for permission say so, and 3D scenes are checked by the page renderer.
+- **Tool errors:** an error raised by V-Agent with its own reason is no longer reworded as a Windows file-access error.
+
 ## 1.2.22
 
 Honest tool messages: every language gets a syntax check, and no tool output misleads the model.

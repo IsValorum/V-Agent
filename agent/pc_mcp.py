@@ -2061,6 +2061,10 @@ def _os_error_en(error):
     and the model reads English: the common ones are said in English with the path, the rest are left as they are."""
     if not isinstance(error, OSError):
         return None
+    # Only errors that come from Windows carry an error number. One raised by V-Agent with its own reason (for example
+    # diagnostics' "Project commands require Full-PC access") was turned into "the file may be open in another program".
+    if error.errno is None and getattr(error, "winerror", None) is None:
+        return None
     where = error.filename if error.filename else ""
     if isinstance(error, FileNotFoundError):
         return "File or folder not found: %s. Check the name with fs_list or fs_search." % where

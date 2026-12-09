@@ -226,9 +226,10 @@ class ExtraOptionKindsTests(unittest.TestCase):
         self.assertEqual(found['--mode']['choices'], ['fast', 'small'])
         saved = engine_options.validate({'flag__poll': 101, 'flag__rope_scale': 2.5, 'flag__cpu_strict': '2',
                                          'flag__keep': 8, 'flag__mode': 'small'})
-        # out of range and unlisted values are left out, the rest pass as one argument each
+        # only the shape filters: a number outside the ranges the help prints, or one its list does not have, is
+        # passed on and the engine says no in its own words
         self.assertEqual(engine_options.arguments('llama', saved, self.HELP),
-                         ['--rope-scale', '2.5', '--keep', '8', '--mode', 'small'])
+                         ['--poll', '101', '--cpu-strict', '2', '--rope-scale', '2.5', '--keep', '8', '--mode', 'small'])
 
 
 if __name__ == '__main__':

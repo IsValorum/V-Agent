@@ -75,10 +75,13 @@ function setupMarket() {
   let items = [], editingName = '', fastPollTimer = 0, fastPollLeft = 0, catalogPollTimer = 0;
 
   const statusEl = document.getElementById('marketStatus');
-  const status = (text, err = false) => {
+  const status = (text, err = false, reveal = false) => {
     if (!statusEl) return;
     statusEl.textContent = text || '';
     statusEl.dataset.error = err ? '1' : '';
+    // This line sits above the form; an error from "Guardar MCP" at the bottom was printed out of view and the
+    // button seemed to do nothing. Only for what the user just pressed: background reloads do not move the view.
+    if (reveal && text) statusEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   // Catalog messages (count, search, refresh) go under "Catálogo público"; `status` is for the user's own MCPs.
   const catalogStatus = (text, err = false) => {
@@ -468,7 +471,7 @@ function setupMarket() {
         config = { command, args, ...(cwd ? { cwd } : {}), ...(Object.keys(env).length ? { env } : {}) };
       }
     } catch (error) {
-      status(error.message, true);
+      status(error.message, true, true);
       return;
     }
     btn.disabled = true;
@@ -483,7 +486,7 @@ function setupMarket() {
       await load();
       if (wasEditing) scheduleFastPoll(8);
     } catch (error) {
-      status(error.message, true);
+      status(error.message, true, true);
     } finally {
       btn.disabled = false;
     }

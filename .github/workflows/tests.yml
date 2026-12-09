@@ -11,7 +11,7 @@ permissions:
 jobs:
   tests:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       V_AGENT_NO_AUTO_UPDATE: "1"
       PYTHONUTF8: "1"
@@ -40,3 +40,11 @@ jobs:
       - name: Interface tests (Node)
         shell: bash
         run: for f in tests/*.cjs; do echo "== $f"; node "$f"; done
+
+      # The linters are not in requirements.txt: they are pinned here so a missing tool never reads as a pass.
+      - name: Static analysis (ruff, bandit, ESLint, control characters)
+        shell: bash
+        run: |
+          python -m pip install ruff==0.17.4 bandit==1.9.4
+          npm install --no-fund --no-audit --prefix build/eslint eslint@9.39.1 globals@15.15.0
+          python scripts/quality/static_analysis.py

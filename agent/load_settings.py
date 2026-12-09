@@ -18,12 +18,13 @@ DEFAULT={'auto':True,'parallel':1,'batch':0,'ubatch':0,'checkpoints':1,'gpu_laye
 AUTO_CHECKPOINTS={'llama':8}
 LIMITS={'parallel':(0,32),'batch':(0,65536),'ubatch':(0,8192),'checkpoints':(0,64),'gpu_layers':(-1,999),'cpu_moe':(0,999),'fit_target':(0,65536)}
 def validate(value,previous=None):
+    """The saved shape only: whole numbers and a yes/no.  Whether the engine takes a value (or a batch smaller than
+    its microbatch) is its own answer when it starts; LIMITS is what the interface offers, not a rule."""
     if not isinstance(value,dict) or set(value)-DEFAULT.keys():raise ValueError('Ajustes de carga no válidos.')
     result={**DEFAULT,**(previous or {}),**value}
     if type(result['auto']) is not bool:raise ValueError('Modo automático no válido.')
-    for key,(low,high) in LIMITS.items():
-        if type(result[key]) is not int or not low<=result[key]<=high:raise ValueError('Valor de carga fuera de rango: '+key)
-    if result['batch'] and result['ubatch']>result['batch']:raise ValueError('Microbatch no puede superar Batch.')
+    for key in LIMITS:
+        if type(result[key]) is not int:raise ValueError('Valor de carga no válido: '+key)
     return result
 @lru_cache(maxsize=16)
 def _probe(path,size,mtime):
@@ -61,11 +62,9 @@ def arguments(value,context,caps):
     if not saved['auto']:
         if saved['batch']:args+=['--batch-size',str(saved['batch'])]
         if saved['ubatch']:args+=['--ubatch-size',str(saved['ubatch'])]
-        if saved['cpu_moe']:
-            if not caps.get('cpu_moe'):raise ValueError('Esta compilación de llama.cpp no admite --n-cpu-moe.')
-            args+=['--n-cpu-moe',str(saved['cpu_moe'])]
-    if caps.get('checkpoints'):args+=['--ctx-checkpoints',str(v['checkpoints'])]
-    elif not saved['auto'] and v['checkpoints']!=1:raise ValueError('Esta compilación no admite Context checkpoints.')
+        if saved['cpu_moe']:args+=['--n-cpu-moe',str(saved['cpu_moe'])]
+    # Passed whenever the user set it: a build that does not know the flag says so itself, in its own words.
+    if saved['checkpoints']!=DEFAULT['checkpoints'] or caps.get('checkpoints'):args+=['--ctx-checkpoints',str(v['checkpoints'])]
     if caps.get('fit'):
         args+=['--fit','on' if saved['auto'] else 'off']
         if saved['auto'] and saved['fit_target'] and caps.get('fit_target'):args+=['--fit-target',str(saved['fit_target'])]

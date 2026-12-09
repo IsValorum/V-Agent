@@ -219,7 +219,7 @@ RUST = [
      'label': 'Tokens de prompt por lote', 'help': 'Trozo de prefill en tokens (0 = token a token).'},
     {'key': 'threads', 'flag': '--threads', 'kind': 'int', 'min': 1, 'max': 512, 'group': 'performance',
      'label': 'Hilos de CPU para expertos', 'help': 'Hilos para los expertos que corren en la CPU.'},
-    {'key': 'parallel', 'flag': '--parallel', 'kind': 'int', 'min': 1, 'max': 4, 'group': 'performance',
+    {'key': 'parallel', 'flag': '--parallel', 'kind': 'int', 'min': 1, 'max': 255, 'group': 'performance',
      'label': 'Respuestas simultáneas', 'help': 'Cada una tiene su propia caché KV del tamaño del contexto.'},
     {'key': 'vram_margin', 'flag': '--vram-margin', 'kind': 'int', 'min': 0, 'max': 1048576, 'group': 'memory',
      'label': 'VRAM libre que se deja (MB)', 'help': 'VRAM que queda libre tras colocar los expertos (por defecto 512).'},
@@ -453,6 +453,8 @@ def catalog(kind, text):
 
 
 def _check(option, value):
+    """The value in the shape the option takes.  Whether the engine accepts the number or the name is the engine's
+    own answer when it starts: the ranges and lists of the catalogue are what the interface offers, not a rule."""
     kind = option['kind']
     if value is None or kind == 'note':
         return None
@@ -461,17 +463,12 @@ def _check(option, value):
             raise ValueError(f"«{option['label']}» debe ser sí o no.")
         return value
     if kind == 'choice':
-        value = str(value)
-        if value not in option['choices']:
-            raise ValueError(f"Valor no válido para «{option['label']}».")
-        return value
+        value = str(value).strip()
+        return value or None
     if kind in ('int', 'float'):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or (kind == 'int' and int(value) != value):
             raise ValueError(f"«{option['label']}» debe ser un número{' entero' if kind == 'int' else ''}.")
-        value = int(value) if kind == 'int' else float(value)
-        if not option['min'] <= value <= option['max']:
-            raise ValueError(f"«{option['label']}» debe estar entre {option['min']} y {option['max']}.")
-        return value
+        return int(value) if kind == 'int' else float(value)
     value = str(value).strip()
     if not value:
         return None
@@ -599,11 +596,3 @@ def apply(kind, args, values, text, previous=(), arch=None):
     all_opts = CATALOG.get(kind, []) + discover_extra_options(kind, text)
     applied = [o['key'] for o in all_opts if values.get(o['key']) is not None and supported(o, text) and _arch_ok(o, arch)]
     return without(kind, args, set(previous) | set(applied)) + arguments(kind, values, text, arch=arch), applied
-
-
-def conflicts(kind, values, kv):
-    """A combination the engine refuses, said before it is started; None when fine."""
-    if kind == 'llama' and (values or {}).get('flash_attn') == 'off' and str(kv or '').startswith(('q', 'iq')):
-        return ('La caché KV cuantizada (' + str(kv) + ') necesita Flash Attention: ponlo en Automático o Activado en '
-                'Ajustes avanzados del motor, o usa la caché FP16.')
-    return None

@@ -77,10 +77,13 @@ def _read_json(path, default):
 
 
 def inspect_llama_import(value, template_path=None):
-    file=Path(value).expanduser().resolve()
+    from engram import display_stem,first_part,split_summary,total_size
+    # Any part of a split model may be picked: the model is its first part, when that one is beside it.
+    file=first_part(Path(value).expanduser().resolve())
     if not file.is_file() or file.suffix.lower()!='.gguf':raise ValueError('Elige un GGUF instalado.')
     from gguf_reader import GGUFFile
     meta=GGUFFile(file,skip_tokenizer=True).metadata
+    split=split_summary(file)
     template=''
     if template_path:
         from model_import import _path, _validate_source
@@ -90,11 +93,12 @@ def inspect_llama_import(value, template_path=None):
     identifier='local-'+hashlib.sha256(str(file).encode()).hexdigest()[:16]
     record=DATA_ROOT/'llama-added.json'
     entries=_read_json(record,[])
-    return {'name':file.name,'path':str(file),'family':meta.get('general.architecture'),
-            'size_gib':round(file.stat().st_size/2**30,2),'size_bytes':file.stat().st_size,
+    return {'name':str(meta.get('general.name') or display_stem(file)),'path':str(file),'family':meta.get('general.architecture'),
+            'parts':split['parts'],'missing':split['missing'],
+            'size_gib':round(total_size(file)/2**30,2),'size_bytes':total_size(file),
             'template_name':Path(template).name if template else ('Incluida en el GGUF' if meta.get('tokenizer.chat_template') else 'Predeterminada del motor'),
             'architecture':meta.get('general.architecture'),'backend':'llama.cpp',
-            'warnings':['La compatibilidad se comprobará al cargar en el motor.'],
+            'warnings':['La compatibilidad se comprobará al cargar en el motor.']+(['Faltan partes de este modelo en su carpeta; el motor no podrá cargarlo hasta que estén.'] if split['missing'] else []),
             'already_registered':any(item.get('id')==identifier for item in entries),
             'identifier':identifier,'template':template,
             'context':meta.get(str(meta.get('general.architecture',''))+'.context_length') or 16384}
@@ -155,15 +159,8 @@ def import_external_model(path,name,settings,kind,preference_store,exe=None):
     if type(settings.get('context')) is int:preferences['context']=max(2048,min(context_limits.CEILING,settings['context']))
     kv=settings.get('kv')
     if kv:
-        if kind=='strata':
-            import kv_settings
-            options={item['value'] for item in kv_settings.describe(result['model']['config']).get('options',[])}
-        else:
-            # The formats the installed build lists in its --help (f8_e4m3, q5_0, iq4_nl...), not a fixed short list.
-            import kv_settings
-            options=set(kv_settings.discover_engine_kv(kind,exe))
-        if kv in options:preferences['kv']=kv
-        else:warnings.append('La caché KV '+str(kv)+' no está disponible para este motor o modelo; se conservó el valor actual.')
+        # Saved as asked: whether this build and model take the format is the engine's answer when it loads.
+        preferences['kv']=kv
     if preferences:preference_store.save(model,preferences)
     return {'id':model,'status':result['status'],'applied':sorted(preferences),'warnings':warnings}
 
@@ -199,6 +196,24 @@ def _safe(job):
 
 # How often V-Agent looks for updates of itself and of its engines while it is open (it also looks on opening).
 UPDATE_EVERY=30*60
+
+
+def profile_parts(store, model, name):
+    """The shards of the profile chosen for this model ([] = the ones the model came with).
+
+    The catalogue entry of an imported model arrives with its saved preferences; PolyStrata's comes from the
+    registry and has none.  `store.load()` is only the engine's *load* subsection, so the profiles have to be
+    read from the record itself — otherwise a saved profile would silently load the model with its own shards."""
+    pref = (model.get('preferences') or {}) if isinstance(model, dict) else {}
+    if 'profile' not in pref:
+        pref = {**((getattr(store, 'records', None) or {}).get(name) or {}), **pref}
+    active = str(pref.get('profile') or '')
+    if not active:
+        return []
+    for item in pref.get('profiles') or []:
+        if isinstance(item, dict) and item.get('name') == active:
+            return [str(part) for part in (item.get('parts') or []) if str(part).strip()]
+    return []
 
 
 def install(a):
@@ -300,6 +315,12 @@ def install(a):
         else:sources=[{**item,'id':manager.remote_identifier(item),'remote_id':item['id'],'display_name':item.get('display_name') or item['id'],'path':None,'backend':manager.settings.get('api',{}).get('name','API'),'remote':True} for item in manager.remote_models]
         ignored=set(_read_json(a.PROFILE_PATH,{}).get('ignored_models',[]))
         from draft_models import has_head as draft_has_head, find_mtp_file as draft_find_mtp
+        # A combined model is shown by the name the user gave it (its file is only a link named after its id).
+        try:
+            import combined_models
+            combined={item['model']:item['name'] for item in combined_models.listing()}
+        except Exception:
+            combined={}
         for source in sources:
             original_id=source['id'];identifier=(('rust--' if manager.kind=='rust' else 'llama--')+original_id) if manager.kind in ('llama','rust') else original_id
             if original_id in ignored or identifier in ignored:continue
@@ -310,7 +331,7 @@ def install(a):
             saved=_read_json(config,{})
             config_data={**saved,'engine_kind':manager.kind,'model_name':identifier,'args':['--model',source.get('path') or ''],'context':pref['context']}
             if not config.exists():config.write_text(json.dumps(config_data),encoding='utf8')
-            path=source.get('path');name=source.get('display_name') if original_id.startswith('local-') else (Path(path).name if path else source['display_name'])
+            path=source.get('path');name=combined.get(original_id) or (source.get('display_name') if original_id.startswith('local-') else (Path(path).name if path else source['display_name']))
             kv_opts=a.kv_settings.kv_options_for_engine(manager.kind,manager.executable()) if manager.kind in ('llama','rust') else []
             kv_vals=[o['value'] for o in kv_opts]
             kv_raw=pref.get('kv','fp16')
@@ -371,6 +392,42 @@ def install(a):
         if manager.kind in ('llama','rust','maya') and manager.process and manager.process.poll() is not None:manager.stop();_clear_hw_cache()
         return {'status':'ok','loaded':bool(manager.loaded),'model':manager.loaded}
 
+    def _active_parts(model, name):
+        """The shards of the profile chosen for this model ([] = the ones the model came with)."""
+        return profile_parts(a.MODEL_PREFERENCES, model, name)
+
+    def _engine_takes_ple():
+        """llama.cpp (b12973+) reads extra shards with --ple, whatever they are called and wherever they are, and
+        then skips the part the model came with."""
+        if manager.kind not in ('llama', 'rust'):
+            return False
+        try:
+            import engine_options
+            text = engine_options.help_text(manager.kind, manager.executable())
+            return '--ple' in text or '--shard' in text
+        except Exception:
+            return False
+
+    def _apply_parts(model, name):
+        """Leave the profile's shards in place before the engine starts: as --ple when the engine takes them, else
+        as hard links with the names the model expects (the model's own parts are kept beside them)."""
+        weight = _table_weight(model)
+        if not weight:
+            return
+        import engram
+        chosen = _active_parts(model, name)
+        if chosen and _engine_takes_ple():
+            model['parts'] = chosen
+            return
+        engram.apply_parts(weight, chosen)
+
+    def _table_weight(model):
+        from context_limits import _weights
+        try:
+            return _weights(model)
+        except Exception:
+            return None
+
     def load(name,context=None):
         if updates.installing:raise ValueError('Espera a que termine la comprobación o actualización del motor.')
         if manager.kind=='strata':
@@ -392,6 +449,7 @@ def install(a):
                 prepare_local_model(selected(name)['config'])
         if manager.kind=='strata':
             model=selected(name);saved=a.MODEL_PREFERENCES.load(name)
+            _apply_parts(model,name)
             # "warm_start" (serve/server.py): after a load the engine reads, in the background, the system
             # prompt and tools the last conversation started with, so the first message reads only itself
             # (measured: 4271 tokens in 6.4 s before the first reply). A message arriving first stops that read.
@@ -435,6 +493,7 @@ def install(a):
             try:return original['load_agent_model'](name,context)
             finally:_clear_hw_cache()
         model=selected(name);notice=None
+        _apply_parts(model,name)
         # A context asked for is checked by /api/load; the one saved for the model (an import can save any size up to
         # the sanity ceiling) reaches the engine as it is, so it is held to what the model says it has.
         wanted=context if context is not None else context_limits.fit(model,model['preferences']['context'])
@@ -532,24 +591,9 @@ def install(a):
     a.start_engine=_start
     a.tokenizer_del_modelo=lambda *args:original['tokenizer_del_modelo'](*args) if manager.kind=='strata' else None
     a.engine_context=lambda:original['engine_context']() if manager.kind=='strata' else manager.metrics()['engine'].get('max_context')
-    old_validate=a.kv_settings.validate
     a.kv_settings.FORMATS['bf16']=('BF16','Formato BF16 de llama.cpp.')
-    def validate(config,value):
-        cfg=_read_json(config,{})
-        if cfg.get('engine_kind') in ('llama','rust'):
-            allowed_kv=a.kv_settings.discover_engine_kv(cfg.get('engine_kind'),manager.executable() if manager.kind==cfg.get('engine_kind') else None)
-            if value not in allowed_kv:raise ValueError('Formato KV no habilitado para esta compilación.')
-            return value
-        if cfg.get('engine_kind')=='maya' or Path(config).name.startswith('maya-'):
-            try:
-                import maya_engine
-                allowed=tuple(maya_engine.describe_config(Path(config)).get('schema',{}).get('kv_options',()))
-            except (ValueError,TypeError,OSError):allowed=()
-            # each Maya family declares its own formats; an unreadable config falls back to the union of them all
-            if value not in (allowed or ('fp16','bf16','int8','fp8','fp4','k8v4','q4_0','q8_0')):raise ValueError('Formato KV no admitido por Project Maya.')
-            return value
-        return old_validate(config,value)
-    a.kv_settings.validate=validate
+    # No check of its own here: a format this build or model does not take is refused by the engine at load, with
+    # its own message.  The lists the interface offers come from the installed executables.
     from local_console import Console
     from browser_bridge import BrowserBridge
     console=Console()
@@ -569,15 +613,51 @@ def install(a):
         """A downloaded model is added for every local engine, whichever is active and whether or not the
         installed Strata runs its architecture yet (it is asked at load). Strata's registry is the shared one:
         llama.cpp and Strata Rust list its models too, while a model added only for llama.cpp never reached
-        Strata, and had to be added by hand once Strata supported it. Returns the id in the active engine."""
-        name=Path(job['name']).stem
+        Strata, and had to be added by hand once Strata supported it. Returns the id in the active engine.
+
+        A version of a part chosen in the browser (an n-gram table in Q8_0, BF16…) keeps its own published name and
+        the download becomes a combined model of the two files, named after both (combined_models)."""
+        from engram import display_stem
+        name=display_stem(Path(job['name']).name)
+        later=(job.get('parts') or [])[1:]
+        if len(later)==1 and later[0].get('replaces'):
+            import combined_models
+            second=Path(path).parent/Path(later[0].get('save_as') or later[0]['name']).name
+            entry=combined_models.save(name+' · '+second.name.rsplit('.',1)[0],path,second)
+            return active_model_id(entry['model'])
         try:
             shared=add_gguf(path,name,engine='strata')['id']
         except (ValueError,OSError) as error:
             # No usable chat template, for example: it can still run on llama.cpp with the engine's own.
             print('[models] download kept for llama.cpp only: '+str(error)[:200],flush=True)
             return add_gguf(path,name,engine='rust' if manager.kind=='rust' else 'llama')['id']
+        return active_model_id(shared)
+
+    def active_model_id(shared):
+        """The id the active engine lists a model of the shared registry under."""
         return ('rust--' if manager.kind=='rust' else 'llama--')+shared if manager.kind in ('llama','rust') else shared
+
+    def combined_ids(item):
+        return {item.get('model'),'llama--'+str(item.get('model')),'rust--'+str(item.get('model'))}
+
+    def combined_payload(extra='',scan=True):
+        """The combined models and the parts that can be put together, from every folder V-Agent knows of."""
+        import combined_models
+        items=combined_models.listing()
+        listed=[{**item,'model':active_model_id(item['model'])} for item in items]
+        if not scan:return {'items':listed}
+        folders=[str(hub_downloads.folder())]+external_models.folders()
+        for item in items:folders+=[str(Path(part).parent) for part in item.get('parts') or []]
+        try:
+            for entry in models().get('data',[]):
+                if entry.get('path') and combined_models.LINK_FOLDER not in Path(entry['path']).parts:folders.append(str(Path(entry['path']).parent))
+        except Exception:
+            pass
+        if extra:folders.append(str(Path(extra)))
+        unique=list({os.path.normcase(str(Path(f))):str(Path(f)) for f in folders if f}.values())
+        found=combined_models.candidates(unique)
+        return {'items':listed,**found}
+
     hub_downloads=model_hub.Downloads(register=hub_register)
     model_moves=model_mover.ModelMover(hub_downloads.folder,add_gguf)
 
@@ -749,6 +829,7 @@ def install(a):
                             item['companions']=max(0,len(model_mover.collect_model_files(item['path']))-1)
                         self._json(200,result)
                     elif parts.path=='/api/harness/external/move-status':self._json(200,model_moves.snapshot())
+                    elif parts.path=='/api/harness/external/combined':self._json(200,combined_payload(arg('folder'),arg('list')!='1'))
                     else:self._json(404,{'error':'Ruta desconocida.'})
                 except Exception as error:self._json(400,{'error':str(error)[:300]})
                 return
@@ -765,7 +846,14 @@ def install(a):
                     try:exe=maya_model_executable(selected(wanted) if wanted else None)
                     except (ValueError,KeyError,OSError):exe=None
                 elif kind:exe=manager.executable()
-                self._json(200,engine_options.catalog(kind,engine_options.help_text(kind,exe) if exe else ''));return
+                text=engine_options.help_text(kind,exe) if exe else ''
+                payload=engine_options.catalog(kind,text)
+                if kind=='llama':
+                    # The speculative types this build lists for --spec-type: the field is free text, and these are
+                    # its suggestions, so a type a new build brings shows without a V-Agent update.
+                    from draft_models import types_from_help
+                    payload['draft_types']=list(types_from_help(text))
+                self._json(200,payload);return
             if self.path=='/api/harness/maya/setup-status':
                 import maya_engine
                 self._json(200,maya_engine.build_status());return
@@ -842,8 +930,8 @@ def install(a):
                     context=body.get('context',model.get('context') or 16384)
                     context_limits.check(context,model)
                     kv=body.get('kv') or model.get('preferences',{}).get('kv','fp16')
-                    if manager.kind=='strata':a.kv_settings.validate(model['config'],kv)
-                    elif kv not in {item['value'] for item in model.get('kv',{}).get('options',[])}:raise ValueError('Formato de caché KV no admitido por el motor seleccionado.')
+                    # An estimate for whatever format is asked for: a format this build does not take is the
+                    # engine's answer at load, not a reason to refuse the numbers here.
                     from load_settings import validate,capabilities,gpu_layers
                     from memory_estimate import estimate,estimate_facts,inspect
                     from draft_models import validate as validate_draft,weight_bytes
@@ -1084,6 +1172,39 @@ def install(a):
                         if action=='add':result={'folders':external_models.add_folder(body.get('path'))}
                         elif action=='remove':result={'folders':external_models.remove_folder(body.get('path'))}
                         else:raise ValueError('Acción desconocida.')
+                    elif self.path=='/api/harness/external/combined':
+                        import combined_models
+                        action=body.get('action')
+                        if action=='delete':
+                            item=next((entry for entry in combined_models.listing() if entry['id']==body.get('id')),None)
+                            if item and manager.loaded in combined_ids(item):raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
+                            combined_models.delete(body.get('id'))
+                            result=combined_payload()
+                        elif action=='save':
+                            previous=next((entry for entry in combined_models.listing() if entry['id']==body.get('id')),None) if body.get('id') else None
+                            if previous and manager.loaded in combined_ids(previous):raise ValueError('Expulsa el modelo de la memoria antes de cambiarlo.')
+                            entry=combined_models.save(body.get('name'),body.get('main'),body.get('second'),body.get('id') or None)
+                            result={**combined_payload(),'saved':{**entry,'model':active_model_id(entry['model'])}}
+                        else:raise ValueError('Acción desconocida.')
+                    elif self.path=='/api/harness/external/forget':
+                        # «Quitar de la lista»: the files on disk always stay where they are.
+                        ident=str(body.get('model') or '')
+                        if not ident:raise ValueError('Elige un modelo.')
+                        if manager.kind not in ('llama','rust','strata'):raise ValueError('Este modelo no se puede quitar desde aquí.')
+                        if manager.loaded==ident:raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
+                        import combined_models
+                        item=next((entry for entry in combined_models.listing() if ident in combined_ids(entry)),None)
+                        if item:combined_models.delete(item['id'])
+                        else:
+                            original=ident.split('--',1)[1] if manager.kind in ('llama','rust') and '--' in ident else ident
+                            record=DATA_ROOT/'llama-added.json';entries=_read_json(record,[])
+                            if any(entry.get('id')==original for entry in entries):
+                                from ui_preferences import atomic_json
+                                atomic_json(record,[entry for entry in entries if entry.get('id')!=original])
+                            else:
+                                import model_import
+                                model_import.forget_model(original)
+                        result={'forgotten':ident}
                     elif self.path=='/api/harness/external/move-cancel':
                         result=model_moves.cancel()
                     elif self.path=='/api/harness/external/export':

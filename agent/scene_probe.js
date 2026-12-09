@@ -7,6 +7,12 @@
     for(const script of document.querySelectorAll('script[type="importmap"]')){
       try{url=JSON.parse(script.textContent).imports?.three;if(url)break;}catch{}
     }
+    // `import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js'` with no import map: the same
+    // URL resolves to the same module instance, so importing it here reaches the page's own classes.
+    if(!url)for(const script of document.querySelectorAll('script[type="module"]')){
+      const found=/\bfrom\s*['"]([^'"]*three(?:\.module)?(?:\.min)?\.js[^'"]*)['"]/.exec(script.textContent||'');
+      if(found){try{url=new URL(found[1],document.baseURI).href;}catch{}break;}
+    }
     if(!url)return {available:false,reason:'No supported scene runtime exposed by this page.'};
     try{three=await import(url);}catch(error){return {available:false,reason:'Scene module unavailable: '+error.message};}
   }
@@ -66,6 +72,79 @@
     if(object.visible&&object.material&&!Array.isArray(object.material)&&object.material.transparent&&object.material.opacity===0)
       result.issues.push({kind:'fully_transparent_mesh',severity:'warning',object:label});
   });
+  // Surface checks on hand-built and non-box meshes: geometry that renders wrong even when nothing errors.
+  // (1) faces wound inward: with the default FrontSide the outside is culled and the far, inner side shows through
+  //     (a floating island's underside drawn as a dark hollow cone); (2) a lit material on geometry with no
+  //     normals renders black; (3) in a scene built of box voxels, a large smooth/triangulated mesh breaks the style.
+  // Voxels are box geometries, or any geometry whose faces all face along an axis (cubes merged into one
+  // BufferGeometry). The voxel body is measured from where they really are (each instance's position, not only its
+  // geometry's box): sky domes, far clouds and birds would stretch a whole-scene measure.
+  const voxelBox=new three.Box3(),boxGeometryKinds=['BoxGeometry','BoxBufferGeometry'];
+  const tri=[new three.Vector3(),new three.Vector3(),new three.Vector3()],edge=new three.Vector3(),triNormal=new three.Vector3();
+  function axisAligned(geometry){
+    if(boxGeometryKinds.includes(geometry.type))return true;
+    const position=geometry.attributes.position,index=geometry.index,count=Math.floor((index?index.count:position.count)/3);
+    if(!count)return false;
+    let aligned=0,seen=0;const step=Math.max(1,Math.floor(count/600));
+    for(let t=0;t<count;t+=step){
+      for(let k=0;k<3;k++)tri[k].fromBufferAttribute(position,index?index.getX(3*t+k):3*t+k);
+      triNormal.subVectors(tri[2],tri[1]).cross(edge.subVectors(tri[0],tri[1]));const length=triNormal.length();if(length<1e-12)continue;
+      seen++;if(Math.max(Math.abs(triNormal.x),Math.abs(triNormal.y),Math.abs(triNormal.z))/length>.99)aligned++;
+    }
+    return seen>0&&aligned>=.95*seen;
+  }
+  let boxInstances=0;const others=[],local=new three.Matrix4(),place=new three.Vector3();
+  scene.updateMatrixWorld(true);
+  scene.traverse(object=>{
+    if(!object.isMesh||!object.visible||!object.geometry?.attributes?.position)return;
+    const box=new three.Box3().setFromObject(object);
+    const big=box.isEmpty()?0:box.getSize(new three.Vector3()).length();
+    if(axisAligned(object.geometry)){
+      if(object.isInstancedMesh){
+        const n=Math.max(0,Math.min(object.count,object.instanceMatrix.count));boxInstances+=n;
+        if(n>=20)for(let k=0;k<n;k+=Math.max(1,Math.floor(n/4000))){
+          object.getMatrixAt(k,local);place.setFromMatrixPosition(local).applyMatrix4(object.matrixWorld);
+          if(place.toArray().every(Number.isFinite))voxelBox.expandByPoint(place);
+        }
+      }else{
+        const position=object.geometry.attributes.position;
+        boxInstances+=Math.max(1,Math.round((object.geometry.index?object.geometry.index.count:position.count)/36));
+        if(!box.isEmpty()&&big<1e6&&object.geometry.type!=='BoxGeometry')voxelBox.union(box);
+      }
+      return;
+    }
+    if(!object.isInstancedMesh)others.push({object,box,size:big});
+  });
+  const sceneSize=voxelBox.isEmpty()?0:voxelBox.getSize(new three.Vector3()).length();
+  const lit=material=>material&&!material.isMeshBasicMaterial&&!material.isShaderMaterial&&!material.isRawShaderMaterial&&!material.isPointsMaterial&&!material.isLineBasicMaterial;
+  const a=new three.Vector3(),b=new three.Vector3(),c=new three.Vector3(),centre=new three.Vector3(),face=new three.Vector3(),normal=new three.Vector3();
+  for(const {object,box,size} of others.slice(0,200)){
+    const geometry=object.geometry,material=Array.isArray(object.material)?object.material[0]:object.material,label=object.name||geometry.type+' ['+object.uuid.slice(0,4)+']';
+    const position=geometry.attributes.position,index=geometry.index,triangles=Math.floor((index?index.count:position.count)/3);
+    if(lit(material)&&!material.flatShading&&!geometry.attributes.normal)
+      result.issues.push({kind:'missing_normals',severity:'error',object:label,geometry:geometry.type,
+        message:'Lit material on geometry without normals: it renders black or with broken shading. Call geometry.computeVertexNormals() or use flatShading.'});
+    if(triangles>=8&&material&&(material.side??0)===0&&!(camera&&box.containsPoint(camera.position))){
+      if(!geometry.boundingBox)geometry.computeBoundingBox();geometry.boundingBox.getCenter(centre);
+      let inward=0,outward=0;const step=Math.max(1,Math.floor(triangles/3000));
+      for(let t=0;t<triangles;t+=step){
+        const i0=index?index.getX(3*t):3*t,i1=index?index.getX(3*t+1):3*t+1,i2=index?index.getX(3*t+2):3*t+2;
+        a.fromBufferAttribute(position,i0);b.fromBufferAttribute(position,i1);c.fromBufferAttribute(position,i2);
+        normal.subVectors(c,b).cross(face.subVectors(a,b));   // three.js Triangle.getNormal: the front-face normal
+        const area=normal.length();if(area<1e-12)continue;normal.multiplyScalar(1/area);
+        face.copy(a).add(b).add(c).multiplyScalar(1/3).sub(centre);const distance=face.length();if(distance<1e-9)continue;
+        const cos=normal.dot(face)/distance;if(cos<-.2)inward++;else if(cos>.2)outward++;
+      }
+      if(inward>=6&&inward>3*outward)
+        result.issues.push({kind:'inside_out_faces',severity:'error',object:label,geometry:geometry.type,triangles,inward_faces:inward,outward_faces:outward,
+          message:'Most faces of this mesh point inward (clockwise winding seen from outside). With FrontSide the outer surface is culled and the hollow inside shows, dark and streaked. Reverse each triangle\'s vertex order (a,b,c -> a,c,b), then computeVertexNormals().'});
+    }
+    const backdrop=material?.side===1||(camera&&box.containsPoint(camera.position))||size>4*sceneSize;   // sky dome, surroundings
+    if(boxInstances>=300&&sceneSize&&size>.25*sceneSize&&!backdrop&&geometry.type!=='PlaneGeometry'&&!(material?.transparent&&material.opacity<.6))
+      result.issues.push({kind:'non_voxel_mesh_in_voxel_scene',severity:'warning',object:label,geometry:geometry.type,triangles,
+        size:Number(size.toFixed(2)),scene_size:Number(sceneSize.toFixed(2)),box_voxels:boxInstances,
+        message:'A large non-box mesh in a scene built of box voxels: it will look smooth or faceted next to the cubes. Build it from voxels too unless the contrast is intended.'});
+  }
   if(result.instanced_meshes&&result.empty_instance_groups===result.instanced_meshes)
     result.issues.unshift({kind:'all_instance_groups_empty',severity:'warning',message:'Every InstancedMesh has count=0: none of its instances can be drawn. Check count initialization, insertion and finalization.'});
   else if(result.empty_instance_groups)result.issues.push({kind:'empty_instance_groups',severity:'info',count:result.empty_instance_groups});

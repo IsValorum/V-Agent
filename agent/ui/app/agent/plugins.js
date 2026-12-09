@@ -177,11 +177,14 @@ function openPluginPage(category) {
   if (category === 'plugins') pluginLoad();
 }
 
-function pluginSetStatus(message, error) {
+function pluginSetStatus(message, error, reveal) {
   const node = document.getElementById('pluginStatus');
   if (node) {
     node.textContent = message || '';
     node.dataset.error = error ? '1' : '';
+    // Above the form: an error from "Guardar plugin" at the bottom was otherwise out of view. Only for what
+    // the user just pressed; background reloads do not move the view.
+    if (reveal && message) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 }
 
@@ -389,7 +392,7 @@ async function pluginSaveForm() {
     commands.push({ name: cname, prompt: cprompt });
   }
   if (!name) {
-    pluginSetStatus(uiText('Escribe un nombre para el plugin.'), true);
+    pluginSetStatus(uiText('Escribe un nombre para el plugin.'), true, true);
     return;
   }
   const manifest = { name, version, description, instructions, commands };
@@ -406,7 +409,7 @@ async function pluginSaveForm() {
     document.getElementById('pluginEditorBox').open = false;
     await pluginLoad();
   } catch (error) {
-    pluginSetStatus(error.message, true);
+    pluginSetStatus(error.message, true, true);
   } finally {
     pluginSetBusy(false);
   }

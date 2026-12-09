@@ -31,7 +31,7 @@ function loadUiPatch(force=false){
 }
 // V-Agent applies signed minor updates by itself shortly after starting (see desktop_runtime): when one
 // lands while the window is open, its interface patch is loaded at once; a downloaded installer is announced.
-async function watchAutomaticUpdates({requestJSON,uiText,note,setDrawer,selectSettingsCategory,showReleaseNotes}){
+async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes}){
   const DISMISS_KEY='valDismissedAppUpdate';
   const readDismissed=()=>{try{return typeof localStorage!=='undefined'?(localStorage.getItem(DISMISS_KEY)||''):'';}catch{return '';}};
   const writeDismissed=v=>{try{if(typeof localStorage!=='undefined')localStorage.setItem(DISMISS_KEY,v);}catch{}};

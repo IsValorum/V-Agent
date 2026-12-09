@@ -758,8 +758,9 @@ def setup_arguments(backend, model, options):
         args += ['--gpus', ','.join(map(str, gpu_ids))]
     context = options.get('context')
     if context is not None:
-        if type(context) is not int or not 8192 <= context <= 1048576:
-            raise ValueError('Contexto de Maya fuera de rango (8192–1048576).')
+        # The number as given: the range a family takes is Maya's own answer when it runs.
+        if type(context) is not int:
+            raise ValueError('Contexto de Maya no válido.')
         args += ['--context', str(context)]
     vision = options.get('vision', True)
     drafting = options.get('drafting','on')
@@ -1039,9 +1040,8 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
     env = dict(cfg.get('env') or {}) if isinstance(cfg.get('env'), dict) else {}
 
     if 'context' in updates and updates['context'] is not None:
+        # The number as given: the range a family takes is Maya's own answer when it runs.
         ctx = int(updates['context'])
-        if not 2048 <= ctx <= 1048576:
-            raise ValueError('Contexto de Maya fuera de rango (2048–1048576).')
         cfg['context'] = ctx
         args = _set_flag(args, '--max-context', ctx)
 
@@ -1053,10 +1053,7 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
             cfg['gpu'] = gpu_val
 
     if 'parallel' in updates and updates['parallel'] not in (None, ''):
-        par = int(updates['parallel'])
-        if not 1 <= par <= 8:
-            raise ValueError('Paralelismo de Maya fuera de rango (1–8).')
-        args = _set_flag(args, '--parallel', par)
+        args = _set_flag(args, '--parallel', int(updates['parallel']))
 
     if 'reserve_mib' in updates:
         raw = str(updates.get('reserve_mib') or '').strip()
@@ -1067,14 +1064,14 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
 
     if 'reserve_gb' in updates and family == 'minimax':
         raw = str(updates.get('reserve_gb') or '').strip()
-        if raw and not 0 <= float(raw) <= 4096:
-            raise ValueError('El ajuste de memoria debe estar entre 0 y 4096 GB.')
+        if raw:
+            float(raw)
         args = _set_flag(args, '--reserve-gb', raw or None)
 
     if 'cache_gb' in updates and family == 'minimax':
         raw = str(updates.get('cache_gb') or '').strip()
-        if raw and not 0 <= float(raw) <= 4096:
-            raise ValueError('El ajuste de memoria debe estar entre 0 y 4096 GB.')
+        if raw:
+            float(raw)
         args = _set_flag(args, '--cache-gb', raw or None)
 
     if 'draft_file' in updates and family in ('glm', 'glm_dsa', 'qwen'):
@@ -1211,25 +1208,20 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
             cfg['sampling'].pop('ablate', None)
 
     if 'thinking_budget' in updates and updates['thinking_budget'] is not None:
-        budget = int(updates['thinking_budget'])
-        if budget < 0 or budget > 262144:
-            raise ValueError('El presupuesto de pensamiento está fuera de rango.')
-        cfg['thinking_budget'] = budget
+        # The number as given: the range this family takes is Maya's own answer.
+        cfg['thinking_budget'] = int(updates['thinking_budget'])
 
     if 'reasoning_effort' in updates and updates['reasoning_effort']:
         eff = str(updates['reasoning_effort']).strip().lower()
         if eff == 'default':
             cfg.pop('reasoning_effort', None)
-        elif eff in schema['effort_options']:
-            cfg['reasoning_effort'] = eff
         else:
-            raise ValueError('Nivel de razonamiento no válido para este modelo de Maya.')
+            # The level as given: the levels a family takes are Maya's own (schema['effort_options'] is what the
+            # interface offers, not a rule).
+            cfg['reasoning_effort'] = eff
 
     if 'idle_unload_s' in updates and updates['idle_unload_s'] is not None:
-        idle = float(updates['idle_unload_s'])
-        if not 0 <= idle <= 86400:
-            raise ValueError('Tiempo de expulsión por inactividad fuera de rango.')
-        cfg['idle_unload_s'] = idle
+        cfg['idle_unload_s'] = float(updates['idle_unload_s'])
 
     if 'env' in updates and isinstance(updates['env'], dict):
         cleaned = {}

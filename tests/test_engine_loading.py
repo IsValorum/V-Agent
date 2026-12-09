@@ -28,10 +28,10 @@ class RustReadinessTests(unittest.TestCase):
                 out.write('chat template: Xml\nloaded Qwen3.8\n')
             self.assertTrue(m._ready(log, start))
 
-    def test_failures_say_which_engine_and_why(self):
+    def test_failures_say_which_engine_and_what_the_engine_wrote(self):
         text = engine_manager.load_failure('Strata Rust', "Error: unsupported architecture 'gemma4' (supported: qwen3, qwen35moe)")
-        self.assertIn('Strata Rust no ejecuta modelos de arquitectura «gemma4»', text)
-        self.assertIn('qwen35moe', text)
+        self.assertIn('Strata Rust no pudo cargar el modelo', text)
+        self.assertIn("unsupported architecture 'gemma4'", text)
         self.assertTrue(engine_manager.load_failure('Strata Rust', 'boom').startswith('Strata Rust no pudo cargar'))
 
     def test_rust_gets_the_private_key(self):
@@ -50,17 +50,36 @@ class LiveNumbersTests(unittest.TestCase):
 
 
 class LoadFailureTests(unittest.TestCase):
-    def test_the_real_reason_is_shown_not_the_whole_log(self):
+    def test_the_engine_s_own_lines_are_shown(self):
         log = '\n'.join(['0.00.90 I srv init',
                          "0.01.06 E llama_model_load: error loading model: check_tensor_dims: tensor 'token_embd.weight' has wrong shape",
                          '0.01.07 E failed to load model', ''])
         text = engine_manager.load_failure('llama.cpp', log)
         self.assertIn("tensor 'token_embd.weight' has wrong shape", text)
-        self.assertNotIn('srv init', text)
-        self.assertIn('sin memoria', engine_manager.load_failure('llama.cpp', 'cudaMalloc failed: out of memory'))
+        self.assertIn('llama.cpp no pudo cargar el modelo', text)
+        # No diagnosis of V-Agent's: the engine's words, and only them.
+        self.assertNotIn('Puede que el archivo esté incompleto', text)
+        self.assertIn('out of memory', engine_manager.load_failure('llama.cpp', 'cudaMalloc failed: out of memory'))
         broke = engine_manager.load_failure('llama.cpp', '\n'.join(['0.1 I ok', '0.2 E llama: something broke', '']))
         self.assertIn('something broke', broke)
-        self.assertNotIn('I ok', broke)
+
+    def test_the_failure_quotes_this_start_and_not_the_previous_one(self):
+        # Measured on 08-12: a --spec-type the build does not know died in 4 s and the message recited the
+        # timings of the chat that ran minutes earlier, because the log is appended across starts.
+        import runtime_paths
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'llama-server.log'
+            log.write_text('0.1 I slot print_timing: total time = 56003 ms\n' * 60, encoding='utf-8')
+            start = log.stat().st_size
+            with log.open('a', encoding='utf-8') as out:
+                out.write("0.2 E unknown argument: '--spec-type' value 'draft-que-no-existe'\n")
+            tail = runtime_paths.log_tail(log, since=start)
+            self.assertIn("draft-que-no-existe", tail)
+            self.assertNotIn('print_timing', tail)
+            self.assertEqual('', runtime_paths.log_tail(log, since=log.stat().st_size))  # nothing written yet
+            source = Path('agent/engine_manager.py').read_text(encoding='utf-8')
+            self.assertEqual(2, source.count('log_tail(log_path,since=start)'))  # llama/rust and Maya
+            self.assertEqual(2, source.count('start=log_path.stat().st_size if log_path.exists() else 0'))
 
 
 class PreferencesAcrossEnginesTests(unittest.TestCase):

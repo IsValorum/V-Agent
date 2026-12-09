@@ -27,12 +27,15 @@ class ModelTransferTests(unittest.TestCase):
         self.assertEqual(actual['id'],'model')
         preferences.save.assert_called_with('model',settings)
 
-    def test_unsupported_cache_is_not_saved(self):
+    def test_a_cache_format_outside_the_engine_list_is_still_saved(self):
+        # The formats offered come from the installed executable; one it does not list is saved as asked and the
+        # engine answers with its own words when it loads.
         preferences=Mock()
         with patch.object(desktop_runtime,'inspect_llama_import',return_value={'identifier':'local-1','template':''}),patch.object(desktop_runtime,'register_llama_import',return_value={'status':'registered'}):
             result=desktop_runtime.import_external_model('model.gguf','Model',{'kv':'bf16'},'rust',preferences)
-        preferences.save.assert_not_called()
-        self.assertTrue(result['warnings'])
+        preferences.save.assert_called_once_with('rust--local-1',{'kv':'bf16'})
+        self.assertEqual(result['applied'],['kv'])
+        self.assertFalse(result['warnings'])
 
     def test_existing_strata_template_is_not_silently_overwritten(self):
         preferences=Mock()

@@ -109,13 +109,14 @@ class RunJournals(unittest.TestCase):
 
 
 class KvCacheRefused(unittest.TestCase):
-    def test_a_refused_kv_format_is_named_not_the_architecture(self):
+    def test_the_engine_s_own_words_are_shown_not_a_guess_of_v_agent_s(self):
         from engine_manager import load_failure
         log = ("E llama_init_from_model: FP8 cache is not supported for architecture 'bailingmoe3'\n"
                "E cmn  common_init_: failed to create context with model 'm.gguf'\n")
         message = load_failure('llama.cpp', log)
-        self.assertIn('no admite la caché KV FP8', message)
-        self.assertIn('Q8_0', message)
+        # The engine's own line, not a sentence V-Agent wrote about what it thinks the engine supports.
+        self.assertIn('FP8 cache is not supported for architecture', message)
+        self.assertIn('llama.cpp no pudo cargar el modelo', message)
 
 
 class SearchSchema(unittest.TestCase):

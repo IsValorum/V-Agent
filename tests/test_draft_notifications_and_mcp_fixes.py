@@ -396,7 +396,7 @@ class ComponentsAndUpdateNotificationTests(unittest.TestCase):
             'Borrador disponible',
             'Ver borrador',
             'Guardar borrador',
-            'No hay un precompilado compatible publicado.',
+            'No hay un precompilado de este motor con el nombre que V-Agent conoce.',
             'Restaurado',
         ):
             self.assertIn(key, locales)

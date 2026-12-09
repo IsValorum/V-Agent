@@ -9,7 +9,6 @@ from model_import import _atomic_json
 
 
 _DRAFT_HINTS = ("mtp", "dspark", "dflash", "draft", "assistant")
-_STRATA_DSPARK_TYPES = frozenset(("F32", "F16", "BF16", "Q8_0"))
 
 
 @lru_cache(maxsize=128)
@@ -26,34 +25,48 @@ def _header(path, size, modified):
         "embedding": embd,
         "pre": meta.get("tokenizer.ggml.pre"),
         "markov_rank": meta.get(str(arch) + ".dspark.markov_rank"),
+        "blocks": meta.get(str(arch) + ".block_count"),
         "types": list((info.get("types") or {}).keys()),
         "signature": (arch, embd, meta.get(str(arch) + ".expert_count")),
     }
 
 
-def _dspark_unsupported_types(candidate):
-    return [t for t in (candidate.get("types") or []) if t not in _STRATA_DSPARK_TYPES]
+def safetensors_drafter(path):
+    """A DFlash2 drafter in safetensors (Qwen4's, as RadixArk publishes it): a folder with config.json (it has a
+    dflash_config) and the weights, or one of its .safetensors files.  PolyStrata takes it in --draft-model and
+    converts it at load.  None when `path` is not one (used to find and name them; what loads is the engine's
+    call)."""
+    try:
+        given = Path(path).resolve()
+        folder = given if given.is_dir() else given.parent if given.suffix.lower() == ".safetensors" else None
+        if folder is None:
+            return None
+        cfg = json.loads((folder / "config.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    dflash = cfg.get("dflash_config") if isinstance(cfg, dict) else None
+    if not isinstance(dflash, dict):
+        return None
+    weights = sorted(folder.glob("*.safetensors")) if given.is_dir() else [given]
+    if not weights or not all(w.is_file() for w in weights):
+        return None
+    # The folder is what the engine was checked with; a lone file of another name is passed as it is.
+    source = folder if given.is_dir() or (folder / "model.safetensors").is_file() else given
+    layers = dflash.get("target_layer_ids") or []
+    return {"path": str(source), "name": folder.name, "embedding": cfg.get("hidden_size"),
+            "layers": [int(x) for x in layers if isinstance(x, int)]}
 
 
-def _compatible(candidate, main):
-    """True when `candidate` is a valid Strata MTP head, a DSpark or DFlash drafter, or a Gemma 4 assistant for `main`."""
-    if candidate["head"] and candidate["signature"] == main["signature"]:
-        return True
-    if candidate.get("arch") == "dflash":
-        # Strata loads both kinds of drafter with --draft-model: a DSpark one (it declares dspark.markov_rank) and
-        # a plain DFlash one (Qwen4's DFlash2, or a drafter that only names itself "dspark").  Both must speak the
-        # model's embedding and tokenizer, and be quantized in a format the drafter takes.
-        if candidate.get("embedding") is None or candidate.get("embedding") != main.get("embedding"):
-            return False
-        c_pre, m_pre = candidate.get("pre"), main.get("pre")
-        if c_pre and m_pre and c_pre != m_pre:
-            return False
-        if _dspark_unsupported_types(candidate):
-            return False
-        return True
-    if main.get("arch") == "gemma4" and candidate.get("arch") == "gemma4" and candidate.get("path") != main.get("path"):
-        return True
-    return False
+def _drafter_candidates(weight):
+    """Safetensors drafters in the model's folder, its subfolders and the folders beside it named for DFlash."""
+    folders = []
+    try:
+        folders += [p for p in weight.parent.iterdir() if p.is_dir()]
+        folders += [p for p in weight.parent.parent.iterdir() if p.is_dir() and "dflash" in p.name.lower()
+                    and p != weight.parent]
+    except OSError:
+        pass
+    return [f for f in folders[:200] if (f / "config.json").is_file()]
 
 
 def header(path):
@@ -81,33 +94,39 @@ def describe(config_path):
         return {"integrated": False, "source": "", "tokens": 0, "files": [], "available": False}
     external = argument(args, "--draft-model", "")
     source = external or ("integrated" if main["head"] else "")
+    files = []
+    seen = set()
+    for folder in _drafter_candidates(weight) + ([Path(external)] if external else []):
+        drafter = safetensors_drafter(folder)
+        if drafter and drafter["path"].lower() not in seen:
+            seen.add(drafter["path"].lower())
+            files.append({"path": drafter["path"], "name": drafter["name"] + " (DFlash2)"})
     weight_resolved = str(weight.resolve()).lower()
     candidates = [
         p for p in weight.parent.glob("*.gguf")
         if str(p.resolve()).lower() != weight_resolved and any(h in p.name.lower() for h in _DRAFT_HINTS)
     ]
-    if external:
-        candidates.append(Path(external))
-    files = []
-    seen = set()
+    if external and not safetensors_drafter(external):
+        if Path(external).suffix.lower() == ".gguf":
+            candidates.append(Path(external))
+        else:
+            # Another kind of draft the engine was given (a safetensors file or folder): listed as it is.
+            seen.add(str(Path(external).resolve()).lower())
+            files.append({"path": external, "name": Path(external).name})
     for path in candidates:
         path = path.resolve()
         if str(path).lower() in seen:
             continue
         seen.add(str(path).lower())
-        try:
-            candidate = header(path)
-        except (OSError, ValueError, EOFError, KeyError):
-            continue
-        if _compatible(candidate, main):
-            files.append({"path": str(path), "name": path.name})
-    tokens = 0 if "--no-draft" in args or not source else min(3, max(0, int(argument(args, "--window", 8)) - 1))
+        # Every draft-named file next to the model is offered: whether it fits this model is the engine's call.
+        files.append({"path": str(path), "name": path.name})
+    tokens = 0 if "--no-draft" in args or not source else max(0, int(argument(args, "--window", 8)) - 1)
     return {"integrated": main["head"], "source": source, "tokens": tokens, "files": files, "available": True}
 
 
 def save(config_path, source, tokens):
-    if type(tokens) is not int or not 0 <= tokens <= 3:
-        raise ValueError("Los tokens del borrador deben estar entre 0 y 3.")
+    if type(tokens) is not int or tokens < 0:
+        raise ValueError("Los tokens del borrador deben ser un número entero.")
     if not isinstance(source, str):
         raise ValueError("Selecciona una fuente MTP.")
     path = Path(config_path)
@@ -116,30 +135,24 @@ def save(config_path, source, tokens):
     if not info["available"]:
         raise ValueError("No se pudo comprobar el modelo.")
     if source == "integrated":
-        if not info["integrated"]:
-            raise ValueError("Este modelo no incluye MTP integrado.")
+        # The model's own head, whatever this build calls it: a model without one is the engine's to refuse.
+        source = "integrated"
     elif source:
         candidate = Path(source).resolve()
+        if not candidate.exists():
+            raise ValueError("El archivo de borrador seleccionado no existe.")
         args = cfg["args"]
         main = Path(argument(args, "--model", ""))
         if not main.is_absolute():
             main = Path(cfg.get("cwd") or path.parent) / main
-        if candidate.suffix.lower() != ".gguf" or not candidate.is_file():
-            raise ValueError("Selecciona un archivo GGUF MTP existente.")
-        if info["integrated"] and str(candidate).lower() == str(main.resolve()).lower():
+        # Any draft goes to the engine as it is (a GGUF, a safetensors file or folder): whether this model takes it
+        # is the engine's call, said in its own error at load.  V-Agent keeps no rules of its own about it.
+        drafter = safetensors_drafter(candidate)
+        if drafter:
+            source = drafter["path"]
+        elif info["integrated"] and str(candidate).lower() == str(main.resolve()).lower():
             source = "integrated"
         else:
-            metadata = header(candidate)
-            if not _compatible(metadata, header(main)):
-                if metadata.get("arch") == "dflash":
-                    bad_types = _dspark_unsupported_types(metadata)
-                    if metadata.get("markov_rank") and bad_types:
-                        raise ValueError(
-                            f"Strata requiere la versión Q8_0 (o F16/BF16) del borrador DSpark (por ejemplo dspark-Inkling-2-Mini-Q8_0.gguf); "
-                            f"este archivo está cuantizado en {', '.join(bad_types)}."
-                        )
-                    raise ValueError("Este borrador DSpark/DFlash no es compatible con Strata para este modelo.")
-                raise ValueError("El archivo no contiene una cabeza MTP con las dimensiones de este modelo.")
             source = str(candidate)
     if not source and tokens:
         raise ValueError("Selecciona primero una fuente MTP.")

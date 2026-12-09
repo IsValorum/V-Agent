@@ -1,7 +1,7 @@
 /* Floating, non-modal panels: automatic tiling, persisted sizes and motion. */
 (()=>{
   const MIN_WIDTH=240,MIN_HEIGHT=180,EDGE=12,GAP=12,TOP=64;
-  const DEFAULTS={settings:{width:860,height:660},model:{width:490,height:680},engineConfig:{width:440,height:340},engineOptions:{width:440,height:420},transfer:{width:500,height:440},tools:{width:490,height:620},project:{width:420,height:420},import:{width:480,height:540},console:{width:680,height:450},browser:{width:540,height:700},models:{width:1080,height:720}};
+  const DEFAULTS={settings:{width:860,height:660},model:{width:490,height:680},engineConfig:{width:440,height:340},engineOptions:{width:440,height:420},transfer:{width:500,height:440},tools:{width:490,height:620},project:{width:420,height:420},import:{width:500,height:660},console:{width:680,height:450},browser:{width:540,height:700},models:{width:1080,height:720}};
   const AUTO_HEIGHT=new Set(['engineConfig','engineOptions','transfer']);
   const entries=new Map(),sizes={},dirtySizes=new Set(),animationsMap=new WeakMap(),layoutAnims=new WeakMap(),reduce=matchMedia('(prefers-reduced-motion: reduce)');
   let layer=null,stack=75,saveTimer=0,saving=false,saveAgain=false,prefsLoaded=false,needsSave=false,retried=false,orderCounter=0,layoutTimer=0;
@@ -14,24 +14,29 @@
     if(!layer){layer=document.createElement('div');layer.id='floatLayer';document.body.append(layer);}
     return layer;
   }
-  function startLeft(){
+  function startTop(){return innerWidth<=760?56:TOP;}
+  // The free band between the sidebar and the browser dock. Each sits on either side depending on the
+  // writing direction (in Arabic the sidebar is on the right and the dock on the left), so the side is
+  // read from where the element really is, not assumed.
+  function area(){
+    let left=EDGE,right=innerWidth-EDGE;
     const sidebar=document.getElementById('sidebar');
     if(innerWidth>760&&sidebar){
       const box=sidebar.getBoundingClientRect();
-      if(box.width>0&&box.right>0)return Math.round(box.right+GAP);
+      if(box.width>0&&box.right>0&&box.left<innerWidth){
+        if(box.left+box.width/2<innerWidth/2)left=Math.max(left,Math.round(box.right+GAP));
+        else right=Math.min(right,Math.round(box.left-GAP));
+      }
     }
-    return EDGE;
-  }
-  function startTop(){return innerWidth<=760?56:TOP;}
-  function dockLeft(){
-    if(!document.body.classList.contains('browser-open'))return null;
-    const dock=document.getElementById('browserDock');
-    if(!dock||dock.hidden)return null;
-    const box=dock.getBoundingClientRect();
-    return box.width>0?box.left-GAP:null;
-  }
-  function area(){
-    const left=startLeft(),top=startTop(),right=dockLeft()||(innerWidth-EDGE),bottom=innerHeight-EDGE;
+    const dock=document.body.classList.contains('browser-open')?document.getElementById('browserDock'):null;
+    if(dock&&!dock.hidden){
+      const box=dock.getBoundingClientRect();
+      if(box.width>0){
+        if(box.left+box.width/2>=innerWidth/2)right=Math.min(right,box.left-GAP);
+        else left=Math.max(left,box.right+GAP);
+      }
+    }
+    const top=startTop(),bottom=innerHeight-EDGE;
     return {left,top,right:Math.max(left+MIN_WIDTH,right),bottom:Math.max(top+MIN_HEIGHT,bottom)};
   }
   function naturalHeight(item){

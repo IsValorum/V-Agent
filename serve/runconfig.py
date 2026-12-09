@@ -97,8 +97,6 @@ def check(key: str, v, cfg: dict):
     if k == "bool":
         if not isinstance(v, bool):
             raise ValueError(f"{key}: expected true or false, not {v!r}")
-        if key == "lazy_load" and v and cfg.get("vision"):
-            raise ValueError("lazy_load: lazy loading is text-only, and this model reads images (\"vision\")")
         return v
     if k == "enum":
         if v not in kind[1]:

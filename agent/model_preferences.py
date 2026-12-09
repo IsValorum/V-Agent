@@ -140,7 +140,7 @@ class ModelPreferences:
 
     def save(self, model, settings):
         if not isinstance(settings,dict):raise ValueError('Ajustes no válidos.')
-        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine'}
+        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine','table','profiles','profile'}
         if set(settings)-allowed:raise ValueError('Ajuste desconocido.')
         with self.lock:
             entry = copy.deepcopy(self.records.get(model, {}))
@@ -155,26 +155,53 @@ class ModelPreferences:
                 elif key=='draft':
                     from draft_models import validate
                     entry[key]=validate(value,entry.get(key))
+                elif key=='table':
+                    # The per-layer n-gram table to load this model with ('' = the one it came with): a path, and
+                    # whether the engine takes it is its own answer at load.
+                    if not isinstance(value,str) or len(value)>1024:raise ValueError('Ruta de tabla no válida.')
+                    entry[key] = value
+                elif key=='profiles':
+                    # Named sets of shards to load this model with: [{'name', 'parts': [paths]}].  The files may
+                    # have any name and live in any folder; nothing is copied (see engram.apply_parts).
+                    if not isinstance(value,list) or len(value)>24:raise ValueError('Perfiles no válidos.')
+                    clean=[]
+                    for item in value:
+                        if not isinstance(item,dict) or set(item)-{'name','parts'}:raise ValueError('Perfil no válido.')
+                        name=str(item.get('name') or '').strip()[:60]
+                        parts=item.get('parts') or []
+                        if not name or not isinstance(parts,list) or len(parts)>16 or any(not isinstance(p,str) or len(p)>1024 for p in parts):
+                            raise ValueError('Perfil no válido.')
+                        clean.append({'name':name,'parts':[p for p in parts]})
+                    entry[key]=clean
+                elif key=='profile':
+                    # The profile to load with ('' = the shards the model came with).
+                    if not isinstance(value,str) or len(value)>60:raise ValueError('Perfil no válido.')
+                    entry[key]=value
                 elif key=='sampling':
+                    # The shape only: the ranges of RANGES are what the sliders offer, and a value outside them is
+                    # the engine's own answer (its error, or its own clamp), not a refusal here.
                     if not isinstance(value,dict) or set(value)-RANGES.keys():raise ValueError('Muestreo no válido.')
                     for name,number in value.items():
-                        low,high = RANGES[name]
-                        if isinstance(number,bool) or not isinstance(number,(int,float)) or not math.isfinite(number) or not low<=number<=high:raise ValueError('Valor fuera de rango: '+name)
+                        if isinstance(number,bool) or not isinstance(number,(int,float)) or not math.isfinite(number):raise ValueError('Valor no válido: '+name)
                         if name in ('top_k','seed','max_tokens') and int(number)!=number:raise ValueError('Valor entero requerido: '+name)
                     entry[key] = {**entry.get(key,{}),**value}
                 elif key=='kv':
                     # Any format name an engine lists (formats of newer engine builds too); whether this engine and
-                    # model take it is checked where it is applied (kv_settings.validate, the load).
-                    if not isinstance(value,str) or not re.fullmatch(r'[a-z0-9_]{2,16}',value):raise ValueError('Formato KV no válido.')
+                    # model take it is the engine's own answer at load.
+                    if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9_.\-]{1,24}',value):raise ValueError('Formato KV no válido.')
                     entry[key] = value
                 elif key=='effort':
                     # Any name a model's template gives its levels (thinking_policy.LEVEL), not a fixed list.
                     if not isinstance(value,str) or not re.match(r'^[A-Za-z][\w.-]{0,31}$',value):raise ValueError('Razonamiento no válido.')
                     entry[key] = value
+                elif key=='context':
+                    # A whole number of tokens; how many this model and engine take is checked where it is applied
+                    # (context_limits: the model's own context_length) and by the engine itself.
+                    if type(value) is not int or value<1:raise ValueError('Contexto no válido.')
+                    entry[key] = value
                 else:
-                    # Provider models declare up to millions of tokens; local engines are still held to
-                    # 262,144 when a model is loaded (/api/load), not here.
-                    low,high = (2048,16777216) if key=='context' else (2,100)
+                    # The agent's own tool rounds: not an engine setting.
+                    low,high = (2,100)
                     if type(value) is not int or not low<=value<=high:raise ValueError('Valor fuera de rango: '+key)
                     entry[key] = value
             records = {**self.records,model:entry}

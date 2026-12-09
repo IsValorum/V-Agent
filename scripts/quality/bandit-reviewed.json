@@ -12,6 +12,7 @@
     {"test": "B310", "file": "agent/render_check.py", "count": 1, "reason": "DevTools endpoint of the bundled browser on 127.0.0.1."},
     {"test": "B310", "file": "agent/templates.py", "count": 2, "reason": "Fixed https://huggingface.co API URLs."},
     {"test": "B310", "file": "agent/vram_policy.py", "count": 2, "reason": "The engine's own server on 127.0.0.1."},
+    {"test": "B310", "file": "scripts/release.py", "count": 2, "reason": "Maintainer script: https://api.github.com for the published `notifications` release, then the asset URL GitHub itself returns, read only for its revision number before signing locally."},
     {"test": "B310", "file": "web_mcp/busqueda_local.py", "count": 1, "reason": "Fixed http://127.0.0.1 address of the local engine."},
     {"test": "B314", "file": "agent/doc_extractor.py", "count": 5, "reason": "ODF/EPUB XML read from a user-chosen document; ElementTree never resolves external entities and the bundled expat (Python 3.13) caps entity amplification."},
     {"test": "B314", "file": "agent/verify.py", "count": 1, "reason": "Syntax check of the user's own XML/SVG; DTD and entity declarations are refused before parsing."},

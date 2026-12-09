@@ -21,13 +21,21 @@ class DraftTests(unittest.TestCase):
             self.assertIn('--spec-draft-n-min', args)
 
     def test_invalid_values(self):
-        for value in ({'enabled': 1}, {'max': 0}, {'min': 5, 'max': 4}, {'type': 'nope'}, {'path': 'draft.bin'}):
+        # Only the shape is V-Agent's: a type, a count or a file it does not know is the engine's own answer.
+        for value in ({'enabled': 1}, {'max': 'many'}, {'type': 'Draft MTP'}, {'path': 7}):
             with self.assertRaises(ValueError):
                 draft_models.validate(value)
         with self.assertRaises(ValueError):
             draft_models.validate({'enabled': True, 'path': 'missing.gguf'})
-        with self.assertRaises(ValueError):
-            draft_models.validate({'enabled': True, 'path': '', 'type': 'draft-simple'})
+        # What used to be refused here (an unknown type, a count out of the old range, no file) is now passed on.
+        self.assertEqual(draft_models.validate({'type': 'ngram-simple', 'max': 99})['type'], 'ngram-simple')
+        self.assertEqual(draft_models.validate({'enabled': True, 'path': '', 'type': 'draft-simple'})['type'], 'draft-simple')
+
+    def test_the_types_come_from_the_engine(self):
+        help_text = '--spec-type none,draft-simple,draft-mtp,draft-dflash,ngram-simple,ngram-cache\n  what to use'
+        self.assertEqual(draft_models.types_from_help(help_text),
+                         ('none', 'draft-simple', 'draft-mtp', 'draft-dflash', 'ngram-simple', 'ngram-cache'))
+        self.assertEqual(draft_models.types_from_help(''), draft_models.TYPES)
 
     def test_builtin_mtp_allows_empty_path_and_auto_enables(self):
         settings = draft_models.validate({'enabled': True, 'path': '', 'type': 'draft-mtp', 'max': 3, 'min': 0})
@@ -58,9 +66,11 @@ class DraftTests(unittest.TestCase):
                 self.assertEqual(draft_models.rust_arguments(None, model, '--gpu'), [])
 
             with mock.patch.object(draft_models, 'has_head', return_value=False):
-                # Model without MTP head -> not auto-enabled and empty-path draft-mtp emits nothing.
+                # Model without MTP head -> never auto-enabled, but an explicit draft with no file is passed on:
+                # whether this model has the head is the engine's to say when it loads.
                 self.assertEqual(draft_models.arguments(None, model), [])
-                self.assertEqual(draft_models.arguments({'enabled': True, 'path': '', 'type': 'draft-mtp'}, model), [])
+                self.assertEqual(draft_models.arguments({'enabled': True, 'path': '', 'type': 'draft-mtp'}, model),
+                                 ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '3'])
                 self.assertEqual(draft_models.rust_arguments(None, model, '--mtp <N>'), [])
 
     def test_auto_inference_falls_back_to_simple(self):

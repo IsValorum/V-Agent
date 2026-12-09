@@ -105,7 +105,7 @@ body[data-mark=off] #chatwrap[data-empty=true][data-raised=true] #chat {flex-bas
 
 /* Hardware stays quiet when folded; all colors follow the saved theme. */
 #engineCard {padding:0;border:1px solid var(--border);border-radius:clamp(8px,var(--radius),20px);background:color-mix(in srgb,var(--panel) 35%,transparent);overflow:hidden;}
-#engineMetrics > .engine-heading {padding:11px 31px 11px 11px;gap:7px;font-size:11px;min-height:40px;}
+#engineMetrics > .engine-heading {padding-block:11px;padding-inline:11px 31px;gap:7px;font-size:11px;min-height:40px;}
 #st-state {margin-inline-start:auto;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;font-weight:400;color:var(--muted);}
 #engineCard[data-active=true] #st-state {color:var(--accent);}
 #metricsHelpAnchor {inset-block-start:10px;inset-inline-end:7px;}

@@ -265,12 +265,16 @@ function setupPolishUI() {
     { id: 'review', title: 'Revisar y mejorar texto', text: 'Revisa este texto para mejorar claridad, tono y precisión sin cambiar su significado:' },
     { id: 'plan', title: 'Plan paso a paso', text: 'Ayúdame a dividir este objetivo en pasos concretos, indicando riesgos y orden recomendado:' },
   ];
+  // The built-in templates cannot be edited (only deleted), so they are always shown in the current language;
+  // once the list was saved they used to stay in whatever language was active then.
+  const localizedDefault = p => ({ ...p, title: uiText(p.title), text: uiText(p.text) });
   function loadPrompts() {
     try {
       const raw = localStorage.getItem(PROMPT_KEY);
-      if (!raw) return DEFAULT_PROMPTS.map(p => ({ ...p, title: uiText(p.title), text: uiText(p.text) }));
+      if (!raw) return DEFAULT_PROMPTS.map(localizedDefault);
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(p => { const builtin = DEFAULT_PROMPTS.find(d => d.id === p?.id); return builtin ? localizedDefault(builtin) : p; });
     } catch { return []; }
   }
   function savePrompts(list) { try { localStorage.setItem(PROMPT_KEY, JSON.stringify(list)); } catch {} }
@@ -321,8 +325,9 @@ function setupPolishUI() {
       del.type = 'button';
       del.className = 'prompt-del';
       del.textContent = '×';
-      del.setAttribute('aria-label', uiText('Borrar'));
-      del.title = uiText('Borrar');
+      // The template's name too: four buttons all called "Delete" could not be told apart by a screen reader.
+      del.setAttribute('aria-label', uiText('Borrar') + ': ' + item.title);
+      del.title = uiText('Borrar') + ': ' + item.title;
       del.onclick = async event => {
         event.stopPropagation();
         // One stray click used to delete a template for good: ask first, like deleting a conversation.
@@ -484,6 +489,7 @@ function setupPolishUI() {
     shortcutsDlg.querySelector('#shortcutsClose').setAttribute('aria-label', uiText('Cerrar'));
     const rows = [
       ['Ctrl + K', 'Paleta de comandos'],
+      ['Ctrl + Alt + N', 'Nuevo chat'],
       ['Ctrl + F', 'Buscar en la conversación'],
       ['Enter', 'Enviar mensaje (o encolar durante una respuesta)'],
       ['Shift + Enter', 'Salto de línea'],

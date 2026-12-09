@@ -37,33 +37,13 @@ def protect(value,decrypt=False):
 
 
 def load_failure(engine, log):
-    """A clear reason instead of the engine's last log lines, when the engine says what it was."""
-    import re
-    match = re.search(r"unsupported architecture '([^']+)' \(supported: ([^)]*)\)", log)
-    if match:
-        return ('%s no ejecuta modelos de arquitectura «%s» (admite: %s). Usa llama.cpp para este modelo.'
-                % (engine, match[1], match[2]))
-    match = re.search(r"unknown model architecture: '([^']+)'", log)
-    if match:
-        return ('Esta compilación de %s no reconoce la arquitectura «%s». Actualiza el motor o usa otro.'
-                % (engine, match[1]))
-    # llama.cpp lists a KV cache format in its help (e.g. f8_e4m3) that some architectures cannot use.
-    match = re.search(r"(\S+) cache is not supported for architecture '([^']+)'", log)
-    if match:
-        return ('%s no admite la caché KV %s con la arquitectura «%s». Elige otra caché KV (Q8_0 o FP16) en '
-                'Modelo y vuelve a cargarlo.' % (engine, match[1], match[2]))
-    lower = log.lower()
-    if re.search(r'out of memory|failed to allocate|cudamalloc failed|unable to allocate|not enough memory', lower):
-        return ('%s se quedó sin memoria al cargar el modelo. Baja el contexto o elige una cuantización más '
-                'pequeña.' % engine)
-    match = re.search(r'error loading model: (?:error loading model[^:]*: )?(.+)', log)
-    if match:
-        return ('%s no pudo cargar el GGUF: %s. Puede que el archivo esté incompleto o dañado, o que esta '
-                'versión del motor no lo admita.' % (engine, match[1].strip()[:240]))
-    # Otherwise only the engine's error lines, not the whole start-up chatter.
-    errors = [line.strip() for line in log.splitlines() if re.search(r'\b(E|ERROR|error|Error)\b', line)]
-    detail = ' · '.join(dict.fromkeys(errors))[-500:] if errors else log.strip()[-300:]
-    return '%s no pudo cargar el GGUF: %s' % (engine, detail)
+    """What the engine itself wrote when it stopped: its own lines, never a guess of V-Agent's about what it
+    supports.  Whether a model, a KV format or a draft is accepted is the engine's answer, in its own words."""
+    lines=[line.strip() for line in (log or '').splitlines() if line.strip()]
+    detail=' | '.join(lines[-15:])[-1500:]
+    if not detail:
+        return f'{engine} no pudo cargar el modelo y no escribió nada en su registro.'
+    return f'{engine} no pudo cargar el modelo. Lo que escribió el motor: {detail}'
 
 
 def measured_timings(usage, sent, first, end):
@@ -658,8 +638,6 @@ class EngineManager:
             config['tokenizer'] = str(tokenizer.resolve())
             if context:
                 context = int(context)
-                if not 2048 <= context <= 1048576:
-                    raise ValueError('Contexto de Maya fuera de rango (2048–1048576).')
                 config['args'] = maya_engine._set_flag(config['args'], '--max-context', context)
                 config['context'] = context
             # The executable's own options the user set (Ajustes avanzados del motor), as this binary lists them.
@@ -683,13 +661,14 @@ class EngineManager:
             try:
                 from runtime_paths import log_for_append,log_tail
                 log_path=log_for_append(LOG_ROOT/'maya-server.log')
+                start=log_path.stat().st_size if log_path.exists() else 0
                 with log_path.open('a',encoding='utf8') as log:
                     self.process=subprocess.Popen(argv,cwd=str(maya_root),stdin=subprocess.PIPE,stdout=log,stderr=log,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
                 deadline=time.monotonic()+1800
                 while time.monotonic()<deadline:
                     preparation.check_cancelled()
                     if self.process.poll() is not None:
-                        raise ValueError(load_failure('Project Maya',log_tail(log_path)))
+                        raise ValueError(load_failure('Project Maya',log_tail(log_path,since=start)))
                     status = self.maya_health()
                     if status.get('status') == 'ok' and status.get('model') == config.get('model_name') and not status.get('unloaded'):
                         self.loaded=model['id'];self.loaded_context=status.get('max_context') or context;self.online=True;preparation.finish();return
@@ -708,7 +687,6 @@ class EngineManager:
         with socket.socket() as probe:
             if probe.connect_ex(('127.0.0.1',19383))==0:raise ValueError('El puerto privado 19383 está ocupado; no se ha tocado ese proceso.')
         cfg=self.settings.get('llama',{})
-        newer=None
         import kv_settings
         raw_kv=str(model.get('preferences',{}).get('kv','fp16') or 'fp16').strip().lower()
         llama_kv=kv_settings.map_kv_for_engine('llama',raw_kv,exe if self.kind=='llama' else None)
@@ -728,9 +706,12 @@ class EngineManager:
             argv+=draft_arguments(model.get('preferences',{}).get('draft'),model.get('path'))
             import engine_options
             options=dict(model.get('preferences',{}).get('engine') or {})
-            problem=engine_options.conflicts('llama',options,llama_kv)
-            if problem:raise ValueError(problem)
             help_txt=engine_options.help_text('llama',exe)
+            # The shards of the model's profile (any name, any folder): llama.cpp takes them as --ple and then
+            # skips the part the model came with.
+            shards=[str(item) for item in (model.get('parts') or []) if str(item).strip()]
+            if shards and ('--ple' in help_txt or '--shard' in help_txt):
+                for item in shards:argv+=['--ple',item]
             # Quantized KV caches in llama.cpp require Flash Attention: enable it automatically when the user left it at default.
             if llama_kv not in ('f16','bf16','f32') and options.get('flash_attn') is None and '--flash-attn' in help_txt:
                 options['flash_attn']='on'
@@ -738,7 +719,6 @@ class EngineManager:
             # Qwen4's n-gram table (the second file of its quants) stays on disk and off the GPU.
             import engram
             argv+=engram.llama_arguments(model['path'],options,help_txt)
-            newer=engram.needs_newer_llama(model['path'],exe)
         if self.kind=='rust':
             argv=[str(exe),'serve','--model',model['path'],'--addr','127.0.0.1:19383','--gpu','--ctx',str(context),'--kv',rust_kv]
             # Strata Rust streams the reasoning inside the reply text: whether this model's turn starts in a
@@ -752,8 +732,22 @@ class EngineManager:
             from draft_models import rust_arguments
             rust_opts=model.get('preferences',{}).get('engine') or {}
             rust_help=engine_options.help_text('rust',exe)
+            shards=[str(item) for item in (model.get('parts') or []) if str(item).strip()]
+            if shards and ('--ple' in rust_help or '--shard' in rust_help):
+                for item in shards:argv+=['--ple',item]
             argv+=rust_arguments(model.get('preferences',{}).get('draft'),model.get('path'),rust_help,explicit_mtp=rust_opts.get('mtp'))
             argv+=engine_options.arguments('rust',rust_opts,rust_help)
+            # Since 1.7.0 a request body is capped at 8 MiB by default: a long agent conversation, or one with a few
+            # images in it, is bigger than that and would be refused. llama.cpp has no such cap; give it the room.
+            if '--max-body' not in argv and re.search(r'(^|\s)--max-body\b',rust_help,re.M):argv+=['--max-body','256']
+            # Its default margin is 512 MB; its USAGE.md gives 256 for a GPU that drives no display (128 runs out of
+            # memory). Like PolyStrata at its 256 MiB floor, the experts get the rest, unless a margin was set by hand.
+            if '--vram-margin' not in argv:
+                try:
+                    import hardware_stats
+                    if hardware_stats.gpu_drives_display() is False:argv+=['--vram-margin','256']
+                except Exception:
+                    pass
         saved=model.get('llama_settings',{})
         if self.kind=='llama' and saved.get('mmproj'):argv+=['--mmproj',saved['mmproj']]
         if self.kind=='llama' and saved.get('template'):argv+=['--chat-template-file',saved['template']]
@@ -774,18 +768,15 @@ class EngineManager:
             while time.monotonic()<deadline:
                 preparation.check_cancelled()
                 if self.process.poll() is not None:
-                    raise ValueError(load_failure(engine,log_tail(log_path)))
+                    raise ValueError(load_failure(engine,log_tail(log_path,since=start)))
                 if self._ready(log_path,start):
                     self.loaded=model['id'];self.loaded_context=context;self.online=True;preparation.finish();return
                 time.sleep(.3)
             raise TimeoutError(engine+' no terminó de cargar en diez minutos.')
-        except Exception as error:
+        except Exception:
             self.stop()
             if preparation.cancelled.is_set():preparation.finish_cancelled()
             else:preparation.fail('No se pudo cargar con '+engine+'; revisa el diagnóstico de carga.')
-            if newer and isinstance(error,ValueError):
-                import engram
-                raise ValueError(str(error)+' '+engram.llama_build_message(*newer)) from None
             raise
 
     def maya_health(self):

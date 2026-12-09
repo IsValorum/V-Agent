@@ -323,8 +323,10 @@ class Downloads:
         group = next((f for f in info['files'] if f['name'] == name or any(p['name'] == name for p in f['parts'])), None)
         if group is None:
             raise ValueError('Ese archivo no está en el repositorio.')
-        # Another published version of a part (e.g. a more precise n-gram table): downloaded in its place, saved
-        # under the part's own name so every engine loads the set as usual.
+        # Another published version of a part (e.g. a more precise n-gram table): downloaded instead of the part, and
+        # kept under its own published name, so several versions can sit side by side and each says what it is.
+        # The model is then loaded with it through a model profile (see desktop_runtime.hub_register), never by
+        # renaming it to the part's name.
         parts, chosen = [dict(part) for part in group['parts']], []
         for value in (swaps or []):
             value = _file(value, ALT_SUFFIXES)
@@ -334,7 +336,7 @@ class Downloads:
             swap, option = match
             original = parts[swap['part'] - 1]
             parts[swap['part'] - 1] = {'name': option['name'], 'size': option['size'], 'sha256': option.get('sha256'),
-                                       'save_as': Path(original.get('save_as') or original['name']).name}
+                                       'save_as': Path(option['name']).name, 'replaces': swap['part']}
             chosen.append(option['name'])
         ident = hashlib.sha256((repo + '/' + group['name'] + '|' + '|'.join(sorted(chosen))).encode()).hexdigest()[:16]
         with self.lock:

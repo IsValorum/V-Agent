@@ -155,6 +155,8 @@ function setupAgentProfilesAndUpdates(){
       const installedHere=Boolean(release.current||managedInstalled||mayaInstalled);
       const row=document.createElement('div');row.className='engine-update-row';const name=document.createElement('strong');name.textContent=names[key]||key;const details=document.createElement('small');
       let detailText=release.error||(release.message?uiText(release.message):'')||'';
+      // What the releases do carry, next to the sentence: a renamed asset is then visible instead of a bare refusal.
+      if(release.assets?.length)detailText+=' '+release.assets.join(', ');
       if(!detailText){
         const stateLabel=key==='maya'
           ?(installedHere?(release.available?uiText('Disponible'):uiText('Actualizado')):uiText('Compilación local opcional'))

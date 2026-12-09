@@ -134,6 +134,13 @@ def collect_model_files(main_path):
                 if key not in seen:
                     seen.add(key)
                     files.append(p)
+        # A part swapped by a model profile (engram.apply_parts) keeps the model's own one beside it as
+        # <part>.vagent-default: it goes with the model, or the original would be left behind.
+        for p in list(files[1:]):
+            kept = p.with_name(p.name + '.vagent-default')
+            if kept.is_file() and os.path.normcase(str(kept.resolve())) not in seen:
+                seen.add(os.path.normcase(str(kept.resolve())))
+                files.append(kept)
 
     # 2. Companion vision (mmproj) / MTP / draft GGUFs when this folder holds only this model
     # (or when the companion clearly shares the model's base name prefix).
