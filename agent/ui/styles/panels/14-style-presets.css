@@ -469,3 +469,234 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 .tool-approval-card>.tool-approval-head{justify-content:flex-start;flex-wrap:nowrap;}
 .tool-approval-card .tool-approval-preview pre:focus:not(:focus-visible){outline:none;}
 .tool-approval-card:focus{outline:none;}
+
+/* Active chat: keep both conversation messages and the composer horizontally centered while hugging
+   the compact vertical project + mode strip right against the composer's left edge. */
+#chatwrap[data-empty="false"][data-strip-docked="left"]{
+  --strip-width:78px;
+  --strip-gap:6px;
+  --strip-lane:calc(var(--strip-width) + var(--strip-gap) + 12px);
+  --composer-pad:max(var(--strip-lane),calc((100% - var(--chat-width)) / 2));
+}
+:root[data-ui-style=deco] #chatwrap[data-empty="false"][data-strip-docked="left"]{
+  --strip-gap:0px;
+}
+:root[data-ui-style=cli] #chatwrap[data-empty="false"][data-strip-docked="left"]{
+  --strip-gap:4px;
+}
+
+/* ===================== Terminal mode ===================== */
+:root[data-ui-style=cli]{
+  --cli-font:"Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,monospace;
+  --cli-line:color-mix(in srgb,var(--accent) 28%,#242634);
+  --cli-code-ink:#7dd3fc;
+  --control-radius:6px;
+  --panel-radius:6px;
+  --soft-line:color-mix(in srgb,var(--text) 14%,transparent);
+}
+:root[data-ui-style=cli] body[data-theme-mode=day]{
+  --cli-line:color-mix(in srgb,var(--accent) 26%,#d5d8e5);
+  --cli-code-ink:#0369a1;
+}
+:root[data-ui-style=cli] body,
+:root[data-ui-style=cli] #chatwrap,
+:root[data-ui-style=cli] #sidebar{
+  background:var(--bg)!important;
+  background-image:none!important;
+  font-family:var(--cli-font)!important;
+}
+:root[data-ui-style=cli] :is(#chat,#input,button,input,select,textarea,.topbar,.conv,.sidebar-extra,.engine-card){
+  font-family:var(--cli-font)!important;
+}
+:root[data-ui-style=cli]:not(#_) :is(#drawer,#composerControls,#toolsWindow,#consoleWindow,section.fw,dialog,.agent-small-menu,#composerAddMenu,#helpCard){
+  background:var(--panel)!important;
+  background-image:none!important;
+  border:1px solid var(--cli-line)!important;
+  border-radius:6px!important;
+  box-shadow:0 12px 36px rgb(0 0 0 / .45)!important;
+}
+:root[data-ui-style=cli] #sidebar{border-inline-end:1px solid var(--cli-line)!important;}
+:root[data-ui-style=cli] #sidebar #gear{min-width:0;overflow:hidden;font-size:11px;gap:6px;padding:0 4px;}
+:root[data-ui-style=cli] #sidebar #gear>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+:root[data-ui-style=cli] #sidebar .sidebar-local{flex-shrink:0;gap:4px;}
+:root[data-ui-style=cli] #chatwrap[data-empty="false"] .topbar{
+  background:var(--bg)!important;
+  border-bottom:1px solid var(--cli-line)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+:root[data-ui-style=cli] .compose-surface{
+  outline:none!important;
+  background:var(--panel)!important;
+  border:1px solid var(--cli-line)!important;
+  border-radius:6px!important;
+  box-shadow:none!important;
+}
+:root[data-ui-style=cli] .compose-surface:focus-within{
+  border-color:var(--accent)!important;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)!important;
+}
+:root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#send,#followBtn){
+  border-radius:6px!important;
+}
+:root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments){
+  background:var(--panel)!important;
+  border:1px solid var(--cli-line)!important;
+  box-shadow:none!important;
+}
+:root[data-ui-style=cli] .seg-pill{
+  border-radius:4px!important;
+  background:color-mix(in srgb,var(--accent) 26%,var(--panel))!important;
+  box-shadow:none!important;
+}
+:root[data-ui-style=cli] #chat .msg.user{
+  align-items:stretch!important;
+  margin-top:8px;
+}
+:root[data-ui-style=cli] #chat .msg.user .bubble{
+  display:block!important;
+  max-width:100%!important;
+  width:100%;
+  padding:10px 0 6px!important;
+  margin:0;
+  border:0!important;
+  border-top:1px solid var(--cli-line)!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:var(--accent)!important;
+  font-weight:500;
+}
+:root[data-ui-style=cli] #chat .msg.user .bubble::before{
+  content:"> ";
+  color:var(--accent);
+  font-weight:700;
+}
+:root[data-ui-style=cli] #chat .msg.user .bubble>:first-child{
+  display:inline;
+}
+:root[data-ui-style=cli] #chat .msg.user .message-actions{
+  justify-content:flex-start;
+  padding-inline-start:0;
+}
+:root[data-ui-style=cli] #chat .md :is(strong,h1,h2,h3,h4){
+  color:var(--text);
+}
+:root[data-ui-style=cli] #chat .md :not(pre)>code{
+  color:var(--cli-code-ink)!important;
+  background:transparent!important;
+  border:0!important;
+  padding:0!important;
+}
+:root[data-ui-style=cli] #chat .codeblock{
+  background:var(--codeBg)!important;
+  border:1px solid var(--cli-line)!important;
+  border-radius:6px!important;
+}
+:root[data-ui-style=cli] #chat .think summary{
+  color:var(--muted);
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #chat{
+  padding-inline:max(24px,calc((100% - var(--chat-width)) / 2));
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #composerBox{
+  padding-inline:var(--composer-pad);
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] .compose-inner{
+  position:relative;
+  max-width:var(--chat-width);
+  width:100%;
+  margin-inline:auto;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] .compose-inner>.project-strip{
+  position:absolute;
+  inset-inline-end:calc(100% + var(--strip-gap));
+  bottom:calc(var(--strip-bottom,31px) + 11px);
+  width:var(--strip-width);
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:4px;
+  z-index:2;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #projectBtn{
+  width:100%;
+  max-width:100%;
+  justify-content:flex-start;
+  min-height:26px;
+  gap:4px;
+  padding:3px 6px;
+  font-size:11px;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #projectBtn svg{
+  width:13px;
+  height:13px;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #projectBtn>span:not(.control-chevron){
+  flex:1 1 auto;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #projectBtn .control-chevron{
+  margin-inline-start:auto;
+  font-size:11px;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #agentModeSegments{
+  width:100%;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:2px;
+  padding:3px;
+  box-sizing:border-box;
+  border-radius:max(12px,var(--control-radius,12px))!important;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #agentModeSegments>button{
+  width:100%;
+  min-width:0;
+  padding:3px 5px;
+  font-size:11px;
+  line-height:1.25;
+  min-height:24px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  text-align:center;
+}
+#chatwrap[data-empty="false"][data-strip-docked="left"] #activityChip{
+  width:100%;
+  max-width:100%;
+  margin-inline-start:0;
+  box-sizing:border-box;
+  font-size:10px;
+  padding:2px 6px;
+}
+#chatwrap #input{padding:8px 12px 6px;font-size:var(--chat-font);}
+@media(min-width:761px){
+  #chatwrap:not([data-empty="false"][data-strip-docked="left"]) #chat{padding-inline:max(24px,calc((100% - var(--chat-width)) / 2));}
+}
+/* Let Tamaño de texto (--chat-font / --font-scale) scale all generated markdown, code, thinking & UI text cleanly. */
+#chat .msg .bubble,#chat .msg.assistant>.bubble,#chat .msg.user>.bubble{font-size:var(--chat-font);}
+#chat .md h2{font-size:calc(var(--chat-font) * 1.45);}
+#chat .md h3{font-size:calc(var(--chat-font) * 1.25);}
+#chat .md h4{font-size:calc(var(--chat-font) * 1.1);}
+#chat .md h5,#chat .md h6{font-size:calc(var(--chat-font) * .95);}
+#chat .md table{font-size:calc(var(--chat-font) * .88);}
+#chat .md :not(pre)>code{font-size:calc(var(--chat-font) * .88);}
+#chat .codeblock code{font-size:calc(var(--chat-font) * .9);}
+#chat details.think,#chat .think summary,#chat .think-body{font-size:calc(var(--chat-font) * .88);}
+body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-font);}
+#sidebar #newchat,#chatwrap .topbar .breadcrumb{font-size:calc(13px * var(--ui-text-factor));}
+#sidebar .conv,#sidebar .sidebar-extra strong{font-size:calc(12.5px * var(--ui-text-factor));}
+#sidebar #gear,.composer-control,#agentModeSegments button{font-size:calc(12px * clamp(.84,var(--font-scale,1),1.18));}
+:is(#drawer,#composerControls,#toolsWindow,#modelsWindow,#consoleWindow,section.fw,dialog) :is(.row,.setting-row,.field-label,.chk,.settings-group>summary,button:not(.icon-btn):not(.help-trigger):not(.window-control):not(.tool-remove):not(.conv-more),select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea){font-size:calc(12.5px * clamp(.84,var(--font-scale,1),1.22));}
+.ui-scale-setting{padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--border);}
+.ui-scale-setting .row{margin:4px 0 8px;}
+.ui-scale-presets{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px;}
+.ui-scale-presets button{min-height:26px!important;padding:3px 9px;font-size:11px!important;border-radius:999px;background:transparent;}
+.ui-scale-presets button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
+@media(prefers-reduced-motion:reduce){
+  #chatwrap #projectBtn,#chatwrap #agentModeSegments,#chatwrap #activityChip{animation:none!important;transition:none!important;}
+}

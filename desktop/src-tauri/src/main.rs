@@ -561,6 +561,10 @@ fn open_guide()->Result<(),String>{
  Command::new("rundll32").args(["url.dll,FileProtocolHandler",url]).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_|()).map_err(|error|format!("No se pudo abrir la guía: {error}"))
 }
 #[tauri::command]
+fn set_ui_zoom(window:tauri::WebviewWindow,scale:f64)->Result<(),String>{
+ window.set_zoom(scale.clamp(0.75,1.30)).map_err(|e|e.to_string())
+}
+#[tauri::command]
 fn open_uninstaller()->Result<(),String>{
  let executable=std::env::current_exe().map_err(|e|e.to_string())?;
  let uninstaller=executable.parent().ok_or("No se encontró la carpeta de V-Agent.")?.join("uninstall.exe");
@@ -573,7 +577,7 @@ fn main(){
  let setup_child=owned.clone();
  let app=tauri::Builder::default()
  .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(window)=app.get_window("main"){let _=window.show();let _=window.unminimize();let _=window.set_focus();}}))
- .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
+ .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,set_ui_zoom,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
  .setup(move|app|{
   let (width,height)=app.primary_monitor()?.map(|monitor|{
    let area=monitor.work_area();let scale=monitor.scale_factor();
@@ -604,6 +608,7 @@ fn main(){
    if let Ok(record)=serde_json::from_str::<serde_json::Value>(&text){
     let theme=&record["theme"];let mode=theme["mode"].as_str().unwrap_or("night");
     if let Some(background)=theme[mode]["panel"].as_str(){let _=apply_window_appearance(&main_window,mode!="day",background,theme[mode]["radius"].as_u64().unwrap_or(12).min(40) as u32);}
+    if let Some(ui_scale)=theme[mode]["uiScale"].as_f64(){if let Some(wv)=app.get_webview_window("main"){let _=wv.set_zoom((ui_scale/100.0).clamp(0.75,1.30));}}
    }
   }
   let child=setup_child.clone();

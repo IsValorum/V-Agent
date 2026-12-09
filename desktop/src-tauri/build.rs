@@ -12,6 +12,8 @@ fn main() {
             "save_export_file",
             "window_appearance",
             "window_brand_icon",
+            "set_ui_zoom",
+            "restart_app",
             "browser_tab_open",
             "browser_tab_bounds",
             "browser_tab_show",

@@ -448,13 +448,13 @@ function renderHardwareStats(s) {
   const active=!!s?.loaded&&['reading','generating','decoding'].includes(live.state);
   $('#engineCard').dataset.active=String(active);
   $('#st-state').textContent=!s?'Sin conexión':s.engine_online===false?'Motor apagado':!s.loaded?'Sin modelo':live.state==='reading'?(number(live.prompt_total)>0&&number(live.prompt_read)!==null?uiText('Leyendo')+' · '+Math.min(100,Math.floor(100*live.prompt_read/live.prompt_total))+' %':'Leyendo'):active?'Generando':'En reposo';
-  const dec=s?.loaded?number(live.tok_s)??number(last.decode):null;
+  const dec=s?.loaded?(active&&number(live.tok_s)!==null?number(live.tok_s):number(last.decode)):null;
   const promptMs=number(last.prompt_ms), promptRead=number(last.prompt_read);
-  const pre=s?.loaded?number(live.prefill)??number(last.prefill)??(promptMs>0&&promptRead!==null?promptRead/(promptMs/1000):null):null;
+  const pre=s?.loaded?(active&&number(live.prefill)!==null?number(live.prefill):number(last.prefill)??(promptMs>0&&promptRead!==null?promptRead/(promptMs/1000):null)):null;
   $('#st-speed-label').textContent=active?'Generación':'Última generación';
   $('#st-prefill-label').textContent=active?'Lectura':'Última lectura';
   $('#st-speed').textContent=dec===null?'—':uiDecimal(dec,1);
-  $('#st-prefill').textContent=pre===null?'—':Math.round(pre).toLocaleString(window.VALI18n?.locale||'es-ES');
+  $('#st-prefill').textContent=pre===null?'—':pre.toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:pre<100?1:0});
   const liveBox=activeGeneration?.box?.isConnected?activeGeneration.box:null;
   if(liveBox&&activeGeneration?.modelConfirmed&&active&&s.model===activeGeneration.provenance.model){const liveRates={};if(number(live.tok_s)>0)liveRates.predicted_per_second=live.tok_s;if(live.state==='reading'&&number(live.prefill)>0)liveRates.prompt_per_second=live.prefill;updateResponsePerformance(activeGeneration,liveRates,true);showResponseMetrics(liveBox,activeGeneration.performance);}
   function memory(id,used,total) {

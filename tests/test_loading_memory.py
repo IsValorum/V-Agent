@@ -11,13 +11,18 @@ class LoadingMemoryTests(unittest.TestCase):
   a=arguments({},8192,caps);self.assertEqual(a,['--ctx-size','8192','--parallel','1','--ctx-checkpoints','8','--fit','on'])
   self.assertEqual(effective({},caps)['ubatch'],256)
  def test_automatic_mode_keeps_prompt_reuse_for_hybrid_models(self):
-  # Issue #2: automatic mode reset checkpoints to 1, so hybrid (SSM) models reprocessed the whole prompt
-  # every turn. Automatic now keeps several, the user's own count survives, --fit stays on.
+  # Issue #2: automatic mode uses llama's 8 checkpoints and Strata's own engine default (probed from --help,
+  # 6 in v0.2.20-poly.12), while any explicit count (0, 1, 4…) is preserved.
   caps={'checkpoints':True,'fit':True}
-  self.assertEqual(arguments({'auto':True,'checkpoints':1},8192,caps)[-4:],['--ctx-checkpoints','8','--fit','on'])
+  self.assertEqual(arguments({'auto':True,'checkpoints':-1},8192,caps)[-4:],['--ctx-checkpoints','8','--fit','on'])
+  self.assertEqual(arguments({'auto':True,'checkpoints':1},8192,caps)[-4:],['--ctx-checkpoints','1','--fit','on'])
   self.assertEqual(arguments({'auto':True,'checkpoints':4},8192,caps)[-4:],['--ctx-checkpoints','4','--fit','on'])
   self.assertEqual(arguments({'auto':False,'checkpoints':1},8192,caps)[-4:],['--ctx-checkpoints','1','--fit','off'])
-  self.assertEqual(effective({},kind='strata')['checkpoints'],1)  # Strata's prompt cache is unchanged
+  self.assertNotIn('--ctx-checkpoints',arguments({'auto':False,'checkpoints':-1},8192,caps))
+  self.assertEqual(effective({'auto':False,'checkpoints':-1},{'checkpoints':True,'checkpoints_default':32},kind='llama')['checkpoints'],32)
+  self.assertEqual(effective({},kind='strata')['checkpoints'],6)
+  self.assertEqual(effective({'auto':True,'checkpoints':-1},{'checkpoints':True,'checkpoints_default':9},kind='strata')['checkpoints'],9)
+  self.assertEqual(effective({'auto':True,'checkpoints':3},{'checkpoints':True,'checkpoints_default':9},kind='strata')['checkpoints'],3)
   self.assertNotIn('--ctx-checkpoints',arguments({},8192,{'fit':True}))  # older build: automatic needs no flag
  def test_manual_context_is_per_slot(self):
   a=arguments({'auto':False,'parallel':4,'batch':256,'ubatch':64,'checkpoints':2},8192,{'checkpoints':True})
@@ -173,4 +178,46 @@ class LoadingMemoryTests(unittest.TestCase):
    self.assertEqual(budgeted['gpu_available'],5920*mib)
    self.assertEqual(budgeted['gpu_effective_available'],5920*mib)
   memory_estimate._idle_gpu_used=None;memory_estimate.invalidate_hardware_cache()
+ def test_probe_reads_strata_and_llama_defaults_and_migrates_legacy_preferences(self):
+  from types import SimpleNamespace
+  import json
+  import load_settings, model_preferences
+  load_settings._probe.cache_clear()
+  strata_help=(
+   '  --prompt-batch N       prompt tokens read at a time (default 1024); about 1.4 MiB\n'
+   '  --prompt-cache N       checkpoints kept of a conversation, about 150 MB of RAM each (default 6;\n'
+   '                         0 = a prompt is read from its start)\n'
+   '  --prompt-cache-every N a checkpoint every N prompt tokens (default 2048, 0 = none)\n'
+  )
+  llama_help=(
+   '-b,    --batch-size N                   logical maximum batch size (default: 2048)\n'
+   '-ub,   --ubatch-size N                  physical maximum batch size (default: 512)\n'
+   '-ctxcp, --ctx-checkpoints, --swa-checkpoints N\n'
+   '                                          max number of context checkpoints to create per slot (default:\n'
+   '                                          32)\n'
+  )
+  with patch('load_settings.subprocess.run',return_value=SimpleNamespace(stdout=strata_help,stderr='')):
+   sc=load_settings._probe('strata-test',1,1)
+  self.assertTrue(sc['checkpoints'])
+  self.assertEqual(sc['checkpoints_default'],6)
+  self.assertEqual(sc['prompt_batch'],1024)
+  with patch('load_settings.subprocess.run',return_value=SimpleNamespace(stdout=llama_help,stderr='')):
+   lc=load_settings._probe('llama-test',2,2)
+  self.assertTrue(lc['checkpoints'])
+  self.assertEqual(lc['checkpoints_default'],32)
+  self.assertEqual(lc['batch'],2048)
+  self.assertEqual(lc['ubatch'],512)
+  with tempfile.TemporaryDirectory() as tmp:
+   pref_path=Path(tmp)/'model-preferences.json'
+   pref_path.write_text(json.dumps({
+    'm-auto':{'load':{'auto':True,'parallel':1,'batch':0,'ubatch':0,'checkpoints':1,'gpu_layers':-1,'cpu_moe':0,'fit_target':0}},
+    'm-manual':{'load':{'auto':False,'parallel':1,'batch':0,'ubatch':0,'checkpoints':1,'gpu_layers':-1,'cpu_moe':0,'fit_target':0}},
+   }),encoding='utf-8')
+   store=model_preferences.ModelPreferences(pref_path)
+   self.assertEqual(store.load('m-auto')['checkpoints'],-1)
+   self.assertEqual(store.load('m-manual')['checkpoints'],1)
+   # Saving an explicit 1 afterwards is preserved across restarts because the one-time marker is set.
+   store.save('m-auto',{'load':{'auto':True,'checkpoints':1}})
+   reloaded=model_preferences.ModelPreferences(pref_path)
+   self.assertEqual(reloaded.load('m-auto')['checkpoints'],1)
 if __name__=='__main__':unittest.main()

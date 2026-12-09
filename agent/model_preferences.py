@@ -100,10 +100,49 @@ class ModelPreferences:
         except (OSError,ValueError) as error:
             self.records = {}
             self.load_error = str(error)
+        self._migrate_auto_checkpoints()
         # The user's copy is created on first start; before that (fresh clone, tests) use the bundled one.
         source = CONFIG_ROOT/'agent/creator-recommendations.json'
         if not source.is_file():source = SOURCE_ROOT/'agent/creator-recommendations.json'
         self.creators = json.loads(source.read_text(encoding='utf-8'))
+
+    def _migrate_auto_checkpoints(self):
+        # Earlier versions wrote checkpoints=1 into every automatic `load` block (Strata locked it at 1, llama
+        # converted 1->8). Convert those legacy entries once to -1 (Auto) so users get the engine's real default
+        # while still being able to pick an explicit 1 afterwards.
+        # A file this version writes first (fresh install) is already in the new meaning: an explicit 1 the
+        # user picks later must not be turned into Auto on the next start, so the marker is written then too.
+        if self.load_error:
+            return
+        marker = self._checkpoints_marker()
+        if marker.exists():
+            return
+        if not self.path.exists():
+            self._mark_checkpoints_migrated()
+            return
+        changed = False
+        for entry in self.records.values():
+            load = entry.get('load') if isinstance(entry, dict) else None
+            if isinstance(load, dict) and load.get('auto') is True and load.get('checkpoints') == 1:
+                load['checkpoints'] = -1
+                changed = True
+        try:
+            if changed:
+                atomic_json(self.path, self.records)
+        except OSError:
+            return
+        self._mark_checkpoints_migrated()
+
+    def _checkpoints_marker(self):
+        return self.path.with_name('.checkpoints-auto-v2')
+
+    def _mark_checkpoints_migrated(self):
+        marker = self._checkpoints_marker()
+        try:
+            if marker.parent.is_dir() and not marker.exists():
+                marker.write_text('1\n', encoding='utf-8')
+        except OSError:
+            pass
 
     def load(self, model):
         with self.lock:
@@ -209,6 +248,7 @@ class ModelPreferences:
                 backup = self.path.with_suffix('.invalid.json')
                 if not backup.exists():backup.write_bytes(self.path.read_bytes())
             atomic_json(self.path,records)
+            self._mark_checkpoints_migrated()
             self.records = records
             self.load_error = None
             return copy.deepcopy(entry)

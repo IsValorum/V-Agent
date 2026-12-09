@@ -176,6 +176,22 @@ class LlamaStream(unittest.TestCase):
         self.assertIn('system', captured['body'])
         self.assertTrue(any(isinstance(b, dict) and b.get('type') == 'tool_result' for m in captured['body']['messages'] for b in m['content']))
 
+    def test_strata_stats_use_engine_last_timings_before_metrics_fallback(self):
+        import agent
+        def fake_http(url, timeout=5):
+            if url.endswith('/metrics'):
+                return {'engine': {'model': 'qwen'}, 'live': {'state': 'idle'},
+                        'requests': [{'prompt_tokens': 38320, 'output_tokens': 1668, 'prompt_read': 99, 'prompt_ms': 982.0, 'decode_tok_s': 33.9}],
+                        'hardware': {}}
+            if url.endswith('/health'):
+                return {'loaded': True, 'model': 'qwen'}
+            if url.endswith('/v1/status'):
+                return {'last_timings': {'predicted_per_second': 34.1, 'prompt_per_second': 64.2, 'prompt_n': 63, 'prompt_ms': 982.0}}
+            return {}
+        with patch.object(agent, 'http_json', side_effect=fake_http):
+            out = agent.stats()
+        self.assertEqual((out['last']['decode'], out['last']['prefill'], out['last']['prompt_read']), (34.1, 64.2, 63))
+
 
 if __name__ == '__main__':
     unittest.main()

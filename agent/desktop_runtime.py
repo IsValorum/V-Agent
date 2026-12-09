@@ -216,6 +216,26 @@ def profile_parts(store, model, name):
     return []
 
 
+def sync_strata_load_args(args, saved):
+    """Apply user load checkpoint preferences to Strata's `args`: omit `--prompt-cache` when Auto (-1)."""
+    from load_settings import validate
+    cleaned, skip = [], False
+    for item in args or ():
+        if skip:
+            skip = False
+            continue
+        if item == '--prompt-cache':
+            skip = True
+            continue
+        if isinstance(item, str) and item.startswith('--prompt-cache='):
+            continue
+        cleaned.append(item)
+    ckpt = validate(saved or {})['checkpoints']
+    if ckpt >= 0:
+        cleaned += ['--prompt-cache', str(ckpt)]
+    return cleaned
+
+
 def install(a):
     from app_preferences import AppPreferences
     from mcp_options import OPTIONS
@@ -428,6 +448,47 @@ def install(a):
         except Exception:
             return None
 
+    def _prepare_strata_config(name,force=False):
+        if not name or (not force and (health() or {}).get('loaded')):return
+        model=selected(name);saved=a.MODEL_PREFERENCES.load(name)
+        _apply_parts(model,name)
+        from ui_preferences import atomic_json
+        import engine_options,vram_policy
+        file=Path(model['config'])
+        try:cfg=json.loads(file.read_text(encoding='utf-8-sig'))
+        except (OSError,ValueError,TypeError):return
+        dirty=False
+        # "warm_start" (serve/server.py): after a load the engine reads, in the background, the system
+        # prompt and tools the last conversation started with, so the first message reads only itself
+        # (measured: 4271 tokens in 6.4 s before the first reply). A message arriving first stops that read.
+        if cfg.get('warm_start') is not True:
+            cfg['warm_start']=True;dirty=True
+        args=list(cfg.get('args') or [])
+        cleaned=sync_strata_load_args(args,saved)
+        if cleaned!=args:
+            cfg['args']=cleaned;dirty=True
+        # The engine's other options (threads, expert placement, caches…): what V-Agent applied last
+        # time is taken out first, so going back to the engine default really removes the flag.
+        options=(a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {}
+        previous=cfg.get('_val_engine_options') or []
+        if options or previous:
+            text=engine_options.help_text('strata',manager.executable())
+            arch=a.kv_settings.describe(file).get('architecture')
+            next_args,applied=engine_options.apply('strata',cfg.get('args',[]),options,text,previous,arch=arch)
+            if next_args!=cfg.get('args') or applied!=previous:
+                cfg['args']=next_args;cfg['_val_engine_options']=applied;dirty=True
+        # Strata keeps back only the engine's own floor: a larger reserve written by an older version
+        # (or by a context that has since changed) comes down when the model is loaded, so the expert
+        # cache has the VRAM.  Nothing else in the config is touched.
+        vram_policy.set_manual(None)          # a reserve set by hand was for the model loaded before
+        args=cfg.get('args') or []
+        current=vram_policy.argument_value(args,'--vram-reserve-mib')
+        try:current=int(current)
+        except (TypeError,ValueError):current=None          # a hand-edited config must not stop the load
+        if current is not None and current!=vram_policy.FLOOR_MIB:
+            cfg['args']=vram_policy.set_reserve(args,vram_policy.FLOOR_MIB);dirty=True
+        if dirty:atomic_json(file,cfg)
+
     def load(name,context=None):
         if updates.installing:raise ValueError('Espera a que termine la comprobación o actualización del motor.')
         if manager.kind=='strata':
@@ -448,48 +509,7 @@ def install(a):
                 from model_import import prepare_local_model
                 prepare_local_model(selected(name)['config'])
         if manager.kind=='strata':
-            model=selected(name);saved=a.MODEL_PREFERENCES.load(name)
-            _apply_parts(model,name)
-            # "warm_start" (serve/server.py): after a load the engine reads, in the background, the system
-            # prompt and tools the last conversation started with, so the first message reads only itself
-            # (measured: 4271 tokens in 6.4 s before the first reply). A message arriving first stops that read.
-            try:
-                from ui_preferences import atomic_json
-                file=Path(model['config']);cfg=json.loads(file.read_text(encoding='utf-8-sig'))
-                if cfg.get('warm_start') is not True and not (health() or {}).get('loaded'):
-                    cfg['warm_start']=True;atomic_json(file,cfg)
-            except (OSError,ValueError,KeyError,TypeError):pass
-            if saved and not (health() or {}).get('loaded'):
-                from load_settings import effective
-                from ui_preferences import atomic_json
-                file=Path(model['config']);cfg=json.loads(file.read_text(encoding='utf-8-sig'));args=cfg.get('args',[])
-                while '--prompt-cache' in args:
-                    i=args.index('--prompt-cache');del args[i:i+2]
-                args+=['--prompt-cache',str(effective(saved,kind='strata')['checkpoints'])];cfg['args']=args;atomic_json(file,cfg)
-            # The engine's other options (threads, expert placement, caches…): what V-Agent applied last
-            # time is taken out first, so going back to the engine default really removes the flag.
-            options=(a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {}
-            if not (health() or {}).get('loaded'):
-                import engine_options
-                from ui_preferences import atomic_json
-                file=Path(model['config']);cfg=json.loads(file.read_text(encoding='utf-8-sig'))
-                previous=cfg.get('_val_engine_options') or []
-                if options or previous:
-                    text=engine_options.help_text('strata',manager.executable())
-                    arch=a.kv_settings.describe(file).get('architecture')
-                    args,applied=engine_options.apply('strata',cfg.get('args',[]),options,text,previous,arch=arch)
-                    cfg['args']=args;cfg['_val_engine_options']=applied;atomic_json(file,cfg)
-                # Strata keeps back only the engine's own floor: a larger reserve written by an older version
-                # (or by a context that has since changed) comes down when the model is loaded, so the expert
-                # cache has the VRAM.  Nothing else in the config is touched.
-                import vram_policy
-                vram_policy.set_manual(None)          # a reserve set by hand was for the model loaded before
-                args=cfg.get('args') or []
-                current=vram_policy.argument_value(args,'--vram-reserve-mib')
-                try:current=int(current)
-                except (TypeError,ValueError):current=None          # a hand-edited config must not stop the load
-                if current is not None and current!=vram_policy.FLOOR_MIB:
-                    cfg['args']=vram_policy.set_reserve(args,vram_policy.FLOOR_MIB);atomic_json(file,cfg)
+            _prepare_strata_config(name)
             try:return original['load_agent_model'](name,context)
             finally:_clear_hw_cache()
         model=selected(name);notice=None
@@ -515,7 +535,10 @@ def install(a):
                 **({'notice':notice} if notice else {})}
 
     def context(tokens,name=None):
-        if manager.kind=='strata':return original['change_context'](tokens,name)
+        if manager.kind=='strata':
+            target=name or a.current_model()[0]
+            if target:_prepare_strata_config(target,force=True)
+            return original['change_context'](tokens,name)
         if manager.kind=='api':raise ValueError('El contexto del modelo externo lo administra el proveedor.')
         name=name or manager.loaded
         if not name:raise ValueError('Selecciona o carga un modelo para ajustar su contexto.')
@@ -586,6 +609,8 @@ def install(a):
     def _start(name=None):
         if manager.kind=='strata':
             if not updates.installing and manager.executable().is_file():sync_strata_configs()
+            target=name or next((m['id'] for m in a.registry.discover(CONFIG_ROOT) if m.get('status')!='unavailable'),None)
+            if target:_prepare_strata_config(target)
             return original['start_engine'](name)
         return {'status':'ready','engine_online':True} if manager.kind in ('llama','rust','maya') else manager.connect()
     a.start_engine=_start
@@ -881,6 +906,9 @@ def install(a):
                     # its suggestions, so a type a new build brings shows without a V-Agent update.
                     from draft_models import types_from_help
                     payload['draft_types']=list(types_from_help(text))
+                if kind in ('llama','strata') and exe and exe.is_file():
+                    from load_settings import capabilities
+                    payload['capabilities']=capabilities(exe)
                 self._json(200,payload);return
             if self.path=='/api/harness/maya/setup-status':
                 import maya_engine
@@ -964,11 +992,12 @@ def install(a):
                     from memory_estimate import estimate,estimate_facts,inspect
                     from draft_models import validate as validate_draft,weight_bytes
                     load=validate(body.get('load',model.get('preferences',{}).get('load',{})))
-                    caps=capabilities(manager.executable()) if manager.kind=='llama' else {}
+                    caps=capabilities(manager.executable()) if manager.kind in ('llama','strata') and manager.executable().is_file() else {}
                     if manager.kind=='strata':
                         config=_read_json(model['config'],{});args=config.get('args',[])
-                        try:caps['prompt_batch']=int(args[args.index('--prompt-batch')+1]) if '--prompt-batch' in args else 1024
-                        except (ValueError,IndexError):caps['prompt_batch']=1024
+                        try:
+                            if '--prompt-batch' in args:caps['prompt_batch']=int(args[args.index('--prompt-batch')+1])
+                        except (ValueError,IndexError):pass
                     cfg=manager.settings.get('llama',{});layers='auto' if manager.kind=='strata' else '0' if cfg.get('variant')=='cpu' else gpu_layers(load,cfg.get('gpu_layers','auto'))
                     engine_pids=_active_engine_pids();reclaimable=0
                     loaded_name=a.current_model()[0] if manager.kind=='strata' else manager.loaded

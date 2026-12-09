@@ -24,9 +24,9 @@ let pcAccess={mode:'sandbox',root:''},accessChanging=false;
 let presupuestoTimer=null,presupuestoFirmado='',lastToolBudget=null;
 
 const THEME_COLORS = ['accent','bg','panel','text','g1','g2','g3','codeBg','userBg'];
-const THEME_RANGES = {messageRadius:[0,36],composerRadius:[0,40],lineHeight:[130,210],blur:[0,48],alpha:[40,100],composerAlpha:[40,100],drawerAlpha:[60,100],radius:[0,28],strength:[0,100],angle:[0,360],backgroundBlur:[0,100],outsideOpacity:[0,100],textShadow:[0,100],responseOpacity:[0,100],responseBlur:[0,32],responseRadius:[0,36],grain:[0,30],border:[0,35],shadow:[0,100],sidebarWidth:[200,340],chatWidth:[560,1200],fontSize:[12,20]};
+const THEME_RANGES = {messageRadius:[0,36],composerRadius:[0,40],lineHeight:[130,210],blur:[0,48],alpha:[40,100],composerAlpha:[40,100],drawerAlpha:[60,100],radius:[0,28],strength:[0,100],angle:[0,360],backgroundBlur:[0,100],outsideOpacity:[0,100],textShadow:[0,100],responseOpacity:[0,100],responseBlur:[0,32],responseRadius:[0,36],grain:[0,30],border:[0,35],shadow:[0,100],sidebarWidth:[200,340],chatWidth:[560,1800],fontSize:[11,24],uiScale:[75,130]};
 const THEME_ENUMS = {gradient:['none','linear','radial','mesh'],font:['system','rounded','mono'],density:['compact','normal','airy']};
-const VISUAL_DEFAULTS = {messageRadius:12,composerRadius:24,lineHeight:165,codeBg:"#141a1e",userBg:"#263a34",blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:12,gradient:'none',strength:0,angle:135,backgroundBlur:56,outsideOpacity:70,textShadow:0,responseOpacity:82,responseBlur:8,responseRadius:16,grain:0,border:10,shadow:10,sidebarWidth:246,chatWidth:800,fontSize:14,font:'system',density:'normal',showMark:true};
+const VISUAL_DEFAULTS = {messageRadius:12,composerRadius:24,lineHeight:165,codeBg:"#141a1e",userBg:"#263a34",blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:12,gradient:'none',strength:0,angle:135,backgroundBlur:56,outsideOpacity:70,textShadow:0,responseOpacity:82,responseBlur:8,responseRadius:16,grain:0,border:10,shadow:10,sidebarWidth:246,chatWidth:960,fontSize:14,uiScale:100,font:'system',density:'normal',showMark:true};
 const COMPOSER_IDS=['attach','modelBtn','responseBtn','ctxBtn','searchToggle','mcpBtn','scopeBtn','send'];
 const COMPOSER_LABELS={attach:'Añadir',modelBtn:'Modelo',responseBtn:'Pensamiento',ctxBtn:'Contexto',searchToggle:'Búsqueda web',mcpBtn:'Herramientas',scopeBtn:'Acceso',send:'Enviar'};
 const DEFAULT_COMPOSER={left:COMPOSER_IDS.slice(0,-1),right:['send'],emptyRaised:true};
@@ -38,13 +38,13 @@ function normalizeComposer(value){
   for(const id of COMPOSER_IDS)if(!seen.has(id))result[id==='send'?'right':'left'].push(id);
   return result;
 }
-const DEF_THEME = {mode:'night',name:'V-Agent',visualVersion:2,composerLayout:structuredClone(DEFAULT_COMPOSER),
+const DEF_THEME = {mode:'night',name:'V-Agent',visualVersion:3,composerLayout:structuredClone(DEFAULT_COMPOSER),
   night:{...VISUAL_DEFAULTS,codeBg:'#101716',userBg:'#29291f',accent:'#d2ad78',bg:'#101313',panel:'#191e1d',text:'#efe8dc',g1:'#453b2c',g2:'#263b36',g3:'#41322c'},
   day:{...VISUAL_DEFAULTS,outsideOpacity:82,codeBg:'#f3eee5',userBg:'#ebe0cd',accent:'#886333',bg:'#f4efe5',panel:'#fffcf5',text:'#30291f',g1:'#a9d4c5',g2:'#b6cce0',g3:'#d2e5d7',shadow:6}
 };
 function normalizeTheme(input) {
   const obj=input&&typeof input==='object'?input:{};
-  const result={mode:obj.mode==='day'?'day':'night',name:typeof obj.name==='string'?obj.name.trim().slice(0,32)||'V-Agent':'V-Agent',visualVersion:2};
+  const result={mode:obj.mode==='day'?'day':'night',name:typeof obj.name==='string'?obj.name.trim().slice(0,32)||'V-Agent':'V-Agent',visualVersion:3};
   if(['VAL'+' Harness','VAL'+' Agent'].includes(result.name))result.name='V-Agent'; // names used by older builds
   result.composerLayout=normalizeComposer(obj.composerLayout);
   for(const mode of ['night','day']) {
@@ -52,6 +52,7 @@ function normalizeTheme(input) {
     result[mode]={...DEF_THEME[mode]};
     for(const key of THEME_COLORS) if(typeof source[key]==='string'&&/^#[0-9a-f]{6}$/i.test(source[key]))result[mode][key]=source[key];
     for(const [key,[min,max]] of Object.entries(THEME_RANGES)) {const value=source[key];if(value!==undefined&&value!==null&&value!==''&&Number.isFinite(Number(value)))result[mode][key]=Math.round(Math.min(max,Math.max(min,Number(value))));}
+    if((obj.visualVersion||0)<3&&result[mode].chatWidth===800)result[mode].chatWidth=VISUAL_DEFAULTS.chatWidth;
     for(const [key,values] of Object.entries(THEME_ENUMS)) if(values.includes(source[key]))result[mode][key]=source[key];
     if(typeof source.showMark==='boolean')result[mode].showMark=source.showMark;
   }
@@ -162,12 +163,41 @@ function paintAmbientTheme(p){
 let ambientResizeTimer;
 addEventListener('resize',()=>{clearTimeout(ambientResizeTimer);ambientResizeTimer=setTimeout(()=>paintAmbientTheme(TH[TH.mode]),120);});
 
+// Desktop: the webview's own zoom (set_ui_zoom), so native child webviews (browser dock) and coordinates stay
+// consistent; window.__valNativeZoom says how much, for the code that hands CSS pixels to Tauri.
+// Browser, or a build without the command: CSS zoom on the root (window.__valCssZoom), tried once.
+let appliedUiZoom=null,nativeZoomFailed=false;
+function applyCssUiScale(scale){
+  const root=document.documentElement.style;
+  window.__valCssZoom=scale;
+  root.zoom=scale===1?'':String(scale);
+  root.setProperty('--ui-css-zoom',String(scale));
+}
+function applyUiScale(percent) {
+  const scale=Math.min(1.3,Math.max(0.75,(Number(percent)||100)/100));
+  if(scale===appliedUiZoom)return;
+  appliedUiZoom=scale;
+  const after=()=>{if(typeof updateComposerMetrics==='function')updateComposerMetrics();dispatchEvent(new Event('resize'));};
+  if(window.__TAURI__?.core?.invoke&&!nativeZoomFailed){
+    window.__TAURI__.core.invoke('set_ui_zoom',{scale}).then(()=>{
+      if(appliedUiZoom!==scale)return;
+      window.__valNativeZoom=scale;applyCssUiScale(1);after();
+    }).catch(()=>{
+      nativeZoomFailed=true;window.__valNativeZoom=1;
+      applyCssUiScale(appliedUiZoom);after();
+    });
+    return;
+  }
+  window.__valNativeZoom=1;
+  applyCssUiScale(scale);
+}
 function applyTheme(persist=true) {
   applyComposerLayout();
   const p = TH[TH.mode], r = document.documentElement.style;
+  applyUiScale(p.uiScale);
   for (const k of ["accent", "bg", "panel", "text","codeBg","userBg"]) r.setProperty("--" + k, p[k]);
   r.setProperty("--message-radius",Math.max(2,p.messageRadius*Math.max(2,p.radius)/12)+"px");r.setProperty("--composer-radius",Math.max(2,p.composerRadius*Math.max(2,p.radius)/12)+"px");r.setProperty("--message-line-height",p.lineHeight/100);r.setProperty("--blur", p.blur + "px"); r.setProperty("--alpha", p.alpha / 100); r.setProperty("--radius", Math.max(2,p.radius) + "px");r.setProperty("--outside-opacity",p.outsideOpacity/100);r.setProperty("--response-opacity",p.responseOpacity/100);r.setProperty("--response-blur",p.responseBlur+"px");r.setProperty("--response-radius",p.responseRadius+"px");r.setProperty("--readability-shadow",p.textShadow?`0 1px 4px rgb(0 0 0 / ${p.textShadow/100}),0 0 12px rgb(0 0 0 / ${p.textShadow/200})`:"none");
-  for(const [key,value] of Object.entries({'--composer-alpha':p.composerAlpha/100,'--drawer-alpha':p.drawerAlpha/100,'--gradient-strength':p.gradient==='none'?0:p.strength/100,'--background-blur':p.backgroundBlur+'px','--grain-opacity':p.grain/100,'--border-strength':p.border+'%','--sidebar-width':p.sidebarWidth+'px','--chat-width':p.chatWidth+'px','--chat-font':p.fontSize+'px','--message-gap':({compact:16,normal:28,airy:40})[p.density]+'px','--row-gap':({compact:10,normal:14,airy:18})[p.density]+'px'}))r.setProperty(key,value);
+  for(const [key,value] of Object.entries({'--composer-alpha':p.composerAlpha/100,'--drawer-alpha':p.drawerAlpha/100,'--gradient-strength':p.gradient==='none'?0:p.strength/100,'--background-blur':p.backgroundBlur+'px','--grain-opacity':p.grain/100,'--border-strength':p.border+'%','--sidebar-width':p.sidebarWidth+'px','--chat-width':p.chatWidth+'px','--chat-font':p.fontSize+'px','--font-scale':(p.fontSize/14).toFixed(4),'--message-gap':({compact:16,normal:28,airy:40})[p.density]+'px','--row-gap':({compact:10,normal:14,airy:18})[p.density]+'px'}))r.setProperty(key,value);
   r.setProperty('--ui-font',({system:"'Segoe UI',system-ui,sans-serif",rounded:"'Trebuchet MS','Segoe UI',sans-serif",mono:"Consolas,ui-monospace,monospace"})[p.font]);
   // 0 = no shadow; the default (10) stays close to the soft shadow windows had, and 100 is a strong one.
   r.setProperty('--panel-shadow',p.shadow>0?`0 12px 42px rgba(0,0,0,${(0.1+p.shadow*0.003).toFixed(3)}),0 2px 8px rgba(0,0,0,${(0.03+p.shadow*0.0007).toFixed(3)})`:'0 0 0 transparent');

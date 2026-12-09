@@ -139,12 +139,12 @@ body[data-theme-mode=day] :is(.top-actions .icon-btn,#newTempChat,#newApiConnect
 /* A blank new conversation keeps the composer centered until the first message (no greeting). */
 body #chatwrap[data-empty=true][data-raised=true] #chat{flex:0 0 0!important;min-height:0!important;padding:0!important;margin-top:auto;overflow:hidden;}
 #chatwrap[data-empty=false] #composerBox{position:absolute;z-index:5;inset:auto 0 0;background:transparent;}
-#chatwrap[data-empty=false] #chat{padding-bottom:calc(var(--composer-height,200px) + 24px);}
-/* Messages fade out before the floating composer instead of showing through the gaps between its
-   chips. A mask (not a painted gradient) keeps custom backgrounds and palettes intact. */
-#chatwrap[data-empty=false] #chat{--fade-end:calc(100% - var(--composer-height,200px) + 4px);
-  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 var(--top-fade,34px),#000 calc(var(--fade-end) - 40px),transparent var(--fade-end));
-  mask-image:linear-gradient(to bottom,transparent 0,#000 var(--top-fade,34px),#000 calc(var(--fade-end) - 40px),transparent var(--fade-end));}
+#chatwrap[data-empty=false] #chat{padding-bottom:calc(var(--composer-box-height,var(--composer-height,148px)) + 26px);}
+/* Messages fade out only in a slim band right as they reach the outer edge of the message box
+   (accounting for its 6 px outer ring), keeping the project/mode strip clear on the left. */
+#chatwrap[data-empty=false] #chat{--fade-end:calc(100% - var(--composer-box-height,var(--composer-height,148px)) - 7px);--bottom-fade:16px;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 var(--top-fade,28px),#000 calc(var(--fade-end) - var(--bottom-fade)),transparent var(--fade-end));
+  mask-image:linear-gradient(to bottom,transparent 0,#000 var(--top-fade,28px),#000 calc(var(--fade-end) - var(--bottom-fade)),transparent var(--fade-end));}
 @media(prefers-reduced-motion:reduce){#composerBox{animation:none!important;}}
 
 /* One continuous navigation surface, with a soft transition into the chat. */

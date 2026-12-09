@@ -80,11 +80,11 @@ function setupAgentModeSeat(){
   const showTip=(anchor,text,{compact=false,center=false}={})=>{
     tipAnchor=anchor;tip.dataset.compact=compact?'true':'false';tip.textContent=text;
     anchor.setAttribute('aria-describedby',tip.id);if(window.VALMotion)window.VALMotion.showPopover(tip);else tip.showPopover();
-    const r=anchor.getBoundingClientRect();
-    const desiredLeft=center?(r.left+r.width/2-tip.offsetWidth/2):r.left;
-    tip.style.left=Math.max(10,Math.min(innerWidth-tip.offsetWidth-10,desiredLeft))+'px';
-    const aboveTop=r.top-tip.offsetHeight-(compact?8:10);
-    const top=aboveTop>=10?aboveTop:Math.min(innerHeight-tip.offsetHeight-10,r.bottom+(compact?8:10));
+    const z=window.__valCssZoom||1,r=anchor.getBoundingClientRect(),vw=innerWidth/z,vh=innerHeight/z,rLeft=r.left/z,rWidth=r.width/z,rTop=r.top/z,rBottom=r.bottom/z;
+    const desiredLeft=center?(rLeft+rWidth/2-tip.offsetWidth/2):rLeft;
+    tip.style.left=Math.max(10,Math.min(vw-tip.offsetWidth-10,desiredLeft))+'px';
+    const aboveTop=rTop-tip.offsetHeight-(compact?8:10);
+    const top=aboveTop>=10?aboveTop:Math.min(vh-tip.offsetHeight-10,rBottom+(compact?8:10));
     tip.style.top=Math.max(10,top)+'px';
   };
   for(const option of segments.children){option.addEventListener('pointerenter',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('focus',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('pointerleave',dismissTip);option.addEventListener('blur',dismissTip);option.addEventListener('click',dismissTip);}

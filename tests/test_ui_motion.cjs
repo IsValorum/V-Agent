@@ -27,4 +27,100 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
   const windows=fs.readFileSync(path.join(__dirname,'../agent/ui/app/core/windows.js'),'utf8');
   assert(/el\.animate\(\[\{opacity:0,transform:'translate3d\(0,8px,0\)'\}/.test(windows),'windows.js fades windows in');
 }
+
+// Active chat strip docking, slim bottom fade mask, FLIP motion speed, and wider chat column.
+{
+  const chatSrc = fs.readFileSync(path.join(__dirname, '../agent/ui/app/chat/chat.js'), 'utf8');
+  const start = chatSrc.indexOf('let composerMoveAnimation=null;');
+  const end = chatSrc.indexOf('function renderChat(', start);
+  assert(start >= 0 && end > start, 'composer position/dock helpers exist in chat.js');
+  const styleVars = {};
+  const boxAnims = [], projAnims = [], modeAnims = [];
+  let reduceMotion = false, motionMs = '480ms', wrapWidth = 1100;
+  function makeRectNode(id, rectFn) {
+    return {
+      id, hidden: false, dataset: {}, offsetHeight: 160,
+      getClientRects() { return [this.getBoundingClientRect()]; },
+      getBoundingClientRect() { return rectFn(); },
+      animate(frames, timing) {
+        const a = {frames, timing, cancel() { this.cancelled = true; }};
+        (id === 'composerBox' ? boxAnims : id === 'projectBtn' ? projAnims : modeAnims).push(a);
+        return a;
+      },
+    };
+  }
+  const wrap = {
+    dataset: {empty: 'true'},
+    get clientWidth() { return wrapWidth; },
+    style: {setProperty(k, v) { styleVars[k] = v; }},
+  };
+  const queued = {hidden: true}, promptStrip = {hidden: true}, activity = {hidden: true};
+  const projectBtn = makeRectNode('projectBtn', () => wrap.dataset.stripDocked === 'left'
+    ? {left: 16, top: 610, bottom: 639, width: 176}
+    : {left: 140, top: 300, bottom: 329, width: 120});
+  const modeSegs = makeRectNode('agentModeSegments', () => wrap.dataset.stripDocked === 'left'
+    ? {left: 16, top: 645, bottom: 699, width: 176}
+    : {left: 268, top: 300, bottom: 329, width: 260});
+  const strip = {getBoundingClientRect: () => ({top: wrap.dataset.stripDocked === 'left' ? 610 : 300})};
+  const surface = {getBoundingClientRect: () => ({top: wrap.dataset.empty === 'true' ? 338 : 600, bottom: wrap.dataset.empty === 'true' ? 470 : 732})};
+  const box = {
+    ...makeRectNode('composerBox', () => ({top: wrap.dataset.empty === 'true' ? 300 : 588, bottom: wrap.dataset.empty === 'true' ? 500 : 768})),
+    querySelector(s) {
+      if (s === '.compose-surface') return surface;
+      if (s === '.project-strip') return strip;
+      return null;
+    },
+  };
+  const nodes = {'#chatwrap': wrap, '#composerBox': box, '#projectBtn': projectBtn, '#agentModeSegments': modeSegs, '#activityChip': activity, queuedMessage: queued, modelPromptStrip: promptStrip};
+  const ctx = {
+    $: s => nodes[s] || null,
+    document: {
+      documentElement: {},
+      querySelector: s => nodes[s] || null,
+      getElementById: id => nodes[id] || null,
+    },
+    window: {},
+    matchMedia: () => ({matches: reduceMotion}),
+    getComputedStyle: () => ({getPropertyValue: name => name === '--motion-duration' ? motionMs : ''}),
+    addEventListener() {},
+  };
+  vm.runInNewContext(chatSrc.slice(start, end), ctx);
+  ctx.updateComposerPosition(false);
+  assert.equal(wrap.dataset.empty, 'false');
+  assert.equal(wrap.dataset.stripDocked, 'left', 'wide chat docks project/mode strip on the left');
+  assert.equal(styleVars['--composer-box-height'], '168px', 'fade height stops at message box, excluding left-docked strip');
+  assert.equal(boxAnims.at(-1).timing.duration, 480, 'composer move uses configured --motion-duration');
+  assert.equal(projAnims.at(-1).timing.duration, 480, 'project button FLIP uses configured --motion-duration');
+  assert.equal(modeAnims.at(-1).timing.duration, 480, 'mode segments FLIP uses configured --motion-duration');
+  wrapWidth = 680;
+  ctx.syncProjectStripDock(false);
+  assert.equal(wrap.dataset.stripDocked, 'top', 'narrow chat falls back cleanly to top strip');
+  reduceMotion = true;
+  wrapWidth = 1100;
+  const prevCount = projAnims.length;
+  ctx.updateComposerPosition(true);
+  assert.equal(wrap.dataset.stripDocked, 'top');
+  assert.equal(projAnims.length, prevCount, 'reduced motion skips layout FLIP animations');
+
+  ctx.window.__valCssZoom = 0.8;
+  ctx.updateComposerPosition(false);
+  assert.equal(styleVars['--composer-box-height'], '210px', 'composer fade metric stays unscaled under CSS zoom fallback');
+  ctx.window.__valCssZoom = 1;
+
+  const startupSrc = fs.readFileSync(path.join(__dirname, '../agent/ui/app/core/startup.js'), 'utf8');
+  assert.match(startupSrc, /chatWidth:\s*\[560,\s*1800\]/, 'wider chatWidth slider ceiling');
+  assert.match(startupSrc, /fontSize:\s*\[11,\s*24\]/, 'broader fontSize range');
+  assert.match(startupSrc, /chatWidth:\s*960/, 'wider default chatWidth');
+  assert.match(startupSrc, /uiScale:\s*\[75,\s*130\]/, 'uiScale slider bounds');
+  assert.match(startupSrc, /uiScale:\s*100/, 'default uiScale 100');
+  assert.match(startupSrc, /visualVersion===?3|visualVersion:3/, 'theme visualVersion bumped for 960px upgrade');
+  const presetsCss = fs.readFileSync(path.join(__dirname, '../agent/ui/styles/panels/14-style-presets.css'), 'utf8');
+  assert.match(presetsCss, /#chatwrap\[data-empty="false"\]\[data-strip-docked="left"\]\s*#chat\{\s*padding-inline:max\(24px,calc\(\(100% - var\(--chat-width\)\) \/ 2\)\);/, 'active chat messages remain symmetrically centered');
+  assert.match(presetsCss, /--composer-pad:max\(var\(--strip-lane\),calc\(\(100% - var\(--chat-width\)\) \/ 2\)\);[\s\S]*#composerBox\{\s*padding-inline:var\(--composer-pad\);/, 'composer uses symmetric padding so the box stays centered');
+  assert.match(presetsCss, /grid-template-columns:minmax\(0,1fr\);/, 'agent mode segments stack in a vertical column along the composer');
+  assert.match(presetsCss, /--strip-width:\s*78px;/, 'compact left strip width hugs the composer cleanly');
+  const fadeCss = fs.readFileSync(path.join(__dirname, '../agent/ui/styles/panels/05-sheets-and-tool-windows.css'), 'utf8');
+  assert.match(fadeCss, /--bottom-fade:\s*16px/, 'slimmer 16px bottom fade mask');
+  assert.match(fadeCss, /--composer-box-height/, 'bottom fade tracks message box top edge');
+}
 console.log('Menu entry/exit, interrupted closing, reduced motion and the settings drawer fade passed.');

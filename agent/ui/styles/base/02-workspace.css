@@ -1,6 +1,6 @@
 
 /* Personal workspace: the background is a real layer behind translucent surfaces. */
-:root { --sidebar-width:246px; --chat-width:800px; --chat-font:14px; --ui-font:"Segoe UI",system-ui,sans-serif; --message-gap:28px; --row-gap:14px; --border-strength:12%; --composer-alpha:.84; --drawer-alpha:.94; --panel-shadow:0 10px 40px #0002; --border:color-mix(in srgb,var(--text) var(--border-strength),transparent); }
+:root { --sidebar-width:246px; --chat-width:960px; --chat-font:14px; --ui-font:"Segoe UI",system-ui,sans-serif; --message-gap:28px; --row-gap:14px; --border-strength:12%; --composer-alpha:.84; --drawer-alpha:.94; --panel-shadow:0 10px 40px #0002; --border:color-mix(in srgb,var(--text) var(--border-strength),transparent); }
 body { font-family:var(--ui-font); }
 #ambient { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0; background:var(--bg); }
 .app { position:relative; z-index:1; background:transparent; }

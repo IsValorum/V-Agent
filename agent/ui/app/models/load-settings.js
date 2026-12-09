@@ -1,9 +1,15 @@
 /* Load controls are per-model. Estimates are debounced and only requested in the open model window. */
-const LOAD_DEFAULTS={auto:true,parallel:1,batch:0,ubatch:0,checkpoints:1,gpu_layers:-1,cpu_moe:0,fit_target:0};
+const LOAD_DEFAULTS={auto:true,parallel:1,batch:0,ubatch:0,checkpoints:-1,gpu_layers:-1,cpu_moe:0,fit_target:0};
 // Automatic llama.cpp keeps 8 context checkpoints (load_settings.AUTO_CHECKPOINTS): hybrid and sliding-window
-// models reuse the conversation from them instead of reading it again every turn (issue #2).
+// models reuse the conversation from them instead of reading it again every turn (issue #2). Strata uses its
+// own engine default (probed from `strata-poly --help`, 6 in v0.2.20-poly.12).
 const LLAMA_AUTO_CHECKPOINTS=8;
-function shownCheckpoints(load){return activeEngine==='llama'&&load.auto&&load.checkpoints===LOAD_DEFAULTS.checkpoints?LLAMA_AUTO_CHECKPOINTS:load.checkpoints;}
+function engineAutoCheckpoints(){
+  if(activeEngine==='llama')return loadCurrent.auto?LLAMA_AUTO_CHECKPOINTS:(loadCapabilities?.checkpoints_default??32);
+  if(activeEngine==='strata')return loadCapabilities?.checkpoints_default??6;
+  return 1;
+}
+function shownCheckpoints(load){return load.checkpoints<0?engineAutoCheckpoints():load.checkpoints;}
 // llama.cpp only: automatic = --fit (fit_target is its VRAM margin); manual = layers by hand.
 const LOAD_LLAMA_FIELDS=new Set(['gpu_layers','cpu_moe','fit_target']);
 const DRAFT_DEFAULTS={enabled:false,path:'',type:'auto',max:3,min:0};
@@ -22,9 +28,10 @@ function setupLoadSettings(){
     const input=document.getElementById('load_'+key);
     input.onchange=()=>{const text=input.value.trim().toLowerCase(),automatic=text===''||text==='auto'||text===uiText('Auto').toLowerCase();
       const all=key==='gpu_layers'&&['todas','all',uiText('Todas').toLowerCase()].includes(text);
-      const value=all?999:automatic?(key==='checkpoints'?1:key==='gpu_layers'?-1:0):Number(text);const valid=Number.isSafeInteger(value);
+      const value=all?999:automatic?((key==='checkpoints'||key==='gpu_layers')?-1:0):Number(text);const valid=Number.isSafeInteger(value);
       input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent='Escribe Auto o un número válido.';return;}
       loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();syncLoadSettings();};
+    input.onblur=()=>{if(input.getAttribute('aria-invalid')!=='true')syncLoadSettings(false);};
   }
   const draft=document.createElement('div');draft.id='modelDraftSettings';draft.className='draft-speculative';
   draft.innerHTML='<h5>Modelo borrador (especulativo)</h5><label class="chk"><input id="llamaDraftEnabled" type="checkbox"> Usar modelo borrador</label>'+
@@ -156,7 +163,7 @@ function syncLoadSettings(estimate=true){
       :(draftCurrent.path.split(/[\\/]/).pop()+' · '+uiText(label)+' · '+draftCurrent.max+' '+uiText('tokens')+' · '+uiText('suma memoria y debe ser compatible con el modelo principal.'));
   }
   if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
-  for(const key of ['parallel','batch','ubatch','checkpoints']){const input=document.getElementById('load_'+key);input.closest('.setting-row').hidden=isRust||(activeEngine==='strata'&&key!=='checkpoints');if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];input.disabled=(loadCurrent.auto&&!(key==='checkpoints'&&activeEngine==='llama'))||busy||engineBusy||(key==='checkpoints'&&activeEngine==='llama'&&loadCapabilities?.checkpoints===false);}
+  for(const key of ['parallel','batch','ubatch','checkpoints']){const input=document.getElementById('load_'+key);input.closest('.setting-row').hidden=isRust||(activeEngine==='strata'&&key!=='checkpoints');if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];input.disabled=(loadCurrent.auto&&!(key==='checkpoints'&&['llama','strata'].includes(activeEngine)))||busy||engineBusy||(key==='checkpoints'&&activeEngine==='llama'&&loadCapabilities?.checkpoints===false);}
   // llama.cpp: the VRAM margin belongs to automatic (--fit); layers and MoE experts to manual.
   const layers=memoryLast?.memory?.block_count,moe=memoryLast?.memory?.moe!==false;
   for(const key of LOAD_LLAMA_FIELDS){const input=document.getElementById('load_'+key),row=input.closest('.setting-row');
@@ -167,9 +174,9 @@ function syncLoadSettings(estimate=true){
   const status=document.getElementById('loadSettingsStatus');
   status.hidden=isRust;
   if(activeEngine==='llama')status.textContent=loadCurrent.auto?uiText('Automático: llama.cpp ajusta capas y contexto a tu memoria (--fit).'):uiText('Personalizado: tú eliges las capas (sin --fit). Se aplicará en la próxima carga.')+(layers?' '+uiText('El modelo tiene')+' '+layers+' '+uiText('capas')+'.':'');
-  else if(activeEngine==='strata')status.textContent=loadCurrent.auto?uiText('Automático: 1 slot, lotes del motor y 1 checkpoint.'):uiText('Se aplicará en la próxima carga manual.');
+  else if(activeEngine==='strata')status.textContent=loadCurrent.auto?uiText('Automático: valores predeterminados del motor')+' ('+shownCheckpoints(loadCurrent)+' '+uiText('checkpoints')+').':uiText('Se aplicará en la próxima carga manual.');
   // A hybrid (SSM + attention) model with 0 or 1 checkpoint reads the whole conversation again every turn.
-  if(activeEngine==='llama'&&(memoryLast?.memory?.recurrent||0)>0&&shownCheckpoints(loadCurrent)<=1)
+  if(['llama','strata'].includes(activeEngine)&&(memoryLast?.memory?.recurrent||0)>0&&shownCheckpoints(loadCurrent)<=1)
     status.textContent+=' '+uiText('Este modelo es híbrido: con 1 checkpoint o menos vuelve a leer toda la conversación en cada turno. Usa 4 o más.');
   syncEngineOptions();
   if(estimate)requestMemoryEstimate();
@@ -284,7 +291,7 @@ async function loadEngineOptions(){
   if(engineOptionsCatalog?.engine===activeEngine&&(engineOptionsCatalog.model||'')===forModel){renderEngineOptions();return;}
   const status=document.getElementById('engineOptionsStatus');if(status)status.textContent=uiText('Leyendo las opciones del motor…');
   try{engineOptionsCatalog=await requestJSON('/api/harness/engine-options'+(forModel?'?model='+encodeURIComponent(forModel):''),{cache:'no-store',signal:AbortSignal.timeout(30000)});
-    engineOptionsCatalog.model=forModel;if(engineOptionsCatalog.draft_types)fillDraftTypes(engineOptionsCatalog.draft_types);}
+    engineOptionsCatalog.model=forModel;if(engineOptionsCatalog.draft_types)fillDraftTypes(engineOptionsCatalog.draft_types);if(engineOptionsCatalog.capabilities){loadCapabilities=engineOptionsCatalog.capabilities;syncLoadSettings(false);}}
   catch(error){if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+error.message;return;}
   renderEngineOptions();
 }

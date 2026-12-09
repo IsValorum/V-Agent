@@ -8,15 +8,14 @@ Two llama.cpp modes:
 """
 from functools import lru_cache
 import re,subprocess
-DEFAULT={'auto':True,'parallel':1,'batch':0,'ubatch':0,'checkpoints':1,'gpu_layers':-1,'cpu_moe':0,'fit_target':0}
-# Context checkpoints llama.cpp keeps per slot in automatic mode (issue #2). Hybrid SSM/attention models
-# (qwen35moe…) and sliding-window models can only reuse a prompt from a checkpoint: with one, it is erased
-# while the next prompt is read and every turn reprocesses the whole conversation (21 s instead of 0.1 s
-# in the report). Pure attention models create none, so this costs nothing there; each checkpoint lives in
-# RAM (~63 MiB for a 35B hybrid). llama.cpp's own default is 32. Strata reads `checkpoints` as its prompt
-# cache count and keeps 1.
+DEFAULT={'auto':True,'parallel':1,'batch':0,'ubatch':0,'checkpoints':-1,'gpu_layers':-1,'cpu_moe':0,'fit_target':0}
+# Context checkpoints per slot when set to Auto (-1):
+# - llama.cpp keeps 8 in automatic mode (issue #2; pure attention models create none, hybrids keep ~63 MiB/slot
+#   each vs 2 GiB with llama.cpp's own 32; in manual mode Auto leaves llama.cpp's own default).
+# - Strata uses its own built-in default (probed from `strata-poly --help`, 6 in v0.2.20-poly.12), and V-Agent
+#   omits `--prompt-cache` so the engine applies its real automatic value instead of forcing 1.
 AUTO_CHECKPOINTS={'llama':8}
-LIMITS={'parallel':(0,32),'batch':(0,65536),'ubatch':(0,8192),'checkpoints':(0,64),'gpu_layers':(-1,999),'cpu_moe':(0,999),'fit_target':(0,65536)}
+LIMITS={'parallel':(0,32),'batch':(0,65536),'ubatch':(0,8192),'checkpoints':(-1,64),'gpu_layers':(-1,999),'cpu_moe':(0,999),'fit_target':(0,65536)}
 def validate(value,previous=None):
     """The saved shape only: whole numbers and a yes/no.  Whether the engine takes a value (or a batch smaller than
     its microbatch) is its own answer when it starts; LIMITS is what the interface offers, not a rule."""
@@ -32,21 +31,28 @@ def _probe(path,size,mtime):
         r=subprocess.run([path,'--help'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=15,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         text=r.stdout+r.stderr
         def default(flag,fallback):
-            m=re.search(re.escape(flag)+r'[^\n]*\(default: (\d+)',text)
+            # Matches `(default: 2048)` (llama.cpp, including wrapped lines) and `(default 6;` / `(default 1024)` (Strata).
+            m=re.search(re.escape(flag)+r'\b[^\n]*?(?:\n[^\n]*?)?\(default:?\s*(\d+)',text)
             return int(m[1]) if m else fallback
-        return {'checkpoints':'--ctx-checkpoints' in text,'fit':'--fit ' in text,'fit_target':'--fit-target' in text,
+        has_prompt_cache='--prompt-cache' in text
+        ckpt_default=default('--prompt-cache',6) if has_prompt_cache else default('--ctx-checkpoints',32)
+        return {'checkpoints':('--ctx-checkpoints' in text) or has_prompt_cache,'checkpoints_default':ckpt_default,
+                'prompt_batch':default('--prompt-batch',1024),'fit':'--fit ' in text,'fit_target':'--fit-target' in text,
                 'cpu_moe':'--n-cpu-moe' in text,'batch':default('--batch-size',2048),'ubatch':default('--ubatch-size',512)}
-    except (OSError,subprocess.TimeoutExpired):return {'checkpoints':False,'fit':False,'fit_target':False,'cpu_moe':False,'batch':2048,'ubatch':512}
+    except (OSError,subprocess.TimeoutExpired):
+        return {'checkpoints':False,'checkpoints_default':32,'prompt_batch':1024,'fit':False,'fit_target':False,'cpu_moe':False,'batch':2048,'ubatch':512}
 def capabilities(exe):
     stat=exe.stat();return _probe(str(exe),stat.st_size,stat.st_mtime_ns)
 def effective(value,caps=None,kind='llama'):
     v=validate(value or {});caps=caps or {}
+    engine_default=caps.get('checkpoints_default',6 if kind=='strata' else 32)
     if v['auto']:
-        # Automatic places layers and sizes batches; the checkpoint count is the user's to choose too
-        # (it used to be reset here, so --fit and prompt reuse could not go together). 1 is the old
-        # default, which automatic mode never applied by choice: it becomes the engine's automatic count.
-        chosen=v['checkpoints'] if v['checkpoints']!=DEFAULT['checkpoints'] else AUTO_CHECKPOINTS.get(kind,DEFAULT['checkpoints'])
+        # Automatic places layers and sizes batches; an explicit checkpoint count (>= 0) is kept, while -1 uses
+        # the automatic count (llama: 8 for hybrid reuse, strata: the engine's own --prompt-cache default).
+        chosen=v['checkpoints'] if v['checkpoints']>=0 else AUTO_CHECKPOINTS.get(kind,engine_default)
         v={**DEFAULT,'fit_target':v['fit_target'],'checkpoints':chosen}
+    elif v['checkpoints']<0:
+        v={**v,'checkpoints':engine_default}
     v['parallel']=v['parallel'] or 1
     v['batch']=v['batch'] or caps.get('batch',2048)
     v['ubatch']=min(v['ubatch'] or caps.get('ubatch',512),v['batch'])
@@ -63,8 +69,10 @@ def arguments(value,context,caps):
         if saved['batch']:args+=['--batch-size',str(saved['batch'])]
         if saved['ubatch']:args+=['--ubatch-size',str(saved['ubatch'])]
         if saved['cpu_moe']:args+=['--n-cpu-moe',str(saved['cpu_moe'])]
-    # Passed whenever the user set it: a build that does not know the flag says so itself, in its own words.
-    if saved['checkpoints']!=DEFAULT['checkpoints'] or caps.get('checkpoints'):args+=['--ctx-checkpoints',str(v['checkpoints'])]
+    # Explicit count (>= 0) is always passed (an old build rejects it itself); Auto (-1) in automatic mode sets
+    # llama's hybrid-safe count when supported, and in custom mode omits the flag so the engine uses its own default.
+    if saved['checkpoints']>=0 or (saved['auto'] and caps.get('checkpoints')):
+        args+=['--ctx-checkpoints',str(v['checkpoints'])]
     if caps.get('fit'):
         args+=['--fit','on' if saved['auto'] else 'off']
         if saved['auto'] and saved['fit_target'] and caps.get('fit_target'):args+=['--fit-target',str(saved['fit_target'])]

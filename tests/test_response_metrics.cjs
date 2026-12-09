@@ -20,4 +20,16 @@ const box=metrics.children.find(child=>child.className==='metrics-detail');asser
 const texts=box.children[0].children.map(child=>child.textContent);
 assert(texts.includes('Primer token')&&texts.includes('420 ms')&&texts.includes('5.3 s')&&texts.includes('Terminó por sí mismo'),texts.join(' | '));
 assert(texts.some(t=>t.startsWith('200 tokens · 4 s · 50 tok/s')),texts.join(' | '));
+// Single-round replies show exact engine rates in both bottom bar and Detail; cached prompts clear stale live prefill.
+const single={};context.updateResponsePerformance(single,{predicted_per_second:99,prompt_per_second:71},true);
+context.updateResponsePerformance(single,{prompt_n:63,cache_n:38257,prompt_ms:982,predicted_n:1668,predicted_ms:48800,predicted_per_second:34.1,prompt_per_second:64.2});
+const singleRow=new Element();context.showResponseMetrics(singleRow,{...single.performance,detail:{...single.detail,firstMs:1100,totalMs:50000,finish:'stop'}});
+const singleMetrics=singleRow.querySelector('x');
+assert.equal(singleMetrics.children[1].children[1].textContent,'64.2');
+const singleTexts=singleMetrics.children.find(child=>child.className==='metrics-detail').children[0].children.map(child=>child.textContent);
+assert(singleTexts.some(t=>t.includes('34.1 tok/s')),singleTexts.join(' | '));
+const cached={};context.updateResponsePerformance(cached,{prompt_per_second:85},true);
+context.updateResponsePerformance(cached,{prompt_n:2,cache_n:5000,predicted_n:20,predicted_per_second:40});
+assert.equal(cached.performance.prefill,undefined);
+assert.equal(cached.performance.prefillCached,true);
 console.log('Response speeds render, persist per version, and ignore invalid values.');

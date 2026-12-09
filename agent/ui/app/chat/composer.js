@@ -604,6 +604,7 @@ async function generateResponse(replaceIndex=null) {
     else messages.push(response);
     showResponseMetrics(box,response.performance);
     persistConv();activeGeneration=null;renderActivity();setBusy(false);
+    if(typeof pollStats==='function')setTimeout(()=>{if(!statsPending)pollStats();},60);
     if (reviewingLive) {
       const finishView = () => {
         if (box.isConnected && (chatHasSelection(box) || selectingChat)) return;

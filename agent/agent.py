@@ -1235,6 +1235,12 @@ def stats():
     except Exception:
         out["loaded"] = False
         out["engine_online"] = False
+    try:
+        st = http_json(STRATA + "/v1/status", timeout=2)
+    except Exception:
+        st = {}
+    lt = st.get("last_timings") if isinstance(st, dict) and isinstance(st.get("last_timings"), dict) else {}
+    num = lambda value: value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
     out["model"] = out.get("model") or eng.get("model")
     out["context"] = eng.get("context") or eng.get("max_context")
     out["context_usage"] = context_usage(m, out["loaded"])
@@ -1242,8 +1248,11 @@ def stats():
                    "mean": live.get("tok_s_mean"), "prefill": live.get("prefill_tok_s_mean"),
                    "generated": live.get("generated"), "prompt_tokens": live.get("prompt_tokens"),
                    "prompt_read": live.get("prompt_read"), "prompt_total": live.get("prompt_total")}
-    out["last"] = {"decode": last.get("decode_tok_s"), "prompt_ms": last.get("prompt_ms"),
-                   "prompt_read": last.get("prompt_read"), "prefill": last.get("prompt_per_second"),
+    # Prefer Strata's exact /v1/status last_timings (identical to SSE timings) before /metrics fallback.
+    out["last"] = {"decode": num(lt.get("predicted_per_second")) if num(lt.get("predicted_per_second")) is not None else last.get("decode_tok_s"),
+                   "prompt_ms": num(lt.get("prompt_ms")) if num(lt.get("prompt_ms")) is not None else last.get("prompt_ms"),
+                   "prompt_read": num(lt.get("prompt_n")) if num(lt.get("prompt_n")) is not None else last.get("prompt_read"),
+                   "prefill": num(lt.get("prompt_per_second")) if num(lt.get("prompt_per_second")) is not None else (last.get("prompt_per_second") or last.get("prefill_tok_s")),
                    "hit": last.get("hit_rate"), "file_mb": last.get("file_mb")}
     vr = eng.get("vram") or {}
     out["expert"] = {"slots": eng.get("expert_slots"), "mib": eng.get("expert_cache_mib"),

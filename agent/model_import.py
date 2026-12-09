@@ -250,7 +250,7 @@ def register_local_model(value, name=None, template_path=None, combination=False
             engine = active_engine_executable('strata', RUNTIME_ROOT/'strata/strata-poly.exe')
             asset = ASSETS/model_id
             config = {'exe':str(engine),'_val_managed_engine':True,
-                      'args':['--model',str(path),'--kv',kv,'--vram-reserve-mib','512','--prompt-cache','1','--max-context',str(context)],
+                      'args':['--model',str(path),'--kv',kv,'--vram-reserve-mib','512','--max-context',str(context)],
                       'cwd':str(ROOT),'tokenizer':str(asset/'tokenizer'),'model_name':model_id,'display_name':display,
                       'log':str(LOG_ROOT/f'strata-{model_id}.log'),'lib_dirs':[str(engine.parent/'lib'),str(engine.parent)],
                       'host':'127.0.0.1','port':19382,'gpu':0,'gpus_asked':True,'fit_max_tokens':True,

@@ -7,6 +7,10 @@
   let layer=null,stack=75,saveTimer=0,saving=false,saveAgain=false,prefsLoaded=false,needsSave=false,retried=false,orderCounter=0,layoutTimer=0;
   let animateWindows=true;
   try{animateWindows=localStorage.getItem('valWindowAnimations')!=='0';}catch{}
+  function cssZoom(){return window.__valCssZoom||1;}
+  function vw(){return innerWidth/cssZoom();}
+  function vh(){return innerHeight/cssZoom();}
+  function vrect(el){const r=el.getBoundingClientRect(),z=cssZoom();return z===1?r:{left:r.left/z,top:r.top/z,right:r.right/z,bottom:r.bottom/z,width:r.width/z,height:r.height/z};}
   function clamp(value,min,max){return Math.max(min,Math.min(max,value));}
   function ensureLayer(){
     if(layer&&layer.isConnected)return layer;
@@ -14,29 +18,30 @@
     if(!layer){layer=document.createElement('div');layer.id='floatLayer';document.body.append(layer);}
     return layer;
   }
-  function startTop(){return innerWidth<=760?56:TOP;}
+  function startTop(){return vw()<=760?56:TOP;}
   // The free band between the sidebar and the browser dock. Each sits on either side depending on the
   // writing direction (in Arabic the sidebar is on the right and the dock on the left), so the side is
   // read from where the element really is, not assumed.
   function area(){
-    let left=EDGE,right=innerWidth-EDGE;
+    const width=vw(),height=vh();
+    let left=EDGE,right=width-EDGE;
     const sidebar=document.getElementById('sidebar');
-    if(innerWidth>760&&sidebar){
-      const box=sidebar.getBoundingClientRect();
-      if(box.width>0&&box.right>0&&box.left<innerWidth){
-        if(box.left+box.width/2<innerWidth/2)left=Math.max(left,Math.round(box.right+GAP));
+    if(width>760&&sidebar){
+      const box=vrect(sidebar);
+      if(box.width>0&&box.right>0&&box.left<width){
+        if(box.left+box.width/2<width/2)left=Math.max(left,Math.round(box.right+GAP));
         else right=Math.min(right,Math.round(box.left-GAP));
       }
     }
     const dock=document.body.classList.contains('browser-open')?document.getElementById('browserDock'):null;
     if(dock&&!dock.hidden){
-      const box=dock.getBoundingClientRect();
+      const box=vrect(dock);
       if(box.width>0){
-        if(box.left+box.width/2>=innerWidth/2)right=Math.min(right,box.left-GAP);
+        if(box.left+box.width/2>=width/2)right=Math.min(right,box.left-GAP);
         else left=Math.max(left,box.right+GAP);
       }
     }
-    const top=startTop(),bottom=innerHeight-EDGE;
+    const top=startTop(),bottom=height-EDGE;
     return {left,top,right:Math.max(left+MIN_WIDTH,right),bottom:Math.max(top+MIN_HEIGHT,bottom)};
   }
   function naturalHeight(item){
@@ -57,7 +62,7 @@
       const nat=naturalHeight(item);
       if(nat)h=nat;
     }
-    return {width:clamp(Math.round(box.width),MIN_WIDTH,Math.max(MIN_WIDTH,innerWidth-EDGE*2)),height:clamp(Math.round(h),MIN_HEIGHT,Math.max(MIN_HEIGHT,innerHeight-startTop()-EDGE))};
+    return {width:clamp(Math.round(box.width),MIN_WIDTH,Math.max(MIN_WIDTH,vw()-EDGE*2)),height:clamp(Math.round(h),MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-startTop()-EDGE))};
   }
   function motionDuration(){
     const raw=getComputedStyle(document.documentElement).getPropertyValue('--motion-duration').trim();
@@ -125,7 +130,7 @@
   function freezeLayout(item){
     const animation=layoutAnims.get(item.el);
     if(!animation)return;
-    const rect=item.el.getBoundingClientRect();
+    const rect=vrect(item.el);
     animation.cancel();layoutAnims.delete(item.el);
     item.el.style.transformOrigin='';
     if(!animationsMap.has(item.el))delete item.el.dataset.motion;
@@ -156,7 +161,7 @@
     const before=new Map();
     if(animate)for(const current of rows)for(const item of current.items){
       if(item.entering)continue;
-      const rect=item.el.getBoundingClientRect();
+      const rect=vrect(item.el);
       if(rect.width>0&&rect.height>0)before.set(item,{left:rect.left,top:rect.top,width:rect.width,height:rect.height});
     }
     let y=box.top;
@@ -201,12 +206,12 @@
     if(event.button!==0)return;
     if(event.target.closest('button,input,select,textarea,a,summary,label'))return;
     raise(item);
-    const rect=item.el.getBoundingClientRect(),startX=event.clientX,startY=event.clientY;
+    const z=cssZoom(),rect=vrect(item.el),startX=event.clientX/z,startY=event.clientY/z;
     freezeLayout(item);
     const limits=area();
     const move=moveEvent=>{
-      const x=clamp(rect.left+moveEvent.clientX-startX,limits.left-80,limits.right-80);
-      const y=clamp(rect.top+moveEvent.clientY-startY,0,innerHeight-56);
+      const x=clamp(rect.left+moveEvent.clientX/z-startX,limits.left-80,limits.right-80);
+      const y=clamp(rect.top+moveEvent.clientY/z-startY,0,vh()-56);
       item.el.style.left=x+'px';item.el.style.top=y+'px';
     };
     const finish=()=>{
@@ -226,12 +231,12 @@
   function beginResize(item,event,handle){
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();raise(item);
-    const rect=item.el.getBoundingClientRect(),startX=event.clientX,startY=event.clientY,limits=area();
+    const z=cssZoom(),rect=vrect(item.el),startX=event.clientX/z,startY=event.clientY/z,limits=area();
     freezeLayout(item);
     item.userSized=true;
     const move=moveEvent=>{
-      const width=clamp(rect.width+moveEvent.clientX-startX,MIN_WIDTH,Math.max(MIN_WIDTH,limits.right-rect.left-EDGE));
-      const height=clamp(rect.height+moveEvent.clientY-startY,MIN_HEIGHT,Math.max(MIN_HEIGHT,innerHeight-rect.top-EDGE));
+      const width=clamp(rect.width+moveEvent.clientX/z-startX,MIN_WIDTH,Math.max(MIN_WIDTH,limits.right-rect.left-EDGE));
+      const height=clamp(rect.height+moveEvent.clientY/z-startY,MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-rect.top-EDGE));
       item.el.style.width=width+'px';item.el.style.height=height+'px';
     };
     const finish=()=>{
@@ -239,7 +244,7 @@
       handle.removeEventListener('pointerup',finish);
       handle.removeEventListener('pointercancel',finish);
       try{handle.releasePointerCapture(event.pointerId);}catch{}
-      const box=item.el.getBoundingClientRect();
+      const box=vrect(item.el);
       sizes[item.id]={width:Math.round(box.width),height:Math.round(box.height)};
       item.el.classList.remove('fw-resizing');
       queueSave(item.id);

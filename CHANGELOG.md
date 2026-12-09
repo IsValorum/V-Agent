@@ -4,6 +4,16 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.27
+
+Interface scale, wider chat and larger text, a Terminal style, the engine's own automatic context checkpoints, and exact engine statistics.
+
+- **Appearance (`startup.js`, `settings.js`, `main.rs`):** *Settings → Appearance* now opens with Interface scale (75–130 %, quick 80/90/100/115/125 % buttons, Ctrl + + / − / 0), chat width (up to 1800 px, 960 px by default) and text size (11–24 px, applied to messages, Markdown, code, reasoning and the interface). The desktop app scales its own webview, and the built-in browser panel follows the scale. A new Terminal interface style uses pure black, a monospace font and inline `>` prompts.
+- **Active chat layout (`chat.js`, `14-style-presets.css`):** with a conversation open, the project and mode selector sits as a compact column against the message box, and both messages and box stay centered; messages fade out only in a thin band just above the box.
+- **Context checkpoints (`load_settings.py`, `desktop_runtime.py`, `model_preferences.py`):** Auto is now a real setting (-1): Strata uses its own default (6 checkpoints) instead of a forced 1, llama.cpp keeps 8 in automatic mode, and the count can be changed in automatic mode for Strata too. Automatic settings saved by older versions move to Auto once; a number you pick afterwards is kept.
+- **Statistics (`agent.py`, `model-controls.js`, `chat.js`):** reading and generation speeds come from Strata's own last timings, so the status bar, *Performance* and the message details show the same figures.
+- **Fixes:** "Restart now" after changing the logo restarts the app again instead of only reloading the page.
+
 ## 1.2.26
 
 Split models can be downloaded part by part, and an n-gram table you already have is reused instead of downloaded again.

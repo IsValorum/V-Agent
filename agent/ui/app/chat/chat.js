@@ -826,10 +826,12 @@ function showResponseModel(row,message){
 function updateResponsePerformance(generation,timings,live=false){
   if(!timings||typeof timings!=='object')return;
   // Almost everything came from the prompt cache: there is no reading speed to show, say so instead.
-  if(!live&&Number.isFinite(timings.cache_n)&&timings.cache_n>0&&Number.isFinite(timings.prompt_n)&&timings.prompt_n<8)(generation.performance??={}).prefillCached=true;
+  const cachedOnly=!live&&Number.isFinite(timings.cache_n)&&timings.cache_n>0&&Number.isFinite(timings.prompt_n)&&timings.prompt_n<8;
+  if(cachedOnly)(generation.performance??={}).prefillCached=true;
   for(const [key,source] of [['decode','predicted_per_second'],['prefill','prompt_per_second']]){
     const value=timings[source];if(typeof value==='number'&&Number.isFinite(value)&&value>0&&value<1e9&&(!live||!generation.exactPerformance?.[key])){(generation.performance??={})[key]=value;if(!live)(generation.exactPerformance??={})[key]=true;}
   }
+  if(cachedOnly&&!(timings.prompt_per_second>0)&&!generation.exactPerformance?.prefill&&generation.performance)delete generation.performance.prefill;
   if(live)return;
   // One entry per model round (a turn with tools has several): the engine's own counts and clocks, added up.
   // A provider that reports only a rate gets its time back from that rate; a missing figure stays missing.
@@ -845,10 +847,10 @@ const FINISH_LABELS={stop:'Terminó por sí mismo',length:'Llegó al límite de 
 function formatSeconds(ms){return ms<1000?Math.round(ms)+' ms':(ms/1000).toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:ms<10000?2:1})+' s';}
 function responseMetricsDetail(performance){
   const d=performance?.detail;if(!d)return null;
-  const locale=window.VALI18n?.locale||'es-ES',count=value=>Math.round(value).toLocaleString(locale),rate=(tokens,ms)=>tokens>0&&ms>0?(tokens/(ms/1000)).toLocaleString(locale,{maximumFractionDigits:1})+' tok/s':null;
+  const locale=window.VALI18n?.locale||'es-ES',count=value=>Math.round(value).toLocaleString(locale),rate=(tokens,ms,exact)=>{if(d.rounds===1&&typeof exact==='number'&&Number.isFinite(exact)&&exact>0&&exact<1e9)return exact.toLocaleString(locale,{maximumFractionDigits:1})+' tok/s';return tokens>0&&ms>0?(tokens/(ms/1000)).toLocaleString(locale,{maximumFractionDigits:1})+' tok/s':null;};
   const rows=[];
-  if(d.promptNew>0||d.cached>0)rows.push([uiText('Lectura del prompt'),[count(d.promptNew)+' '+uiText('tokens nuevos'),d.cached>0?count(d.cached)+' '+uiText('en caché'):null,d.promptMs>0?formatSeconds(d.promptMs):null,rate(d.promptNew,d.promptMs)].filter(Boolean).join(' · ')]);
-  if(d.generated>0)rows.push([uiText('Generación'),[count(d.generated)+' tokens',d.genMs>0?formatSeconds(d.genMs):null,rate(d.generated,d.genMs)].filter(Boolean).join(' · ')]);
+  if(d.promptNew>0||d.cached>0)rows.push([uiText('Lectura del prompt'),[count(d.promptNew)+' '+uiText('tokens nuevos'),d.cached>0?count(d.cached)+' '+uiText('en caché'):null,d.promptMs>0?formatSeconds(d.promptMs):null,rate(d.promptNew,d.promptMs,performance?.prefill)].filter(Boolean).join(' · ')]);
+  if(d.generated>0)rows.push([uiText('Generación'),[count(d.generated)+' tokens',d.genMs>0?formatSeconds(d.genMs):null,rate(d.generated,d.genMs,performance?.decode)].filter(Boolean).join(' · ')]);
   if(Number.isFinite(d.firstMs))rows.push([uiText('Primer token'),formatSeconds(d.firstMs)]);
   if(Number.isFinite(d.totalMs))rows.push([uiText('Total'),formatSeconds(d.totalMs)]);
   if(d.rounds>1)rows.push([uiText('Rondas'),count(d.rounds)]);
@@ -870,8 +872,9 @@ function showResponseMetrics(row,performance){
   if(detail){el.dataset.detail='true';el.setAttribute('aria-describedby',detail.id);}else{delete el.dataset.detail;el.removeAttribute('aria-describedby');}
   el.removeAttribute('tabindex');
   for(const [key,label] of [['decode','Generación'],['prefill','Lectura']])if(valid(performance[key])){
+    const locale=window.VALI18n?.locale||'es-ES';
     const group=document.createElement('span'),small=document.createElement('small'),value=document.createElement('strong'),unit=document.createElement('em');
-    small.textContent=uiText(label);value.textContent=key==='decode'?performance[key].toLocaleString(window.VALI18n?.locale||'es-ES',{minimumFractionDigits:1,maximumFractionDigits:1}):Math.round(performance[key]).toLocaleString(window.VALI18n?.locale||'es-ES');unit.textContent='tok/s';group.append(small,value,unit);el.append(group);
+    small.textContent=uiText(label);value.textContent=key==='decode'?performance[key].toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1}):performance[key].toLocaleString(locale,{maximumFractionDigits:performance[key]<100?1:0});unit.textContent='tok/s';group.append(small,value,unit);el.append(group);
   }
   if(!valid(performance?.prefill)&&performance?.prefillCached){
     const group=document.createElement('span'),small=document.createElement('small'),value=document.createElement('strong');
@@ -946,23 +949,95 @@ async function openFileAttachment(file) {
   }catch(error){if(file.text){const extension=(file.name.split('.').pop()||'').toLowerCase();openViewer(extension,file.text);}else note(error.message);}
 }
 let composerMoveAnimation=null;
+let stripMoveAnimations=[];
+function motionDurationMs(){
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return 0;
+  const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
+  return Number.isFinite(raw)?Math.max(0,raw):620;
+}
+function cancelStripAnimations(){
+  for(const anim of stripMoveAnimations)try{anim.cancel();}catch{}
+  stripMoveAnimations=[];
+}
+function animateFlipNodes(targets,boxDelta=0,duration=motionDurationMs()){
+  cancelStripAnimations();
+  if(!duration)return;
+  const z=window.__valCssZoom||1;
+  for(const {el,from} of targets){
+    if(!el||!el.animate||!from||!el.getClientRects().length)continue;
+    const to=el.getBoundingClientRect();
+    const dx=(from.left-to.left)/z, dy=((from.top-to.top)/z)-boxDelta;
+    if(Math.abs(dx)<1&&Math.abs(dy)<1)continue;
+    const anim=el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'translate(0,0)'}],{duration,easing:'cubic-bezier(.4,0,.2,1)'});
+    anim.onfinish=()=>{stripMoveAnimations=stripMoveAnimations.filter(item=>item!==anim);};
+    stripMoveAnimations.push(anim);
+  }
+}
+function syncProjectStripDock(animate=false){
+  const wrap=$('#chatwrap');if(!wrap)return;
+  const nextDock=(wrap.dataset.empty==='false'&&wrap.clientWidth>=720)?'left':'top';
+  if(wrap.dataset.stripDocked===nextDock)return;
+  const targets=animate?['#projectBtn','#agentModeSegments','#activityChip'].map(sel=>{
+    const el=document.querySelector(sel);
+    return el&&!el.hidden&&el.getClientRects().length?{el,from:el.getBoundingClientRect()}:null;
+  }).filter(Boolean):[];
+  wrap.dataset.stripDocked=nextDock;
+  if(animate&&targets.length)animateFlipNodes(targets,0);
+}
+function updateComposerMetrics(){
+  const box=$('#composerBox'),wrap=$('#chatwrap');if(!box||!wrap)return;
+  const hadDock=!!wrap.dataset.stripDocked;
+  syncProjectStripDock(hadDock&&wrap.dataset.empty==='false');
+  const z=window.__valCssZoom||1;
+  const boxRect=box.getBoundingClientRect();
+  const surface=box.querySelector('.compose-surface');
+  const strip=box.querySelector('.project-strip');
+  const queued=document.getElementById('queuedMessage');
+  const promptStrip=document.getElementById('modelPromptStrip');
+  const candidates=[surface];
+  if(queued&&!queued.hidden)candidates.push(queued);
+  if(promptStrip&&!promptStrip.hidden)candidates.push(promptStrip);
+  if(wrap.dataset.stripDocked!=='left'&&strip)candidates.push(strip);
+  let topEdge=boxRect.top;
+  const tops=candidates.filter(Boolean).map(el=>el.getBoundingClientRect().top).filter(v=>Number.isFinite(v)&&v>0);
+  if(tops.length)topEdge=Math.min(...tops);
+  const boxHeight=Math.max(0,Math.round((boxRect.bottom-topEdge)/z));
+  wrap.style.setProperty('--composer-height',box.offsetHeight+'px');
+  wrap.style.setProperty('--composer-box-height',boxHeight+'px');
+  if(surface){
+    const sRect=surface.getBoundingClientRect();
+    wrap.style.setProperty('--strip-bottom',Math.max(0,Math.round((boxRect.bottom-sRect.bottom)/z))+'px');
+  }
+}
 function updateComposerPosition(empty){
   const wrap=$('#chatwrap'), box=$('#composerBox'), next=String(empty);
-  if(wrap.dataset.empty===next)return;
+  if(wrap.dataset.empty===next){syncProjectStripDock(false);return;}
+  const z=window.__valCssZoom||1;
   const from=box.getBoundingClientRect();
+  const stripTargets=['#projectBtn','#agentModeSegments','#activityChip'].map(sel=>{
+    const el=document.querySelector(sel);
+    return el&&!el.hidden&&el.getClientRects().length?{el,from:el.getBoundingClientRect()}:null;
+  }).filter(Boolean);
   composerMoveAnimation?.cancel();
+  cancelStripAnimations();
   wrap.dataset.empty=next;
-  const to=box.getBoundingClientRect(), delta=from.top-to.top;
-  if(Math.abs(delta)>1 && box.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches){
-    const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'))||620;
-    composerMoveAnimation=box.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],{duration,easing:'cubic-bezier(.4,0,.2,1)'});
-    composerMoveAnimation.onfinish=()=>{composerMoveAnimation=null;};
+  wrap.dataset.stripDocked=(next==='false'&&wrap.clientWidth>=720)?'left':'top';
+  updateComposerMetrics();
+  const to=box.getBoundingClientRect(), delta=(from.top-to.top)/z;
+  const duration=motionDurationMs();
+  if(duration>0){
+    if(Math.abs(delta)>1 && box.animate){
+      composerMoveAnimation=box.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],{duration,easing:'cubic-bezier(.4,0,.2,1)'});
+      composerMoveAnimation.onfinish=()=>{composerMoveAnimation=null;};
+    }
+    animateFlipNodes(stripTargets,delta,duration);
   }
 }
 (function reserveComposerSpace(){
   const box=$('#composerBox'),wrap=$('#chatwrap');
-  const update=()=>wrap.style.setProperty('--composer-height',box.offsetHeight+'px');
-  update();if(window.ResizeObserver)new ResizeObserver(update).observe(box);else addEventListener('resize',update);
+  updateComposerMetrics();
+  if(window.ResizeObserver){const ro=new ResizeObserver(updateComposerMetrics);ro.observe(box);ro.observe(wrap);}
+  else addEventListener('resize',updateComposerMetrics);
 })();
 function renderChat(skipIndex=-1) {
   syncContextMeter();

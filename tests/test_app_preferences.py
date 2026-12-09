@@ -70,8 +70,10 @@ class PreferenceTests(unittest.TestCase):
                 design={'style':style,'intensity':36,'color':'#80b6df','palette':color,'logo':color,'amoled':True,'logoSize':360,'appIcon':color,'showGreeting':False}
                 self.store.save({'decoration':design})
                 self.assertEqual(AppPreferences(self.path).get()['decoration'],design)
-        for key,value in [('showGreeting',0),('appIcon','../bad'),('amoled','true'),('amoled',1),('logoSize',63),('logoSize',361),('logoSize',True)]:
+        for key,value in [('showGreeting',0),('appIcon','../bad'),('amoled','true'),('amoled',1),('logoSize',63),('logoSize',361),('logoSize',True),('uiStyle','unknown')]:
             with self.assertRaises(ValueError):self.store.save({'decoration':{**design,key:value}})
+        self.store.save({'decoration':{**design,'uiStyle':'cli'}})
+        self.assertEqual(AppPreferences(self.path).get()['decoration']['uiStyle'],'cli')
         self.assertEqual(self.store.get()['agent_profile'],'light')
         self.assertEqual(self.store.get()['language'],'de')
 if __name__=='__main__':unittest.main()

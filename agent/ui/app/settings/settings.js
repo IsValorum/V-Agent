@@ -186,7 +186,7 @@ function pintarPresupuesto(p,signature=budgetSignature()){
   // actually left out deserve the warning colour.
   el.dataset.bad=(p.fuera||[]).length?'1':'';
 }
-function themeUnit(key) {return ['alpha','composerAlpha','drawerAlpha','outsideOpacity','textShadow','responseOpacity','strength','grain','border','shadow','lineHeight'].includes(key)?'%':key==='angle'?'°':'px';}
+function themeUnit(key) {return ['alpha','composerAlpha','drawerAlpha','outsideOpacity','textShadow','responseOpacity','strength','grain','border','shadow','lineHeight','uiScale'].includes(key)?'%':key==='angle'?'°':'px';}
 function composerMotionDuration(){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return 0;
   const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
@@ -376,13 +376,26 @@ function syncThemeControls() {
   for(const key of [...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS)]) {
     $('#t_'+key).value=p[key];const out=$('#o_'+key);if(out)out.textContent=p[key]+themeUnit(key);
   }
+  document.querySelectorAll('[data-ui-scale]').forEach(btn=>btn.setAttribute('aria-pressed',String(Number(btn.dataset.uiScale)===Number(p.uiScale))));
   $('#workspaceName').value=TH.name;
   const flat=p.gradient==='none';
   for(const key of ['g1','g2','g3','strength','backgroundBlur'])$('#t_'+key).disabled=flat;
   $('#t_angle').disabled=flat||p.gradient==='radial';
 }
+const SHARED_LAYOUT_FIELDS=new Set(['uiScale','chatWidth','fontSize']);
+function setUiScale(value) {
+  const [min,max]=THEME_RANGES.uiScale;
+  const clamped=Math.max(min,Math.min(max,Math.round(Number(value)||100)));
+  TH.night.uiScale=clamped;
+  TH.day.uiScale=clamped;
+  applyTheme();
+  syncThemeControls();
+}
+window.setUiScale=setUiScale;
+window.stepUiScale=delta=>setUiScale((Number(TH[TH.mode]?.uiScale)||100)+delta);
+document.querySelectorAll('[data-ui-scale]').forEach(btn=>{btn.onclick=()=>setUiScale(Number(btn.dataset.uiScale));});
 for(const key of [...THEME_COLORS,...Object.keys(THEME_RANGES)]) {
-  $('#t_'+key).oninput=()=>{const el=$('#t_'+key);TH[TH.mode][key]=THEME_COLORS.includes(key)?el.value:Number(el.value);applyTheme();const o=$('#o_'+key);if(o)o.textContent=el.value+themeUnit(key);};
+  $('#t_'+key).oninput=()=>{const el=$('#t_'+key);if(key==='uiScale'){setUiScale(Number(el.value));return;}const val=THEME_COLORS.includes(key)?el.value:Number(el.value);TH[TH.mode][key]=val;if(SHARED_LAYOUT_FIELDS.has(key))TH[TH.mode==='night'?'day':'night'][key]=val;applyTheme();const o=$('#o_'+key);if(o)o.textContent=el.value+themeUnit(key);};
 }
 for(const key of Object.keys(THEME_ENUMS))$('#t_'+key).onchange=()=>{TH[TH.mode][key]=$('#t_'+key).value;applyTheme();syncThemeControls();};
 $('#t_solidResponses').onchange=()=>{localStorage.setItem('valSolidResponses',$('#t_solidResponses').checked?'1':'0');applyTheme();};

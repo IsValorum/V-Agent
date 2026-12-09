@@ -58,7 +58,7 @@ class AppPreferences:
                 if key in d and d[key] not in values:raise ValueError('Invalid decoration option: '+key)
             if 'version' in d and (type(d['version']) is not int or d['version']!=2):raise ValueError('Invalid decoration version.')
             if 'showGreeting' in d and type(d['showGreeting']) is not bool:raise ValueError('Invalid greeting setting.')
-            if 'uiStyle' in d and d['uiStyle'] not in ('glass','liquid','soft','deco'):raise ValueError('Invalid interface style.')
+            if 'uiStyle' in d and d['uiStyle'] not in ('glass','liquid','soft','deco','cli'):raise ValueError('Invalid interface style.')
             if 'liquidLevel' in d and (type(d['liquidLevel']) is not int or not 0<=d['liquidLevel']<=100):raise ValueError('Invalid liquid glass level.')
             if 'buttonStyle' in d and d['buttonStyle'] not in ('tint','outline'):raise ValueError('Invalid button style.')
             if 'amoled' in d and type(d['amoled']) is not bool:raise ValueError('Invalid AMOLED setting.')

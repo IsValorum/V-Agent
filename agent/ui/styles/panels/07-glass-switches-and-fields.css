@@ -70,7 +70,7 @@
 .seg-pill{position:absolute;top:0;left:0;/* offsetLeft is measured from the left, also in RTL */
   z-index:0;pointer-events:none;border-radius:calc(var(--control-radius) - 3px);
   background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:0 1px 4px rgb(0 0 0 / .22),inset 0 1px 0 color-mix(in srgb,#fff 8%,transparent);
-  transition:transform calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),width calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),opacity .2s;}
+  transition:transform calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),width calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),height calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),opacity .2s;}
 .seg-pill.seg-instant{transition:none;}
 :root[data-ui-style=deco] .seg-pill{display:none;}
 @media(prefers-reduced-motion:reduce){.seg-pill{transition:none;}}

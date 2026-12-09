@@ -63,10 +63,32 @@ function harness() {
   const t = harness();
   t.set('parallel', 'Auto');
   assert.equal(t.ctx.loadCurrent.parallel, 0, 'Auto means the engine default');
+  t.set('checkpoints', 'Auto');
+  assert.equal(t.ctx.loadCurrent.checkpoints, -1, 'Auto checkpoints maps to the engine sentinel -1');
+  t.set('checkpoints', '');
+  assert.equal(t.ctx.loadCurrent.checkpoints, -1, 'clearing checkpoints maps to the engine sentinel -1');
+  t.set('checkpoints', 1);
+  assert.equal(t.ctx.loadCurrent.checkpoints, 1, 'explicit 1 checkpoint stays distinct from Auto');
+  t.set('checkpoints', 0);
+  assert.equal(t.ctx.loadCurrent.checkpoints, 0, 'explicit 0 checkpoints is saved');
   t.set('gpu_layers', 'Todas');
   assert.equal(t.ctx.loadCurrent.gpu_layers, 999, 'Todas is every layer');
   t.set('gpu_layers', -1);
   assert.equal(t.ctx.loadCurrent.gpu_layers, -1, 'the automatic sentinel is still writable');
+}
+
+// Strata keeps checkpoints editable in automatic mode and shows the probed engine default.
+{
+  const startFn = src.indexOf('function engineAutoCheckpoints(');
+  const endFn = src.indexOf('const LOAD_LLAMA_FIELDS=');
+  assert(startFn >= 0 && endFn > startFn, 'engineAutoCheckpoints helper exists');
+  const shown = {value: null};
+  vm.runInNewContext(src.slice(startFn, endFn) + '; shown.val = shownCheckpoints({auto: true, checkpoints: -1});',
+    {activeEngine: 'strata', loadCurrent: {auto: true, checkpoints: -1}, loadCapabilities: {checkpoints_default: 6}, shown});
+  assert.equal(shown.val, 6, 'Strata automatic displays the engine default probed from --help');
+  assert.match(src, /activeEngine==='strata'\).*?Automático: valores predeterminados del motor/s);
+  assert.ok(!src.includes("activeEngine==='llama'&&load.auto"), 'shownCheckpoints handles both engines uniformly');
+  assert.ok(src.includes("['llama','strata'].includes(activeEngine)"), 'Strata checkpoints input stays editable in automatic mode');
 }
 
 console.log('ok  load settings check the shape and let the engine decide the values');

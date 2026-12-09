@@ -92,6 +92,19 @@ class ConfigSurvivesUpdateTests(unittest.TestCase):
         for flag in (DRAFT, '--max-context', '--kv', '--vram-reserve-mib'):
             self.assertIn(flag, args, flag)
 
+    def test_strata_load_args_use_engine_default_in_auto_and_apply_explicit_counts(self):
+        base_args = ['--model', 'C:/models/qwen.gguf', '--kv', 'q8_0', '--prompt-cache', '1', '--max-context', '16384']
+        auto_args = desktop_runtime.sync_strata_load_args(base_args, {})
+        self.assertNotIn('--prompt-cache', auto_args)
+        explicit_4 = desktop_runtime.sync_strata_load_args(auto_args, {'auto': True, 'checkpoints': 4})
+        self.assertEqual(explicit_4[-2:], ['--prompt-cache', '4'])
+        explicit_1 = desktop_runtime.sync_strata_load_args(explicit_4, {'auto': False, 'checkpoints': 1})
+        self.assertEqual(explicit_1[-2:], ['--prompt-cache', '1'])
+        back_to_auto = desktop_runtime.sync_strata_load_args(explicit_1, {'auto': False, 'checkpoints': -1})
+        self.assertNotIn('--prompt-cache', back_to_auto)
+        model_import_src = (ROOT / 'agent' / 'model_import.py').read_text(encoding='utf-8')
+        self.assertNotIn("'--prompt-cache'", model_import_src)
+
 
 if __name__ == '__main__':
     unittest.main()

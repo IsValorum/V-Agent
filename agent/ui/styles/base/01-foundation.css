@@ -59,7 +59,7 @@
   svg { width:18px; height:18px; flex-shrink:0; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
   button svg { pointer-events:none; } .icon-btn { display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:7px; background:transparent; border-color:transparent; }
   .glass { background:color-mix(in srgb,var(--panel) calc(var(--alpha)*100%),transparent);  }
-  .app { height:100dvh; display:flex; } .spacer { flex:1; } .eyebrow { font-size:10px; font-weight:650; letter-spacing:1.7px; text-transform:uppercase; color:var(--muted); }
+  .app { height:calc(100dvh / var(--ui-css-zoom, 1)); display:flex; } .spacer { flex:1; } .eyebrow { font-size:10px; font-weight:650; letter-spacing:1.7px; text-transform:uppercase; color:var(--muted); }
   #sidebar {  flex:0 0 258px; border-inline-end:1px solid var(--border); display:flex; flex-direction:column;  z-index:40; }
   .brand { display:flex; align-items:center;   } .brand-mark { display:grid; place-items:center;   color:var(--accent); }
   .brand-mark svg {   stroke-width:1.5; } .brand h1 { margin:0;    line-height:1.15; } .brand h1 span { font-weight:400; color:var(--muted); } .brand .eyebrow { margin-top:5px; font-size:8px; letter-spacing:1.8px; }

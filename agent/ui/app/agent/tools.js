@@ -160,12 +160,18 @@
       applyWidth();syncFullscreenButton();
       if(open){requestAnimationFrame(()=>syncBounds());setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},70);}
     }
+    // The page's CSS pixels in window (logical) pixels: with the interface scale applied as the webview's own
+    // zoom, one CSS pixel covers __valNativeZoom logical pixels of the window the browser tab is placed in.
+    function windowBox(rect){
+      const z=Number(window.__valNativeZoom)||1;
+      return {x:rect.left*z,y:rect.top*z,w:rect.width*z,h:rect.height*z};
+    }
     async function syncBounds(){
       const tab=active();
       if(!open||!tab||!tab.view||!hasTauri())return;
       const rect=page.getBoundingClientRect();
       if(rect.width<40||rect.height<40)return;
-      try{await tauri('browser_tab_bounds',{label:tab.label,x:rect.left,y:rect.top,w:rect.width,h:rect.height});}catch{}
+      try{await tauri('browser_tab_bounds',{label:tab.label,...windowBox(rect)});}catch{}
     }
     function syncSoon(){clearTimeout(boundsTimer);boundsTimer=setTimeout(syncBounds,70);}
     function renderTabs(){
@@ -312,7 +318,7 @@
       const rect=page.getBoundingClientRect();
       try{
         if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url});
-        else{await tauri('browser_tab_open',{label:tab.label,url,x:rect.left,y:rect.top,w:rect.width,h:rect.height});tab.view=true;}
+        else{await tauri('browser_tab_open',{label:tab.label,url,...windowBox(rect)});tab.view=true;}
         await waitReady(tab);await refreshTab(tab);record(tab.url,tab.title);setStatus('');setState('Abierta');syncBounds();
         return true;
       }catch(error){

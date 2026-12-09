@@ -28,16 +28,25 @@ window.VALPalette=(()=>{
   const STYLE_PRESETS={
     liquid:{blur:12,alpha:40,composerAlpha:40,drawerAlpha:60,radius:20,border:18,shadow:36,messageRadius:14,composerRadius:22},
     soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:0,shadow:24,messageRadius:12,composerRadius:16},
-    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:3,border:30,shadow:0,messageRadius:12,composerRadius:12}};
-  function applyStylePreset(style){
+    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:3,border:30,shadow:0,messageRadius:12,composerRadius:12},
+    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:6,border:18,shadow:0,messageRadius:4,composerRadius:6,font:'mono',lineHeight:160}};
+  const CLI_TONES={
+    night:{accent:'#8b8cf8',bg:'#000000',panel:'#090a0f',text:'#e6e8f0',codeBg:'#0c0e16',userBg:'#0b0c12',g1:'#8b8cf8',g2:'#1a1b2e',g3:'#000000',gradient:'none',strength:0},
+    day:{accent:'#5b5ce6',bg:'#fafafa',panel:'#ffffff',text:'#181a24',codeBg:'#f0f1f6',userBg:'#f3f4fa',g1:'#5b5ce6',g2:'#e5e7f5',g3:'#fafafa',gradient:'none',strength:0}};
+  function applyStylePreset(style,previousStyle){
     const preset=STYLE_PRESETS[style];if(!preset||typeof TH!=='object')return;
-    for(const mode of ['night','day'])if(TH[mode])Object.assign(TH[mode],preset);
+    if(style==='cli')TH.mode='night';
+    for(const mode of ['night','day'])if(TH[mode]){
+      Object.assign(TH[mode],preset);
+      if(style==='cli')Object.assign(TH[mode],CLI_TONES[mode]);
+      else if(previousStyle==='cli'){TH[mode].font='system';if(palettes[current.palette])Object.assign(TH[mode],tone(current.palette,mode));}
+    }
     if(typeof applyTheme==='function')applyTheme();
     if(typeof syncThemeControls==='function')syncThemeControls();
     const status=document.getElementById('decoIconStatus');
     if(status)status.textContent=uiText('Estilo aplicado. Puedes afinar la transparencia, el desenfoque, los bordes, la sombra y la redondez en Colores y en Distribución y formas.');
   }
-  function normalize(value={}){const d={...defaults,...value};delete d.background;delete d.liquidLevel;d.style='none';d.palette=[...keys,'custom'].includes(d.palette)?d.palette:'gold';d.logo=keys.includes(d.logo)?d.logo:'gold';d.appIcon=['follow',...keys].includes(d.appIcon)?d.appIcon:'follow';d.amoled=d.amoled===true;d.showGreeting=d.showGreeting!==false;d.logoSize=Math.round(Math.max(64,Math.min(360,Number(d.logoSize)||216)));d.uiStyle=['liquid','soft','deco'].includes(d.uiStyle)?d.uiStyle:'liquid';d.buttonStyle=d.buttonStyle==='outline'?'outline':'tint';return d;}
+  function normalize(value={}){const d={...defaults,...value};delete d.background;delete d.liquidLevel;d.style='none';d.palette=[...keys,'custom'].includes(d.palette)?d.palette:'gold';d.logo=keys.includes(d.logo)?d.logo:'gold';d.appIcon=['follow',...keys].includes(d.appIcon)?d.appIcon:'follow';d.amoled=d.amoled===true;d.showGreeting=d.showGreeting!==false;d.logoSize=Math.round(Math.max(64,Math.min(360,Number(d.logoSize)||216)));d.uiStyle=['liquid','soft','deco','cli'].includes(d.uiStyle)?d.uiStyle:'liquid';d.buttonStyle=d.buttonStyle==='outline'?'outline':'tint';return d;}
   function tone(id,mode){const [accent,bg,panel,text,codeBg,userBg]=palettes[id][mode];return {accent,bg,panel,text,codeBg,userBg,g1:accent,g2:panel,g3:bg,gradient:'none',strength:0};}
   const toneFields=['accent','bg','panel','text','codeBg','userBg','g1','g2','g3','gradient','strength'];
   function rememberPalette(){
@@ -98,7 +107,7 @@ window.VALPalette=(()=>{
   function choose(id,interactive=false){
     if(!palettes[id])return;if(id===current.palette)return;
     const prevLogo=current.logo,prevIcon=effectiveIcon(current);
-    rememberPalette();
+    if(current.uiStyle!=='cli')rememberPalette();
     const isLight=palettes[id].surface==='light';
     let amoled=current.amoled;
     if(isLight){amoled=false;TH.mode='day';}
@@ -111,7 +120,7 @@ window.VALPalette=(()=>{
   function resetPalette(id){if(!palettes[id])return;rememberPalette();const saved={...(current.paletteThemes||{})};delete saved[id];current={...current,paletteThemes:saved};if(id===current.palette){for(const mode of ['night','day'])Object.assign(TH[mode],tone(id,mode));current.color=TH[TH.mode].accent;applyTheme();syncThemeControls();}apply(current);persist();}
   function setup(){
     const host=document.getElementById('settings-appearance'),section=document.createElement('section');section.id='paletteSettings';section.className='palette-settings';
-    section.innerHTML='<div class="deco-collection-heading"><h4>Colores y logotipos</h4></div><div id="decoThemeMode"></div><div id="decoPaletteGrid" role="group" aria-label="Colores y logotipos"></div><div id="decoRestartNotice" class="deco-restart-notice" hidden><span>Reinicia V-Agent para aplicar los nuevos logotipos.</span><button id="decoRestartNow" type="button" class="soft-btn primary">Reiniciar ahora</button></div><div class="setting-row app-icon-setting"><label for="decoAppIcon">Icono de la aplicación</label><select id="decoAppIcon"><option value="follow">Seguir el logo elegido</option></select></div><div class="setting-row"><label for="decoUiStyle">Estilo de la interfaz</label><select id="decoUiStyle"><option value="liquid">Cristal líquido</option><option value="soft">Suave</option><option value="deco">Art Déco</option></select></div><div class="setting-row"><label for="decoButtonStyle">Botones</label><select id="decoButtonStyle"><option value="tint">Con tinte suave</option><option value="outline">Con borde</option></select></div><p id="decoIconStatus" class="mini" role="status"></p><p class="mini" id="decoSaveState" role="status"></p>';
+    section.innerHTML='<div class="deco-collection-heading"><h4>Colores y logotipos</h4></div><div id="decoThemeMode"></div><div id="decoPaletteGrid" role="group" aria-label="Colores y logotipos"></div><div id="decoRestartNotice" class="deco-restart-notice" hidden><span>Reinicia V-Agent para aplicar los nuevos logotipos.</span><button id="decoRestartNow" type="button" class="soft-btn primary">Reiniciar ahora</button></div><div class="setting-row app-icon-setting"><label for="decoAppIcon">Icono de la aplicación</label><select id="decoAppIcon"><option value="follow">Seguir el logo elegido</option></select></div><div class="setting-row"><label for="decoUiStyle">Estilo de la interfaz</label><select id="decoUiStyle"><option value="liquid">Cristal líquido</option><option value="soft">Suave</option><option value="deco">Art Déco</option><option value="cli">Terminal</option></select></div><div class="setting-row"><label for="decoButtonStyle">Botones</label><select id="decoButtonStyle"><option value="tint">Con tinte suave</option><option value="outline">Con borde</option></select></div><p id="decoIconStatus" class="mini" role="status"></p><p class="mini" id="decoSaveState" role="status"></p>';
     host.querySelector('h3').after(section);const modes=host.querySelector('.mode-toggle');if(modes)section.querySelector('#decoThemeMode').append(modes);
     const gridHost=section.querySelector('#decoPaletteGrid');
     const iconSelect=document.getElementById('decoAppIcon');
@@ -147,9 +156,9 @@ window.VALPalette=(()=>{
     for(const [id,key] of Object.entries({decoAppIcon:'appIcon',decoUiStyle:'uiStyle',decoButtonStyle:'buttonStyle'})){
       const input=document.getElementById(id);
       input.onchange=()=>{
-        const prevIcon=effectiveIcon(current);
+        const prevIcon=effectiveIcon(current),prevStyle=current.uiStyle;
         apply({...current,[key]:input.value});persist();
-        if(key==='uiStyle')applyStylePreset(input.value);
+        if(key==='uiStyle')applyStylePreset(input.value,prevStyle);
         if(key==='appIcon'&&effectiveIcon(current)!==prevIcon)promptLogoRestart();
       };
     }
