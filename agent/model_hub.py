@@ -325,7 +325,7 @@ class Downloads:
             raise ValueError('Ese archivo no está en el repositorio.')
         # Another published version of a part (e.g. a more precise n-gram table): downloaded instead of the part, and
         # kept under its own published name, so several versions can sit side by side and each says what it is.
-        # The model is then loaded with it through a model profile (see desktop_runtime.hub_register), never by
+        # The model is then loaded with it as a combined model (see desktop_runtime.hub_register), never by
         # renaming it to the part's name.
         parts, chosen = [dict(part) for part in group['parts']], []
         for value in (swaps or []):
@@ -334,7 +334,6 @@ class Downloads:
             if match is None:
                 raise ValueError('Esa versión de la parte no es de este modelo.')
             swap, option = match
-            original = parts[swap['part'] - 1]
             parts[swap['part'] - 1] = {'name': option['name'], 'size': option['size'], 'sha256': option.get('sha256'),
                                        'save_as': Path(option['name']).name, 'replaces': swap['part']}
             chosen.append(option['name'])
