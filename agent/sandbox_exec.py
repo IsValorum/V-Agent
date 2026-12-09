@@ -136,7 +136,9 @@ def _launch(root,command,timeout):
     fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix='.cmd',dir=root)
     try:
         with os.fdopen(fd,'w',encoding='utf-8',newline='\r\n') as file:
-            file.write('@echo off\nchcp 65001 >nul\n'+command+'\n')
+            # The same batch file as Full PC: loops typed as at the prompt (for %i) work, and the exit code is kept.
+            from shell_hygiene import batch_script
+            file.write(batch_script(command).replace('\r\n','\n'))
         config=_config(root,Path(name),timeout)
         payload=base64.b64encode(json.dumps(config,ensure_ascii=False).encode('utf-8')).decode('ascii')
         with tempfile.TemporaryFile() as stdout_file,tempfile.TemporaryFile() as stderr_file:
@@ -153,7 +155,13 @@ def _launch(root,command,timeout):
                 import shell_hygiene
                 stream.seek(0);data=stream.read(64001)
                 return shell_hygiene.decode(data[:64000])+('\n[Output truncated.]' if len(data)>64000 else '')
-            return proc.returncode,read(stdout_file),read(stderr_file)
+            out,err=read(stdout_file),read(stderr_file)
+            # The isolation runtime reports its own time limit as JSON ("script timed out after 5000ms"): said as the
+            # same plain timeout Full PC gives, so the model knows to raise timeout or split the work.
+            if '"backend_error"' in err and 'timed out' in err:
+                raise TimeoutError(f'Timed out ({timeout}s): the command was stopped. Pass a larger timeout (up to 300) or split the work.'
+                                   +('\n[partial stdout]\n'+out if out.strip() else ''))
+            return proc.returncode,out,err
     finally:
         try:os.unlink(name)
         except FileNotFoundError:pass

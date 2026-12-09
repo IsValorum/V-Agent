@@ -646,7 +646,9 @@ function fitComposerRow(){
   const row=document.querySelector('.composer-tools');if(!row)return;
   const sides=[document.getElementById('composerLeft'),document.getElementById('composerRight')].filter(Boolean);
   const overflowing=()=>sides.some(side=>side.scrollWidth>side.clientWidth+1)||row.scrollWidth>row.clientWidth+1;
-  const steps=['scope','ctx','tools','response','model'],applied=[];   // the model name shortens last
+  // The access label goes last (before the model name): it says what the agent may do, and it is longer in other
+  // languages ("Sandbox · Preguntar" was the first thing dropped in Spanish while the context numbers stayed).
+  const steps=['ctx','tools','response','scope','model'],applied=[];   // the model name shortens last
   row.dataset.fit='';
   for(const step of steps){if(!overflowing())break;applied.push(step);row.dataset.fit=applied.join(' ');}
   // With the word hidden the button would be announced as just its number, so it keeps a name of its own.

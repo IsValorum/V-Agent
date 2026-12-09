@@ -171,12 +171,20 @@ def read_public_page(url, find_in_page=None):
             elif looks_html:
                 text = trafilatura.extract(raw, url=current, output_format='markdown',
                                            include_links=settings['include_links'], include_tables=settings['include_tables'])
-                if not text:
-                    from bs4 import BeautifulSoup
-                    page = BeautifulSoup(raw, 'html.parser')
-                    for tag in page(['script', 'style', 'nav', 'footer']):
-                        tag.decompose()
-                    text = page.get_text('\n', strip=True)
+                from bs4 import BeautifulSoup
+                page = BeautifulSoup(raw, 'html.parser')
+                title = (page.title.get_text(' ', strip=True) if page.title else '')[:200]
+                for tag in page(['script', 'style', 'nav', 'footer']):
+                    tag.decompose()
+                visible = page.get_text('\n', strip=True)
+                # The main-content extractor keeps only the "article": on a short page it dropped the heading and the
+                # links (example.com came back as one sentence, without "Example Domain").  A short page is given
+                # whole; any page starts with its title.
+                if not text or (len(visible) < 4000 and len(text) < 0.6 * len(visible)):
+                    text = visible
+                core_title = re.split(r'\s+[-|–—·]\s+', title)[0] if title else ''
+                if title and core_title.lower() not in str(text)[:400].lower():
+                    text = '# ' + title + '\n\n' + str(text)
             else:
                 # requests assumes ISO-8859-1 for text/* without a charset, which garbled UTF-8 (most of the web)
                 # in plain text, JSON and source files: only a declared charset is trusted.

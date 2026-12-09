@@ -206,17 +206,24 @@ class AccessPolicy:
         return candidate
 
     def check_tool(self, name, args, full_access=False):
+        import core_lock
         if name == 'fs_copy':
             # Dos rutas en la misma llamada: ambas pasan por el mismo confine, si no el modelo
             # podria leer fuera de la carpeta de trabajo "copiando" hacia dentro.
             src = next((args.get(k) for k in ('desde', 'source', 'src', 'from') if args.get(k) is not None), None)
             dst = next((args.get(k) for k in ('destino', 'destination', 'dest', 'to') if args.get(k) is not None), None)
-            self.path(src, full_access, 'source')
-            self.path(dst, full_access, 'destination')
-        elif name in ('fs_list', 'fs_read', 'doc_read', 'fs_write', 'fs_edit', 'web_render', 'fs_search'):
-            self.path(args.get('path') or '.', full_access)
+            core_lock.check_read(self.path(src, full_access, 'source'))
+            core_lock.check_write(self.path(dst, full_access, 'destination'))
+        elif name in ('fs_write', 'fs_edit'):
+            core_lock.check_write(self.path(args.get('path') or '.', full_access))
+        elif name in ('fs_list', 'fs_read', 'doc_read', 'web_render', 'fs_search'):
+            core_lock.check_read(self.path(args.get('path') or '.', full_access))
         elif name == 'fs_manage':
-            self.path(args.get('path'), full_access)
-            if args.get('destination'):self.path(args.get('destination'), full_access)
+            # stat only reads; every other action changes the path (and the destination of a copy or move).
+            source = self.path(args.get('path'), full_access)
+            core_lock.check_read(source) if args.get('action') == 'stat' else core_lock.check_write(source)
+            if args.get('destination'):core_lock.check_write(self.path(args.get('destination'), full_access))
+        elif name == 'file_history' and args.get('revision'):
+            core_lock.check_write(self.path(args.get('path'), full_access))
         # shell_run is permitted here only because the worker itself enforces
         # the verified OS-isolated runner when no full-access key is present.

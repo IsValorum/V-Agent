@@ -71,6 +71,7 @@ class FileVersions:
             try:os.replace(temporary,path)
             finally:
                 if os.path.exists(temporary):os.unlink(temporary)
-        return {'restored':row[0],'path':str(original),'diff':'\n'.join(difflib.unified_diff(current.decode('utf-8',errors='replace').splitlines(),row[1].decode('utf-8',errors='replace').splitlines(),fromfile='before',tofile='restored'))[:6000]}
+        # Restoring the state before the file existed deletes it: said plainly, not only as a diff to nothing.
+        return {'restored':row[0],'path':str(original),**({'deleted':True,'note':'This version is from before the file existed, so the file was deleted. Restore a newer version to bring it back.'} if not row[2] else {}),'diff':'\n'.join(difflib.unified_diff(current.decode('utf-8',errors='replace').splitlines(),row[1].decode('utf-8',errors='replace').splitlines(),fromfile='before',tofile='restored'))[:6000]}
 
 VERSIONS=FileVersions()

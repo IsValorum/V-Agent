@@ -4,6 +4,8 @@
 const combined={items:[],first:[],second:[],editing:'',named:false,busy:false};
 const PICK_OTHER='__pick__';
 function combinedSize(value){return typeof value==='number'&&value>0?memoryGiB(value):'';}
+// The folder of a file; for a file at the root of a drive that is 'C:\', not 'C:' (the current folder of drive C).
+function combinedFolderOf(path){const folder=String(path||'').replace(/[\\/][^\\/]*$/,'');return /^[A-Za-z]:$/.test(folder)?folder+'\\':folder;}
 function combinedFolderLabel(folder){const parts=String(folder||'').split(/[\\/]/).filter(Boolean);return parts.slice(-2).join(' / ')||folder;}
 function combinedFill(select,list,chosen,preferFolder){
   const groups=new Map();
@@ -36,7 +38,7 @@ function combinedSummary(){
   // Under each list, always visible: its size and the folder it is in (nothing hidden behind the pointer).
   for(const [id,entry] of [['#combineMainInfo',main],['#combineSecondInfo',second]]){
     const path=$(id.replace('Info','')).value,info=$(id);if(!info)continue;
-    const folder=entry?.folder||(path&&path!==PICK_OTHER?path.replace(/[\/][^\/]*$/,''):'');
+    const folder=entry?.folder||(path&&path!==PICK_OTHER?combinedFolderOf(path):'');
     info.textContent=path&&path!==PICK_OTHER?[entry?.size?combinedSize(entry.size):'',folder].filter(Boolean).join('  ·  '):'';
   }
   $('#combineSave').disabled=combined.busy||!$('#combineMain').value||!$('#combineSecond').value||!$('#combineName').value.trim();
@@ -114,7 +116,7 @@ async function combinedPick(select){
   try{
     const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'shard'}),signal:AbortSignal.timeout(310000)});
     if(!picked.path){select.value=keep;return;}
-    const folder=picked.path.replace(/[\\/][^\\/]*$/,'');
+    const folder=combinedFolderOf(picked.path);
     const main=select.id==='combineMain'?picked.path:$('#combineMain').value,second=select.id==='combineSecond'?picked.path:$('#combineSecond').value;
     await combinedLoad(folder);combinedDraw(main,second);
   }catch(error){select.value=keep;$('#combineStatus').textContent=uiText(error.message);}

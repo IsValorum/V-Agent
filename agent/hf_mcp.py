@@ -126,7 +126,10 @@ def call(name,args,policy=POLICY,full_access=False):
             raise ValueError("repo_id must be 'owner/name' (not a full URL), e.g. 'org/model'.")
         common={'repo_id':repo_id,'repo_type':kind,'revision':args.get('revision') or 'main'}
         if args.get('action') not in ('download','upload'):raise ValueError(f"action must be download or upload (got {args.get('action')!r}).")
+        import core_lock
+        core_lock.check_read(path)
         if args['action']=='download':
+            core_lock.check_write(path)   # downloads land in path: not into V-Agent's own MCP folders
             remote=str(args.get('filename') or '')
             # The file lands at path/filename: a name with .., a leading slash/backslash or a drive would write outside the working folder.
             if remote and (Path(remote).is_absolute() or bool(Path(remote).anchor) or remote.startswith(('/', '\\')) or ':' in remote or '..' in re.split(r'[\\/]',remote)):

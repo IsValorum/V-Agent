@@ -19,6 +19,7 @@
     if((m=text.match(/^([\d.,]+) tokens de contexto$/)))return m[1]+' '+t('tokens de contexto');
     if((m=text.match(/^Conectado · (\d+) herramientas$/)))return t('Conectado')+' · '+m[1]+' '+t('herramientas');
     if((m=text.match(/^(\d[\d.,]*) caracteres$/)))return m[1]+' '+t('caracteres');
+    if((m=text.match(/^(Windows no dejó enlazar las dos partes \(ni con enlace duro ni con enlace simbólico\)\.) (.+)$/)))return t(m[1])+' '+m[2];
     if((m=text.match(/^Ayuda: (.+)$/)))return L({en:'Help: ',pt:'Ajuda: ',fr:'Aide : ',de:'Hilfe: '})+t(m[1]);
     if((m=text.match(/^Configurar respuesta: (.+)$/)))return t('Respuesta')+': '+t(m[1]);
     if((m=text.match(/^Modelo: (.*)\. (.+)$/)))return t('Modelo')+': '+m[1]+'. '+t(m[2]);

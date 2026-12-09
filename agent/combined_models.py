@@ -63,19 +63,30 @@ def part_header(path):
     return _header(str(path), stat.st_size, stat.st_mtime_ns) if path.is_file() else None
 
 
-def candidates(folders, limit=3000):
+def folder_path(value):
+    """'C:' alone means the current folder of drive C, not its root: a part at the root of a drive came back as
+    'C:name.gguf'.  A drive letter alone is its root, and 'C:name' is 'C:\\name'."""
+    value = str(value or '').strip()
+    if re.fullmatch(r'[A-Za-z]:', value):
+        return value + os.sep
+    if re.match(r'[A-Za-z]:[^\\/]', value):
+        return value[:2] + os.sep + value[2:]
+    return value
+
+
+def candidates(folders, limit=3000, depth=2):
     """The split parts found in `folders` (and two levels of subfolders): {'first': [...], 'second': [...]}.
 
     Each entry: {'path', 'file', 'folder', 'size', 'count', 'architecture', 'name'}.  The first parts are the ones whose
     header says part 1; every other part (an n-gram table published apart included) is a second part."""
     first, second, seen, checked = [], [], set(), 0
     for folder in folders:
-        root = Path(folder)
+        root = Path(folder_path(folder))
         if not root.is_dir() or LINK_FOLDER in root.parts:
             continue
         stack = [(root, 0)]
         while stack and checked < limit:
-            current, depth = stack.pop()
+            current, level = stack.pop()
             try:
                 entries = sorted(current.iterdir(), key=lambda item: item.name.lower())
             except OSError:
@@ -84,8 +95,8 @@ def candidates(folders, limit=3000):
                 if item.name == LINK_FOLDER or item.name.startswith('.'):
                     continue
                 if item.is_dir():
-                    if depth < 2:
-                        stack.append((item, depth + 1))
+                    if level < depth:
+                        stack.append((item, level + 1))
                     continue
                 if not item.name.lower().endswith(SUFFIXES):
                     continue
@@ -118,8 +129,25 @@ def _hide(folder):
             pass
 
 
+def _link(source, link):
+    """A hard link, or a symbolic link where a hard link cannot be made (the part is on another disk): neither copies
+    anything.  Only when Windows refuses both is its own reason given."""
+    try:
+        os.link(source, link)
+        return
+    except OSError as error:
+        hard = error
+    try:
+        os.symlink(os.path.abspath(source), link)
+    except OSError as error:
+        reasons = ' / '.join(dict.fromkeys((getattr(e, 'strerror', '') or str(e)).strip() for e in (hard, error)))
+        # A fixed sentence the interface translates, then Windows' own words (already in the system language).
+        raise ValueError('Windows no dejó enlazar las dos partes (ni con enlace duro ni con enlace simbólico). '
+                         + Path(source).name + ': ' + reasons) from None
+
+
 def _links(main, second, ident):
-    """Hard links of the two parts with a split model's names, in a hidden folder beside the main part."""
+    """Links of the two parts with a split model's names, in a hidden folder beside the main part."""
     root = Path(main).parent / LINK_FOLDER
     folder = root / ident
     folder.mkdir(parents=True, exist_ok=True)
@@ -127,14 +155,13 @@ def _links(main, second, ident):
     first = folder / f'{ident}-00001-of-00002.gguf'
     other = folder / f'{ident}-00002-of-00002.gguf'
     for link, source in ((first, main), (other, second)):
-        if link.exists():
+        if link.exists() or link.is_symlink():
             link.unlink()
         try:
-            os.link(source, link)
-        except OSError:
+            _link(source, link)
+        except ValueError:
             shutil.rmtree(folder, ignore_errors=True)
-            raise ValueError('Las dos partes tienen que estar en el mismo disco para combinarlas sin copiar nada. '
-                             'Mueve una de ellas al disco de la otra.') from None
+            raise
     return first
 
 
@@ -185,7 +212,7 @@ def save(name, main, second, ident=None):
     name = str(name or '').strip()[:120]
     if not name:
         raise ValueError('Escribe un nombre para el modelo combinado.')
-    main, second = Path(str(main or '')), Path(str(second or ''))
+    main, second = Path(folder_path(main)) if main else Path(''), Path(folder_path(second)) if second else Path('')
     for path in (main, second):
         if not str(path) or not path.is_file():
             raise ValueError('El archivo elegido no existe: ' + (str(path) or '—'))

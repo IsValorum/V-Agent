@@ -16,11 +16,11 @@ function syncFunctionControls(){
 }
 function syncAgentModeSeat(){
   const key=agentModeKey(),meta=AGENT_MODES[key],button=document.getElementById('agentModeBtn');
-  if(button){const label=document.getElementById('agentModeLabel');if(label)label.textContent=uiText(meta.name);button.dataset.mode=key;button.title=uiText(meta.desc);button.disabled=!!(busy||engineBusy);button.setAttribute('aria-label',uiText('Modo del agente')+': '+uiText(meta.name)+'. '+uiText('Cambiar modo'));}
+  if(button){const label=document.getElementById('agentModeLabel');if(label)label.textContent=uiText(meta.name);button.dataset.mode=key;button.title=uiText(meta.desc);button.disabled=!!busy;button.setAttribute('aria-label',uiText('Modo del agente')+': '+uiText(meta.name)+'. '+uiText('Cambiar modo'));}
   const menu=document.getElementById('agentModeMenu');
   if(menu)for(const item of menu.querySelectorAll('[data-mode]'))item.setAttribute('aria-checked',String(item.dataset.mode===key));
   const select=document.getElementById('agentProfile');if(select&&select.value!==key){select.value=key;select.dispatchEvent(new Event('val-profile-restored'));}
-  for(const option of document.querySelectorAll('#agentModeSegments button')){option.setAttribute('aria-pressed',String(option.dataset.agentMode===key));option.disabled=!!(busy||engineBusy);}
+  for(const option of document.querySelectorAll('#agentModeSegments button')){option.setAttribute('aria-pressed',String(option.dataset.agentMode===key));option.disabled=!!busy;}
   // Chat mode works with no folder, no access level and no tools but web search: those controls are locked
   // (and their menus closed) so the globe button is the only switch left, with the reason in their title.
   const chat=key==='text';
@@ -48,7 +48,8 @@ function showAgentModeWarning(){
   });
 }
 async function setAgentMode(key,options={}){
-  if(!AGENT_MODES[key]||busy||engineBusy)return false;
+  // A model loading does not block a mode change: the mode only shapes the next message (read per request).
+  if(!AGENT_MODES[key]||busy)return false;
   if(key==='advanced'&&!options.silent&&!await showAgentModeWarning())return false;
   S.agentProfile=key;
   saveSettings();syncFunctionControls();syncServerSwitches();syncAgentControls();syncAgentModeSeat();

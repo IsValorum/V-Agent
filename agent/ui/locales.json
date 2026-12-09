@@ -41834,21 +41834,6 @@
     "tr": "Birleşik model için bir ad yaz.",
     "ar": "اكتب اسمًا للنموذج المدمج."
   },
-  "Las dos partes tienen que estar en el mismo disco para combinarlas sin copiar nada. Mueve una de ellas al disco de la otra.": {
-    "en": "Both parts must be on the same drive to combine them without copying anything. Move one of them to the other's drive.",
-    "pt": "As duas partes precisam estar no mesmo disco para combiná-las sem copiar nada. Mova uma delas para o disco da outra.",
-    "fr": "Les deux parties doivent être sur le même disque pour les combiner sans rien copier. Déplacez l’une d’elles sur le disque de l’autre.",
-    "de": "Beide Teile müssen auf demselben Laufwerk liegen, um sie ohne Kopie zu kombinieren. Verschiebe einen auf das Laufwerk des anderen.",
-    "ja": "何もコピーせずに結合するには、2つの部分が同じドライブにある必要があります。どちらかをもう一方のドライブに移動してください。",
-    "zh": "两个部分必须位于同一磁盘,才能在不复制的情况下组合。请将其中一个移到另一个所在的磁盘。",
-    "ko": "복사 없이 합치려면 두 파트가 같은 드라이브에 있어야 합니다. 하나를 다른 파트의 드라이브로 옮기세요.",
-    "hi": "कुछ भी कॉपी किए बिना जोड़ने के लिए दोनों भाग एक ही ड्राइव पर होने चाहिए। किसी एक को दूसरे की ड्राइव पर ले जाएँ।",
-    "id": "Kedua bagian harus berada di drive yang sama agar dapat digabung tanpa menyalin. Pindahkan salah satunya ke drive yang lain.",
-    "vi": "Hai phần phải nằm trên cùng một ổ đĩa để ghép mà không sao chép. Hãy chuyển một phần sang ổ của phần kia.",
-    "th": "ทั้งสองส่วนต้องอยู่ในไดรฟ์เดียวกันจึงจะรวมได้โดยไม่ต้องคัดลอก ย้ายส่วนหนึ่งไปไว้ไดรฟ์เดียวกับอีกส่วน",
-    "tr": "Hiçbir şey kopyalamadan birleştirmek için iki parça aynı sürücüde olmalı. Birini diğerinin sürücüsüne taşı.",
-    "ar": "يجب أن يكون الجزآن على القرص نفسه لدمجهما دون نسخ. انقل أحدهما إلى قرص الآخر."
-  },
   "Ese modelo combinado ya no existe.": {
     "en": "That combined model no longer exists.",
     "pt": "Esse modelo combinado não existe mais.",
@@ -41983,5 +41968,20 @@
     "th": "ยังไม่มีรุ่นสำเร็จรูปที่เข้ากันได้เผยแพร่",
     "tr": "Uyumlu hazır derleme yayımlanmamış.",
     "ar": "لا يوجد إصدار جاهز متوافق منشور."
+  },
+  "Windows no dejó enlazar las dos partes (ni con enlace duro ni con enlace simbólico).": {
+    "en": "Windows did not allow linking the two parts (neither a hard link nor a symbolic link).",
+    "pt": "O Windows não permitiu vincular as duas partes (nem com link físico nem com link simbólico).",
+    "fr": "Windows n’a pas permis de lier les deux parties (ni par lien physique ni par lien symbolique).",
+    "de": "Windows hat das Verknüpfen der beiden Teile nicht erlaubt (weder per Hardlink noch per symbolischem Link).",
+    "ja": "Windows が 2 つの部分のリンクを許可しませんでした (ハードリンクでもシンボリックリンクでも不可)。",
+    "zh": "Windows 不允许链接这两个部分(硬链接和符号链接都不行)。",
+    "ko": "Windows가 두 파트의 연결을 허용하지 않았습니다(하드 링크와 심볼릭 링크 모두 불가).",
+    "hi": "Windows ने दोनों भागों को लिंक करने नहीं दिया (न हार्ड लिंक से, न सिम्बॉलिक लिंक से)।",
+    "id": "Windows tidak mengizinkan menautkan kedua bagian (baik dengan hard link maupun symbolic link).",
+    "vi": "Windows không cho phép liên kết hai phần (cả liên kết cứng lẫn liên kết tượng trưng).",
+    "th": "Windows ไม่อนุญาตให้ลิงก์ทั้งสองส่วน (ทั้งฮาร์ดลิงก์และลิงก์สัญลักษณ์)",
+    "tr": "Windows iki parçayı bağlamaya izin vermedi (ne sabit bağlantı ne de sembolik bağlantı ile).",
+    "ar": "لم يسمح Windows بربط الجزأين (لا برابط ثابت ولا برابط رمزي)."
   }
 }

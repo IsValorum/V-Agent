@@ -21,6 +21,15 @@
       v-agent-notifications.json and .sig, in the same folder. With --upload they are published to the
       GitHub release tagged `notifications`, which every V-Agent reads (agent/notifications.py).
       The revision must be higher than the published one; without --revision it is read and raised by one.
+
+  python scripts/release.py --unlock-core [--hours H] [--data FOLDER]
+      Unlock V-Agent's built-in MCP servers (agent/core_lock.py) with the signing key: their source files in
+      this checkout stop being read-only, and an unlock signed with the key is written to the V-Agent data
+      folder (default %LOCALAPPDATA%/V-Agent-Data), where it lets the file tools change them for H hours
+      (default 2) and then expires by itself. Custom MCP servers and plugins are never locked.
+
+  python scripts/release.py --lock-core [--data FOLDER]
+      Lock them again now: the source files become read-only and the unlock is deleted.
 """
 import argparse
 import base64
@@ -175,6 +184,52 @@ def sign_notices(source, revision, upload):
     print('Published revision %s to the "notifications" release of %s.' % (revision, repository))
 
 
+def _core_files():
+    sys.path[:0] = [str(ROOT / 'agent'), str(ROOT)]
+    from core_lock import CORE_FILES
+    return [ROOT / name for name in CORE_FILES]
+
+
+def _data_folder(data):
+    import os
+    return Path(data or Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'V-Agent-Data').resolve()
+
+
+def unlock_core(hours, data):
+    """Unlocking needs the signing key: the unlock file is signed with it and V-Agent checks the signature."""
+    import stat
+    import time
+    private = load_private()
+    if public_b64(private) not in UPDATES.read_text(encoding='utf-8'):
+        sys.exit('The embedded public key does not match your private key: V-Agent would not accept this unlock.')
+    if not 0 < hours <= 72:
+        sys.exit('--hours must be between 0 and 72.')
+    for path in _core_files():
+        if path.exists():
+            path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    folder = _data_folder(data) / 'settings'
+    folder.mkdir(parents=True, exist_ok=True)
+    expires = time.time() + hours * 3600
+    body = json.dumps({'product': 'V-Agent', 'purpose': 'core-mcp-unlock', 'expires': expires}, indent=2).encode('utf-8')
+    (folder / 'core-unlock.json').write_bytes(body)
+    (folder / 'core-unlock.json.sig').write_text(base64.b64encode(private.sign(body)).decode('ascii'), encoding='ascii')
+    print('Built-in MCP servers unlocked until %s (source files writable; V-Agent unlock in %s).'
+          % (time.strftime('%Y-%m-%d %H:%M', time.localtime(expires)), folder))
+
+
+def lock_core(data):
+    import stat
+    locked = 0
+    for path in _core_files():
+        if path.exists():
+            path.chmod(stat.S_IREAD)
+            locked += 1
+    folder = _data_folder(data) / 'settings'
+    for name in ('core-unlock.json', 'core-unlock.json.sig'):
+        (folder / name).unlink(missing_ok=True)
+    print('Built-in MCP servers locked: %d source files read-only, V-Agent unlock removed from %s.' % (locked, folder))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--init-key', action='store_true')
@@ -184,6 +239,10 @@ if __name__ == '__main__':
     parser.add_argument('--notices', help='JSON file with the notices to publish (see agent/notifications.py)')
     parser.add_argument('--upload', action='store_true', help='with --notices: publish them to the notifications release')
     parser.add_argument('--revision', type=int)
+    parser.add_argument('--unlock-core', action='store_true', help='unlock the built-in MCP servers (needs the signing key)')
+    parser.add_argument('--lock-core', action='store_true', help='lock the built-in MCP servers again')
+    parser.add_argument('--hours', type=float, default=2.0, help='with --unlock-core: how long the unlock lasts')
+    parser.add_argument('--data', help='V-Agent data folder (default %%LOCALAPPDATA%%/V-Agent-Data)')
     args = parser.parse_args()
     if args.init_key:
         init_key()
@@ -192,6 +251,10 @@ if __name__ == '__main__':
     elif args.components:
         if not args.revision:sys.exit('--revision N is required (higher than the last published one).')
         sign_components(args.components, args.revision, args.notes)
+    elif args.unlock_core:
+        unlock_core(args.hours, args.data)
+    elif args.lock_core:
+        lock_core(args.data)
     elif args.notices:
         sign_notices(args.notices, args.revision, args.upload)
     else:

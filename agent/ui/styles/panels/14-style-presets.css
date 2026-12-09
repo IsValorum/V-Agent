@@ -345,7 +345,7 @@
 
 /* Composer buttons stay on one row, always (a narrow window wrapped "Sandbox - Ask" onto a second row). When the
    buttons do not fit, fitComposerRow() (composer.js) drops labels in order of importance, leaving their icons:
-   access label, context numbers, "Tools" word, reply setting; the model name shortens last. Nothing wraps, whatever
+   context numbers, "Tools" word, reply setting, access label; the model name shortens last. Nothing wraps, whatever
    the user dragged to the right side: only the left side shrinks, so the send button is never cut off. */
 #composerLeft,#composerRight{flex-wrap:nowrap!important;}
 #composerLeft{overflow:hidden;}

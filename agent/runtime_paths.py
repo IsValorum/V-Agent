@@ -230,7 +230,15 @@ def bootstrap():
     for name,entry in servers.items():
         prior=existing.setdefault('mcpServers',{}).get(name,{})
         bundled=not prior or prior.get('_val_bundled') or 'VALHarness' in prior.get('command','')
-        if bundled:existing['mcpServers'][name]={**prior,**entry,'_val_bundled':True}
+        # The built-in servers are locked (core_lock): every start writes their entry back as shipped, so an
+        # edited mcp.json cannot change how they run.  Only a signed unlock keeps hand-made changes.
+        try:
+            import core_lock
+            keep=core_lock.unlocked()
+        except Exception:
+            keep=False
+        if not keep:existing['mcpServers'][name]={**entry,'_val_bundled':True}
+        elif bundled:existing['mcpServers'][name]={**prior,**entry,'_val_bundled':True}
     mcp.write_text(json.dumps(existing,indent=2),encoding='utf8')
     empty=DATA_ROOT/'engine-mcp.json'
     if not empty.exists():empty.write_text('{"mcpServers":{}}',encoding='utf8')

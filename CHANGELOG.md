@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.25
+
+Mode and approval changes while a model loads, locked built-in MCP servers, and fixes found by testing every MCP for real.
+
+- **Composer:** the agent mode (Chat, Light, Standard, Full) and the approval level (Always ask, Confirm changes, Automatic) can be changed while a model is loading; only a reply in progress still blocks them. The access label ("Sandbox · Ask") is now the last label hidden when the row is short of space, so it shows again in Spanish and other longer languages.
+- **Locked built-in MCP servers (`core_lock.py`):** the agent's file, download and Hugging Face tools can read V-Agent's own MCP servers but cannot change them, and their `mcp.json` entries are restored as shipped on every start. `scripts/release.py --unlock-core` / `--lock-core` unlock them for a limited time with the release signing key. Custom MCP servers and plugins are not affected, and MCP settings still apply live.
+- **MCP fixes:** `for %i` loops typed as at the prompt work in multi-line commands (Sandbox and Full PC); a Sandbox time limit is reported as a plain timeout; `web_visit` keeps the page title and gives short pages whole; restoring the version from before a file existed says the file was deleted.
+- **Combined models:** a part at the root of a drive (`C:`) is found and linked correctly, a hand-picked file only scans its own folder, parts on different disks are joined with a symbolic link, and any save failure shows its real reason instead of "Failed to fetch".
+
 ## 1.2.24
 
 End-to-end reliability across all bundled MCP servers, full adherence to *Settings → Tools*, and safer read/edit/diagnostic synergies.

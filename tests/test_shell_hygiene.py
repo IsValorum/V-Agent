@@ -49,10 +49,13 @@ class CleanTests(unittest.TestCase):
         for name in ('CI', 'PYTHONUTF8', 'PAGER'):
             self.assertNotIn(name, h.QUIET_ENV)
 
-    def test_for_loops_in_several_lines_need_double_percent(self):
-        self.assertIn('%%i', h.command_notes('for %i in (a b) do echo %i\necho end', 'cmd'))
-        self.assertEqual(h.command_notes('for %%i in (a b) do echo %%i\necho end', 'cmd'), '')
-        self.assertEqual(h.command_notes('for %i in (a b) do echo %i', 'cmd'), '')
+    def test_for_loops_typed_as_at_the_prompt_work_in_the_batch_file(self):
+        # Commands run as a batch file, where a loop variable is %%i: %i is doubled, no note needed.
+        self.assertIn('for %%i in (a b) do echo %%i', h.batch_script('for %i in (a b) do echo %i\necho end'))
+        self.assertIn('for %%i in (a b) do echo %%i', h.batch_script('for %%i in (a b) do echo %%i'))
+        self.assertIn('echo %%a %%~na %%b', h.batch_script('for /f "tokens=1,2" %a in (x.txt) do echo %a %~na %b'))
+        self.assertIn('echo 50% & echo %PATH%', h.batch_script('echo 50% & echo %PATH%'))
+        self.assertEqual(h.command_notes('for %i in (a b) do echo %i\necho end', 'cmd'), '')
 
     def test_binary_and_utf16_output(self):
         self.assertTrue(h.decode(bytes(range(256)) * 40).startswith('[binary output: 10240 bytes not shown'))

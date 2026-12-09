@@ -653,9 +653,15 @@ def install(a):
                 if entry.get('path') and combined_models.LINK_FOLDER not in Path(entry['path']).parts:folders.append(str(Path(entry['path']).parent))
         except Exception:
             pass
-        if extra:folders.append(str(Path(extra)))
-        unique=list({os.path.normcase(str(Path(f))):str(Path(f)) for f in folders if f}.values())
+        unique=list({os.path.normcase(str(Path(combined_models.folder_path(f)))):str(Path(combined_models.folder_path(f))) for f in folders if f}.values())
         found=combined_models.candidates(unique)
+        if extra:
+            # The folder of a file picked by hand: only that folder. Its subfolders were searched too, and for a file at
+            # the root of a drive that meant the whole drive (slow).
+            more=combined_models.candidates([combined_models.folder_path(extra)],depth=0)
+            for key in ('first','second'):
+                known={os.path.normcase(e['path']) for e in found[key]}
+                found[key]+=[e for e in more[key] if os.path.normcase(e['path']) not in known]
         return {'items':listed,**found}
 
     hub_downloads=model_hub.Downloads(register=hub_register)
@@ -1181,10 +1187,16 @@ def install(a):
                             combined_models.delete(body.get('id'))
                             result=combined_payload()
                         elif action=='save':
+                          try:
                             previous=next((entry for entry in combined_models.listing() if entry['id']==body.get('id')),None) if body.get('id') else None
                             if previous and manager.loaded in combined_ids(previous):raise ValueError('Expulsa el modelo de la memoria antes de cambiarlo.')
                             entry=combined_models.save(body.get('name'),body.get('main'),body.get('second'),body.get('id') or None)
                             result={**combined_payload(),'saved':{**entry,'model':active_model_id(entry['model'])}}
+                          except (ValueError,OSError,KeyError,TypeError):raise
+                          except Exception as error:
+                            # Any other failure used to close the connection with no answer ("Failed to fetch").
+                            import traceback;traceback.print_exc()
+                            raise ValueError(f'{type(error).__name__}: {error}') from None
                         else:raise ValueError('Acción desconocida.')
                     elif self.path=='/api/harness/external/forget':
                         # «Quitar de la lista»: the files on disk always stay where they are.

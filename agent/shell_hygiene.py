@@ -125,8 +125,6 @@ def command_notes(command, shell):
             notes.append('cmd expands %NAME%, not $NAME (PowerShell: $env:NAME).')
         if re.search(r';\s+[A-Za-z.]', bare):  # "a; b" (bash); not PATH lists such as %PATH%;C:\tools
             notes.append('In cmd ";" does not separate commands: use & (always) or && (if the previous one succeeded).')
-        if '\n' in command.strip() and re.search(r'(?i)(?:^|\s)for\s+(?:/\w+\s+)*%[a-z]\b', command):
-            notes.append('Several lines run as a batch script: write for-loop variables as %%i, not %i.')
         if '/dev/null' in command:
             notes.append('Windows has no /dev/null: write NUL in its place (curl -o NUL ..., command 2> NUL).')
         # Same names, other programs: they "succeed" and print nothing useful (seen with a real model 2026-11-18).
@@ -195,10 +193,32 @@ def failure_hint(command, output, timed_out=False, sandboxed=False):
     return ''
 
 
+_FOR_VARIABLE = re.compile(r'(?i)\bfor\b(?:\s+/[a-z](?:\s+(?:"[^"]*"|[^\s%]+))?)*\s+(?<!%)%([a-z])\s+in\b')
+
+
+def _batch_for_variables(command):
+    """A loop typed as at the prompt (`for %i in (...) do echo %i`) fails in a batch file ("i was unexpected at
+    this time"), where the variable is written %%i: the command runs as a batch file, so each single-% loop
+    variable is doubled.  %%i already written and %PATH%-style variables are left alone."""
+    names = []
+    for match in _FOR_VARIABLE.finditer(command):
+        name = match.group(1)
+        names.append(name)
+        if re.search(r'(?i)\bfor\s+/f\b', match.group(0)):
+            # for /f "tokens=1,2" %a gives %b, %c... too: the following letters used in the command.
+            names += [chr(code) for code in range(ord(name) + 1, ord('z' if name.islower() else 'Z') + 1)
+                      if re.search(r'(?<!%)%(~[a-zA-Z$:]*)?' + chr(code) + r'(?![A-Za-z0-9_%])', command)]
+    for name in dict.fromkeys(names):
+        command = re.sub(r'(?<!%)%(~[a-zA-Z$:]*)?' + re.escape(name) + r'(?![A-Za-z0-9_%])',
+                         lambda m: '%%' + (m.group(1) or '') + name, command)
+    return command
+
+
 def batch_script(command):
     """A multi-line command for cmd as a batch file: `cmd /c` runs only the first line of a multi-line command
     line and reported success (seen 2026-11-18). UTF-8 from the second line on; ends with the last exit code."""
-    lines = command.replace('\r\n', '\n').strip('\n').split('\n')
+    command = _batch_for_variables(command.replace('\r\n', '\n'))
+    lines = command.strip('\n').split('\n')
     return '@echo off\r\nchcp 65001 >nul\r\n' + '\r\n'.join(lines) + '\r\nexit /b %errorlevel%\r\n'
 
 

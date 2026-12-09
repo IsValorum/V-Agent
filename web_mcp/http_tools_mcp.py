@@ -335,6 +335,8 @@ def download(url: str, path: str | None = None, headers: dict | None = None,
     timeout = max(1, min(int(timeout), 1800))
     max_bytes = max(1024, min(int(max_bytes), 2_000_000_000))
     destination = _target(path, _fallback_name(target))
+    import core_lock
+    core_lock.check_write(destination)   # a download cannot overwrite V-Agent's own MCP files either
     digest = hashlib.sha256()
     total = 0
     request_headers = _build_headers(headers)
