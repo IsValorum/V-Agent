@@ -209,7 +209,7 @@ def fit_output(result, limit, save):
         return result
     path = save(result)
     head, tail = int(limit * 0.35), int(limit * 0.55)
-    where = ('full output saved at %s: read parts of it with fs_read (offset) or search it with fs_search' % path
+    where = ('full output saved at %s: read it with fs_read (whole, or line/end_line) or search it with fs_search' % path
              if path else 'redirect the output to a file (command > out.txt) and read it with fs_read')
     return (result[:head] + '\n[... %d characters omitted; %s ...]\n' % (len(result) - head - tail, where)
             + result[-tail:])

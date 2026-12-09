@@ -2,7 +2,7 @@
 
 Herramientas (descripciones cortas a propósito, para no inflar el prompt):
   fs_list(path)                  lista una carpeta
-  fs_read(path, max_chars, offset)       lee un archivo de texto
+  fs_read(path, line, end_line)          lee un archivo de texto (entero, o esas lineas)
   fs_write(path, content)        escribe un archivo de texto (crear o reemplazar entero)
   fs_edit(path, old_text, new_text, all) cambia un bloque exacto de un archivo existente
   shell_run(command, timeout, shell) ejecuta cmd o PowerShell y devuelve la salida
@@ -49,18 +49,16 @@ from mcp_options import options
 TOOLS = [
     {"name":"project_map","description":"List project files and key symbols on demand, without reading whole files into context.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":[]}},
     {"name":"file_history","description":"List previous versions of a file, or restore one. Omit revision to list; use a listed revision ID to restore.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"}},"required":["path"]}},
-    {"name":"code_check","description":"Check a file without running it: syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). Languages without a compiler here get only a generic syntax read (ok:null, advisory). A directory lists the project's own checks without running them; run=true with a listed check ID runs one (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
+    {"name":"code_check","description":"Check a file without running it (omit check and run): syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). Languages without a compiler here get only a generic syntax read (ok:null, advisory). Directory: pass only path to list the project's own checks without running them; pass run=true with a listed check ID to run one (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
     {"name": "draft_resume", "description": "Resume the latest saved draft in this conversation without regenerating it. Takes no arguments.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "fs_list", "description": "List a directory.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Relative to the working folder (default .), or an absolute PC path when Full-PC access is enabled."}}}},
-    {"name": "fs_read", "description": "Read UTF-8 text. offset continues by character; line is a 1-based starting line, lines is the line count.",
+    {"name": "fs_read", "description": "Read UTF-8 text with numbered lines: the whole file, or only line to end_line.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. notes.txt), or an absolute PC path when Full-PC access is enabled. Must be a file; use fs_list for directories."},
-         "max_chars": {"type": "integer", "minimum": 1, "maximum": 7800, "description": "Characters per part; default 3000."},
-         "offset": {"type": "integer", "minimum": 0, "description": "Starting character offset; default 0."},
-         "line": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
-         "lines": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Number of lines; default 100."}},
+         "line": {"type": "integer", "minimum": 1, "description": "First line to show, 1-based. Omit (with end_line) for the whole file."},
+         "end_line": {"type": "integer", "minimum": 1, "description": "Last line to show (inclusive); default: the end of the file."}},
          "required": ["path"]}},
     {"name": "doc_read", "description": "Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, EPUB, RTF, HTML, XML and CSV.",
      "inputSchema": {"type": "object", "properties": {
@@ -161,7 +159,7 @@ TOOLS = [
          "command": {"type": "string", "description": "Command; may span lines."},
          "shell": {"type": "string", "enum": ["powershell","cmd"], "default": "powershell"},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds to wait; default 90."}},
-         "required": ["action"]}},
+         "required": []}},
 ]
 
 
@@ -347,7 +345,8 @@ def _job(job_id):
 def job_wait(args):
     """Until the job ends, `until` appears in its new output (a server's "ready" line), or the timeout."""
     job = _job(args.get("job_id"))
-    timeout = max(1, min(int(args.get("timeout") or 60), 600))
+    raw_timeout = args.get("timeout")
+    timeout = max(1, min(int(60 if raw_timeout is None else raw_timeout), 600))
     until = str(args.get("until") or "").strip().lower()
     deadline = time.monotonic() + timeout
     found = quiet = False
@@ -414,15 +413,20 @@ def job_stop(args):
         return json.dumps(_job_view(job), ensure_ascii=False)
 
 
-def ok(text):
-    cap=options('pc')['max_result_chars']
-    if len(text) > cap:
+def ok(text, cap=None):
+    # fs_read/doc_read pass cap=0: a file the model asked to read is never cut here.
+    cap=options('pc')['max_result_chars'] if cap is None else cap
+    if cap and len(text) > cap:
         # Cabeza y cola, como Goose/Crush: lo que suele importar de un comando que falla esta al
-        # principio (lo que intento) y al final (el error). Quedarse solo con la cabeza perdia justo
-        # la linea del fallo, y el modelo volvía a escribir el fichero entero "por si acaso".
-        cabeza = cap - 260
-        trozo = text[:cabeza] + "\n[truncated %d characters: continue with offset/line for that section]\n" % (
-            len(text) - cabeza - 200) + text[-200:]
+        # principio (lo que intento) y al final (el error). Compute the marker length first so
+        # len(trozo) <= cap (otherwise serve/mcp.py slices again and double-truncates).
+        tail = min(200, max(0, cap // 4))
+        marker_guess = "\n[... truncated %d characters ...]\n" % len(text)
+        cabeza = max(0, cap - tail - len(marker_guess))
+        omitted = max(0, len(text) - cabeza - tail)
+        marker = "\n[... truncated %d characters ...]\n" % omitted
+        cabeza = max(0, cap - tail - len(marker))
+        trozo = text[:cabeza] + marker + (text[-tail:] if tail else "")
         return {"content": [{"type": "text", "text": trozo}]}
     return {"content": [{"type": "text", "text": text}]}
 
@@ -476,7 +480,8 @@ def shell_run(args, policy=None):
         raise ValueError("command must contain a shell command.")
     mode = args.get("shell", "cmd")
     cwd = str(policy.root)
-    timeout = max(5, min(int(args.get("timeout") or options("pc")["command_timeout"]), 300))
+    raw_t = args.get("timeout")
+    timeout = max(5, min(int(options("pc")["command_timeout"] if raw_t is None else raw_t), 300))
     windows = os.environ.get("SystemRoot", r"C:\Windows")
     import shell_hygiene
     # The same command line as a background job (one place: cmd's code page and quoting, PowerShell's
@@ -569,9 +574,9 @@ def _busca(texto, viejo):
         if despojadas[inicio:inicio + k] == objetivo:
             a = sum(len(l) for l in lineas[:inicio])
             cubierto = "".join(lineas[inicio:inicio + k])
-            # El span se queda en el texto de las lineas, sin su salto de linea final: si no,
-            # un old_text de una linea se comeria el salto y juntaria la linea siguiente.
-            fin = a + len(cubierto) - (len(cubierto) - len(cubierto.rstrip("\r\n")))
+            # Keep the trailing newline when old_text itself ends with one, otherwise keep it off so a
+            # single-line old_text does not eat the line break and merge with the following line.
+            fin = a + len(cubierto) if viejo.endswith(("\n", "\r")) else a + len(cubierto.rstrip("\r\n"))
             spans.append((a, fin))
     return spans, "indent-tolerant"
 
@@ -672,8 +677,8 @@ def pista_de_linea(errores):
         if not m:
             continue
         n = int(m.group(2))
-        pistas.append("line %d (read fs_read(path, line=%d, lines=24), then edit that block with "
-                      "fs_edit; old_text excludes the line number)" % (n, max(1, n - 9)))
+        pistas.append("line %d (read fs_read(path, line=%d, end_line=%d), then edit that block with "
+                      "fs_edit; old_text excludes the line number)" % (n, max(1, n - 9), n + 14))
     if not pistas:
         return ""
     return "\nInspect: " + "; ".join(dict.fromkeys(pistas)) + "."
@@ -870,6 +875,8 @@ def fs_copy(args, full_access, policy=None):
     try:
         # newline="": line breaks exactly as they are. Text mode turned CRLF into LF, so a copy or a cut rewrote a
         # whole Windows file with other line endings (fs_edit keeps them).
+        with open(origen, "rb") as f:
+            origen_bom = "﻿" if f.read(3) == b"\xef\xbb\xbf" else ""
         with open(origen, "r", encoding="utf-8-sig", errors="strict", newline="") as f:
             lineas_origen = f.read().splitlines(keepends=True)
     except UnicodeDecodeError:
@@ -894,8 +901,11 @@ def fs_copy(args, full_access, policy=None):
     else:
         with open(destino, "rb") as f:
             bom = "﻿" if f.read(3) == b"\xef\xbb\xbf" else ""
-        with open(destino, "r", encoding="utf-8-sig", errors="strict", newline="") as f:
-            texto = f.read()
+        try:
+            with open(destino, "r", encoding="utf-8-sig", errors="strict", newline="") as f:
+                texto = f.read()
+        except UnicodeDecodeError:
+            raise ValueError("%s is not valid UTF-8 text; use fs_manage(action='copy') to copy binary or whole files." % destino) from None
     lineas_destino = texto.splitlines(keepends=True) if texto else []
     salto = "\r\n" if "\r\n" in texto else "\n"
     if texto and modo != "nuevo":
@@ -942,15 +952,15 @@ def fs_copy(args, full_access, policy=None):
             if modo == "reemplazar":
                 raise ValueError("cannot replace and cut within the same file at the same time; "
                                  "do it in two calls or without cut=true")
-            desplazado = c - (b - a + 1) if c > b else c
+            desplazado = (c - (b - a + 1) if c > b else c) if ancla_arg not in (None, "") else len(resto)
             i = desplazado - 1 if modo == "pegar_antes" else desplazado
             i = max(0, min(i, len(resto)))
             candidato = une("".join(resto[:i]), trozo, "".join(resto[i:]))
         else:
-            _corta_escribe(origen, "".join(lineas_origen[:a - 1] + lineas_origen[b:]), ".strata-cut-",policy.root)
+            _corta_escribe(origen, origen_bom + "".join(lineas_origen[:a - 1] + lineas_origen[b:]), ".strata-cut-", policy.root)
     try:_corta_escribe(destino, (bom if modo != "nuevo" else "") + candidato, ".strata-copy-",policy.root)
     except Exception:
-        if cortar_arg and not si_mismo:_corta_escribe(origen,''.join(lineas_origen),'.strata-rollback-',policy.root)
+        if cortar_arg and not si_mismo:_corta_escribe(origen, origen_bom + ''.join(lineas_origen), '.strata-rollback-', policy.root)
         raise
     delta = candidato.count("\n") - texto.count("\n")
     n = b - a + 1
@@ -1155,7 +1165,8 @@ def _console_tool(args, full_access, policy):
         shell = args.get('shell') or 'powershell'
         if shell not in ('powershell', 'cmd'):
             raise ValueError('shell must be powershell or cmd')
-        timeout = max(5, min(int(args.get('timeout') or 90), 300))
+        raw_t = args.get('timeout')
+        timeout = max(5, min(int(options('pc')['command_timeout'] if raw_t is None else raw_t), 300))
         state = _local_json('/api/harness/console',
                             {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root)},
                             timeout=15)
@@ -1255,7 +1266,8 @@ def _draft_recovery_view(source_rel, target_name, texto, restored_from=False):
     start_line, line_count, tail = _numbered_tail(texto, max_chars=1600, max_lines=32)
     footer = (
         f"\n[Tail lines {start_line}-{line_count} of {line_count}:]\n{tail}"
-        f"\n[Read specific slice if needed: fs_read(path={json.dumps(source_rel)}, line=N, lines=60) or offset=N max_chars=3000]"
+        f"\n[Read lines if needed: fs_read(path={json.dumps(source_rel)}, line=N, end_line=M), or the whole draft: "
+        f"fs_read(path={json.dumps(source_rel)}, line=1)]"
     )
     out = f"{header}{guide}\n[Head:]\n{head}{footer}"
     if len(out) <= 3400:
@@ -1303,7 +1315,7 @@ def _clear_resolved_drafts(policy, written_path):
 # The model sees English argument names (model-facing text is English); the code below still uses the original
 # Spanish ones, which stay accepted so conversations and drafts saved before the change keep working.
 ARG_ALIASES = {
-    "fs_read": {"line": "linea", "lines": "ventana"},
+    "fs_read": {"line": "linea", "end_line": "hasta", "lines": "ventana"},
     "fs_copy": {"source": "desde", "destination": "destino", "line": "linea", "end_line": "hasta",
                 "anchor": "ancla", "mode": "modo", "cut": "cortar"},
     "web_render": {"wait_ms": "espera_ms", "sample_pixels": "pintura"},
@@ -1319,7 +1331,8 @@ def internal_args(name, args):
     for english, internal in aliases.items():
         if english in result:
             value = result.pop(english)
-            result.setdefault(internal, value)
+            if internal not in result or result[internal] is None:
+                result[internal] = value
     if name == "fs_copy" and result.get("modo") in COPY_MODES:
         result["modo"] = COPY_MODES[result["modo"]]
     return result
@@ -1380,8 +1393,18 @@ def call(name, args, *, full_access=False, policy=None):
         path=policy.path(args.get('path'),full_access)
         import diagnostics
         project_check=args.get('check') not in (None,'','syntax')
+        if path.is_dir() and args.get('run') and not project_check:
+            raise ValueError("Pass check=<id> from the project checks list to run a check (omit run=true to list available checks).")
+        if project_check and path.is_file() and not args.get('run'):
+            # Models often pass check="pyflakes"/"rustfmt"/"java" with run=false when checking a single file;
+            # only route to project discovery if `check` actually matches a configured project check ID.
+            _, known_checks = diagnostics.plans(path, root_limit=None if full_access else policy.root)
+            if args.get('check') not in {c['id'] for c in known_checks}:
+                project_check = False
         if path.is_dir() or project_check:
-            result=diagnostics.inspect(path,run=bool(args.get('run')) and project_check,check=args.get('check'),full_access=full_access,timeout=args.get('timeout',60),root_limit=None if full_access else policy.root)
+            raw_t = args.get('timeout')
+            check_timeout = options('pc')['command_timeout'] if raw_t is None else raw_t
+            result=diagnostics.inspect(path,run=bool(args.get('run')) and project_check,check=args.get('check'),full_access=full_access,timeout=check_timeout,root_limit=None if full_access else policy.root)
         else:
             result=verify.verificar_archivo(str(path))
             if not result.get('checked'):result['project_checks']=diagnostics.inspect(path,root_limit=None if full_access else policy.root)
@@ -1438,7 +1461,6 @@ def call(name, args, *, full_access=False, policy=None):
             path = policy.path(args["path"], full_access)
         if os.path.isdir(path):
             raise ValueError(f"{path} is a directory, not a file; use fs_list to list its contents.")
-        is_output_dump = raw_arg.lower().startswith(("outputs/", "salidas/")) or "/outputs/" in str(path).replace("\\", "/").lower()
         # Every part of a read loads the whole file: a log of hundreds of MB made each call slow and memory-heavy.
         size = os.path.getsize(path)
         if size > 64 * 2**20:
@@ -1455,6 +1477,7 @@ def call(name, args, *, full_access=False, policy=None):
         if (
             draft_restored_rel
             and args.get("linea") is None
+            and args.get("hasta") is None
             and args.get("ventana") is None
             and args.get("offset") is None
             and args.get("max_chars") is None
@@ -1466,70 +1489,34 @@ def call(name, args, *, full_access=False, policy=None):
                 texto_completo,
                 restored_from=bool(prefix_note),
             )
-        if args.get("linea") is not None or args.get("ventana") is not None:
-            if args.get("linea") is not None and int(args["linea"]) < 1:
-                raise ValueError("line is 1-based and must be >= 1.")
-            if args.get("ventana") is not None and int(args["ventana"]) < 1:
-                raise ValueError("lines must be >= 1.")
-            # Vista por lineas numeradas (la ventana de 100 lineas de SWE-agent): el modelo copia el
-            # trozo tal cual para fs_edit y ademas sabe donde esta, que es lo que falta para poder
-            # editar UN punto en vez de reescribir el fichero entero.
-            lineas = texto_completo.splitlines()
-            total = len(lineas)
-            inicio = max(1, min(int(args["linea"]) if args.get("linea") is not None else 1, max(1, total)))
-            n = max(1, min(int(args.get("ventana") or 100), 240))
-            corte = lineas[inicio - 1:inicio - 1 + n]
-            ancho = max(4, len(str(total)))
-            cap = int(options('pc').get('max_result_chars') or 12000)
-            limit = max(300, min(cap - 260, 3200) if draft_restored_rel else min(cap - 260, 3400) if is_output_dump else cap - 260)
-            rows = []
-            for k, line in enumerate(corte, inicio):
-                row = "%*d\t%s" % (ancho, k, line)
-                if sum(len(x) for x in rows) + len(rows) + len(row) > limit:
-                    if not rows:
-                        # A single long line cannot be continued by line number.
-                        # Point to a character offset in the same normalized text.
-                        prefix = "%*d\t" % (ancho, k)
-                        take = max(1, limit - len(prefix))
-                        offset = sum(len(x) for x in texto_completo.splitlines(keepends=True)[:inicio - 1]) + take
-                        return prefix + line[:take] + f"\n[Long line; continue: fs_read offset={offset} max_chars={limit}]"
-                    break
-                rows.append(row)
-            corte = corte[:len(rows)]
-            cuerpo = "\n".join(rows)
-            siguiente = inicio + len(corte)
-            guia = ("\n[lines %d-%d of %d. To continue: fs_read(path, line=%d). To edit, copy the "
-                    "line text (without its line number) into old_text of fs_edit.]"
-                    % (inicio, inicio + len(corte) - 1, total, siguiente) if siguiente <= total else
-                    "\n[end of file: %d lines]" % total)
-            if args.get("linea") is not None and int(args["linea"]) > total:
-                guia = ("\n[line %d is past the end of the file, which has %d lines; shown from line %d to the end.]"
-                        % (int(args["linea"]), total, inicio))
-            return prefix_note + (cuerpo or "(empty)") + guia
-        if args.get("max_chars") is not None and int(args["max_chars"]) < 1:
-            raise ValueError("max_chars must be >= 1.")
-        if args.get("offset") is not None and int(args["offset"]) < 0:
-            raise ValueError("offset must be >= 0.")
-        cap = int(options('pc').get('max_result_chars') or 12000)
-        chunk_ceiling = min(max(300, cap - 200), 3400) if is_output_dump else max(300, cap - 200)
-        n = max(1, min(int(args.get("max_chars") or 3000), chunk_ceiling))
-        offset = max(0, int(args.get("offset") or 0))
-        content = texto_completo[offset:offset + n]
-        more = offset + len(content) < len(texto_completo)
-        if offset and offset >= len(texto_completo):
-            return prefix_note + (f"[offset {offset} is past the end of the file, which has {len(texto_completo)} "
-                                  "characters; nothing more to read.]")
-        if not more:
-            # The last part of a file read in parts says so; an empty-looking end was taken for a failed read.
-            return prefix_note + content + (f"\n[end of file: characters {offset}-{len(texto_completo)} of "
-                                            f"{len(texto_completo)}]" if offset else "")
-        # How much there is, not only where to continue: without the size Ling Tiny guessed offsets to reach a
-        # file's last line (2026-12-07).
-        total_lineas = texto_completo.count("\n") + (0 if texto_completo.endswith("\n") else 1)
-        return prefix_note + content + (
-            f"\n[characters {offset}-{offset + len(content)} of {len(texto_completo)} ({total_lineas} lines). "
-            f"Continue: fs_read offset={offset + len(content)} max_chars={n}; or read by line number, e.g. the last "
-            f"lines with fs_read(path, line={max(1, total_lineas - 19)}, lines=20).]")
+        # Whole file, or the lines asked for, with line numbers and never cut: the model sees what it will edit and
+        # copies old_text from it. Parts of a fixed size made small models read a file 20 lines per call (2026-12-08).
+        lineas = texto_completo.splitlines()
+        total = len(lineas)
+        ancho = max(4, len(str(total)))
+        hasta = args.get("hasta")
+        if hasta is None and args.get("ventana") is not None:
+            start_v = int(args["linea"]) if args.get("linea") is not None else 1
+            hasta = start_v + int(args["ventana"]) - 1      # older calls: a count of lines
+        if args.get("linea") is None and hasta is None:
+            cuerpo = "\n".join("%*d\t%s" % (ancho, k, line) for k, line in enumerate(lineas, 1))
+            return prefix_note + (cuerpo or "(empty)") + (
+                "\n[whole file: %d lines. To edit, copy the line text (without its line number) into old_text of "
+                "fs_edit.]" % total)
+        inicio = int(args["linea"]) if args.get("linea") is not None else 1
+        fin = int(hasta) if hasta is not None else max(1, total)
+        if inicio < 1 or fin < 1:
+            raise ValueError("line and end_line are 1-based and must be >= 1.")
+        if hasta is not None and fin < inicio:
+            raise ValueError(f"end_line ({fin}) is before line ({inicio}); give the first line, then the last one.")
+        if inicio > total:
+            return prefix_note + (f"[line {inicio} is past the end of the file, which has {total} lines. "
+                                  "Read the whole file with fs_read(path).]")
+        fin = min(fin, total)
+        cuerpo = "\n".join("%*d\t%s" % (ancho, k, lineas[k - 1]) for k in range(inicio, fin + 1))
+        return prefix_note + cuerpo + (
+            "\n[lines %d-%d of %d. To edit, copy the line text (without its line number) into old_text of fs_edit.]"
+            % (inicio, fin, total))
     if name == "doc_read":
         path = policy.path(args["path"], full_access)
         from doc_extractor import extract_file
@@ -1603,11 +1590,16 @@ def call(name, args, *, full_access=False, policy=None):
         with open(path, "rb") as f:
             original_bytes = f.read()
         has_bom = original_bytes.startswith(b'\xef\xbb\xbf')
-        original_text = original_bytes.decode('utf-8-sig', errors='strict')
+        try:
+            original_text = original_bytes.decode('utf-8-sig', errors='strict')
+        except UnicodeDecodeError:
+            raise ValueError(f"{path} is a binary or non-UTF-8 file ({len(original_bytes)} bytes); fs_edit only edits UTF-8 text files.") from None
         # Compare and edit consistently, but retain the file's encoding marker
         # and its existing newline style when writing it back.
-        crlf = '\r\n' in original_text and '\n' not in original_text.replace('\r\n','') and '\r' not in original_text.replace('\r\n','')
-        texto = original_text.replace('\r\n','\n') if crlf else original_text
+        crlf_count = original_text.count('\r\n')
+        lf_only_count = original_text.replace('\r\n', '').count('\n')
+        crlf = crlf_count > 0 and crlf_count >= lf_only_count
+        texto = original_text.replace('\r\n', '\n') if ('\r\n' in original_text) else original_text
         # Lote todo-o-nada, como `EDIT_FILE_TOOL` de Unsloth: se calculan TODAS las sustituciones
         # sobre el texto que va quedando y NO se escribe nada si alguna falla. Asi el modelo puede
         # arreglar tres sitios en una sola llamada (una ronda menos de prefill) y, si se equivoca
@@ -1622,24 +1614,29 @@ def call(name, args, *, full_access=False, policy=None):
                 raise ValueError("%s: old_text must contain the exact text block to replace" % etiqueta)
             if not isinstance(nuevo, str):
                 raise ValueError("%s: new_text must be a string (use empty string to delete)" % etiqueta)
-            spans, modo = _busca(candidato, viejo)
+            viejo_norm = viejo.replace('\r\n', '\n')
+            nuevo_norm = nuevo.replace('\r\n', '\n')
+            spans, modo = _busca(candidato, viejo_norm)
             if not spans:
                 # Lines and similar text from the file ON DISK: the batch is not written, so numbers from the
                 # half-edited copy (earlier edits of this batch applied) pointed the model at lines that do not
                 # exist in the file it then read (2026-12-07, a Qwen4 run that never finished).
-                antes_del_lote = _busca(texto, viejo)[0] if i > 1 else []
+                antes_del_lote = _busca(texto, viejo_norm)[0] if i > 1 else []
                 if antes_del_lote:
                     pista = (" The text IS in the file (line %d), but an earlier edit of this same batch already "
                              "changed it: merge those two edits into one." % _raya(texto, antes_del_lote[0][0]))
                 else:
-                    pista = _cercanas(texto, viejo)
+                    pista = _cercanas(texto, viejo_norm)
+                    if re.search(r"(?m)^\s*\d+\t", viejo_norm):
+                        pista += (" Note: old_text appears to include line numbers from fs_read (e.g. '12\\t...'); "
+                                  "remove the line-number prefixes before calling fs_edit.")
                 raise ValueError("NOT APPLIED (%s): old_text was not found in %s (%d lines). Nothing was changed: "
                                  "the file is exactly as it was before this call.%s"
                                  % (etiqueta, os.path.basename(path), texto.count(chr(10)) + 1, pista))
             if len(spans) > 1 and not e.get("all"):
                 # Count and lines from the file on disk, as the model will read it (earlier edits of the batch
                 # are not written); the half-edited copy only when the repeats come from those edits.
-                en_disco = _busca(texto, viejo)[0]
+                en_disco = _busca(texto, viejo_norm)[0]
                 fuente, vistos = (texto, en_disco) if len(en_disco) > 1 else (candidato, spans)
                 rayas = ", ".join(str(_raya(fuente, x)) for x, _ in vistos[:8])
                 raise ValueError("NOT APPLIED (%s): old_text appears %d times (lines %s). Nothing was changed. Include "
@@ -1649,12 +1646,13 @@ def call(name, args, *, full_access=False, policy=None):
                 if a < cursor:
                     continue                  # overlapping match: already covered
                 partes.append(candidato[cursor:a])
-                partes.append(nuevo)
+                partes.append(nuevo_norm)
                 cursor = b
                 aplicadas += 1
             partes.append(candidato[cursor:])
+            hit_line = _raya(candidato, spans[0][0])
             candidato = "".join(partes)
-            detalles.append((aplicadas, modo, _raya(texto, spans[0][0])))
+            detalles.append((aplicadas, modo, hit_line))
         aplicadas = sum(d[0] for d in detalles)
         modo = detalles[0][1] if len(detalles) == 1 else "batch"
         primera_linea = min(d[2] for d in detalles)
@@ -1679,8 +1677,8 @@ def call(name, args, *, full_access=False, policy=None):
                                      "present in the original file (line numbers of the edited version): "
                                      + " | ".join(str(n)[:600 if len(nuevos) == 1 else 240] for n in nuevos[:4])
                                      + "\nYour edit is around line %d of the file; inspect that region with "
-                                       "fs_read(path, line=%d, lines=24) and fix only that block."
-                                       % (primera_linea, max(1, primera_linea - 9)))
+                                       "fs_read(path, line=%d, end_line=%d) and fix only that block."
+                                       % (primera_linea, max(1, primera_linea - 9), primera_linea + 14))
                 if despues.get("checked") is False or despues.get("ok") is None:
                     # Nothing could check the new version (no browser, no compiler): saying "verified" here
                     # was a claim with no check behind it.
@@ -1775,8 +1773,9 @@ def call(name, args, *, full_access=False, policy=None):
             import render_check
         except ImportError as error:
             raise ValueError("test environment is unavailable: %s" % str(error)[:120])
+        raw_wait = args.get("espera_ms")
         informe = render_check.resumen(path,
-                                       espera_ms=int(args.get("espera_ms") or 2200),
+                                       espera_ms=int(2200 if raw_wait is None else raw_wait),
                                        pintura=bool(args.get("pintura")),diagnostics=args.get('diagnostics',True) is not False,
                                        page_output=True)
         texto = informe.get("resumen") or json.dumps(informe, ensure_ascii=False)[:600]
@@ -1807,8 +1806,10 @@ def call(name, args, *, full_access=False, policy=None):
         except re.error as error:
             raise ValueError(f"contains is not a valid regular expression ({error}); escape special characters or "
                              "leave regex off to search the literal text.") from None
-        limit = max(1, min(int(args.get("max_results") or 80), 500))
-        max_file = max(1024, min(int(args.get("max_file_bytes") or 2_000_000), 5_000_000))
+        raw_max_res = args.get("max_results")
+        raw_max_bytes = args.get("max_file_bytes")
+        limit = max(1, min(int(80 if raw_max_res is None else raw_max_res), 500))
+        max_file = max(1024, min(int(2_000_000 if raw_max_bytes is None else raw_max_bytes), 5_000_000))
         files, matches, truncated = [], [], False
         # "**/" also matches zero folders (glob semantics), so **/*.py includes files at the top level.
         patterns, rest = {pattern}, pattern
@@ -1878,13 +1879,13 @@ def call(name, args, *, full_access=False, policy=None):
                 raise ValueError(f"{source} already exists as a file, so no folder was created there.")
             source.mkdir(parents=True, exist_ok=True)
             return "created: " + str(source)
-        if source == policy.root:
-            raise ValueError("Cannot modify the workspace root.")
         if action == "stat":
             if not source.exists() and not source.is_symlink():
                 raise ValueError("Path does not exist: " + str(source))
             info = source.stat()
             return json.dumps({"path": str(source), "is_dir": source.is_dir(), "bytes": info.st_size, "mtime": info.st_mtime, "mode": oct(info.st_mode)}, ensure_ascii=False)
+        if source == policy.root:
+            raise ValueError("Cannot modify the workspace root.")
         if action == "delete":
             if not source.exists() and not source.is_symlink():
                 raise ValueError("Path does not exist: " + str(source))
@@ -1958,7 +1959,11 @@ def call(name, args, *, full_access=False, policy=None):
             raise ValueError(refusal)
         if not full_access:
             from sandbox_exec import run
-            return run(policy.root,args.get('command'),args.get('shell','cmd'),args.get('timeout') or options('pc')['command_timeout'],args.get('background',False))
+            raw_t = args.get('timeout')
+            pc_cfg = options('pc')
+            return run(policy.root, args.get('command'), args.get('shell','cmd'),
+                       pc_cfg['command_timeout'] if raw_t is None else raw_t,
+                       args.get('background',False), max_chars=pc_cfg['max_result_chars'])
         if args.get("background"):
             return _start_background(args, policy)
         return shell_run(args, policy)
@@ -2046,7 +2051,10 @@ def _execute_request(params):
                 raise AccessDenied('Unauthorized conversation workspace.')
             from projects import PROJECTS
             policy = PROJECTS.workspace(POLICY,chat_id)
-        return ok(call(params.get('name'), args, full_access=full_access, policy=policy))
+        no_ok_cap = {'fs_read', 'doc_read', 'code_check', 'web_render', 'fs_write', 'fs_edit',
+                     'fs_copy', 'fs_search', 'job_wait', 'job_status', 'browser'}
+        return ok(call(params.get('name'), args, full_access=full_access, policy=policy),
+                  cap=0 if params.get('name') in no_ok_cap else None)
     except Exception as error:
         # A missing argument raised KeyError and reached the model as just "'path'": say what to fix.
         message = (f'Missing required argument "{error.args[0]}". Call the tool again with it.'

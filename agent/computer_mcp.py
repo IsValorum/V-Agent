@@ -13,6 +13,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -30,6 +31,25 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=
 ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.restype = wintypes.BOOL
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+user32.SetCursorPos.restype = wintypes.BOOL
+user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
+user32.VkKeyScanW.restype = ctypes.c_short
 
 
 def _dpi_aware():
@@ -107,8 +127,9 @@ def _window_text(hwnd) -> str:
 def _active_window() -> dict:
     hwnd = user32.GetForegroundWindow()
     pid = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return {"hwnd": int(hwnd), "pid": int(pid.value), "title": _window_text(hwnd)}
+    if hwnd:
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return {"hwnd": int(hwnd or 0), "pid": int(pid.value), "title": _window_text(hwnd) if hwnd else ""}
 
 
 _OCR_LOCK = threading.Lock()
@@ -223,6 +244,24 @@ def _ocr_oneshot(path: Path) -> str:
         return ""
 
 
+def _ocr_readline(proc, timeout: float = 30.0) -> str:
+    """Read one line from the persistent OCR worker with a timeout so _OCR_LOCK cannot deadlock."""
+    q: queue.Queue[str | BaseException] = queue.Queue(1)
+    def _reader():
+        try:
+            q.put(proc.stdout.readline())
+        except BaseException as exc:
+            q.put(exc)
+    threading.Thread(target=_reader, daemon=True).start()
+    try:
+        item = q.get(timeout=timeout)
+    except queue.Empty:
+        raise TimeoutError("OCR worker timed out") from None
+    if isinstance(item, BaseException):
+        raise item
+    return item
+
+
 def _ocr_result(path: Path) -> dict:
     """{"text": ..., "lines": [(text, x1, y1, x2, y2), ...]} in image pixels; lines are empty from the fallback."""
     with _OCR_LOCK:
@@ -231,7 +270,7 @@ def _ocr_result(path: Path) -> dict:
             try:
                 proc.stdin.write(str(path) + "\n")
                 proc.stdin.flush()
-                line = proc.stdout.readline()
+                line = _ocr_readline(proc, timeout=30.0)
                 if line:
                     data = json.loads(line)
                     if isinstance(data, dict) and data.get("ok"):
@@ -246,7 +285,7 @@ def _ocr_result(path: Path) -> dict:
                                 except (KeyError, TypeError, ValueError):
                                     continue
                         return {"text": str(data.get("text") or "")[:20_000], "lines": lines}
-            except (OSError, ValueError):
+            except (OSError, ValueError, TimeoutError):
                 _stop_ocr_worker()
     return {"text": _ocr_oneshot(path), "lines": []}
 
@@ -343,7 +382,7 @@ def window_list(limit: int = 40) -> str:
         except Exception:
             pass
         items.append({"hwnd": int(hwnd), "title": title[:180], "pid": int(pid.value),
-                      "process": name, "active": hwnd == foreground})
+                      "process": name, "active": bool(foreground) and int(hwnd) == int(foreground)})
         return True
 
     user32.EnumWindows(callback, 0)
@@ -398,7 +437,8 @@ def window_focus(title_contains: str) -> str:
 @mcp.tool(annotations=WRITE)
 def mouse_move(x: int, y: int) -> str:
     """Move the mouse to absolute screen coordinates (physical pixels, as screen_capture reports them)."""
-    user32.SetCursorPos(int(x), int(y))
+    if not user32.SetCursorPos(int(x), int(y)):
+        raise OSError("SetCursorPos failed (desktop may be locked, disconnected, or blocked).")
     return json.dumps({"ok": True, "x": int(x), "y": int(y)})
 
 
@@ -411,7 +451,8 @@ def mouse_click(x: int, y: int, button: Literal["left", "right", "middle"] = "le
     flags = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040)}.get(str(button).lower())
     if not flags:
         raise ValueError("button must be left, right, or middle.")
-    user32.SetCursorPos(int(x), int(y))
+    if not user32.SetCursorPos(int(x), int(y)):
+        raise OSError("SetCursorPos failed (desktop may be locked, disconnected, or blocked).")
     for _ in range(count):
         _mouse(flags[0]); _mouse(flags[1]); time.sleep(0.05)
     return json.dumps({"ok": True, "x": int(x), "y": int(y), "button": button}, ensure_ascii=False)
@@ -442,7 +483,7 @@ def keyboard_type(text: str) -> str:
     """Type Unicode text into the focused control using SendInput."""
     if not isinstance(text, str) or not text:
         raise ValueError("text cannot be empty.")
-    payload = text[:4000]
+    payload = text.replace("\r\n", "\n").replace("\r", "\n")[:4000]
     batch: list[INPUT] = []
     count = 0
     for char in payload:
@@ -468,17 +509,34 @@ def keyboard_type(text: str) -> str:
     return json.dumps({"ok": True, "characters": count}, ensure_ascii=False)
 
 
+_CHAR_KEY_ALIASES = {"plus": "+", "minus": "-", "comma": ",", "period": ".", "dot": ".", "slash": "/", "equal": "=", "equals": "="}
+
+
 @mcp.tool(annotations=WRITE)
 def keyboard_key(keys: str) -> str:
     """Press a key or combo such as Enter, Tab, Ctrl+L, Alt+F4 or Shift+Tab."""
-    parts = [part.strip().lower() for part in str(keys or "").split("+") if part.strip()]
+    raw = str(keys or "").strip()
+    if raw == "+":
+        parts = ["+"]
+    elif raw.endswith("++"):
+        parts = [p.strip().lower() for p in raw[:-2].split("+") if p.strip()] + ["+"]
+    else:
+        parts = [p.strip().lower() for p in raw.split("+") if p.strip()]
     if not parts:
         raise ValueError("Provide a key name.")
     codes = []
     for part in parts:
         code = KEY_NAMES.get(part)
-        if code is None and len(part) == 1:
-            code = ord(part.upper())
+        if code is None:
+            ch = _CHAR_KEY_ALIASES.get(part, part if len(part) == 1 else "")
+            if ch:
+                up = ch.upper()
+                if ("A" <= up <= "Z") or ("0" <= ch <= "9"):
+                    code = ord(up)
+                else:
+                    vk = int(user32.VkKeyScanW(ch))
+                    if vk != -1 and (vk & 0xFF) != 0xFF:
+                        code = vk & 0xFF
         if code is None:
             raise ValueError(f"Unsupported key: {part}. Use names such as Enter, Tab, Esc, Backspace, Delete, F1-F12, arrows (Up/Down/Left/Right) "
                              "or single characters, joined with + (Ctrl+L, Alt+F4).")

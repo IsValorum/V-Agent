@@ -7,6 +7,7 @@ bodies, download files and call APIs. URLs are public-only unless allow_private=
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import json
 import os
@@ -43,8 +44,6 @@ def _http_session(allow_private: bool) -> requests.Session:
     if requests.Session is not _REAL_SESSION:
         session = requests.Session()
         session.trust_env = True
-        if hasattr(session, "hooks") and isinstance(session.hooks, dict) and "response" in session.hooks:
-            session.hooks["response"].append(_redirect_guard(allow_private))
         return session
     sessions = getattr(_HTTP_LOCAL, "sessions", None)
     if sessions is None:
@@ -58,7 +57,6 @@ def _http_session(allow_private: bool) -> requests.Session:
         adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
-        session.hooks["response"].append(_redirect_guard(key))
         sessions[key] = session
     session.cookies.clear()
     return session
@@ -197,7 +195,11 @@ def _server_gate_hint(status: int, final_url: str, content_type: str, body_text:
 
 def _response_encoding(content_type: str, encoding: str | None) -> str:
     if encoding and "charset=" in (content_type or "").lower():
-        return encoding
+        try:
+            codecs.lookup(encoding)
+            return encoding
+        except LookupError:
+            return "utf-8"
     return "utf-8"
 
 
@@ -259,10 +261,11 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
         payload = None
     target = _url(url, allow_private)
     session = _http_session(allow_private)
+    req_hooks = {"response": [_redirect_guard(allow_private)]} if allow_redirects else None
     with session.request(method, target, headers=request_headers, data=payload,
                          cookies=cookies if isinstance(cookies, dict) else None,
                          timeout=(min(5, timeout), timeout), stream=True,
-                         allow_redirects=bool(allow_redirects)) as response:
+                         allow_redirects=bool(allow_redirects), hooks=req_hooks) as response:
             content_type = response.headers.get("Content-Type", "")
             chunks = bytearray()
             byte_truncated = False
@@ -283,6 +286,8 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
                 destination.write_bytes(raw)
                 saved = str(destination)
             elif fmt == "auto" and not ext and not text_like:
+                if byte_truncated:
+                    raise ValueError(f"Binary response exceeded {max_bytes} bytes before auto-save; use download or increase max_bytes.")
                 destination = _target(None, _fallback_name(response.url, "response.bin"), download_dir)
                 destination.write_bytes(raw)
                 saved = str(destination)
@@ -291,10 +296,10 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
             if not saved:
                 if fmt == "base64":
                     text = base64.b64encode(raw).decode("ascii")
-                elif "json" in content_type.lower() and fmt in ("auto", "json") and not ext:
+                elif fmt == "json" or ("json" in content_type.lower() and fmt == "auto" and not ext):
                     text = raw.decode(enc, errors="replace")
-                elif text_like or ext or fmt in ("readability", "markdown"):
-                    if ext in ("readability", "markdown") or fmt in ("auto", "markdown", "readability"):
+                elif text_like or ext or fmt in ("text", "readability", "markdown"):
+                    if ext in ("readability", "markdown") or (not ext and fmt in ("auto", "markdown", "readability")):
                         text = _decode_text(raw, content_type, enc)
                         if not text and byte_truncated:
                             text = raw.decode(enc, errors="replace")

@@ -16,9 +16,11 @@ import io
 import json
 import os
 import pathlib
+import posixpath
 import re
 import subprocess
 import tempfile
+import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
@@ -467,6 +469,7 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
         read_only=True,
         data_only=True,
     )
+    formulas_wb = None
     try:
         mode = cfg["extract_mode"]
         sheet_names = list(wb.sheetnames)
@@ -479,7 +482,6 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
                 "Sheets": ", ".join(sheet_names[i - 1] for i in selected_indices),
             }
         sections: list[str] = []
-        formulas_wb = None
         for idx in selected_indices:
             name = sheet_names[idx - 1]
             ws = wb[name]
@@ -499,8 +501,6 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
             header = f"[Sheet {idx}: {name}]" if mode == "text" else f"## Sheet {idx}: {name}"
             table_str = _format_table(rows, "text" if mode == "text" else "markdown") if rows else "(Empty sheet)"
             sections.append(f"{header}\n{table_str}")
-        if formulas_wb is not None:
-            formulas_wb.close()
         if truncated_pages:
             sections.append(f"[Limit max_pages={cfg['max_pages']} applied: read {len(selected_indices)} of {len(sheet_names)} sheets.]")
         body = "\n\n".join(sections) or "(Empty Excel workbook)"
@@ -515,6 +515,8 @@ def _extract_xlsx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
             "metadata": meta,
         }
     finally:
+        if formulas_wb is not None:
+            formulas_wb.close()
         wb.close()
 
 
@@ -600,6 +602,8 @@ def _extract_odf(source: pathlib.Path | bytes, ext: str, cfg: dict) -> dict:
     want_tables = bool(cfg["include_tables"] or mode == "tables")
     stream = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source)
     with zipfile.ZipFile(stream) as zf:
+        if "content.xml" not in zf.namelist():
+            raise ValueError("Invalid OpenDocument file: missing content.xml.")
         root = ET.fromstring(_zip_read(zf, "content.xml"))
         title = ""
         meta: dict[str, object] = {}
@@ -645,9 +649,9 @@ def _extract_odf(source: pathlib.Path | bytes, ext: str, cfg: dict) -> dict:
                         repeat = 1
                         for k, v in cell_el.attrib.items():
                             if k.endswith("number-columns-repeated") and str(v).isdigit():
-                                repeat = min(32, max(1, int(v)))
+                                repeat = min(256, max(1, int(v)))
                         val = _clean_text_block("".join(cell_el.itertext()))
-                        row_vals.extend([val] * (repeat if val else 1))
+                        row_vals.extend([val] * repeat)
                 if any(row_vals):
                     rows.append(row_vals)
             rendered = _format_table(rows, mode)
@@ -745,8 +749,10 @@ def _extract_epub(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
                     iid = elem.attrib.get("id", "")
                     href = elem.attrib.get("href", "")
                     media = elem.attrib.get("media-type", "")
-                    if iid and href and ("html" in media or href.lower().endswith((".html", ".xhtml", ".htm"))):
-                        resolved = str((opf_dir / href).as_posix()).lstrip("./")
+                    if iid and href and ("html" in media or href.split("#", 1)[0].lower().endswith((".html", ".xhtml", ".htm"))):
+                        clean_href = urllib.parse.unquote(href.split("#", 1)[0])
+                        joined = posixpath.join(opf_dir.as_posix(), clean_href)
+                        resolved = posixpath.normpath(joined).lstrip("./")
                         manifest[iid] = resolved
                 elif local == "itemref":
                     idref = elem.attrib.get("idref", "")
@@ -994,7 +1000,7 @@ def extract_file(
         ocr_scanned=ocr_scanned,
         include_metadata=include_metadata,
     )
-    offset_i = max(0, int(offset or 0))
+    offset_i = int(0 if offset is None else offset)
     if offset_i < 0:
         raise ValueError("offset must be >= 0.")
 
@@ -1033,8 +1039,13 @@ def extract_file(
     chunk = full_text[offset_i:offset_i + limit]
     next_off = offset_i + len(chunk)
     if next_off < len(full_text):
+        extra = ""
+        if pages is not None and str(pages).strip():
+            extra += f", pages={pages!r}"
+        if mode is not None and str(mode).strip():
+            extra += f", mode={mode!r}"
         chunk += (
             f"\n\n[Document truncated: {len(full_text)} total characters. "
-            f"Continue with pc__doc_read(path={str(file_path)!r}, offset={next_off}, max_chars={limit})]"
+            f"Continue with pc__doc_read(path={str(file_path)!r}{extra}, offset={next_off}, max_chars={limit})]"
         )
     return chunk

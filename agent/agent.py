@@ -2486,6 +2486,32 @@ def _run_chat_stream(body, control=None):
                 else:
                     text, status = "error: " + str(error), "error"
             limite = min(presupuesto_resultado(),PROFILES[agent_profile]['result_chars'])
+            try:
+                from mcp_options import options as _mcp_opts
+            except ImportError:
+                _mcp_opts = None
+            if name in ("pc__fs_read", "pc__doc_read") and ok:
+                # Files the model asked to read are never cut by the per-profile command-output cap:
+                # fs_read returns whole/line-range text and doc_read enforces its own max_chars budget.
+                limite = len(text) + 100000   # room for any note added below
+            elif name == "search__web_visit" and ok:
+                # web_visit already budgets by visit_tokens and search.max_result_chars (0 = full page).
+                limite = len(text) + 100000
+            elif name in ("pc__code_check", "pc__web_render", "pc__fs_write", "pc__fs_edit",
+                          "pc__fs_copy", "pc__draft_resume", "pc__file_history"):
+                # Keep verification, scene diagnostics, diff receipts and line-fix hints intact.
+                limite = max(limite, 16000)
+            elif name == "hf__hf_cli" and _mcp_opts:
+                hf_cap = int(_mcp_opts("hf").get("max_result_chars") or 0)
+                if hf_cap > 0:
+                    limite = hf_cap
+            elif name == "search__web_search" and _mcp_opts:
+                s_cap = int(_mcp_opts("search").get("max_result_chars") or 0)
+                limite = s_cap if s_cap > 0 else max(limite, 16000)
+            elif name.startswith("pc__") and _mcp_opts:
+                pc_cap = int(_mcp_opts("pc").get("max_result_chars") or 0)
+                if pc_cap > 0 and pc_cap != 8000:
+                    limite = pc_cap
             limit_note = nota_presupuesto(rnd, rounds) if i == len(ordered) - 1 else ""
             if len(text) > limite - len(limit_note):
                 if "pc__fs_read" in allowed:
@@ -2494,19 +2520,22 @@ def _run_chat_stream(body, control=None):
                     # por partes con fs_read en vez de quedarse con la cabecera truncada.
                     destino = volcar_salida(trace_id, text, workspace)
                     if destino:
-                        limit_note += ("\n[Full output saved at %s: read it in chunks with fs_read "
-                                       "(offset) instead of calling the tool again.]" % destino)
+                        limit_note += ("\n[Full output saved at %s: read it with fs_read "
+                                       "(whole, or line/end_line) instead of calling the tool again.]" % destino)
                 else:
                     limit_note += ("\n[Output truncated (%d total characters); file reading "
                                    "(pc__fs_read) is disabled for this conversation.]" % len(text))
             result_limit = max(0, limite - len(limit_note))
-            if source_truncated and "outputs/" not in limit_note and name != "pc__fs_read":
-                # El propio servidor MCP recorto la salida (pc_mcp CAP / web_visit por paginas): lo que
+            if source_truncated and "outputs/" not in limit_note and name not in ("pc__fs_read", "pc__doc_read"):
+                # El propio servidor MCP recorto la salida (por ejemplo web_visit por paginas): lo que
                 # falta no esta en ningun lado, asi que se le dice como se continua en vez de dejarle
                 # releer el mismo trozo.
-                limit_note += ("\n[Output truncated by the tool server: continue from the cutoff (fs_read with "
-                               "offset, or web_visit with the same page_id and offset=next_offset) instead of "
-                               "repeating the same call.]")
+                if name == "search__web_visit":
+                    limit_note += ("\n[Output truncated by the tool server: continue from the cutoff "
+                                   "(web_visit with the same page_id and offset=next_offset) instead of "
+                                   "repeating the same call.]")
+                else:
+                    limit_note += "\n[Output truncated by the tool server.]"
                 result_limit = max(0, limite - len(limit_note))
             model_text = text[:result_limit] + limit_note
             yield {"type": "tool_result", "id": trace_id, "name": name,

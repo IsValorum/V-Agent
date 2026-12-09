@@ -122,21 +122,42 @@ class EditingTests(unittest.TestCase):
                 pc_mcp.call('fs_edit',{'path':'test.txt','edits':[{'old_text':'alpha','new_text':'new'}, {'old_text':'missing','new_text':'x'}]},policy=AccessPolicy(root))
             self.assertEqual(path.read_text(encoding='utf8'),'alpha beta')
 
-    def test_line_view_does_not_skip_partially_displayed_lines(self):
+    def test_fs_read_returns_whole_file_or_exact_line_range_without_truncation(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);path=root/'long.txt';path.write_text('a'*5000+'\n'+'b'*5000+'\nlast\n',encoding='utf8')
             policy=AccessPolicy(root)
-            result=pc_mcp.call('fs_read',{'path':'long.txt','linea':1},policy=policy)
-            self.assertIn('line=2',result)
-            self.assertNotIn('b'*100,result)
-    def test_one_long_line_can_continue_by_character(self):
+            whole=pc_mcp.call('fs_read',{'path':'long.txt'},policy=policy)
+            self.assertIn('a'*5000,whole)
+            self.assertIn('b'*5000,whole)
+            self.assertIn('last',whole)
+            self.assertIn('whole file: 3 lines',whole)
+            line_two=pc_mcp.call('fs_read',{'path':'long.txt','line':2,'end_line':2},policy=policy)
+            self.assertIn('b'*5000,line_two)
+            self.assertIn('lines 2-2 of 3',line_two)
+            self.assertNotIn('a'*100,line_two)
+
+    def test_fs_read_line_bounds_and_legacy_argument_conversion(self):
+        import mcp_prompt
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);path=root/'long.txt';path.write_text('first\n'+'z'*10000,encoding='utf8')
+            root=Path(directory);path=root/'short.txt';path.write_text('one\ntwo\nthree\n',encoding='utf8')
+            empty=root/'empty.txt';empty.write_text('',encoding='utf8')
             policy=AccessPolicy(root)
-            result=pc_mcp.call('fs_read',{'path':'long.txt','linea':2},policy=policy)
-            import re
-            offset=int(re.search(r'offset=(\d+)',result)[1])
-            self.assertEqual(pc_mcp.call('fs_read',{'path':'long.txt','offset':offset,'max_chars':10},policy=policy)[:10],'z'*10)
+            with self.assertRaisesRegex(ValueError,'1-based'):
+                pc_mcp.call('fs_read',{'path':'short.txt','line':0},policy=policy)
+            with self.assertRaisesRegex(ValueError,'is before line'):
+                pc_mcp.call('fs_read',{'path':'short.txt','line':3,'end_line':1},policy=policy)
+            past=pc_mcp.call('fs_read',{'path':'short.txt','line':99},policy=policy)
+            self.assertIn('past the end of the file',past)
+            empty_past=pc_mcp.call('fs_read',{'path':'empty.txt','line':1},policy=policy)
+            self.assertIn('past the end of the file',empty_past)
+            self.assertEqual(
+                mcp_prompt.modern_tool_arguments('pc__fs_read',{'path':'short.txt','linea':2,'lines':2,'offset':10,'max_chars':50,'all':True}),
+                {'path':'short.txt','line':2,'end_line':3},
+            )
+            self.assertEqual(
+                mcp_prompt.modern_tool_arguments('pc__fs_read',{'path':'short.txt','ventana':5,'offset':0}),
+                {'path':'short.txt','end_line':5},
+            )
 
     def test_stopped_draft_preserves_received_content(self):
         with tempfile.TemporaryDirectory() as directory:

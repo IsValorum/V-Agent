@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import atexit
 import ctypes
+from ctypes import wintypes
 import json
 import os
 import secrets
@@ -89,12 +90,17 @@ def _start() -> dict:
                 params = subprocess.list2cmdline(argv[1:])
                 hwnd = None
                 try:
-                    hwnd = ctypes.windll.user32.GetForegroundWindow() or None
+                    user32 = ctypes.windll.user32
+                    user32.GetForegroundWindow.restype = wintypes.HWND
+                    hwnd = user32.GetForegroundWindow() or None
                 except Exception:
                     hwnd = None
                 # SW_HIDE (0) prevents opening an empty console window for the elevated helper process.
-                result = ctypes.windll.shell32.ShellExecuteW(hwnd, "runas", argv[0], params, str(DATA_ROOT) if DATA_ROOT.exists() else None, 0)
-                if result <= 32:
+                shell32 = ctypes.windll.shell32
+                shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+                shell32.ShellExecuteW.restype = ctypes.c_void_p
+                result = shell32.ShellExecuteW(hwnd, "runas", argv[0], params, str(DATA_ROOT) if DATA_ROOT.exists() else None, 0)
+                if (result or 0) <= 32:
                     raise RuntimeError("Windows cancelled or could not open the UAC elevation prompt.")
             waiter.join(timeout=45)
             if not accepted:
@@ -136,6 +142,9 @@ def _request(payload: dict, timeout: float = 120, auto_start: bool = True) -> di
             if not isinstance(reply, dict):
                 raise RuntimeError("Invalid response from the elevated helper.")
             return reply
+        except TimeoutError:
+            _reset()
+            raise
         except (EOFError, OSError) as error:
             _reset()
             raise RuntimeError("The elevated helper closed unexpectedly: " + str(error)) from None
@@ -179,7 +188,7 @@ def run(command: str, shell: str = "powershell", timeout: int = 120, cwd: str | 
         raise ValueError("command cannot be empty.")
     run_timeout = max(1, min(int(timeout), 3600))
     reply = _request({"action": "run", "command": command, "shell": shell,
-                      "timeout": run_timeout, "cwd": cwd}, timeout=run_timeout + 15)
+                      "timeout": run_timeout, "cwd": cwd}, timeout=run_timeout + 30)
     return _status_text(reply)
 
 

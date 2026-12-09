@@ -69,7 +69,10 @@ def inspect(path,run=False,check=None,full_access=False,timeout=60,root_limit=No
     if not run:return result
     if not full_access:raise PermissionError('Project commands require Full-PC access. Syntax checks remain available without it.')
     plan=next((c for c in checks if c['id']==check),None)
-    if not plan:raise ValueError('Choose a listed check ID; inspect the project first.')
+    if not plan:
+        listed=', '.join(c['id'] for c in checks)
+        if listed:raise ValueError(f'Unknown check ID {check!r}. Listed check IDs here: {listed}. To check single-file syntax, omit check and run.')
+        raise ValueError(f'No project check {check!r} is configured here. To check syntax of a file, call code_check(path) without check or run.')
     if not plan['available']:raise ValueError('Required tool is not installed: '+plan['command'][0])
     seconds=max(1,min(120,int(timeout)));started=time.perf_counter()
     with tempfile.TemporaryDirectory(prefix='strata-diagnostic-') as folder:

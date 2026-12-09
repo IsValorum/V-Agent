@@ -179,7 +179,7 @@ def status():
         return dict(_STATUS)
 
 
-def run(root,command,shell='cmd',timeout=60,background=False):
+def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
     if background:raise ValueError('Background jobs are not supported in isolated mode.')
     if shell!='cmd':raise ValueError('Only CMD is available in isolated mode; PowerShell requires Full PC access.')
@@ -190,7 +190,8 @@ def run(root,command,shell='cmd',timeout=60,background=False):
     AccessPolicy._check_links(Path(root))
     _scan(root)
     import shell_hygiene
-    try:code,out,err=_launch(root,command,max(5,min(int(timeout or 60),300)))
+    effective_timeout=60 if timeout is None else int(timeout)
+    try:code,out,err=_launch(root,command,max(5,min(effective_timeout,300)))
     except TimeoutError as error:
         raise TimeoutError(str(error)+shell_hygiene.failure_hint(command,'',timed_out=True,sandboxed=True)) from None
     out,err=shell_hygiene.clean(out),shell_hygiene.clean(err)
@@ -202,6 +203,12 @@ def run(root,command,shell='cmd',timeout=60,background=False):
             path=folder/('shell-%s.txt'%uuid.uuid4().hex[:10]);path.write_text(text,encoding='utf-8')
             return 'outputs/'+path.name
         except OSError:return None
-    result=shell_hygiene.fit_output(result,8000,save)+shell_hygiene.command_notes(command,'cmd')
+    if max_chars is None:
+        try:
+            from mcp_options import options
+            max_chars=int(options('pc').get('max_result_chars') or 8000)
+        except Exception:
+            max_chars=8000
+    result=shell_hygiene.fit_output(result,int(max_chars),save)+shell_hygiene.command_notes(command,'cmd')
     if code:raise RuntimeError(shell_hygiene.add_hint(result,_hint(code,err) or shell_hygiene.failure_hint(command,out+'\n'+err,sandboxed=True)))
     return result

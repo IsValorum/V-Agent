@@ -173,9 +173,13 @@ class DraftRecoveryAndAgentTests(unittest.TestCase):
         self.assertIn('<div id="faq">Cut here', resume_json['tail_preview'])
         self.assertIn('fs_copy', resume_json['recommended_action'])
 
-        # Default fs_read without max_chars stays below Light's 4000-char limit
-        chunk = pc_mcp.call('fs_read', {'path': f'recuperados/{self.draft_id}-landing-page.html', 'offset': 0}, full_access=False, policy=self.policy)
-        self.assertLessEqual(len(chunk), 3500)
+        # Reading a specific line range returns only those lines; passing line=1 reads the full draft
+        ranged = pc_mcp.call('fs_read', {'path': f'recuperados/{self.draft_id}-landing-page.html', 'line': 1, 'end_line': 20}, full_access=False, policy=self.policy)
+        self.assertIn('lines 1-20 of', ranged)
+        self.assertNotIn('<div id="faq">Cut here', ranged)
+        full = pc_mcp.call('fs_read', {'path': f'recuperados/{self.draft_id}-landing-page.html', 'line': 1}, full_access=False, policy=self.policy)
+        self.assertGreater(len(full), 4000)
+        self.assertIn('<div id="faq">Cut here', full)
 
         # fs_copy into landing-page.html cleans up resolved drafts/ snapshot automatically
         copied = pc_mcp.call('fs_copy', {
@@ -729,12 +733,15 @@ class CrossModelAndProfileTests(unittest.TestCase):
             (root / 'outputs' / 'tool_1.txt').write_text('\n'.join(big_lines), encoding='utf-8')
 
             for full_pc in (False, True):
-                chunk = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'offset': 0, 'max_chars': 12000}, full_access=full_pc, policy=policy)
-                self.assertLessEqual(len(chunk), 3600)
-                self.assertIn('Continue: fs_read offset=', chunk)
-                paged = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'linea': 1, 'ventana': 200}, full_access=full_pc, policy=policy)
-                self.assertLessEqual(len(paged), 3600)
-                self.assertIn('To continue: fs_read(path, line=', paged)
+                whole = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt'}, full_access=full_pc, policy=policy)
+                self.assertIn('whole file: 250 lines', whole)
+                self.assertIn('line 250:', whole)
+                paged = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'line': 1, 'end_line': 20}, full_access=full_pc, policy=policy)
+                self.assertIn('lines 1-20 of 250', paged)
+                self.assertNotIn('line 021:', paged)
+                legacy_paged = pc_mcp.call('fs_read', {'path': 'outputs/tool_1.txt', 'linea': 1, 'ventana': 20}, full_access=full_pc, policy=policy)
+                self.assertIn('lines 1-20 of 250', legacy_paged)
+                self.assertNotIn('line 021:', legacy_paged)
 
             tools_with_read = [
                 {'type': 'function', 'function': {'name': 'pc__' + t['name'], 'description': mcp_prompt.DESCRIPTIONS['pc__' + t['name']], 'parameters': t['inputSchema']}}
@@ -788,7 +795,9 @@ class CrossModelAndProfileTests(unittest.TestCase):
             read_res = [e for e in events if e.get('type') == 'tool_result' and e.get('name') == 'pc__fs_read'][0]
             self.assertTrue(read_res['ok'])
             self.assertFalse(read_res['truncated'])
-            self.assertIn('Continue: fs_read offset=', read_res['model_result'])
+            self.assertIn('whole file: 250 lines', read_res['model_result'])
+            self.assertIn('line 250:', read_res['model_result'])
+            self.assertGreater(len(read_res['model_result']), 4000)
 
             # Without pc__fs_read enabled, must NOT tell the model to call fs_read
             tools_no_read = [t for t in tools_with_read if t['function']['name'] == 'pc__shell_run']

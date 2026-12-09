@@ -145,6 +145,32 @@
         size:Number(size.toFixed(2)),scene_size:Number(sceneSize.toFixed(2)),box_voxels:boxInstances,
         message:'A large non-box mesh in a scene built of box voxels: it will look smooth or faceted next to the cubes. Build it from voxels too unless the contrast is intended.'});
   }
+  // Draw calls and colours: one InstancedMesh per item (a grouping key that is unique for each item, such as a random
+  // number passed where a colour was meant) is thousands of draw calls, doubled by shadow passes, and the same slip
+  // makes those materials nearly black. Seen: a sakura canopy of 5,890 single-instance meshes, black, far below 60 FPS.
+  let drawn=0,tiny=0,tinyInstances=0,darkMeshes=0,darkInstances=0,allInstances=0;const darkColours=new Set();
+  scene.traverse(object=>{
+    if(!object.isMesh||!object.visible)return;
+    drawn++;
+    const n=object.isInstancedMesh?Math.max(0,Math.min(object.count,object.instanceMatrix.count)):1;
+    allInstances+=n;
+    if(object.isInstancedMesh&&n<=2){tiny++;tinyInstances+=n;}
+    const material=Array.isArray(object.material)?object.material[0]:object.material;
+    const colour=material?.color,emissive=material?.emissive;
+    if(lit(material)&&colour&&colour.r+colour.g+colour.b<0.02&&!(emissive&&emissive.r+emissive.g+emissive.b>0.02)&&!material.map){
+      darkMeshes++;darkInstances+=n;if(darkColours.size<6)darkColours.add('#'+colour.getHexString());
+    }
+  });
+  if(drawn>=800)
+    result.issues.push({kind:'too_many_draw_calls',severity:'warning',draw_calls:drawn,
+      instanced_with_one_or_two:tiny,instances_in_those:tinyInstances,
+      message:`${drawn} visible meshes, each a draw call per frame (twice with shadows): enough to keep a scene far below 60 FPS. `+
+        (tiny>=drawn/2?`${tiny} of them hold only 1-2 instances: the grouping key (e.g. a colour) is likely unique per item; check argument order. `:'')+
+        'Merge items sharing a material into one InstancedMesh.'});
+  if(darkInstances>=200&&darkInstances>=0.15*allInstances)
+    result.issues.push({kind:'near_black_materials',severity:'warning',meshes:darkMeshes,instances:darkInstances,of_instances:allInstances,colours:[...darkColours],
+      message:`${darkInstances} of ${allInstances} drawn items use a lit material whose colour is almost black (${[...darkColours].join(', ')}). `+
+        'If they should be coloured, a colour value is not reaching the material: check argument order and that colours are hex numbers or CSS strings, not random or angle values.'});
   if(result.instanced_meshes&&result.empty_instance_groups===result.instanced_meshes)
     result.issues.unshift({kind:'all_instance_groups_empty',severity:'warning',message:'Every InstancedMesh has count=0: none of its instances can be drawn. Check count initialization, insertion and finalization.'});
   else if(result.empty_instance_groups)result.issues.push({kind:'empty_instance_groups',severity:'info',count:result.empty_instance_groups});

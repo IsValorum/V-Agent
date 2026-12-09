@@ -544,7 +544,9 @@ class McpHub:
         for name, (s, tool) in self.routes().items():
             if name in exclude:
                 continue
-            t = next(x for x in s.tools if x["name"] == tool)
+            t = next((x for x in s.tools if x["name"] == tool), None)
+            if t is None:
+                continue
             schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
             out.append({"name": name, "description": str(t.get("description") or t.get("title") or ""),
                         "parameters": schema or {"type": "object", "properties": {}}})
@@ -583,7 +585,16 @@ class McpHub:
                 except ImportError:
                     options = None
             preferred = options(server.name).get('max_result_chars') if options else None
-            if preferred: cap = min(cap, preferred) if cap > 0 else preferred
+            # Files read explicitly by the model (fs_read, doc_read) and structured diagnostic/editing tools
+            # keep their full payload intact so JSONs, diff receipts, and line-fix hints are never sliced.
+            # Other tools respect the user's configured max_result_chars (0 = unlimited).
+            if preferred == 0:
+                cap = 0
+            elif preferred is not None and preferred > 0:
+                cap = min(cap, preferred) if cap > 0 else preferred
+            if server.name == 'pc' and tool in ('fs_read', 'doc_read', 'code_check', 'web_render', 'fs_write',
+                                               'fs_edit', 'fs_copy', 'fs_search', 'job_wait', 'job_status', 'browser'):
+                cap = 0
         full = len(text)
         if cap > 0 and full > cap:
             text = text[:cap] + (f"\n\n[... truncated: the tool returned {full:,} characters; only the first "
@@ -621,14 +632,14 @@ def _check_server(name, cfg, where) -> dict:
         if cfg.get("type") == "sse":
             raise SystemExit(f"[strata] {where}: MCP server {name!r} uses the old SSE transport (\"type\": \"sse\"); "
                              "PolyStrata speaks Streamable HTTP - most servers offer it at /mcp")
-        if not isinstance(cfg.get("headers") or {}, dict):
+        if cfg.get("headers") is not None and not isinstance(cfg.get("headers"), dict):
             raise SystemExit(f"[strata] {where}: MCP server {name!r}: \"headers\" must be an object")
         return cfg
     if not isinstance(cfg.get("command"), str) or not cfg["command"].strip():
         raise SystemExit(f"[strata] {where}: MCP server {name!r} needs \"command\" (a program to start) or \"url\"")
-    if not isinstance(cfg.get("args") or [], list):
+    if cfg.get("args") is not None and not isinstance(cfg.get("args"), list):
         raise SystemExit(f"[strata] {where}: MCP server {name!r}: \"args\" must be a list")
-    if not isinstance(cfg.get("env") or {}, dict):
+    if cfg.get("env") is not None and not isinstance(cfg.get("env"), dict):
         raise SystemExit(f"[strata] {where}: MCP server {name!r}: \"env\" must be an object")
     return cfg
 
@@ -652,7 +663,11 @@ def settings_from(cfg: dict) -> dict:
             if not number or value <= 0:
                 raise SystemExit(f"[strata] config mcp.{key}={value!r}: expected a number of seconds > 0")
             out[key] = float(value)
-        elif key in ("max_result_chars", "max_rounds"):
+        elif key == "max_result_chars":
+            if not number or value != int(value) or value < 0:
+                raise SystemExit(f"[strata] config mcp.{key}={value!r}: expected an integer >= 0 (0 = unlimited)")
+            out[key] = int(value)
+        elif key == "max_rounds":
             if not number or value != int(value) or value < 1:
                 raise SystemExit(f"[strata] config mcp.{key}={value!r}: expected a positive integer")
             out[key] = int(value)

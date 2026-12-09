@@ -287,9 +287,9 @@ class McpSevenServerAuditTests(unittest.TestCase):
         self.assertFalse(r_l0["ok"])
         self.assertIn("1-based", r_l0["text"])
 
-        r_off = self._call("pc__fs_read", {"path": "a.txt", "offset": -1})
-        self.assertFalse(r_off["ok"])
-        self.assertIn("offset must be >= 0", r_off["text"])
+        r_inv = self._call("pc__fs_read", {"path": "a.txt", "line": 3, "end_line": 1})
+        self.assertFalse(r_inv["ok"])
+        self.assertIn("is before line", r_inv["text"])
 
         r_cp = self._call(
             "pc__fs_copy", {"desde": "a.txt", "destino": "b.txt", "linea": 1, "hasta": 2, "modo": "nuevo", "cortar": False}

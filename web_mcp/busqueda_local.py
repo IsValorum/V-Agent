@@ -94,7 +94,7 @@ def _search_exa(query, count=5, timeout=8, region=None, timelimit=None):
             'name': 'web_search_exa',
             'arguments': {
                 'query': query,
-                'numResults': max(1, min(int(count or 5), 10)),
+                'numResults': max(1, min(5 if count is None else int(count), 10)),
                 'objective': _exa_objective(query, region=region, timelimit=timelimit),
             },
         },
@@ -233,7 +233,7 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
         return []
     if timelimit not in (None, '', 'd', 'w', 'm', 'y'):
         timelimit = None
-    count = max(1, min(int(count or 5), 10))
+    count = max(1, min(5 if count is None else int(count), 10))
     # Request a little extra to compensate for filtered advertisements and
     # incomplete entries, without fetching several pages for five results.
     candidates = min(15, count + 3)
@@ -384,7 +384,7 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
     return out
 
 def relevant_sections(text, find_in_page):
-    if not find_in_page:
+    if not find_in_page or not str(find_in_page).strip():
         return text
     terms = keywords(find_in_page)
     phrase = normalize(find_in_page).strip()

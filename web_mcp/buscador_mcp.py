@@ -1,4 +1,5 @@
 """web_search and web_visit: text search (busqueda_local) and reading public pages and documents."""
+import codecs
 import ipaddress
 import json
 import socket
@@ -137,7 +138,7 @@ def read_public_page(url, find_in_page=None):
             content_type = response.headers.get('Content-Type', '').lower()
             url_path = urlparse(current).path
             doc_ext = _infer_doc_ext(url_path, content_type)
-            is_binary_doc = doc_ext in ('.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.odt', '.ods', '.odp', '.epub', '.rtf')
+            is_binary_doc = 'html' not in content_type and doc_ext in ('.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.odt', '.ods', '.odp', '.epub', '.rtf')
             is_text_like = not content_type or any(t in content_type for t in ('text/', 'html', 'xml', 'json', 'javascript'))
             if not is_binary_doc and not is_text_like and doc_ext not in _DOC_EXTS:
                 raise ValueError('Only text/HTML pages or supported documents (PDF, DOCX, XLSX, PPTX, ODF, EPUB, RTF) can be read.')
@@ -161,6 +162,12 @@ def read_public_page(url, find_in_page=None):
             if is_binary_doc:
                 extracted = _extract_doc_bytes(raw, url_path, content_type)
                 text = extracted.get('text', '')
+                doc_max = int(options('documents').get('max_chars') or 0)
+                if doc_max > 0 and len(text) > doc_max:
+                    text = text[:doc_max] + (
+                        f"\n\n[Document truncated at documents.max_chars={doc_max} (of {len(text)} chars). "
+                        "Set 0 in MCP Options for unlimited.]"
+                    )
             elif looks_html:
                 text = trafilatura.extract(raw, url=current, output_format='markdown',
                                            include_links=settings['include_links'], include_tables=settings['include_tables'])
@@ -174,6 +181,10 @@ def read_public_page(url, find_in_page=None):
                 # requests assumes ISO-8859-1 for text/* without a charset, which garbled UTF-8 (most of the web)
                 # in plain text, JSON and source files: only a declared charset is trusted.
                 encoding = response.encoding if 'charset=' in content_type else 'utf-8'
+                try:
+                    codecs.lookup(encoding or 'utf-8')
+                except LookupError:
+                    encoding = 'utf-8'
                 text = raw.decode(encoding or 'utf-8', errors='replace')
 
             focused = relevant_sections(str(text or ''), find_in_page)
@@ -257,7 +268,7 @@ def web_visit(url: str, find_in_page: str | None = None, offset: int = 0,
         }, ensure_ascii=False, separators=(',', ':'))
         if max_result_chars <= 0 or len(result) <= max_result_chars:
             return result
-        if end <= offset:
+        if end - offset <= 1:
             raise ValueError('URL is too long to return a readable chunk.')
         end = offset + (end - offset) // 2
 

@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.24
+
+End-to-end reliability across all bundled MCP servers, full adherence to *Settings → Tools*, and safer read/edit/diagnostic synergies.
+
+- **File reading & documents (`pc_mcp.py`, `doc_extractor.py`, `buscador_mcp.py`):** fixed `fs_read` bounds and draft recovery slices, exempted structured read/edit/diagnostic tools from blind slicing, prevented double truncation markers, closed Excel workbooks reliably, preserved OpenDocument table columns without shifting empty cells, and normalized EPUB internal links.
+- **Editing, copying & code diagnostics (`pc_mcp.py`, `diagnostics.py`, `scene_probe.js`):** rejected binary edits with a clear error, preserved mixed line endings and UTF-8 BOMs across `fs_edit`/`fs_copy`, allowed `fs_manage(action="stat", path=".")` on the workspace root, and routed single-file `code_check` calls with `run=False` directly to static verification instead of returning empty project checks.
+- **Settings → Tools & synergies (`agent.py`, `serve/mcp.py`, `sandbox_exec.py`, `mcp_prompt.py`):** wired `pc.command_timeout` into console/diagnostic runs, passed `pc.max_result_chars` to the sandbox runner, treated `0` as unlimited instead of falsy across tools, and protected diagnostic, edit, and full-read tools from truncating their structured output.
+- **Browser, web, desktop, admin & HF MCPs (`browser_mcp.py`, `computer_mcp.py`, `admin_mcp.py`, `hf_mcp.py`, `http_tools_mcp.py`, `busqueda_local.py`):** fixed `autobrowser` event sequence tracking and `[role=textbox]` fill handling, added 64-bit Windows `HWND` signatures and OCR/pipe timeouts, guarded `http_request` redirects and charset decoding, and fixed `-h`/`0`-timeout handling in `hf_cli`.
+
 ## 1.2.23
 
 Combined models, a "Remove from list" button for any model, and the engine's own word on what it accepts.

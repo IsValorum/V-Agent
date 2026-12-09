@@ -8,7 +8,7 @@ DESCRIPTIONS = {
     'search__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
     'search__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
     'pc__fs_list': 'List a directory; "." is the working folder, or pass any relative or absolute directory path.',
-    'pc__fs_read': 'Read a UTF-8 text file (relative or absolute path; for directories use fs_list). offset continues by character; line is a 1-based line, lines is the line count. Also reads saved outputs/ dumps in chunks.',
+    'pc__fs_read': 'Read a UTF-8 text file with numbered lines (relative or absolute path; for directories use fs_list). With only path you get the whole file. To look at just one block, for example the one you will edit, give line and end_line. Also reads saved outputs/ files.',
     'pc__doc_read': 'Extract text, tables and metadata from PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, RTF, HTML, XML and CSV (relative or absolute path).',
     'pc__fs_write': 'Create or overwrite a UTF-8 file (relative or absolute path); creates parent directories.',
     'pc__fs_edit': 'Replace exact blocks in an existing file: one old_text/new_text, or edits=[{old_text,new_text},...] (all or nothing). old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
@@ -92,7 +92,10 @@ def _dynamic_description(name, enabled_names):
         # What models trained on Linux transcripts get wrong in a Windows shell, said once up front
         # (the tool also notes or hints each of these when it happens).
         try:
-            from mcp_options import options
+            try:
+                from mcp_options import options
+            except ImportError:
+                from agent.mcp_options import options
             limit = int(options('pc').get('command_timeout') or 60)
         except Exception:
             limit = 60
@@ -200,7 +203,7 @@ def _schema_types(field):
 # PC tool arguments had Spanish names until the model-facing text was made English. A model that copies an older
 # call from its history still means the same thing: its argument names are mapped instead of refused.
 LEGACY_ARGUMENTS = {
-    'pc__fs_read': {'linea': 'line', 'ventana': 'lines'},
+    'pc__fs_read': {'linea': 'line', 'hasta': 'end_line'},
     'pc__fs_copy': {'desde': 'source', 'destino': 'destination', 'linea': 'line', 'hasta': 'end_line',
                     'ancla': 'anchor', 'modo': 'mode', 'cortar': 'cut'},
     'pc__web_render': {'espera_ms': 'wait_ms', 'pintura': 'sample_pixels'},
@@ -216,7 +219,25 @@ def modern_tool_arguments(name, args):
     for old, new in names.items():
         if old in args:
             value = args.pop(old)
-            args.setdefault(new, value)
+            if new not in args or args[new] is None:
+                args[new] = value
+    if name == 'pc__fs_read':
+        # Older reads asked for a count of lines or a character offset: a count becomes the last line, and an
+        # offset or size (no longer offered) is dropped, so the call reads the whole file instead of failing.
+        count = args.pop('lines', None)
+        if count is None:
+            count = args.pop('ventana', None)
+        else:
+            args.pop('ventana', None)
+        if count is not None and args.get('end_line') is None:
+            try:
+                raw_line = args.get('line')
+                start_line = 1 if raw_line is None else int(raw_line)
+                args['end_line'] = start_line + int(count) - 1
+            except (TypeError, ValueError):
+                pass
+        for gone in ('offset', 'max_chars', 'all'):
+            args.pop(gone, None)
     if name == 'pc__fs_copy' and args.get('mode') in LEGACY_COPY_MODES:
         args['mode'] = LEGACY_COPY_MODES[args['mode']]
     return args

@@ -49,6 +49,7 @@ class CdpPage:
         self.next_id = 0
         self.pending: dict[int, dict] = {}
         self.events: list[tuple[float, str, dict]] = []
+        self.event_seq = 0
         self.request_urls: dict[str, str] = {}
         self.lock = threading.RLock()
         self.closed = False
@@ -80,13 +81,16 @@ class CdpPage:
                                 if len(self.request_urls) > 400:
                                     self.request_urls.pop(next(iter(self.request_urls)))
                         self.events.append((time.time(), method, params))
+                        self.event_seq += 1
                         if len(self.events) > 300:
                             self.events = self.events[-300:]
-        except Exception:
+        except Exception as exc:
             if not self.closed:
+                self.closed = True
                 with self.lock:
                     slots = list(self.pending.values())
                 for slot in slots:
+                    slot["error"] = str(exc) or "Browser connection closed."
                     slot["event"].set()
             return
 
@@ -102,7 +106,11 @@ class CdpPage:
             self.ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}, ensure_ascii=False))
             if not slot["event"].wait(timeout):
                 raise CdpError("Browser did not respond to " + method + ".")
-            response = slot["result"] or {}
+            if slot.get("error"):
+                raise CdpError(slot["error"])
+            if slot["result"] is None:
+                raise CdpError("Browser tab connection closed.")
+            response = slot["result"]
             if "error" in response:
                 raise CdpError(str(response["error"].get("message") or response["error"]))
             return response.get("result") or {}
@@ -284,16 +292,25 @@ def _start() -> CdpPage:
 
 def _page() -> CdpPage:
     cdp = STATE.get("cdp")
+    proc = STATE.get("process")
+    if proc is not None and proc.poll() is not None:
+        if cdp:
+            cdp.close()
+        STATE["cdp"] = None
+        STATE["target"] = None
+        STATE["pages"] = {}
+        return _start()
     if cdp and not cdp.closed:
         target_id = (STATE.get("target") or {}).get("id")
         try:
             live_ids = {p.get("id") for p in _list_pages() if p.get("id")}
         except Exception:
             live_ids = set()
-        if not target_id or not live_ids or target_id in live_ids:
+        if live_ids and (not target_id or target_id in live_ids):
             return cdp
         cdp.close()
-        STATE.setdefault("pages", {}).pop(target_id, None)
+        if target_id:
+            STATE.setdefault("pages", {}).pop(target_id, None)
         STATE["cdp"] = None
     pages = _list_pages()
     if pages:
@@ -302,10 +319,7 @@ def _page() -> CdpPage:
 
 
 def _navigate(url: str, wait: bool = True):
-    parsed = urllib.parse.urlparse(str(url or "").strip())
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("Only http/https URLs are allowed.")
-    target = parsed.geturl()
+    target = _require_http_url(url)
     page = _page()
     nav = page.send("Page.navigate", {"url": target}, timeout=30)
     err = nav.get("errorText") if isinstance(nav, dict) else None
@@ -656,7 +670,8 @@ def _await_load(page: CdpPage, before_url: str, before_ids: set[str], timeout: f
     started_at = time.monotonic()
     deadline = started_at + timeout
     idle_bail = started_at + min(timeout, 0.30)
-    ev_start = len(page.events)
+    with page.lock:
+        ev_start_seq = page.event_seq
     while time.monotonic() < deadline:
         after_pages = _list_pages()
         new_pages = [item for item in after_pages if item.get("id") and item.get("id") not in before_ids]
@@ -712,9 +727,12 @@ def _await_load(page: CdpPage, before_url: str, before_ids: set[str], timeout: f
             return _with_gate_hint({"navigated": True, "url": cur_url, "title": cur_title}, head, link_count=links, body_len=blen)
         # If no navigation event started after a short settle window, don't burn the full timeout on in-page clicks.
         if time.monotonic() >= idle_bail:
+            with page.lock:
+                new_count = page.event_seq - ev_start_seq
+                recent = page.events[-new_count:] if new_count > 0 else []
             nav_started = any(
                 m in ("Page.frameStartedLoading", "Page.frameNavigated", "Page.navigatedWithinDocument")
-                for _, m, _ in page.events[ev_start:]
+                for _, m, _ in recent
             )
             if not nav_started:
                 return {}
@@ -777,10 +795,13 @@ def fill(selector: str, text: str) -> str:
         return _result(_fill_file_input(page, selector, text))
     value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; take a new snapshot for current selectors'}; el.focus({preventScroll:true});
       if(el.isContentEditable){el.textContent=%s;el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:%s}));}
-      else {const w=el.ownerDocument.defaultView||window;const proto=el instanceof w.HTMLTextAreaElement?w.HTMLTextAreaElement.prototype:el instanceof w.HTMLSelectElement?w.HTMLSelectElement.prototype:w.HTMLInputElement.prototype;
-        const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,%s);else el.value=%s;
+      else {const w=el.ownerDocument.defaultView||window;
+        if(el instanceof w.HTMLTextAreaElement||el instanceof w.HTMLSelectElement||el instanceof w.HTMLInputElement){
+          const proto=el instanceof w.HTMLTextAreaElement?w.HTMLTextAreaElement.prototype:el instanceof w.HTMLSelectElement?w.HTMLSelectElement.prototype:w.HTMLInputElement.prototype;
+          const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,%s);else el.value=%s;
+        } else if('value' in el){el.value=%s;} else {el.textContent=%s;}
         el.dispatchEvent(new Event('input',{bubbles:true}));}
-      el.dispatchEvent(new Event('change',{bubbles:true})); return {ok:true,value:String(el.value==null?el.textContent:el.value).slice(0,200)}; })()""" % (_FIND_EL_JS, json.dumps(selector), json.dumps(text), json.dumps(text), json.dumps(text), json.dumps(text)))
+      el.dispatchEvent(new Event('change',{bubbles:true})); return {ok:true,value:String(el.value==null?el.textContent:el.value).slice(0,200)}; })()""" % (_FIND_EL_JS, json.dumps(selector), json.dumps(text), json.dumps(text), json.dumps(text), json.dumps(text), json.dumps(text), json.dumps(text)))
     return _result(value)
 
 
@@ -916,15 +937,18 @@ def network(clear: bool = False) -> str:
     """Return recent network requests/responses/errors captured by the browser."""
     page = _page()
     items = []
-    for _, method, params in list(page.events):
+    with page.lock:
+        snapshot = list(page.events)
+        req_urls = dict(page.request_urls)
+        if clear:
+            page.events = [item for item in page.events if not item[1].startswith("Network.")]
+    for _, method, params in snapshot:
         if method == "Network.responseReceived":
             response = params.get("response") or {}
             items.append({"type": "response", "url": response.get("url"), "status": response.get("status"), "mime": response.get("mimeType")})
         elif method == "Network.loadingFailed":
             req_id = params.get("requestId")
-            items.append({"type": "failed", "error": params.get("errorText"), "url": page.request_urls.get(str(req_id or "")) or req_id})
-    if clear:
-        page.events = [item for item in page.events if not item[1].startswith("Network.")]
+            items.append({"type": "failed", "error": params.get("errorText"), "url": req_urls.get(str(req_id or "")) or req_id})
     return _result(items[-150:])
 
 
@@ -933,14 +957,16 @@ def browser_console(clear: bool = False) -> str:
     """Return recent console messages from the page."""
     page = _page()
     items = []
-    for _, method, params in list(page.events):
+    with page.lock:
+        snapshot = list(page.events)
+        if clear:
+            page.events = [item for item in page.events if not (item[1] == "Runtime.consoleAPICalled" or item[1].startswith("Log."))]
+    for _, method, params in snapshot:
         if method == "Runtime.consoleAPICalled":
             items.append({"level": params.get("type"), "text": " ".join(str(arg.get("value", arg.get("description", ""))) for arg in params.get("args") or [])[:1000]})
         elif method == "Log.entryAdded":
             entry = params.get("entry") or {}
             items.append({"level": entry.get("level"), "text": str(entry.get("text") or "")[:1000], "url": entry.get("url")})
-    if clear:
-        page.events = [item for item in page.events if not (item[1] == "Runtime.consoleAPICalled" or item[1].startswith("Log."))]
     return _result(items[-150:])
 
 
@@ -948,14 +974,12 @@ def browser_console(clear: bool = False) -> str:
 def browser_download(url: str, path: str | None = None, timeout: int = 120) -> str:
     """Download a URL through Edge and return the saved path, bytes and sha256."""
     import hashlib
-    parsed = urllib.parse.urlparse(str(url or "").strip())
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("Only http/https URLs are allowed.")
+    _require_http_url(url)
     folder = DATA_ROOT / "downloads"
     folder.mkdir(parents=True, exist_ok=True)
     if path:
         destination = Path(str(path)).expanduser()
-        destination = destination if destination.is_absolute() else folder / destination
+        destination = (destination if destination.is_absolute() else folder / destination).resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:
         destination = None
@@ -968,13 +992,18 @@ def browser_download(url: str, path: str | None = None, timeout: int = 120) -> s
         after = [item for item in folder.glob("*") if item.is_file()]
         new_items = [item for item in after if item.name not in before and not item.name.endswith((".crdownload", ".tmp"))]
         if new_items:
-            source = max(new_items, key=lambda item: item.stat().st_mtime)
-            if destination and source != destination:
-                import shutil
-                if destination.exists():
-                    destination.unlink()
-                shutil.move(str(source), str(destination))
-                source = destination
+            source = max(new_items, key=lambda item: item.stat().st_mtime).resolve()
+            if destination:
+                try:
+                    same_target = destination.exists() and os.path.samefile(source, destination)
+                except OSError:
+                    same_target = source == destination
+                if not same_target:
+                    import shutil
+                    if destination.exists():
+                        destination.unlink()
+                    shutil.move(str(source), str(destination))
+                    source = destination
             data = source.read_bytes()
             return _result({"ok": True, "path": str(source), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
         time.sleep(0.5)
@@ -994,8 +1023,8 @@ def tabs(action: Literal["list", "new", "switch", "close"] = "list", url: str | 
     if action == "new":
         if url:
             _require_http_url(url)
-        prev_target = STATE.get("target")
         _start()
+        prev_target = STATE.get("target")
         port = STATE["port"]
         target = _http_json(f"http://127.0.0.1:{port}/json/new?url=about:blank", method="PUT")
         page = _connect_target(target)
@@ -1008,13 +1037,17 @@ def tabs(action: Literal["list", "new", "switch", "close"] = "list", url: str | 
                 _connect_target(prev_target)
         active_idx, tab_count = _active_tab_meta()
         new_idx = next((i for i, p in enumerate(_list_pages()) if p.get("id") == target.get("id")), tab_count - 1)
-        return _result({"ok": True, "url": cur_url, "new_tab_index": new_idx, "active_index": active_idx, "tab_count": tab_count, "switched": bool(switch)})
+        return _result({"ok": True, "url": cur_url, "new_tab_index": new_idx, "active_index": active_idx, "tab_count": tab_count, "switched": active_idx == new_idx})
     if action == "switch":
+        if not pages:
+            raise ValueError("Invalid tab index: there are no open tabs.")
         if index is None or not 0 <= int(index) < len(pages):
             raise ValueError(f"Invalid tab index {index}: there are {len(pages)} tab(s), numbered 0 to {len(pages) - 1}.")
         _connect_target(pages[int(index)])
         return _result({"ok": True, "active_index": int(index), "tab_count": len(pages), "url": pages[int(index)].get("url")})
     if action == "close":
+        if not pages:
+            raise ValueError("Invalid tab index: there are no open tabs.")
         if index is None or not 0 <= int(index) < len(pages):
             raise ValueError(f"Invalid tab index {index}: there are {len(pages)} tab(s), numbered 0 to {len(pages) - 1}.")
         target = pages[int(index)]

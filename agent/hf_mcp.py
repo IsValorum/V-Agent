@@ -72,12 +72,12 @@ def validate_cli(args, full_access=False):
     args=_normalize_cli_args(args)
     if not isinstance(args,list) or not args or len(args)>100 or any(not isinstance(x,str) or '\x00' in x for x in args):raise ValueError("args must be a nonempty string array (subcommand only, e.g. ['models','ls'] or ['--help']).")
     if any(x.split('=')[0] in ('--token','--hf-token','--access-token','--explore') for x in args):raise AccessDenied('Use cached local authentication; token arguments are blocked.')
-    if args==['--help']:return
+    if args in (['--help'], ['-h']):return
     group=args[0]
     if group not in ALLOWED:raise AccessDenied('This command is outside HF profile/repository management. Use hf_transfer for files.')
     if len(args)==1 or args[1] in ('--help','-h'):return
     if args[1] not in ALLOWED[group]:raise AccessDenied('Unsupported HF subcommand; inspect the group with --help.')
-    if group=='auth' and args[1:]!=['whoami'] and '--help' not in args:raise AccessDenied('Only auth whoami is exposed; token and login management stay outside the model.')
+    if group=='auth' and args[1:]!=['whoami'] and '--help' not in args and '-h' not in args:raise AccessDenied('Only auth whoami is exposed; token and login management stay outside the model.')
     if group=='discussions' and args[1] not in ('list','ls','info','diff') and not full_access:raise AccessDenied('Discussion writes can read local attachments. Enable full-PC access explicitly for this CLI operation.')
     if not full_access and any(x.split('=')[0] in ('--body-file','--file','--output','--output-file','--local-dir','--cache-dir') or x.startswith('@') for x in args):raise AccessDenied('Local file options require full-PC mode. Use hf_transfer for scoped files.')
 
@@ -90,11 +90,13 @@ def call(name,args,policy=POLICY,full_access=False):
                 _mark_token_invalid()
                 return {'authenticated':False,'token_invalid':True,'note':'The local HF_TOKEN environment variable or cached token is invalid or expired. Public queries and downloads still work without authentication; for private access or uploads, update HF_TOKEN or run hf auth login outside the model.'}
             raise
-        return {'authenticated':True,'username':data.get('name'),'organizations':[org['name'] for org in data.get('orgs',[])],
-                'token_role':(data.get('auth') or {}).get('accessToken',{}).get('role')}
+        return {'authenticated':True,'username':data.get('name'),
+                'organizations':[org.get('name') for org in (data.get('orgs') or []) if isinstance(org,dict) and org.get('name')],
+                'token_role':((data.get('auth') or {}).get('accessToken') or {}).get('role')}
     if name=='hf_cli':
         argv=_normalize_cli_args(args.get('args'));validate_cli(argv,full_access)
-        timeout=max(5,min(300,int(args.get('timeout') or options('hf')['command_timeout'])))
+        raw_t=args.get('timeout')
+        timeout=max(5,min(300,int(options('hf')['command_timeout'] if raw_t is None else raw_t)))
         cmd=__import__('runtime_paths').command('hf-cli',*argv)
         flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
         run_env={k:v for k,v in os.environ.items() if k!='STRATA_PC_ACCESS_KEY'}
@@ -126,8 +128,8 @@ def call(name,args,policy=POLICY,full_access=False):
         if args.get('action') not in ('download','upload'):raise ValueError(f"action must be download or upload (got {args.get('action')!r}).")
         if args['action']=='download':
             remote=str(args.get('filename') or '')
-            # The file lands at path/filename: a name with .. or a drive would write outside the working folder.
-            if remote and (Path(remote).is_absolute() or ':' in remote or '..' in re.split(r'[\\/]',remote)):
+            # The file lands at path/filename: a name with .., a leading slash/backslash or a drive would write outside the working folder.
+            if remote and (Path(remote).is_absolute() or bool(Path(remote).anchor) or remote.startswith(('/', '\\')) or ':' in remote or '..' in re.split(r'[\\/]',remote)):
                 raise AccessDenied('filename must be a path inside the repository (no "..", drive or absolute path).')
             path.mkdir(parents=True,exist_ok=True)
             # Refuse existing links/junctions before the SDK writes into a directory.
