@@ -615,15 +615,24 @@ def install(a):
         llama.cpp and Strata Rust list its models too, while a model added only for llama.cpp never reached
         Strata, and had to be added by hand once Strata supported it. Returns the id in the active engine.
 
-        A version of a part chosen in the browser (an n-gram table in Q8_0, BF16…) keeps its own published name and
-        the download becomes a combined model of the two files, named after both (combined_models)."""
+        A version of a part chosen in the browser (an n-gram table in Q8_0, BF16…) keeps its own published name, and a
+        part taken from a file already on this PC stays where it is: the download then becomes a combined model of the
+        two files, named after both (combined_models)."""
         from engram import display_stem
         name=display_stem(Path(job['name']).name)
-        later=(job.get('parts') or [])[1:]
-        if len(later)==1 and later[0].get('replaces'):
+        parts=job.get('parts') or []
+        files=[Path(f) for f in (job.get('files') or [])]
+        # The two files of a two-part model as they are on disk, when one is not the published part in this folder.
+        if len(parts)==2 and len(files)==2 and any(part.get('replaces') or part.get('local') for part in parts):
             import combined_models
-            second=Path(path).parent/Path(later[0].get('save_as') or later[0]['name']).name
-            entry=combined_models.save(name+' · '+second.name.rsplit('.',1)[0],path,second)
+            same=lambda a,b:os.path.normcase(os.path.abspath(str(a)))==os.path.normcase(os.path.abspath(str(b)))
+            for item in combined_models.listing():
+                parts_of=item.get('parts') or []
+                if len(parts_of)==2 and same(parts_of[0],files[0]) and same(parts_of[1],files[1]) and not item.get('missing'):
+                    return active_model_id(item['model'])   # already put together: the same model, not a copy
+            # Named after the model and each file that is not its published part (the other version, or yours).
+            odd=[file.name.rsplit('.',1)[0] for part,file in zip(parts,files) if part.get('replaces') or part.get('local')]
+            entry=combined_models.save(' · '.join([name]+odd),files[0],files[1])
             return active_model_id(entry['model'])
         try:
             shared=add_gguf(path,name,engine='strata')['id']
@@ -640,21 +649,29 @@ def install(a):
     def combined_ids(item):
         return {item.get('model'),'llama--'+str(item.get('model')),'rust--'+str(item.get('model'))}
 
+    def known_parts(items=None):
+        """The split parts in every folder V-Agent knows of: the download folder and the external model folders (with
+        two levels of subfolders), and the folder of each added model and combined part (only that folder: a model at
+        the root of a drive made the whole drive be searched, which was slow)."""
+        import combined_models
+        items=combined_models.listing() if items is None else items
+        deep=[str(hub_downloads.folder())]+external_models.folders()
+        shallow=[str(Path(part).parent) for item in items for part in item.get('parts') or []]
+        try:
+            for entry in models().get('data',[]):
+                if entry.get('path') and combined_models.LINK_FOLDER not in Path(entry['path']).parts:shallow.append(str(Path(entry['path']).parent))
+        except Exception:
+            pass
+        clean=lambda folders:list({os.path.normcase(str(Path(combined_models.folder_path(f)))):str(Path(combined_models.folder_path(f))) for f in folders if f}.values())
+        return combined_models.candidates(clean(deep),shallow=clean(shallow))   # a file seen twice is listed once
+
     def combined_payload(extra='',scan=True):
         """The combined models and the parts that can be put together, from every folder V-Agent knows of."""
         import combined_models
         items=combined_models.listing()
         listed=[{**item,'model':active_model_id(item['model'])} for item in items]
         if not scan:return {'items':listed}
-        folders=[str(hub_downloads.folder())]+external_models.folders()
-        for item in items:folders+=[str(Path(part).parent) for part in item.get('parts') or []]
-        try:
-            for entry in models().get('data',[]):
-                if entry.get('path') and combined_models.LINK_FOLDER not in Path(entry['path']).parts:folders.append(str(Path(entry['path']).parent))
-        except Exception:
-            pass
-        unique=list({os.path.normcase(str(Path(combined_models.folder_path(f)))):str(Path(combined_models.folder_path(f))) for f in folders if f}.values())
-        found=combined_models.candidates(unique)
+        found=known_parts(items)
         if extra:
             # The folder of a file picked by hand: only that folder. Its subfolders were searched too, and for a file at
             # the root of a drive that meant the whole drive (slow).
@@ -822,7 +839,12 @@ def install(a):
                     elif parts.path=='/api/harness/hub/model':
                         from hardware_stats import profile_snapshot
                         hardware=profile_snapshot();gpu=hardware.get('primary_gpu') or {}
-                        self._json(200,{**model_hub.details(arg('repo')),'hardware':{'vram_mib':gpu.get('vram_mib') or 0,'ram_gib':(hardware.get('ram') or {}).get('total_gib') or 0}})
+                        info=model_hub.details(arg('repo'))
+                        # The parts already on this PC: not downloaded again, and an n-gram table you have can be used.
+                        try:model_hub.mark_local(info,hub_downloads._target_dir(info['id']),known_parts())
+                        except Exception:
+                            import traceback;traceback.print_exc()
+                        self._json(200,{**info,'hardware':{'vram_mib':gpu.get('vram_mib') or 0,'ram_gib':(hardware.get('ram') or {}).get('total_gib') or 0}})
                     elif parts.path=='/api/harness/hub/downloads':self._json(200,hub_downloads.snapshot())
                     elif parts.path=='/api/harness/external/scan':
                         result=external_models.scan();known=registered_paths();models_root=hub_downloads.folder()
@@ -1153,7 +1175,7 @@ def install(a):
             if self.path.startswith('/api/harness/hub/') or self.path.startswith('/api/harness/external/'):
                 try:
                     body=self._read_json_dict(4*2**20)
-                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'),body.get('swaps') or [])
+                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'),body.get('swaps') or [],body.get('skip') or [],body.get('local') or {})
                     elif self.path=='/api/harness/hub/cancel':result=hub_downloads.cancel(body.get('id'))
                     elif self.path=='/api/harness/hub/folder':result=hub_downloads.set_folder(body.get('path'))
                     elif self.path=='/api/harness/hub/open-folder':

@@ -42,19 +42,23 @@ def _write(items):
 def _header(path, size, modified):
     from gguf_reader import GGUFFile
     try:
-        meta = GGUFFile(Path(path), skip_tokenizer=True).metadata
+        gguf = GGUFFile(Path(path), skip_tokenizer=True)
+        meta = gguf.metadata
     except Exception:  # not a GGUF, or a damaged one: simply not offered
         return None
     count, index = meta.get('split.count'), meta.get('split.no')
     if not isinstance(count, int) or not isinstance(index, int) or count < 2:
         return None
     arch = meta.get('general.architecture')
+    # A part that holds only the per-layer n-gram table starts with it (the same test the model browser makes on
+    # the Hub, model_hub._mark_tables).
+    table = bool(gguf.tensors) and 'per_layer_token_embd' in gguf.tensors[0].name
     return {'index': index, 'count': count, 'architecture': arch if isinstance(arch, str) else '',
-            'name': str(meta.get('general.name') or '') if index == 0 else ''}
+            'name': str(meta.get('general.name') or '') if index == 0 else '', 'table': table}
 
 
 def part_header(path):
-    """{'index', 'count', 'architecture', 'name'} of a split GGUF part, or None for anything else."""
+    """{'index', 'count', 'architecture', 'name', 'table'} of a split GGUF part, or None for anything else."""
     path = Path(path)
     try:
         stat = path.stat()
@@ -74,13 +78,15 @@ def folder_path(value):
     return value
 
 
-def candidates(folders, limit=3000, depth=2):
-    """The split parts found in `folders` (and two levels of subfolders): {'first': [...], 'second': [...]}.
+def candidates(folders, limit=3000, depth=2, shallow=()):
+    """The split parts found in `folders` (and `depth` levels of subfolders) and in the `shallow` folders (only the
+    folder itself: the folder of a single model, which may be the root of a drive): {'first': [...], 'second': [...]}.
 
-    Each entry: {'path', 'file', 'folder', 'size', 'count', 'architecture', 'name'}.  The first parts are the ones whose
-    header says part 1; every other part (an n-gram table published apart included) is a second part."""
+    Each entry: {'path', 'file', 'folder', 'size', 'count', 'index', 'table', 'architecture', 'name'}.  The first parts
+    are the ones whose header says part 1; every other part (an n-gram table published apart included) is a second
+    part."""
     first, second, seen, checked = [], [], set(), 0
-    for folder in folders:
+    for folder, deepest in [(f, depth) for f in folders] + [(f, 0) for f in shallow]:
         root = Path(folder_path(folder))
         if not root.is_dir() or LINK_FOLDER in root.parts:
             continue
@@ -95,7 +101,7 @@ def candidates(folders, limit=3000, depth=2):
                 if item.name == LINK_FOLDER or item.name.startswith('.'):
                     continue
                 if item.is_dir():
-                    if level < depth:
+                    if level < deepest:
                         stack.append((item, level + 1))
                     continue
                 if not item.name.lower().endswith(SUFFIXES):
@@ -109,8 +115,8 @@ def candidates(folders, limit=3000, depth=2):
                 if not header:
                     continue
                 entry = {'path': str(item), 'file': item.name, 'folder': str(item.parent),
-                         'size': item.stat().st_size, 'count': header['count'],
-                         'architecture': header['architecture'], 'name': header['name']}
+                         'size': item.stat().st_size, 'count': header['count'], 'index': header['index'],
+                         'table': header.get('table', False), 'architecture': header['architecture'], 'name': header['name']}
                 (first if header['index'] == 0 else second).append(entry)
     return {'first': first, 'second': second}
 

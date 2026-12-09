@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -167,7 +168,9 @@ def _alternatives(repo, candidates, files):
     found = [dict(item, **header) for item, header in zip(items, headers)
              if header and 1 < header['count'] and 0 <= header['no'] < header['count']]
     for group in files:
-        if group['mmproj'] or group['draft'] or len(group['parts']) < 2:
+        # Only models in two parts: one in more parts is loaded from one folder under its published names, and a
+        # version kept under its own name (as every version is) could not be put together with the rest.
+        if group['mmproj'] or group['draft'] or len(group['parts']) != 2:
             continue
         swaps = {}
         for alt in found:
@@ -201,6 +204,62 @@ def _mark_tables(repo, files):
     for group, header in zip(groups, headers):
         if header and 'per_layer_token_embd' in header['tensor']:
             group['table_size'] = group['parts'][-1]['size']
+
+
+def mark_local(info, target_dir, found):
+    """For each split model of `info` (details()), the parts already on this PC, from `found` (the split parts that
+    combined_models.candidates() saw in the folders V-Agent knows of):
+
+    part['present']: that very part is already in the download folder (same name and size; it is not downloaded
+    again).  group['local'] = {part number: [{'path', 'file', 'folder', 'size', 'same'}]}: files that can stand in for
+    that part, so it need not be downloaded: the same part saved elsewhere or under another name (same position,
+    count, architecture and size), and, for an n-gram table, any table of the same model family in any precision
+    (they are the versions the selector offers; whether one works with the model is the engine's answer at load).
+    'here': the file is in this model's own download folder (a version downloaded for it earlier).
+    Only for models in two parts: a model in more parts is loaded from one folder with its published names."""
+    seconds = [entry for entry in found.get('second', [])]
+    firsts = [entry for entry in found.get('first', [])]
+    arch = info.get('architecture') or ''
+    for group in info.get('files', []):
+        count = len(group['parts'])
+        if group.get('auxiliary') or count < 2:
+            continue
+        for number, part in enumerate(group['parts'], 1):
+            here = Path(target_dir) / Path(part['name']).name
+            try:
+                part['present'] = bool(part['size']) and here.is_file() and here.stat().st_size == part['size']
+            except OSError:
+                part['present'] = False
+        if count != 2:
+            continue
+        local = {}
+        for number, part in enumerate(group['parts'], 1):
+            if part.get('present'):
+                continue
+            table = number == count and bool(group.get('table_size'))
+            options, seen = [], set()
+            for entry in (firsts if number == 1 else seconds):
+                if entry['count'] != count or entry.get('index', number - 1) != number - 1:
+                    continue
+                if arch and entry.get('architecture') and entry['architecture'] != arch:
+                    continue
+                same = entry['size'] == part['size']
+                if not same and not (table and entry.get('table')):
+                    continue
+                key = os.path.normcase(entry['path'])
+                if key in seen or os.path.normcase(str(Path(target_dir) / Path(part['name']).name)) == key:
+                    continue
+                seen.add(key)
+                here = os.path.normcase(str(Path(entry['folder']))) == os.path.normcase(str(Path(target_dir)))
+                options.append({'path': entry['path'], 'file': entry['file'], 'folder': entry['folder'],
+                                'size': entry['size'], 'same': same, 'here': here})
+            if options:
+                # First the same file, then one downloaded earlier for this model (its own folder), then the rest.
+                options.sort(key=lambda option: (not option['same'], not option['here'], option['size'], option['path'].lower()))
+                local[number] = options
+        if local:
+            group['local'] = local
+    return info
 
 
 KINDS = {'text': 'text-generation', 'vision': 'image-text-to-text'}
@@ -317,7 +376,10 @@ class Downloads:
         with self.lock:
             return {'folder': str(self.folder()), 'jobs': [dict(job) for job in self.jobs.values()]}
 
-    def start(self, repo, name, swaps=None):
+    def start(self, repo, name, swaps=None, skip=None, local=None):
+        """Download one model.  `swaps`: other published versions chosen for some parts.  `skip`: part numbers not to
+        download now (any split model can be downloaded part by part).  `local`: {part number: path} of a file already
+        on this PC that stands in for that part (it is not downloaded, and the model is put together with it)."""
         repo, name = _repo(repo), _file(name)
         info = details(repo)
         group = next((f for f in info['files'] if f['name'] == name or any(p['name'] == name for p in f['parts'])), None)
@@ -337,12 +399,41 @@ class Downloads:
             parts[swap['part'] - 1] = {'name': option['name'], 'size': option['size'], 'sha256': option.get('sha256'),
                                        'save_as': Path(option['name']).name, 'replaces': swap['part']}
             chosen.append(option['name'])
-        ident = hashlib.sha256((repo + '/' + group['name'] + '|' + '|'.join(sorted(chosen))).encode()).hexdigest()[:16]
+        count = len(parts)
+        left_out = []
+        if not isinstance(skip or [], list) or not isinstance(local or {}, dict):
+            raise ValueError('Parte no válida.')
+        for number in (skip or []):
+            try:
+                number = int(number)
+            except (TypeError, ValueError):
+                raise ValueError('Parte no válida.') from None
+            if not 1 <= number <= count:
+                raise ValueError('Parte no válida.')
+            parts[number - 1]['skip'] = True
+            left_out.append('skip%d' % number)
+        for number, path in (local or {}).items():
+            try:
+                number = int(number)
+            except (TypeError, ValueError):
+                raise ValueError('Parte no válida.') from None
+            if not 1 <= number <= count or count != 2:
+                raise ValueError('Parte no válida.')
+            path = Path(str(path or ''))
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError('El archivo elegido no existe: ' + (str(path) or '—'))
+            parts[number - 1] = {**parts[number - 1], 'skip': True, 'local': str(path)}
+            left_out.append('local%d=%s' % (number, os.path.normcase(str(path))))
+        # Nothing to do only when every part is left out and none comes from a file you have.
+        if all(part.get('skip') and not part.get('local') for part in parts):
+            raise ValueError('Elige al menos una parte para descargar.')
+        ident = hashlib.sha256((repo + '/' + group['name'] + '|' + '|'.join(sorted(chosen)) + '|' + '|'.join(sorted(left_out))).encode()).hexdigest()[:16]
         with self.lock:
             current = self.jobs.get(ident)
             if current and current['state'] in ('queued', 'downloading', 'verifying'):
                 return self.snapshot()
-            self.jobs[ident] = {'id': ident, 'repo': repo, 'name': group['name'], 'parts': parts, 'total': sum(p['size'] for p in parts),
+            self.jobs[ident] = {'id': ident, 'repo': repo, 'name': group['name'], 'parts': parts,
+                                'total': sum(p['size'] for p in parts if not p.get('skip')), 'missing': [], 'files': [],
                                 'swaps': chosen,
                                 'received': 0, 'state': 'queued', 'error': '', 'path': '', 'model': None, 'started': time.time(),
                                 'mmproj': group['mmproj'], 'auxiliary': group.get('auxiliary', group['mmproj'])}
@@ -374,12 +465,18 @@ class Downloads:
                     continue
                 job['state'] = 'downloading'
             try:
-                path = self._download(job)
+                files = self._download(job)
+                path = next((f for f in files if f), None)
+                if path is None:
+                    raise ValueError('Ninguna de las partes elegidas está disponible.')
                 with self.lock:
                     if job['state'] == 'cancelled':
                         continue
                     job['path'] = str(path)
-                if self.register and not job.get('auxiliary', job['mmproj']):
+                    job['files'] = [str(f) if f else '' for f in files]
+                    job['missing'] = [number for number, f in enumerate(files, 1) if not f]
+                # Downloaded part by part: the model is added once every part is there (the last download adds it).
+                if self.register and not job['missing'] and not job.get('auxiliary', job['mmproj']):
                     model_id = self.register(path, job)
                     with self.lock:
                         if job['state'] != 'cancelled':
@@ -404,15 +501,43 @@ class Downloads:
         import model_mover
         return self.folder() / model_mover._clean_segment(creator, 'local') / model_mover._clean_segment(model_name, 'model')
 
+    def _check_space(self, job, target_dir):
+        """A download that does not fit stops at once with what it needs, not halfway with a full disk."""
+        import shutil
+        needed = 0
+        for part in job['parts']:
+            if part.get('skip') or not part['size']:
+                continue
+            final = target_dir / Path(part.get('save_as') or part['name']).name
+            if final.is_file() and final.stat().st_size == part['size']:
+                continue
+            partial = final.with_name(final.name + '.part')
+            needed += part['size'] - (partial.stat().st_size if partial.is_file() else 0)
+        free = shutil.disk_usage(target_dir).free
+        margin = 512 * 2**20   # room left for the system
+        if needed and free < needed + margin:
+            gib = lambda value: '%.1f GB' % (value / 2**30)
+            # A fixed sentence the interface translates, then the drive and the two figures.
+            raise ValueError('No hay espacio suficiente para esta descarga (hace falta / queda libre): libera espacio o cambia la carpeta de descargas. ' + (target_dir.anchor or str(target_dir))
+                             + ' · ' + gib(needed + margin) + ' / ' + gib(free))
+
     def _download(self, job):
         target_dir = self._target_dir(job['repo'])
         target_dir.mkdir(parents=True, exist_ok=True)
         token = _token()
         done = 0
-        first = None
+        files = []
+        self._check_space(job, target_dir)
         for part in job['parts']:
             final = target_dir / Path(part.get('save_as') or part['name']).name
-            first = first or final
+            if part.get('local'):
+                files.append(Path(part['local']) if Path(part['local']).is_file() else None)
+                continue
+            if part.get('skip'):
+                # Not downloaded now; a copy downloaded earlier into the same folder still counts.
+                files.append(final if final.is_file() and part['size'] and final.stat().st_size == part['size'] else None)
+                continue
+            files.append(final)
             if final.is_file() and part['size'] and final.stat().st_size == part['size']:
                 done += part['size']
                 with self.lock:
@@ -477,4 +602,4 @@ class Downloads:
                 if job['state'] == 'cancelled':
                     raise ValueError('Descarga cancelada.')
                 job['state'] = 'downloading'
-        return first
+        return files

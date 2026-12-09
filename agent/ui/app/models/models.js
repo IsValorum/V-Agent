@@ -4,7 +4,7 @@
   const T=text=>typeof uiText==='function'?uiText(text):text;
   const api=(url,body)=>requestJSON(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const bytes=n=>{n=Number(n)||0;if(n<2**20)return uiNumber(Math.max(1,Math.round(n/1024)))+' KB';if(n<2**30)return uiNumber(Math.round(n/2**20))+' MB';return uiDecimal(n/2**30,n<10*2**30?2:1)+' GB';};
+  const bytes=n=>{n=Number(n)||0;if(n<=0)return '0 GB';if(n<2**20)return uiNumber(Math.max(1,Math.round(n/1024)))+' KB';if(n<2**30)return uiNumber(Math.round(n/2**20))+' MB';return uiDecimal(n/2**30,n<10*2**30?2:1)+' GB';};
   const count=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(n>=1e10?0:1)+' B':n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+' M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+' k':String(n);};
   const date=value=>{if(!value)return '';const d=new Date(value);return isNaN(d)?'':d.toLocaleDateString(window.VALI18n?.language||undefined,{year:'numeric',month:'short',day:'numeric'});};
   const icon=path=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';
@@ -189,14 +189,11 @@
       const inGpu=main.filter(file=>fit(fitSize(file))[0]==='gpu'),inBoth=main.filter(file=>fit(fitSize(file))[0]==='mixed'&&fitSize(file)<=vramBytes*0.85+ramBytes*0.4);
       const best=(inGpu.length?inGpu:inBoth).reduce((top,file)=>!top||file.size>top.size?file:top,null);
       const files=data.files.length?data.files.map(file=>{
-        const [kind,label]=fit(fitSize(file));const job=jobs.find(j=>j.repo===data.id&&j.name===file.name);
-        // Other published versions of a part (e.g. the n-gram table at more precision): one selector per part.
-        const swaps=(file.swaps||[]).map(swap=>'<label class="hub-swap"><span>'+esc(swap.table?T('Tabla n-gram'):T('Parte {}').replace('{}',swap.part))+'</span>'+
-          '<select data-swap-part="'+swap.part+'" data-included-size="'+swap.included_size+'" data-table="'+(swap.table?1:0)+'"><option value="" data-size="'+swap.included_size+'">'+esc((swap.included?swap.included+' · ':'')+T('incluida')+' · '+bytes(swap.included_size))+'</option>'+
-          swap.options.map(option=>'<option value="'+esc(option.name)+'" data-size="'+option.size+'">'+esc(option.quant+' · '+bytes(option.size))+'</option>').join('')+'</select></label>').join('');
+        const [kind,label]=fit(fitSize(file));const job=lastJob(data.id,file.name);
+        const swaps=partControls(file);
         const badge=file.mmproj?'<span class="fit-badge" data-fit="vision">'+esc(T('Visión (mmproj)'))+'</span>':file.draft?'<span class="fit-badge" data-fit="vision">'+esc(T('Borrador (MTP)'))+'</span>':'<span class="fit-badge" data-fit="'+kind+'">'+esc(label)+'</span>';
         return '<tr data-file="'+esc(file.name)+'"'+(file===best?' data-recommended="1"':'')+'><td><strong>'+esc(file.quant||file.name.split('/').pop().replace(/\.gguf$/i,'').replace(/-\d{5}-of-\d{5}$/,''))+'</strong>'+(file===best?'<span class="fit-badge" data-fit="recommended">'+esc(T('Recomendado'))+'</span>':'')+'<small>'+esc(file.name.split('/').pop())+(file.parts.length>1?' · '+file.parts.length+' '+T('partes'):'')+'</small>'+swaps+'</td>'+
-          '<td class="num">'+bytes(file.size)+'</td><td>'+badge+'</td>'+
+          '<td class="num">'+bytes(downloadSize(file))+'</td><td>'+badge+'</td>'+
           '<td class="act">'+downloadCell(job)+'</td></tr>';
       }).join(''):'<tr><td colspan="4" class="mini">'+esc(T('Este repositorio no tiene archivos GGUF.'))+'</td></tr>';
       box.innerHTML='<header class="hub-detail-head"><div><span class="hub-detail-author">'+esc(data.author)+'</span><h3>'+esc(data.id.split('/')[1]||data.id)+'</h3></div>'+
@@ -205,32 +202,81 @@
         (main.length?'<p class="mini hub-files-hint">'+esc(T('Descarga solo uno de los archivos del modelo: «Recomendado» es el más completo que va bien en tu equipo. Los de borrador y visión son complementos opcionales.'))+'</p>':'')+
         '<table class="hub-files"><thead><tr><th>'+esc(T('Archivo'))+'</th><th class="num">'+esc(T('Tamaño'))+'</th><th>'+esc(T('Tu equipo'))+'</th><th></th></tr></thead><tbody>'+files+'</tbody></table>'+
         '<div class="hub-readme markdown-prose">'+(data.readme?readmeHTML(data.readme,data.id):'<p class="mini">'+esc(T('Este modelo no publica una ficha (README).'))+'</p>')+'</div>';
-      const chosenSwaps=row=>[...row.querySelectorAll('select[data-swap-part]')].map(select=>select.value).filter(Boolean);
-      box.querySelectorAll('[data-download]').forEach(button=>button.onclick=()=>{const row=button.closest('tr');download(data.id,row.dataset.file,chosenSwaps(row));});
-      // Choosing another version of a part changes the download size; the n-gram table never changes what the GPU
-      // needs (it stays in RAM or on the disk), any other part does.
-      box.querySelectorAll('select[data-swap-part]').forEach(select=>select.onchange=()=>{
-        const row=select.closest('tr'),file=data.files.find(item=>item.name===row.dataset.file);if(!file)return;
-        let size=file.size,gpu=fitSize(file);
-        for(const item of row.querySelectorAll('select[data-swap-part]')){const delta=Number(item.selectedOptions[0].dataset.size)-Number(item.dataset.includedSize);size+=delta;if(item.dataset.table!=='1')gpu+=delta;}
+      box.querySelectorAll('[data-download]').forEach(button=>button.onclick=()=>{const row=button.closest('tr');download(data.id,row.dataset.file,chosenParts(row));});
+      for(const row of box.querySelectorAll('tr[data-file]')){const file=data.files.find(item=>item.name===row.dataset.file);if(file)downloadLabel(row,downloadSize(file));}
+      // What each part's control says changes the download size; a version of the n-gram table never changes what the
+      // GPU needs (it stays in RAM or on the disk), a version of any other part does.
+      box.querySelectorAll('select[data-swap-part],input[data-part]').forEach(control=>control.onchange=()=>{
+        const row=control.closest('tr'),file=data.files.find(item=>item.name===row.dataset.file);if(!file)return;
+        let size=0,gpu=fitSize(file);
+        for(const part of file.parts.keys()){
+          const n=part+1,select=row.querySelector('select[data-swap-part="'+n+'"]'),box=row.querySelector('input[data-part="'+n+'"]');
+          if(select){const option=select.selectedOptions[0];size+=Number(option.dataset.size);if(select.dataset.table!=='1')gpu+=Number(option.dataset.version)-Number(select.dataset.includedSize);}
+          else if(box?.checked)size+=Number(box.dataset.size);
+        }
         row.querySelector('td.num').textContent=bytes(size);
         const [kind,label]=fit(gpu),badge=row.querySelector('td:nth-child(3) .fit-badge');
         if(badge){badge.dataset.fit=kind;badge.textContent=label;}
+        downloadLabel(row,size);
       });
       box.querySelectorAll('[data-cancel]').forEach(button=>button.onclick=()=>cancel(button.dataset.cancel));
       box.scrollTop=0;
     }catch(error){if(seq===detailSeq)box.innerHTML='<div class="hub-empty"><p data-error="1">'+esc(T(error.message))+'</p></div>';}
     finally{if(seq===detailSeq)box.removeAttribute('aria-busy');}
   }
+  // A split model is downloaded part by part as the user chooses: each part has a box (download it or not) or, when
+  // there is a choice, a selector: the published part, its other published versions (an n-gram table in Q8_0, BF16…),
+  // a file already on this PC that can stand in for it (the same part saved elsewhere, or an n-gram table you have),
+  // or "do not download".  A part already in the download folder is not downloaded again.
+  function partControls(file){
+    if(file.mmproj||file.draft||file.parts.length<2)return '';
+    const local=file.local||{};
+    return '<div class="hub-parts">'+file.parts.map((part,index)=>{
+      const n=index+1,swap=(file.swaps||[]).find(item=>item.part===n),mine=local[n]||[];
+      const table=swap?swap.table:n===file.parts.length&&!!file.table_size;
+      const name=table?T('Tabla n-gram'):T('Parte {}').replace('{}',n);
+      if(part.present)return '<span class="hub-part" data-present="1">'+esc(name+' · '+T('ya descargada'))+'</span>';
+      if(!swap&&!mine.length)return '<label class="hub-part"><input type="checkbox" data-part="'+n+'" data-size="'+part.size+'" checked><span>'+esc(name+' · '+bytes(part.size))+'</span></label>';
+      // Used, not downloaded again: the same file, else a version downloaded earlier for this model (its own folder).
+      const pick=mine.find(item=>item.same)||mine.find(item=>item.here);
+      const option=(value,size,version,text,title='',chosen=false)=>'<option value="'+esc(value)+'" data-size="'+size+'" data-version="'+version+'"'+(title?' title="'+esc(title)+'"':'')+(chosen?' selected':'')+'>'+esc(text)+'</option>';
+      return '<label class="hub-swap"><span>'+esc(name)+'</span><select data-swap-part="'+n+'" data-included-size="'+part.size+'" data-table="'+(table?1:0)+'">'+
+        option('',part.size,part.size,(swap?.included?swap.included+' · ':'')+T('incluida')+' · '+bytes(part.size))+
+        (swap?.options||[]).map(item=>option(item.name,item.size,item.size,item.quant+' · '+bytes(item.size))).join('')+
+        mine.map(item=>option('local:'+item.path,0,item.size,T('Ya la tienes: {}').replace('{}',shortName(item.file))+' · '+bytes(item.size),item.path,item===pick)).join('')+
+        option('skip',0,part.size,T('No descargar'))+'</select></label>';
+    }).join('')+'</div>';
+  }
+  // A long file name squeezed the selector onto three lines: its middle is shortened (the full path is the tooltip).
+  function shortName(file){const stem=String(file).replace(/\.gguf(_file)?$/i,'');return stem.length>30?stem.slice(0,14)+'…'+stem.slice(-14):stem;}
+  function downloadSize(file){
+    if(file.mmproj||file.draft||file.parts.length<2)return file.size;
+    return file.parts.reduce((total,part,index)=>total+(part.present||(file.local?.[index+1]||[]).some(item=>item.same||item.here)?0:part.size),0);
+  }
+  function chosenParts(row){
+    const choice={swaps:[],skip:[],local:{}};
+    for(const select of row.querySelectorAll('select[data-swap-part]')){
+      const n=Number(select.dataset.swapPart),value=select.value;
+      if(value==='skip')choice.skip.push(n);else if(value.startsWith('local:'))choice.local[n]=value.slice(6);else if(value)choice.swaps.push(value);
+    }
+    for(const box of row.querySelectorAll('input[data-part]'))if(!box.checked)choice.skip.push(Number(box.dataset.part));
+    return choice;
+  }
+  function downloadLabel(row,size){
+    const label=row.querySelector('[data-download] span');if(label)label.textContent=T(size>0?'Descargar GGUF':'Añadir');
+  }
+  function lastJob(repo,name){return jobs.filter(job=>job.repo===repo&&job.name===name).pop();}
   function downloadCell(job){
     if(!job||job.state==='cancelled')return '<button type="button" data-download>'+icon(ICONS.down)+'<span>'+esc(T('Descargar GGUF'))+'</span></button>';
+    // Part of the model is still missing: said, and the button stays to download it (or to use a file you have).
+    if(job.state==='done'&&job.missing?.length)return '<div class="hub-missing"><span class="hub-done" title="'+esc(T('Descarga las partes que faltan (o elige un archivo que ya tengas) y el modelo se añadirá.'))+'">'+esc(T('Descargado · faltan partes: {}').replace('{}',job.missing.join(', ')))+'</span><button type="button" data-download>'+icon(ICONS.down)+'<span>'+esc(T('Descargar GGUF'))+'</span></button></div>';
     if(job.state==='done')return '<span class="hub-done">'+esc(T(job.model?'Añadido':'Descargado'))+'</span>';
     if(job.state==='error')return '<button type="button" data-download title="'+esc(T(job.error))+'">'+esc(T('Reintentar'))+'</button>';
     const pct=job.total?Math.floor(job.received*100/job.total):0;
     return '<div class="hub-progress"><progress max="100" value="'+pct+'"></progress><span>'+(job.state==='verifying'?esc(T('Verificando…')):pct+'%')+'</span><button type="button" class="text-btn" data-cancel="'+esc(job.id)+'">'+esc(T('Cancelar'))+'</button></div>';
   }
-  async function download(repo,file,swaps=[]){
-    try{const data=await api('/api/harness/hub/download',{repo,file,swaps});applyJobs(data);startPolling();}catch(error){note(error.message);}
+  async function download(repo,file,{swaps=[],skip=[],local={}}={}){
+    try{const data=await api('/api/harness/hub/download',{repo,file,swaps,skip,local});applyJobs(data);startPolling();}catch(error){note(error.message);}
   }
   async function cancel(id){try{applyJobs(await api('/api/harness/hub/cancel',{id}));}catch(error){note(error.message);}}
   function applyJobs(data){
@@ -240,14 +286,19 @@
     const active=jobs.filter(job=>['queued','downloading','verifying'].includes(job.state));
     win.querySelector('#hubJobs').innerHTML=active.map(job=>{const pct=job.total?Math.floor(job.received*100/job.total):0;return '<span class="hub-job" title="'+esc(job.repo+' · '+job.name)+'"><span>'+esc(job.name.split('/').pop())+'</span><progress max="100" value="'+pct+'"></progress><b>'+(job.state==='verifying'?esc(T('Verificando…')):pct+'%')+'</b></span>';}).join('');
     if(current)for(const row of win.querySelectorAll('#hubDetail tr[data-file]')){
-      const job=jobs.find(j=>j.repo===current.id&&j.name===row.dataset.file);const cell=row.querySelector('.act');const html=downloadCell(job);
-      if(cell.dataset.html!==html){cell.dataset.html=html;cell.innerHTML=html;cell.querySelector('[data-download]')?.addEventListener('click',()=>download(current.id,row.dataset.file));cell.querySelector('[data-cancel]')?.addEventListener('click',event=>cancel(event.currentTarget.dataset.cancel));}
+      const job=lastJob(current.id,row.dataset.file);const cell=row.querySelector('.act');const html=downloadCell(job);
+      if(cell.dataset.html!==html){cell.dataset.html=html;cell.innerHTML=html;cell.querySelector('[data-download]')?.addEventListener('click',()=>download(current.id,row.dataset.file,chosenParts(row)));cell.querySelector('[data-cancel]')?.addEventListener('click',event=>cancel(event.currentTarget.dataset.cancel));}
     }
+    let redraw=false;
     for(const job of jobs){
-      if(job.state==='done'&&before.has(job.id)&&before.get(job.id)!=='done'){note(T(job.model?'Modelo descargado y añadido.':'Archivo descargado.'));loadModels();}
+      if(job.state==='done'&&before.has(job.id)&&before.get(job.id)!=='done'){
+        note(job.missing?.length?T('Descargado · faltan partes: {}').replace('{}',job.missing.join(', ')):T(job.model?'Modelo descargado y añadido.':'Archivo descargado.'));loadModels();
+        if(current&&job.repo===current.id)redraw=true;
+      }
       if(job.state==='error'&&before.get(job.id)!=='error'&&before.has(job.id))note(job.error);
     }
     if(!active.length)clearInterval(poll);
+    if(redraw){const box=win.querySelector('#hubDetail'),top=box?.scrollTop||0;show(current.id).then(()=>{if(box)box.scrollTop=top;});}
   }
   async function refreshJobs(){try{applyJobs(await api('/api/harness/hub/downloads'));if(jobs.some(job=>['queued','downloading','verifying'].includes(job.state)))startPolling();}catch{}}
   function startPolling(){clearInterval(poll);poll=setInterval(refreshJobs,1000);}

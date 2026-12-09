@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "val-agent"
-version = "1.2.25"
+version = "1.2.26"
 dependencies = [
  "serde",
  "serde_json",

@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.26
+
+Split models can be downloaded part by part, and an n-gram table you already have is reused instead of downloaded again.
+
+- **Model browser (`model_hub.py`, `models.js`):** every part of a split model (any model, not only Qwen4) has its own switch, or a selector when there is a choice: the included part, its other published versions, a file already on this PC ("You have it"), or "Do not download". A part already in the download folder is not downloaded again; the same n-gram table found elsewhere on the PC, or one downloaded earlier for that model, is chosen by itself, and the size shows only what is left to download. A model downloaded part by part is added once every part is there.
+- **Putting it together (`desktop_runtime.py`, `combined_models.py`):** a part taken from a file you have, or another version of a part, becomes a combined model named after those files, without copying anything; repeating the same download reuses that model instead of creating a copy. Free space is checked before a download starts. Parts in the folder of a single model (even the root of a drive) are searched only there, which made the combined-model window slow.
+
 ## 1.2.25
 
 Mode and approval changes while a model loads, locked built-in MCP servers, and fixes found by testing every MCP for real.
