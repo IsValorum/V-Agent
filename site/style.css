@@ -123,3 +123,18 @@ h3{font-size:18px;margin:0 0 6px;letter-spacing:-.01em}
   .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Tour: every window of the app */
+.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 22px;margin-top:28px}
+.gallery figure{margin:0}
+.gallery a{display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;background:#141615;border-radius:10px;overflow:hidden;border:1px solid var(--line);transition:border-color .15s ease,transform .15s ease}
+.gallery a:hover{border-color:var(--ink);transform:translateY(-2px)}
+.gallery img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.gallery figcaption{margin-top:10px;font-size:14px;color:var(--muted)}
+.gallery figcaption strong{display:block;color:var(--ink);font-size:15px;margin-bottom:2px}
+@media (max-width:900px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.gallery{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.gallery a{transition:none}}
+.shot.tall{text-align:center}
+.shot.tall img{width:auto;max-width:100%;max-height:640px;margin:0 auto}
+.shot.tall figcaption{text-align:start}

@@ -23,6 +23,7 @@
   <nav aria-label="Sections">
     <a href="#split">Split models</a>
     <a href="#features">Features</a>
+    <a href="#tour">Tour</a>
     <a href="#engines">Engines</a>
     <a href="#tools">Tools</a>
     <a href="#security">Security</a>
@@ -71,6 +72,37 @@
       </ul>
     </div>
     <figure class="shot"><img src="shots/split-menu.png" alt="The Models window with the menu for a split model's n-gram table open: included, You have it, Do not download" width="764" height="607" loading="lazy"><figcaption>The n-gram table you already have is picked by itself: only part 1 (9.08 GB) is downloaded.</figcaption></figure>
+  </section>
+
+  <section id="combine" class="section spot reverse">
+    <div class="spot-text">
+      <p class="eyebrow">Split models · on your PC</p>
+      <h2>Build a model from the parts you already have</h2>
+      <p><strong>+ Combine</strong>, in the model window, puts a model's main part together with any second part you
+        choose: another version of its n-gram table, or the other half of any model published in two files.</p>
+      <ul class="ticks">
+        <li><strong>Every part on your PC is found for you:</strong> the download folder, your model folders, LM Studio and the Hugging Face cache, grouped by folder, with the main part's own folder first.</li>
+        <li><strong>Mix versions freely:</strong> a Q4_K_XL main part with a BF16 n-gram table, or an IQ2_M with its own table. Or pick any file by hand.</li>
+        <li><strong>No copies, no renaming:</strong> your files stay where they are; the size and folder of each part are shown, and the total before you create it.</li>
+        <li><strong>Your own name</strong> (one is suggested from the files), and you can edit or remove a combined model later.</li>
+      </ul>
+    </div>
+    <figure class="shot tall"><img src="shots/combine.png" alt="The Combined model window: main part Q4_K_XL, second part the BF16 n-gram table, display name and total size" width="536" height="696" loading="lazy"><figcaption>Main part, second part, a name, and it is ready: about 41 GB used without a single byte copied.</figcaption></figure>
+  </section>
+
+  <section id="local" class="section spot">
+    <div class="spot-text">
+      <p class="eyebrow">Model window</p>
+      <h2>Your local models, one click away</h2>
+      <p>The model window lists every model on this PC with its architecture, context and quant. Combined models are
+        marked and show both of their parts with their sizes.</p>
+      <ul class="ticks">
+        <li><strong>Change parts</strong> swaps the n-gram table or the second half of a combined model at any time.</li>
+        <li><strong>Search, favorites, Update, + Combine and + Add</strong> right above the list, and <strong>Import &amp; export</strong> for LM Studio, Unsloth Studio and Hugging Face models.</li>
+        <li><strong>Load or remove</strong> the selected model, then set its context, KV cache, speculative draft, vision encoder, profile, reasoning and sampling in the same window.</li>
+      </ul>
+    </div>
+    <figure class="shot tall"><img src="shots/model.png" alt="The model window with the engine, a combined model selected showing its main and second part, and the list of local models" width="526" height="716" loading="lazy"><figcaption>A combined model selected: its main part and its second part, each with its size.</figcaption></figure>
   </section>
 
   <section class="section spot reverse">
@@ -271,6 +303,34 @@
           <li>A local API so other clients can use the same agent</li>
         </ul>
       </article>
+    </div>
+  </section>
+
+  <section id="tour" class="section">
+    <h2>Every window, as it is</h2>
+    <p class="intro">Real screenshots of V-Agent 1.2.28. Click any of them to see it full size.</p>
+    <div class="gallery">
+      <figure><a href="shots/engine-options.png" target="_blank" rel="noopener"><img src="shots/engine-options.png" alt="llama.cpp options" width="978" height="854" loading="lazy"></a><figcaption><strong>llama.cpp options</strong>Parallel slots, batch sizes, checkpoints, VRAM margin, Flash Attention, CPU threads, warm-up and more. Automatic, or set by hand.</figcaption></figure>
+      <figure><a href="shots/engine.png" target="_blank" rel="noopener"><img src="shots/engine.png" alt="Engine and connection" width="978" height="716" loading="lazy"></a><figcaption><strong>Engine and connection</strong>Pick the engine and its build (official, CUDA, Vulkan, CPU or your own), add a custom build, and see bundled engines and updates.</figcaption></figure>
+      <figure><a href="shots/model-advanced.png" target="_blank" rel="noopener"><img src="shots/model-advanced.png" alt="Memory, draft and vision" width="526" height="716" loading="lazy"></a><figcaption><strong>Memory, draft and vision</strong>An estimate of weights, KV cache and buffers before loading, a speculative draft model, and the vision encoder (mmproj).</figcaption></figure>
+      <figure><a href="shots/apis.png" target="_blank" rel="noopener"><img src="shots/apis.png" alt="Remote APIs" width="978" height="716" loading="lazy"></a><figcaption><strong>Remote APIs</strong>Connect OpenAI, Claude, Azure or any OpenAI-compatible endpoint, with presets, headers and per-connection options.</figcaption></figure>
+      <figure><a href="shots/transfer.png" target="_blank" rel="noopener"><img src="shots/transfer.png" alt="Import & export" width="1038" height="716" loading="lazy"></a><figcaption><strong>Import & export</strong>Bring in models from LM Studio, Unsloth Studio and the Hugging Face cache, move them into V-Agent, or send their settings back.</figcaption></figure>
+      <figure><a href="shots/access.png" target="_blank" rel="noopener"><img src="shots/access.png" alt="Agent access" width="1046" height="558" loading="lazy"></a><figcaption><strong>Agent access</strong>Sandbox or the whole computer, and how approvals work: ask for each tool, confirm changes, or let it run.</figcaption></figure>
+      <figure><a href="shots/add.png" target="_blank" rel="noopener"><img src="shots/add.png" alt="The + menu" width="1046" height="396" loading="lazy"></a><figcaption><strong>The + menu</strong>Attach files, turn web search on, open the tools, or pick a project folder for the chat.</figcaption></figure>
+      <figure><a href="shots/project.png" target="_blank" rel="noopener"><img src="shots/project.png" alt="Projects" width="456" height="456" loading="lazy"></a><figcaption><strong>Projects</strong>Give a chat its own folder: the agent works there, and a project's AGENTS.md is read automatically.</figcaption></figure>
+      <figure><a href="shots/console.png" target="_blank" rel="noopener"><img src="shots/console.png" alt="Console" width="716" height="486" loading="lazy"></a><figcaption><strong>Console</strong>A persistent PowerShell session you share with the agent, with its output kept in the chat.</figcaption></figure>
+      <figure><a href="shots/browser.png" target="_blank" rel="noopener"><img src="shots/browser.png" alt="Built-in browser" width="1212" height="900" loading="lazy"></a><figcaption><strong>Built-in browser</strong>Bookmarks, history and downloads; the agent can open and read pages here when you allow it.</figcaption></figure>
+      <figure><a href="shots/palette.png" target="_blank" rel="noopener"><img src="shots/palette.png" alt="Command palette" width="556" height="501" loading="lazy"></a><figcaption><strong>Command palette</strong>Ctrl+K: every action, chat and model in one search box.</figcaption></figure>
+      <figure><a href="shots/prompts.png" target="_blank" rel="noopener"><img src="shots/prompts.png" alt="Prompt library" width="412" height="317" loading="lazy"></a><figcaption><strong>Prompt library</strong>Reusable templates you can search, write and insert in one click.</figcaption></figure>
+      <figure><a href="shots/shortcuts.png" target="_blank" rel="noopener"><img src="shots/shortcuts.png" alt="Keyboard shortcuts" width="394" height="416" loading="lazy"></a><figcaption><strong>Keyboard shortcuts</strong>New chat, find in conversation, redirect the current reply, move between turns and more.</figcaption></figure>
+      <figure><a href="shots/settings-general.png" target="_blank" rel="noopener"><img src="shots/settings-general.png" alt="Settings · General" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · General</strong>Language, background notifications, persistent instructions (AGENTS.md), your data folder and updates.</figcaption></figure>
+      <figure><a href="shots/settings-message-box.png" target="_blank" rel="noopener"><img src="shots/settings-message-box.png" alt="Settings · Message box" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · Message box</strong>Choose which buttons the message box shows, on which side and in which order.</figcaption></figure>
+      <figure><a href="shots/settings-tools.png" target="_blank" rel="noopener"><img src="shots/settings-tools.png" alt="Settings · Tools" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · Tools</strong>Options for each built-in MCP server: web search, PDF and documents, files on this PC, Hugging Face.</figcaption></figure>
+      <figure><a href="shots/settings-marketplace-mcps.png" target="_blank" rel="noopener"><img src="shots/settings-marketplace-mcps.png" alt="Settings · Marketplace & MCPs" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · Marketplace & MCPs</strong>Add your own MCP servers (stdio or HTTP) or browse a public catalog of hundreds of them.</figcaption></figure>
+      <figure><a href="shots/settings-plugins.png" target="_blank" rel="noopener"><img src="shots/settings-plugins.png" alt="Settings · Plugins" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · Plugins</strong>Instruction and quick-command plugins: create one, install it from a folder, keep it updated.</figcaption></figure>
+      <figure><a href="shots/settings-system-and-engines.png" target="_blank" rel="noopener"><img src="shots/settings-system-and-engines.png" alt="Settings · System and engines" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · System and engines</strong>CPU, GPU, VRAM, RAM and disk at a glance, the engine recommended for your hardware, and engine updates.</figcaption></figure>
+      <figure><a href="shots/settings-usage.png" target="_blank" rel="noopener"><img src="shots/settings-usage.png" alt="Settings · Usage" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · Usage</strong>Conversations, messages, tokens and average speed, computed on this PC and never sent anywhere.</figcaption></figure>
+      <figure><a href="shots/settings-history.png" target="_blank" rel="noopener"><img src="shots/settings-history.png" alt="Settings · History" width="896" height="696" loading="lazy"></a><figcaption><strong>Settings · History</strong>Export or import your local chat history.</figcaption></figure>
     </div>
   </section>
 
