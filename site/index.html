@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V-Agent — a local-first AI agent for Windows</title>
+<meta name="description" content="V-Agent runs GGUF models on your own PC with four local engines, or connects an OpenAI / Claude / Azure / OpenRouter API, and gives them real tools with per-action approvals. Split models part by part, signed updates, 14 languages. Free, open source, no account, no telemetry.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="V-Agent — a local-first AI agent for Windows">
+<meta property="og:description" content="Run local models with real tools and clear approvals. Free, open source, no account, no telemetry.">
+<meta property="og:image" content="https://isvalorum.github.io/V-Agent/assets/social-preview.png">
+<meta property="og:url" content="https://isvalorum.github.io/V-Agent/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#top" aria-label="V-Agent home"><img src="assets/logo-512.png" alt="" width="36" height="36"><span>V-Agent</span></a>
+  <nav aria-label="Sections">
+    <a href="#split">Split models</a>
+    <a href="#features">Features</a>
+    <a href="#engines">Engines</a>
+    <a href="#tools">Tools</a>
+    <a href="#security">Security</a>
+    <a href="#new">What's new</a>
+    <a href="#install">Install</a>
+  </nav>
+  <a class="gh" href="https://github.com/IsValorum/V-Agent" aria-label="V-Agent on GitHub">GitHub</a>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <img class="hero-logo" src="assets/logo-512.png" alt="V-Agent logo" width="132" height="132">
+    <h1>V-Agent</h1>
+    <p class="lead">A local-first AI agent for Windows.</p>
+    <p class="sub">Run GGUF models on your own PC with four local engines, or connect an OpenAI, Claude, Azure or
+      OpenRouter API, and give them real tools — files, commands, web, browser, MCP — with an approval for every action that matters.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/IsValorum/V-Agent/releases/latest" id="download">Download for Windows</a>
+      <a class="btn" href="https://github.com/IsValorum/V-Agent">View the source</a>
+    </div>
+    <p class="meta"><span id="version">Version 1.2.28</span> · Windows 10/11 x64 · free and open source (Apache 2.0) · no account · no telemetry</p>
+    <figure class="shot hero-shot">
+      <img src="shots/chat.png" alt="V-Agent answering in a conversation, with the model, reasoning, context and access controls in the message box" width="1440" height="900">
+    </figure>
+    <ul class="stats" aria-label="V-Agent in numbers">
+      <li><strong>4</strong><span>local engines, plus your own builds</span></li>
+      <li><strong>6</strong><span>kinds of remote API</span></li>
+      <li><strong>7</strong><span>built-in MCP servers</span></li>
+      <li><strong>14</strong><span>interface languages</span></li>
+      <li><strong>0</strong><span>accounts, ads or telemetry</span></li>
+    </ul>
+  </section>
+
+  <section id="split" class="section spot spot-feature">
+    <div class="spot-text">
+      <p class="eyebrow">Highlight</p>
+      <h2>Split models, part by part</h2>
+      <p>Big GGUF models are published in several files. V-Agent shows every part of a split model on its own, so you
+        download only what you are missing instead of the whole thing again.</p>
+      <ul class="ticks">
+        <li><strong>A switch or a menu for each part:</strong> the part that comes with the model, its other published versions (an n-gram table in Q8_0 or BF16, for example), a file you already have on this PC, or <em>Do not download</em>.</li>
+        <li><strong>Reuse what you have:</strong> the same part saved in another folder, or the n-gram table you downloaded for another quant, is found by itself and chosen for you.</li>
+        <li><strong>The size shows only what is left</strong> to download, and free space is checked before anything starts.</li>
+        <li><strong>Put together without copies:</strong> parts from different places become one combined model, named after its files, with nothing duplicated on disk.</li>
+        <li><strong>Loaded like any model:</strong> the n-gram table is read from RAM or the disk, so it does not count against your GPU.</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="shots/split-menu.png" alt="The Models window with the menu for a split model's n-gram table open: included, You have it, Do not download" width="764" height="607" loading="lazy"><figcaption>The n-gram table you already have is picked by itself: only part 1 (9.08 GB) is downloaded.</figcaption></figure>
+  </section>
+
+  <section class="section spot reverse">
+    <div class="spot-text">
+      <p class="eyebrow">Models</p>
+      <h2>Find the model that fits your PC</h2>
+      <p>Search Hugging Face without leaving the app. Every quant shows how it fits your GPU and RAM, and
+        <em>Recommended</em> marks the most complete one that runs well on your computer.</p>
+      <ul class="ticks">
+        <li>Downloads are checked against their published SHA-256 and added to the list by themselves.</li>
+        <li><em>Models on this PC</em> finds the GGUF files you already have — LM Studio, Unsloth Studio, the Hugging Face cache, any folder — and imports a whole list in seconds, with the settings those apps saved.</li>
+        <li>Export settings back to LM Studio and Unsloth Studio, move models safely, or remove one from the list.</li>
+        <li>Draft models (MTP, DSpark / DFlash) and vision files (<code>mmproj</code>) as optional add-ons, found next to a model by themselves.</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="shots/models.png" alt="The Models window browsing Hugging Face with the fit of each quant for this PC" width="1440" height="900" loading="lazy"></figure>
+  </section>
+
+  <section class="section spot">
+    <div class="spot-text">
+      <p class="eyebrow">Agent</p>
+      <h2>Real tools, with your approval</h2>
+      <p>Three separate choices decide what the agent may do, and V-Agent's core enforces them — not only the interface.</p>
+      <ul class="ticks">
+        <li><strong>Mode:</strong> Chat, Light, Standard or Full — which tools it has.</li>
+        <li><strong>Access:</strong> an isolated sandbox folder per chat, a project folder, or the whole computer.</li>
+        <li><strong>Approvals:</strong> ask for everything, confirm changes only, or automatic. Allow once, always in this chat, or deny.</li>
+        <li>Every built-in server and each of its tools has its own switch, with the prompt size it costs shown live.</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="shots/tools.png" alt="The tools menu with the built-in MCP servers, their connection state and their switches" width="1440" height="900" loading="lazy"></figure>
+  </section>
+
+  <section class="section spot reverse">
+    <div class="spot-text">
+      <p class="eyebrow">Updates</p>
+      <h2>Signed updates, notes right in the notification</h2>
+      <p>When a new version is out, a notification appears at the top right. Its release notes unfold inside it, and
+        <em>Install and restart</em> does the rest. Every installer is checked against the maintainer's Ed25519 signature before it runs.</p>
+      <ul class="ticks">
+        <li>Small fixes to tools arrive as signed minor updates, without a new installer.</li>
+        <li>Engine updates are announced the same way, with their own notes, and can be rolled back.</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="shots/update.png" alt="An update notification at the top right with its release notes unfolded inside it" width="1440" height="900" loading="lazy"></figure>
+  </section>
+
+  <section class="section spot">
+    <div class="spot-text">
+      <p class="eyebrow">Appearance</p>
+      <h2>Make it yours</h2>
+      <p>Dark, light or AMOLED black; seven logo colors (the app icon can follow them); Liquid glass, Soft, Art Deco and
+        Terminal styles; soft-tint or outlined buttons; compact to spacious density; system, rounded or monospace fonts.</p>
+      <ul class="ticks">
+        <li>Interface scale from 75 % to 130 % (<kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd>), chat width up to 1800 px, text size 11–24 px.</li>
+        <li>Put every button of the message box on the side you prefer, and set the animation speed.</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="shots/appearance.png" alt="Appearance settings with dark and light themes, logo colors and interface styles" width="1440" height="900" loading="lazy"></figure>
+  </section>
+
+  <section id="features" class="section">
+    <h2>Everything V-Agent does</h2>
+    <p class="intro">The full list, so nothing is left out.</p>
+    <div class="features">
+      <article>
+        <h3>Chat</h3>
+        <ul>
+          <li>Text streams smoothly at the engine's own speed</li>
+          <li>Reasoning shown apart, with levels from none to xhigh, read from each model</li>
+          <li>Markdown, tables and code blocks with copy, save and view</li>
+          <li>Edit a message or regenerate a reply; branches keep every version</li>
+          <li>Queue a message during a reply, or stop and send now (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>)</li>
+          <li>Attach text files and images, or paste and drop them</li>
+          <li>Temporary chats that are never saved unless you choose</li>
+          <li>Pinned chats, date groups, renaming, find in conversation (<kbd>Ctrl</kbd>+<kbd>F</kbd>)</li>
+          <li>Live context meter, and context compression that keeps the original messages</li>
+          <li>Command palette (<kbd>Ctrl</kbd>+<kbd>K</kbd>), prompt library, shortcuts (<kbd>Ctrl</kbd>+<kbd>/</kbd>)</li>
+          <li>Speeds measured by the engine, never estimated</li>
+          <li>Write while a model loads; change mode and approvals while it loads</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Models</h3>
+        <ul>
+          <li>Hugging Face browser: text or vision, sorted by downloads, trending, likes or updates</li>
+          <li>GPU/RAM fit and a recommended file for every model</li>
+          <li>Split models part by part, with reuse of parts you have</li>
+          <li>Combined models from parts in different places, without copies</li>
+          <li>SHA-256 verified downloads, free space checked first</li>
+          <li>Import from LM Studio, Unsloth Studio, the Hugging Face cache or any folder</li>
+          <li>Export settings to LM Studio and Unsloth Studio, or to a file</li>
+          <li>Unified models folder and safe moving; nothing is ever overwritten</li>
+          <li>Draft models for speculative decoding on every engine, MTP included</li>
+          <li>Vision with <code>mmproj</code> files</li>
+          <li>Recommended sampling per model family, and work profiles (precise code, agent tasks, web research)</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Engines and loading</h3>
+        <ul>
+          <li>Strata · PolyStrata, Strata Rust, llama.cpp and Project Maya</li>
+          <li>llama.cpp builds for NVIDIA CUDA, Vulkan (AMD, Intel Arc, NVIDIA) or CPU, chosen for your hardware</li>
+          <li>Your own compiled build for any engine</li>
+          <li>Install, update, roll back or remove engines in the app</li>
+          <li>Memory estimate (weights, KV cache, reclaimable VRAM) before loading</li>
+          <li>Context, KV cache formats and every engine option read from the installed engine</li>
+          <li>One window for engine options: slots, batches, context checkpoints, GPU layers, CPU experts, threads, Flash Attention, RoPE, LoRA, expert placement</li>
+          <li>Load diagnostics when a model does not load</li>
+          <li>Tool calls read live in the formats of Qwen, Inkling, Mistral, Llama, Kimi K2, MiniMax, GPT-OSS, GLM, Gemma 4, DeepSeek and LFM2</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Remote APIs</h3>
+        <ul>
+          <li>OpenAI-compatible, Claude (Anthropic), Azure OpenAI, OpenRouter, OpenCode Go and OpenCode Zen</li>
+          <li>Several saved connections; presets by URL</li>
+          <li>Authentication per connection: Bearer, x-api-key, api-key or none, plus custom headers and user agent</li>
+          <li>Keys encrypted with Windows DPAPI</li>
+          <li>Long runs survive busy providers and full context windows</li>
+          <li>Provider errors translated into your language</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Agent and approvals</h3>
+        <ul>
+          <li>Chat, Light, Standard and Full modes</li>
+          <li>Sandbox, project folder or whole computer</li>
+          <li>Ask, confirm changes or automatic approvals</li>
+          <li>Allow once, always in this chat, or deny — then it asks how to go on</li>
+          <li>The agent can ask you a question in the middle of a task</li>
+          <li>Collapsible tool timeline with each call and its result</li>
+          <li>Files the agent writes open with one click under its reply</li>
+          <li>Persistent instructions (<code>AGENTS.md</code>), and each project's own</li>
+          <li>Execution limits and options for every tool</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Built-in tools</h3>
+        <ul>
+          <li>Web search (Exa, with Yahoo/DDGS fallbacks) by region, language, time and safe search</li>
+          <li>Page reader for web pages, PDF, Office, OpenDocument, EPUB and RTF</li>
+          <li>Files: read, write, edit, copy, search, project maps</li>
+          <li>Documents with OCR</li>
+          <li>Commands in PowerShell or CMD, in the sandbox or the whole PC, with a shared console</li>
+          <li>File history: the last 100 versions of each file, ready to restore</li>
+          <li>Draft recovery when a long write is cut off</li>
+          <li>Code checks for many languages, project checks, and HTML pages run in a headless preview</li>
+          <li>A headless browser the agent drives, and a visible browser you share with it</li>
+          <li>HTTP requests and verified downloads</li>
+          <li>Opt-in screen, OCR, windows, mouse and keyboard</li>
+          <li>Opt-in elevated helper for administrator commands</li>
+          <li>Hugging Face account, CLI and transfers (tokens never shown to the model)</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Extensions</h3>
+        <ul>
+          <li>Add your own MCP servers: local command (stdio) or Streamable HTTP</li>
+          <li>Marketplace with the MCP Registry and official Claude servers</li>
+          <li>Local plugins with instructions and ready-made commands (they never run code)</li>
+          <li>Built-in servers are locked: the agent can read them but cannot change them</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Chats, files and projects</h3>
+        <ul>
+          <li>A working folder for each chat</li>
+          <li>Projects: point a chat at a folder of yours</li>
+          <li>Temporary chats whose folder is removed when you leave</li>
+          <li>Working copies for chat attachments</li>
+          <li>Export or import your whole history</li>
+          <li>Local usage statistics, computed only from your own chats</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Interface</h3>
+        <ul>
+          <li>14 languages, Arabic right-to-left</li>
+          <li>Dark, light and AMOLED black; seven logo colors; app icon that follows the logo</li>
+          <li>Liquid glass, Soft, Art Deco and Terminal styles</li>
+          <li>Interface scale, chat width, text size, density, font and background gradient</li>
+          <li>Message box buttons on the side you choose</li>
+          <li>Built-in browser panel and console beside the chat</li>
+          <li>Notifications in one column with release notes inside</li>
+          <li>Guided tour that helps pick an engine for your hardware</li>
+          <li>A user guide that works offline</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Updates, install and privacy</h3>
+        <ul>
+          <li>Installer in 14 languages, no administrator rights</li>
+          <li>Signed app updates with <em>Install and restart</em>, signed minor updates and notices</li>
+          <li>Uninstaller that keeps your data unless you ask</li>
+          <li>Everything listens on <code>127.0.0.1</code> only; engines use a per-session key</li>
+          <li>No account, no ads, no telemetry, no analytics</li>
+          <li>A local API so other clients can use the same agent</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section id="engines" class="section">
+    <h2>Local engines, your own builds, or an API</h2>
+    <div class="table">
+      <div class="row"><strong>Strata · PolyStrata</strong><span>Server for Mixture-of-Experts and dense GGUF models: sizes the GPU expert cache before every turn, MTP speculative decoding, vision and quantized KV caches.</span></div>
+      <div class="row"><strong>Strata Rust</strong><span>Native Rust GPU engine for MoE models (Qwen, Gemma 4, DeepSeek, GLM, Inkling and more), with a private per-session key.</span></div>
+      <div class="row"><strong>llama.cpp</strong><span>Official CUDA, Vulkan (AMD, Intel Arc, NVIDIA) or CPU builds chosen for your hardware, with automatic layer and context fitting, draft models and <code>mmproj</code> vision.</span></div>
+      <div class="row"><strong>Project Maya</strong><span>Optional local integration for <code>mw00/project-maya</code> model families (NVIDIA CUDA or AMD HIP / ROCm), with prerequisite checks and a per-family settings panel. Never forced.</span></div>
+      <div class="row"><strong>Remote APIs</strong><span>OpenAI-compatible, Anthropic Claude, Azure OpenAI, OpenRouter and OpenCode endpoints, with per-connection authentication and custom headers.</span></div>
+    </div>
+  </section>
+
+  <section id="tools" class="section">
+    <h2>Agent modes and built-in tools</h2>
+    <div class="grid four">
+      <article class="card mode"><h3>Chat</h3><p>Conversation, with optional web search and page reading. No files or commands.</p></article>
+      <article class="card mode"><h3>Light</h3><p>Essential file, document, web and command tools; commands ask first.</p></article>
+      <article class="card mode"><h3>Standard</h3><p>Files, web, console, HTTP and Hugging Face tools you enable.</p></article>
+      <article class="card mode"><h3>Full</h3><p>Also desktop automation and an elevated helper, when you turn them on.</p></article>
+    </div>
+    <div class="table">
+      <div class="row"><strong><code>search</code></strong><span>Live web search and a page reader that also extracts PDF, Office, OpenDocument, EPUB and RTF documents.</span></div>
+      <div class="row"><strong><code>pc</code></strong><span>Files with version history, project maps, document reading with OCR, code checks, and sandboxed or full-PC commands with a shared console.</span></div>
+      <div class="row"><strong><code>autobrowser</code></strong><span>A headless browser the agent drives, plus the visible browser you share with it.</span></div>
+      <div class="row"><strong><code>web</code></strong><span>Structured HTTP requests and verified downloads.</span></div>
+      <div class="row"><strong><code>computer</code></strong><span>Opt-in screen capture, OCR, windows, mouse and keyboard.</span></div>
+      <div class="row"><strong><code>admin</code></strong><span>Opt-in single-session elevated helper for administrator commands.</span></div>
+      <div class="row"><strong><code>hf</code></strong><span>Hugging Face account, CLI and transfers.</span></div>
+    </div>
+  </section>
+
+  <section id="security" class="section">
+    <h2>Security and privacy</h2>
+    <div class="grid two">
+      <ul class="ticks">
+        <li>Every service listens on <code>127.0.0.1</code> only and checks local origins; engines use a per-session secret key.</li>
+        <li>Commands run in a Windows process sandbox in isolated and project scopes; full-PC access is an explicit choice.</li>
+        <li>Write, command and network actions are approved inside the core, not only in the interface.</li>
+        <li>Your own MCP servers run outside the sandbox, so they can be turned on only with whole-computer access.</li>
+      </ul>
+      <ul class="ticks">
+        <li>The agent's own browser cannot open V-Agent's interface or API, so it cannot change its own access.</li>
+        <li>GGUF model files are never modified.</li>
+        <li>Installers and minor updates are verified against the maintainer's Ed25519 key; engine and model downloads by their official origin and SHA-256.</li>
+        <li>V-Agent goes online only to check updates, install engines, use an API you connected, or when a tool you enabled needs it.</li>
+      </ul>
+    </div>
+    <p class="note">Found a vulnerability? Report it privately: <a href="https://github.com/IsValorum/V-Agent/security/policy">security policy</a>. What is stored, and where: <a href="https://github.com/IsValorum/V-Agent/blob/main/PRIVACY.md">privacy</a>.</p>
+  </section>
+
+  <section id="new" class="section">
+    <h2>What's new</h2>
+    <div class="releases">
+      <article class="card release">
+        <h3>1.2.28</h3>
+        <ul>
+          <li><strong>Smoother streaming text:</strong> replies and reasoning appear a few characters per frame, at the speed the engine generates them, never more than about 50 ms behind.</li>
+          <li><strong>Notifications in one place:</strong> app updates, notices and engine updates share one column at the top right, and their release notes unfold inside the notification, rendered and scrollable.</li>
+          <li><strong>Rules for AI agents:</strong> <code>AGENTS.md</code> tells coding agents how to work on V-Agent.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.27</h3>
+        <ul>
+          <li><strong>Appearance:</strong> interface scale (75–130 %), chat width up to 1800 px and text size 11–24 px; a new Terminal style.</li>
+          <li><strong>Context checkpoints:</strong> Auto uses each engine's own default.</li>
+          <li><strong>Statistics:</strong> reading and generation speeds come straight from the engine.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.26</h3>
+        <ul>
+          <li><strong>Split models part by part:</strong> a switch or a menu for every part, with the parts you already have reused instead of downloaded again.</li>
+          <li><strong>Combined models</strong> put together without copying anything.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.25</h3>
+        <ul>
+          <li><strong>Change mode and approvals while a model loads.</strong></li>
+          <li><strong>Locked built-in MCP servers:</strong> the agent can read them but cannot change them.</li>
+        </ul>
+      </article>
+    </div>
+    <p class="note"><a href="https://github.com/IsValorum/V-Agent/blob/main/CHANGELOG.md">Full changelog</a> · <a href="https://github.com/IsValorum/V-Agent/releases">All releases</a></p>
+  </section>
+
+  <section id="install" class="section">
+    <h2>Install</h2>
+    <ol class="steps">
+      <li>Download <code>V-Agent_&lt;version&gt;_x64-setup.exe</code> from the <a href="https://github.com/IsValorum/V-Agent/releases/latest">latest release</a>.</li>
+      <li>Run it and pick your language. No administrator rights are needed: V-Agent installs in <code>%LOCALAPPDATA%\Programs\V-Agent</code> and keeps your data in <code>%LOCALAPPDATA%\V-Agent-Data</code>.</li>
+      <li>Follow the optional tour to choose an engine for your hardware (or connect an API) and add a model.</li>
+    </ol>
+    <div class="callout">
+      <strong>“Windows protected your PC”?</strong> The installer is not yet signed with a paid Microsoft certificate, so SmartScreen warns about new downloads.
+      Choose <em>More info → Run anyway</em> only for installers from the official <a href="https://github.com/IsValorum/V-Agent/releases/latest">Releases page</a>.
+      To check a download first, run <code>Get-FileHash .\V-Agent_&lt;version&gt;_x64-setup.exe</code> in PowerShell and compare it with the <code>sha256</code> in <code>v-agent-update.json</code> on the same release.
+    </div>
+  </section>
+
+  <section class="section community">
+    <h2>Community</h2>
+    <div class="grid three">
+      <a class="card link" href="https://github.com/IsValorum/V-Agent/discussions"><h3>Discussions</h3><p>Questions, ideas and help from other users.</p></a>
+      <a class="card link" href="https://github.com/IsValorum/V-Agent/issues/new/choose"><h3>Report a bug</h3><p>Something broken? Open an issue with the steps to reproduce it.</p></a>
+      <a class="card link" href="https://ko-fi.com/isvalorum"><h3>Support V-Agent</h3><p>Built independently and funded out-of-pocket. Every contribution goes into testing hardware and compute.</p></a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <img src="assets/mark-black.png" alt="" width="40" height="28">
+  <p>V-Agent · <a href="https://github.com/IsValorum/V-Agent/blob/main/LICENSE">Apache License 2.0</a> ·
+    <a href="https://github.com/IsValorum/V-Agent/blob/main/CONTRIBUTING.md">Contributing</a> ·
+    <a href="https://github.com/IsValorum/V-Agent/blob/main/docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="https://github.com/IsValorum/V-Agent/blob/main/docs/local-api.md">Local API</a></p>
+  <p class="small">This page uses no cookies, no analytics and no external fonts.</p>
+</footer>
+
+<script>
+// Show the latest published version (falls back to the number written above if GitHub cannot be reached).
+fetch('https://api.github.com/repos/IsValorum/V-Agent/releases/latest',{headers:{Accept:'application/vnd.github+json'}})
+  .then(r=>r.ok?r.json():null).then(release=>{
+    if(!release||!/^v\d/.test(release.tag_name||''))return;
+    document.getElementById('version').textContent='Version '+release.tag_name.slice(1);
+    const exe=(release.assets||[]).find(a=>/_x64-setup\.exe$/.test(a.name));
+    if(exe)document.getElementById('download').href=exe.browser_download_url;
+  }).catch(()=>{});
+</script>
+</body>
+</html>

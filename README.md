@@ -17,7 +17,7 @@ clear per-action permissions.
 
 [![Tests](https://github.com/IsValorum/V-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/IsValorum/V-Agent/actions/workflows/tests.yml) [![Latest release](https://img.shields.io/github/v/release/IsValorum/V-Agent)](https://github.com/IsValorum/V-Agent/releases/latest) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-[Architecture](docs/ARCHITECTURE.md) · [Quality](docs/QUALITY.md) · [Local API](docs/local-api.md) · [Changelog](CHANGELOG.md)
+**[Website](https://isvalorum.github.io/V-Agent/)** · [Discussions](https://github.com/IsValorum/V-Agent/discussions) · [Architecture](docs/ARCHITECTURE.md) · [Quality](docs/QUALITY.md) · [Local API](docs/local-api.md) · [Changelog](CHANGELOG.md)
 
 ![V-Agent](docs/images/main.png)
 
