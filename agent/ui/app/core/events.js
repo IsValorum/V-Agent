@@ -121,7 +121,7 @@ setupModelWindow();
 setupCompactSections();
 setupSettingsHub();
 window.VALModels?.setupTransfer();
-watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes});
+watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes,markdown:mdHTML});
 watchNotices({requestJSON,uiText,note});
 setupLoadSettings();
 setupPluginManager();

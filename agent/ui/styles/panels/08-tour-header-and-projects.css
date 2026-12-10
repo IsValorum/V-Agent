@@ -31,7 +31,7 @@
 @media(prefers-reduced-motion:reduce){.app-update-bar>span{animation:none;width:100%;opacity:.75;}}
 @media(prefers-reduced-motion:reduce){.tour-ring,.tour-card{transition:none;}}
 /* The tour owns the screen: engine notices wait until it ends. */
-body:has(.tour-layer) #updateStack{visibility:hidden;}
+body:has(.tour-layer) #notificationDock{visibility:hidden;}
 
 /* ===================== One bar: the header lives in the sidebar =====================
    The strip above the chat is gone; its status and buttons sit in the sidebar's top row. What is

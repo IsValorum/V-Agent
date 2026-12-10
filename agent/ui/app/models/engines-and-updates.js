@@ -7,7 +7,7 @@ function setupAgentProfilesAndUpdates(){
   setupAgentModeSeat();
   const updates=document.createElement('section');updates.id='engineUpdates';updates.innerHTML='<div id="engineHardware" class="engine-hardware"><div class="engine-hardware-head"><h4>Hardware y motores recomendados</h4><div class="engine-hardware-actions"><button id="checkEngineUpdates" type="button">Comprobar actualizaciones</button><button id="copyHardware" type="button">Copiar informe</button></div></div><div id="hwChips" class="hardware-chips"></div><p id="hwSummary" class="mini"></p><p id="engineUpdateStatus" class="mini" role="status"></p><div id="engineRecommendations" class="engine-recommendations"></div></div><div id="engineUpdateList" hidden></div>';
   $('#settings-system').append(updates);
-  const stack=document.createElement('div');stack.id='updateStack';stack.className='update-stack';stack.hidden=true;document.body.append(stack);
+  const stack=document.createElement('div');stack.id='updateStack';stack.className='update-stack';stack.hidden=true;(typeof notificationDock==='function'&&notificationDock()||document.body).append(stack);
   const dismissed=new Set();
   async function action(which,body={}){
     const btn=$('#checkEngineUpdates');if(btn)btn.disabled=true;
@@ -199,17 +199,9 @@ function setupAgentProfilesAndUpdates(){
     window.VALI18n?.observe(updates);window.VALI18n?.observe(stack);
   }
   window.VALI18n?.onChange?.(()=>{if(lastUpdateState){hardwareSignature='';signature='';delete stack.dataset.signature;paintUpdates(lastUpdateState);positionUpdateStack();}});
-  function positionUpdateStack(){
-    if(stack.hidden)return;
-    const composer=document.getElementById('composerBox'),measured=composer&&composer.getBoundingClientRect();
-    // While the composer glides to its new place, measure where it will land (minus its running transform).
-    const shift=composer?new DOMMatrixReadOnly(getComputedStyle(composer).transform==='none'?undefined:getComputedStyle(composer).transform).m42:0;
-    const rect=measured&&{top:measured.top-shift,bottom:measured.bottom-shift};
-    const available=rect?Math.max(0,innerHeight-rect.bottom-16):0;
-    const height=stack.scrollHeight||stack.offsetHeight||0;
-    const bottom=rect&&height>available?Math.round(innerHeight-rect.top+12):16;
-    stack.style.setProperty('--update-bottom',Math.max(16,bottom)+'px');
-  }
+  // The stack sits in the notification column at the top right (notificationDock), so it no longer follows
+  // the composer (which put it in the middle of the screen while a new chat is empty).
+  function positionUpdateStack(){}
   function renderUpdateStack(state){
     // Settings → System is marked while an installed engine has a newer release, dismissed card or not.
     window.markUpdateBadge?.('engine',Object.entries(state.releases||{}).some(([key,release])=>(Boolean(release.current)||Boolean(state.installed?.[key]))&&release.available&&(Boolean(release.asset)||key==='maya')));
@@ -277,8 +269,16 @@ function setupAgentProfilesAndUpdates(){
       const actions=document.createElement('div');actions.className='update-actions';
       if(release.url||release.summary||release.notes){
         const notesBtn=document.createElement('button');notesBtn.type='button';notesBtn.className='update-notes-btn';notesBtn.textContent=uiText('Notas de versión');
-        notesBtn.onclick=()=>showReleaseNotes({...release,key});
+        // The notes unfold inside the card; fetched once from the engine's release when the update has none.
+        const loadNotes=async()=>{
+          if(release.notes)return release.notes;
+          try{const data=await requestJSON('/api/harness/updates/notes?engine='+encodeURIComponent(key));if(data?.notes)return data.notes;}catch{}
+          return release.summary||(release.url?'['+release.url+']('+release.url+')':'');
+        };
+        notesBtn.onclick=()=>setNotesDrawer(card,notesBtn,{id:'engine:'+cacheKey,load:loadNotes,translate:uiText});
         actions.append(notesBtn);
+        // Drawn again (a new language, an error): what was open stays open.
+        if(typeof openNoteDrawers!=='undefined'&&openNoteDrawers.has('engine:'+cacheKey))queueMicrotask(()=>setNotesDrawer(card,notesBtn,{id:'engine:'+cacheKey,load:loadNotes,open:true,translate:uiText}));
       }
       const install=document.createElement('button');install.type='button';install.className='update-install';install.textContent=uiText('Actualizar');
       install.disabled=installDisabled;
@@ -309,16 +309,6 @@ function setupAgentProfilesAndUpdates(){
     requestAnimationFrame(positionUpdateStack);
   }
   let lastUpdateInstalling=false,updatePollTimer,paintedUpdates=false;
-  window.addEventListener('resize',positionUpdateStack);
-  if(window.ResizeObserver&&document.getElementById('composerBox'))new ResizeObserver(positionUpdateStack).observe(document.getElementById('composerBox'));
-  // The composer moves from the centre to the bottom without resizing; follow it so the notice
-  // never covers the send button (once now, once after the move animation).
-  const chatwrap=document.getElementById('chatwrap');
-  if(chatwrap&&window.MutationObserver)new MutationObserver(()=>{
-    requestAnimationFrame(positionUpdateStack);
-    const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'))||620;
-    setTimeout(positionUpdateStack,duration+60);
-  }).observe(chatwrap,{attributes:true,attributeFilter:['data-empty']});
   async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?400:lastUpdateState?.busy?2000:10000);}  // 400 ms only for an install's progress bar: a release check has none, and polled 37 times at start-up
   pollUpdates();
 }
@@ -330,7 +320,7 @@ async function showReleaseNotes(release){
   dialog.querySelector('button').setAttribute('aria-label',uiText('Cerrar'));
   dialog.querySelector('strong').textContent=uiText('Notas de versión')+' · '+release.tag;
   const notes=release.notes||uiText('Las notas de esta versión todavía no están en la caché. Pulsa «Comprobar actualizaciones» para obtenerlas.');
-  dialog.querySelector('.release-notes-content').innerHTML=mdHTML(notes.replace(/<\/?(?:details|summary)\b[^>]*>/gi,'').replace(/\n{3,}/g,'\n\n').replace(/<(https?:\/\/[^<>\s]+)>/g,'[$1]($1)'));
+  dialog.querySelector('.release-notes-content').innerHTML=releaseNotesHTML(notes);
   dialog.querySelector('p').textContent=release.url||'';
   if(!dialog.open)dialog.showModal();
 }

@@ -29,9 +29,67 @@ function loadUiPatch(force=false){
     const script=document.createElement('script');script.id='uiPatchJs';script.src=base+'/assets/ui-patch.js?t='+stamp;document.body.append(script);
   }).catch(()=>{});
 }
+// Every notification card (V-Agent update, maintainer notices, engine updates) lives in one column at the top
+// right, under the header, in a fixed order (CSS `order`): nothing follows the composer up to mid-screen.
+function notificationDock(){
+  if(typeof document==='undefined')return null;
+  let dock=typeof document.getElementById==='function'?document.getElementById('notificationDock'):null;
+  if(!dock){
+    dock=document.createElement('div');dock.id='notificationDock';dock.className='notification-dock';
+    document.body.append(dock);
+  }
+  return dock;
+}
+// The release notes as the notes window draws them: Markdown, without GitHub's <details> wrappers.
+// The renderer (chat/markdown.js mdHTML) lives in the app's own scope and is handed over by watchAutomaticUpdates.
+let notesMarkdown=null;
+function releaseNotesHTML(notes){
+  const text=String(notes||'').replace(/<\/?(?:details|summary)\b[^>]*>/gi,'').replace(/\n{3,}/g,'\n\n').replace(/<(https?:\/\/[^<>\s]+)>/g,'[$1]($1)');
+  if(typeof notesMarkdown==='function')return notesMarkdown(text);
+  const div=document.createElement('div');div.textContent=text;return div.innerHTML;
+}
+// "Release notes" unfolds a panel inside the notification itself (it slides open; no separate window).
+// `load` returns the notes (or a promise of them); `id` keeps it open when the card is drawn again.
+const openNoteDrawers=new Set();
+function setNotesDrawer(card,button,{id='',load=()=>'',open,translate=text=>text}={}){
+  let drawer=card.querySelector(':scope > .update-card-drawer');
+  const next=open===undefined?!(drawer&&drawer.dataset.open==='true'):Boolean(open);
+  button.setAttribute('aria-expanded',String(next));
+  button.textContent=translate(next?'Ocultar notas':'Notas de versión');
+  if(id){if(next)openNoteDrawers.add(id);else openNoteDrawers.delete(id);}
+  if(!next){
+    if(drawer){
+      drawer.dataset.open='false';
+      // After it slides shut it leaves the layout, so the card is exactly as tall as before it opened.
+      const duration=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'))||620;
+      clearTimeout(drawer._hideTimer);
+      drawer._hideTimer=setTimeout(()=>{if(drawer.dataset.open==='false')drawer.hidden=true;},matchMedia('(prefers-reduced-motion: reduce)').matches?0:duration*.45+40);
+    }
+    return;
+  }
+  if(!drawer){
+    drawer=document.createElement('div');drawer.className='update-card-drawer';drawer.dataset.open='false';
+    const inner=document.createElement('div');inner.className='update-card-drawer-inner';
+    const body=document.createElement('div');body.className='release-notes-content md';body.tabIndex=0;
+    inner.append(body);drawer.append(inner);card.append(drawer);
+    button.setAttribute('aria-controls',body.id='notes-'+Math.random().toString(36).slice(2));
+  }
+  clearTimeout(drawer._hideTimer);drawer.hidden=false;
+  const body=drawer.querySelector('.release-notes-content');
+  if(drawer.dataset.notes===undefined)body.textContent=translate('Cargando notas…');
+  // Next frame, so the closed state is painted first and the opening slides.
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{drawer.dataset.open='true';}));
+  Promise.resolve().then(load).then(notes=>{
+    notes=String(notes||'').trim();
+    if(drawer.dataset.notes===notes)return;
+    drawer.dataset.notes=notes;
+    if(notes)body.innerHTML=releaseNotesHTML(notes);else body.textContent=translate('Esta versión no tiene notas.');
+  }).catch(()=>{body.textContent=translate('No se pudieron cargar las notas.');});
+}
 // V-Agent applies signed minor updates by itself shortly after starting (see desktop_runtime): when one
 // lands while the window is open, its interface patch is loaded at once; a downloaded installer is announced.
-async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes}){
+async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawer,selectSettingsCategory,showReleaseNotes,markdown}){
+  if(typeof markdown==='function')notesMarkdown=markdown;
   const DISMISS_KEY='valDismissedAppUpdate';
   const readDismissed=()=>{try{return typeof localStorage!=='undefined'?(localStorage.getItem(DISMISS_KEY)||''):'';}catch{return '';}};
   const writeDismissed=v=>{try{if(typeof localStorage!=='undefined')localStorage.setItem(DISMISS_KEY,v);}catch{}};
@@ -73,10 +131,18 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
       renderNotice();
     }catch(error){note(uiText(error?.message||String(error)));downloadBtn.disabled=false;}
   };
+  // The notes unfold inside this notice; a different release closes what was open for the previous one.
+  const showNotesFor=(id,load)=>{
+    if(notice.dataset.notesId!==id){
+      if(notice.dataset.notesId&&typeof notice.querySelector==='function'){notice.querySelector(':scope > .update-card-drawer')?.remove();notesBtn.setAttribute('aria-expanded','false');notesBtn.textContent=uiText('Notas de versión');}
+      notice.dataset.notesId=id;
+    }
+    notesBtn.onclick=()=>setNotesDrawer(notice,notesBtn,{id,load,translate:uiText});
+  };
   const renderNotice=()=>{
     close.setAttribute('aria-label',uiText('Descartar aviso'));
     open.textContent=uiText('Ver actualización');
-    notesBtn.textContent=uiText('Notas de versión');
+    notesBtn.textContent=uiText(notesBtn.getAttribute?.('aria-expanded')==='true'?'Ocultar notas':'Notas de versión');
     laterBtn.textContent=uiText('Más tarde');
     installBtn.textContent=uiText('Instalar y reiniciar');
     const u=lastApp,version=u?.available?.version||'';
@@ -95,7 +161,8 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
       const snippet=compactNotes(fullNotes);
       notesEl.textContent=snippet;notesEl.hidden=!snippet;
       notesBtn.hidden=!fullNotes&&!u.available?.release_url;
-      notesBtn.onclick=()=>openReleaseDialog({tag:'V-Agent '+version,notes:fullNotes,url:u.available?.release_url||u.available?.url||''});
+      const releaseUrl=u.available?.release_url||u.available?.url||'';
+      showNotesFor('app:'+version,()=>fullNotes||(releaseUrl?'['+releaseUrl+']('+releaseUrl+')':''));
       downloadBtn.textContent=uiText('Descargar versión')+' '+version;
       // A check is "busy" too: only a real download (with bytes coming in) hides the button.
       downloadBtn.hidden=Boolean(u.ready||downloading);
@@ -114,7 +181,7 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
       const snippet=compactNotes(fullNotes);
       notesEl.textContent=snippet;notesEl.hidden=!snippet;
       notesBtn.hidden=!fullNotes;
-      notesBtn.onclick=()=>openReleaseDialog({tag:'V-Agent '+tag,notes:fullNotes,url:''});
+      showNotesFor('minor:'+m.revision,()=>fullNotes);
       downloadBtn.hidden=true;laterBtn.hidden=false;installBtn.hidden=true;progressBox.hidden=true;errorEl.hidden=true;
       notice.hidden=false;notice.dataset.version='minor:'+m.revision;
       return;
@@ -122,7 +189,7 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
     notice.hidden=true;
   };
   renderNotice();
-  notice.append(title,detail,open,close,notesEl,notesBtn,downloadBtn,laterBtn,progressBox,errorEl,installBtn);document.body.append(notice);   // placed on screen by CSS order
+  notice.append(title,detail,open,close,notesEl,notesBtn,downloadBtn,laterBtn,progressBox,errorEl,installBtn);(typeof notificationDock==='function'&&notificationDock()||document.body).append(notice);   // placed on screen by CSS order
   if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('v-agent-app-state',event=>{if(!event.detail)return;lastApp=event.detail;renderNotice();if(lastApp.busy)wakePoll(800);});if(typeof window!=='undefined'){window.VALI18n?.onChange?.(renderNotice);window.VALI18n?.observe?.(notice);}
   for(;;){
     await new Promise(resolve=>{pollWake=resolve;pollTimer=setTimeout(()=>{pollWake=null;resolve();},delay);});
@@ -158,7 +225,7 @@ async function watchNotices({requestJSON,uiText,note}){
   const read=()=>{try{return JSON.parse((typeof localStorage!=='undefined'&&localStorage.getItem(KEY))||'[]');}catch{return [];}};
   const write=list=>{try{if(typeof localStorage!=='undefined')localStorage.setItem(KEY,JSON.stringify(list.slice(-200)));}catch{}};
   let dismissed=new Set(read()),last=null;
-  const stack=document.createElement('div');stack.id='noticeStack';stack.className='update-stack';stack.hidden=true;document.body.append(stack);
+  const stack=document.createElement('div');stack.id='noticeStack';stack.className='update-stack';stack.hidden=true;(typeof notificationDock==='function'&&notificationDock()||document.body).append(stack);
   const cards=new Map();
   const inLanguage=map=>map?.[window.VALI18n?.language]||map?.en||map?.es||Object.values(map||{})[0]||'';
   const remove=id=>{cards.get(id)?.remove();cards.delete(id);stack.hidden=!cards.size;};

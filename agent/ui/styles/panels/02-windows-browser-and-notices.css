@@ -50,7 +50,7 @@ body.browser-open.browser-overlay #chatwrap{margin-inline-end:0;}
 /* Floating over the chat: an opaque surface (the glass panel colour is translucent and the chat showed
    through it), and the update notice stays at the right instead of moving over the sidebar. */
 body.browser-overlay #browserDock{background:linear-gradient(color-mix(in srgb,var(--panel) 97%,transparent),color-mix(in srgb,var(--panel) 97%,transparent)),var(--bg);box-shadow:-18px 0 44px #0007;}
-body.browser-open.browser-overlay #updateStack{inset-inline-end:16px;}
+body.browser-open.browser-overlay #notificationDock{inset-inline-end:16px;}
 #browserDock{position:fixed;top:0;inset-inline-end:0;bottom:0;width:var(--browser-width,520px);z-index:45;display:flex;flex-direction:column;background:color-mix(in srgb,var(--panel) 97%,transparent);border-inline-start:1px solid var(--border);box-shadow:-10px 0 34px #0003;overflow:hidden;}
 #browserDock[hidden]{display:none!important;}
 .browser-dock-head{flex:none;display:flex;align-items:center;gap:4px;padding:5px 7px;border-bottom:1px solid var(--border);min-height:40px;background:color-mix(in srgb,var(--panel) 85%,transparent);}
@@ -103,11 +103,38 @@ body.browser-open.browser-overlay #updateStack{inset-inline-end:16px;}
 body.browser-resizing{cursor:ew-resize;user-select:none;}
 @media(max-width:900px){.browser-start-tools{grid-template-columns:1fr;}.browser-start-brand h2{font-size:16px;}}
 
-/* Compact update toasts, bottom-right. */
-#updateStack,#noticeStack{position:fixed;top:auto;inset-inline-start:auto;inset-inline-end:16px;bottom:var(--update-bottom,16px);z-index:70;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:min(310px,calc(100vw - 24px));max-height:calc(100dvh - 140px);pointer-events:none;}
-body.browser-open #updateStack,body.browser-open #noticeStack{inset-inline-end:calc(var(--browser-width) + 16px);}
-body.browser-open.browser-fullscreen #updateStack,body.browser-open.browser-fullscreen #noticeStack{inset-inline-end:16px;}
+/* All notification cards in one column at the top right, under the header, always in the same order:
+   the V-Agent update, then the maintainer's notices, then engine updates. The column scrolls if it gets tall. */
+#notificationDock{position:fixed;top:60px;inset-inline-end:16px;z-index:71;display:flex;flex-direction:column;align-items:stretch;gap:8px;
+  width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 76px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;pointer-events:none;padding:2px 2px 14px;box-sizing:border-box;}
+#notificationDock:empty{display:none;}
+#notificationDock>*{pointer-events:auto;}
+body.browser-open #notificationDock{inset-inline-end:calc(var(--browser-width) + 16px);}
+body.browser-open.browser-fullscreen #notificationDock{inset-inline-end:16px;}
+#notificationDock>#appUpdateNotice{order:1;}
+#notificationDock>#noticeStack{order:2;}
+#notificationDock>#updateStack{order:3;}
+#updateStack,#noticeStack{position:static;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:100%;pointer-events:none;}
 #updateStack[hidden],#noticeStack[hidden]{display:none!important;}
+/* Release notes unfold inside the card: the panel slides open (grid rows 0fr → 1fr) and scrolls on its own. */
+.update-card-drawer[hidden]{display:none;}   /* once closed: no empty row (and gap) left in the card */
+.update-card-drawer{grid-column:1/-1;order:9;display:grid;grid-template-rows:0fr;opacity:0;
+  transition:grid-template-rows calc(var(--motion-duration,620ms) * .45) cubic-bezier(.4,0,.2,1),opacity calc(var(--motion-duration,620ms) * .35) ease;}
+.update-card-drawer[data-open=true]{grid-template-rows:1fr;opacity:1;}
+.update-card-drawer-inner{min-height:0;overflow:hidden;}
+.update-card-drawer .release-notes-content{max-height:min(44vh,360px);overflow:auto;overscroll-behavior:contain;margin-top:2px;padding:8px 10px;
+  border-radius:8px;border:1px solid var(--border);background:color-mix(in srgb,var(--text) 4%,transparent);
+  font-size:11.5px;line-height:1.55;color:var(--text);overflow-wrap:anywhere;scrollbar-width:thin;}
+.update-card-drawer .release-notes-content :is(h1,h2,h3,h4){font-size:12.5px;margin:8px 0 4px;}
+.update-card-drawer .release-notes-content :first-child{margin-top:0;}
+.update-card-drawer .release-notes-content ul{padding-inline-start:18px;margin:4px 0;}
+.update-card-drawer .release-notes-content a{color:var(--accent);}
+.update-card-drawer .release-notes-content:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.update-notes-btn[aria-expanded=true]{border-color:var(--accent);color:var(--accent);}
+/* With the full notes open, the two-line summary above them would only repeat their start. */
+.update-card:has(>.update-card-drawer[data-open=true])>.update-card-notes{display:none;}
+@media(prefers-reduced-motion:reduce){.update-card-drawer{transition:none;}}
 /* A notice from the maintainer (notifications.py): its own words and a severity, no version line. */
 .notice-card{grid-template-columns:minmax(0,1fr);padding:9px 30px 9px 11px;gap:5px;}
 .notice-card h4{white-space:normal;}
@@ -116,7 +143,7 @@ body.browser-open.browser-fullscreen #updateStack,body.browser-open.browser-full
 .notice-card[data-severity=warning]{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));}
 .notice-card[data-severity=critical]{border-color:#e07b72;}
 body[data-theme-mode=day] .notice-card[data-severity=critical]{border-color:#b4413a;}
-#appUpdateNotice{position:fixed;top:64px;inset-inline-end:16px;z-index:71;width:min(310px,calc(100vw - 32px));grid-template-columns:minmax(0,1fr) auto;}
+#appUpdateNotice{position:relative;width:100%;grid-template-columns:minmax(0,1fr) auto;}
 #appUpdateNotice[hidden]{display:none!important;}
 #appUpdateNotice strong{font-size:12px;grid-column:1/-1;order:1;}
 #appUpdateNotice span{font-size:11px;color:var(--muted);grid-column:1/-1;order:2;}
@@ -151,4 +178,4 @@ body[data-theme-mode=day] .update-card-error{color:#b4413a;}
 .update-more-row{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:2px double var(--double-line);border-radius:8px;background:color-mix(in srgb,var(--panel) 88%,transparent);font-size:9px;color:var(--muted);animation:updateToastIn calc(var(--motion-duration) * .28) ease-out both;}
 .update-more-row button{padding:2px 6px;border:2px double var(--border);border-radius:6px;background:transparent;color:var(--accent);font-size:9px;cursor:pointer;}
 @media(prefers-reduced-motion:reduce){.update-card,.update-more-row{animation:none;}}
-@media(max-width:760px){#updateStack{inset-inline-end:10px;width:min(300px,calc(100vw - 20px));max-height:calc(100dvh - 180px);}body.browser-open #updateStack{inset-inline-end:10px;}}
+@media(max-width:760px){#notificationDock{inset-inline-end:10px;top:56px;width:min(320px,calc(100vw - 20px));}body.browser-open #notificationDock{inset-inline-end:10px;}}

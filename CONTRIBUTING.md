@@ -5,6 +5,7 @@ contribution is licensed under the same terms.
 
 ## Before you start
 
+- AI coding agents (and people using them) must follow [AGENTS.md](AGENTS.md).
 - Open an issue to discuss larger changes first.
 - Keep changes focused: one fix or feature per pull request.
 - Never commit personal data: `data/`, models, API keys, `runtime/`, `seeds/` and build folders are
@@ -39,7 +40,7 @@ model actually uses a tool. `tests/smoke/` has scripts for that (see [tests/READ
 
 ## Style
 
-- User-facing text goes through `uiText(...)` with translations for es, en, pt, fr and de in
-  `agent/ui/locales.json`.
+- User-facing text goes through `uiText(...)` with translations for all 14 interface languages
+  (es, en, pt, fr, de, ja, zh, ko, hi, id, vi, th, tr, ar) in `agent/ui/locales.json`.
 - Respect the palette tokens (`--accent`, `--panel`, `--text`…) so every theme and style keeps working.
 - Explain *why* in comments when the reason is not obvious from the code.

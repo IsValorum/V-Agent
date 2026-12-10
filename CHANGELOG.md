@@ -4,6 +4,14 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.28
+
+Smoother streaming text, notifications in one place with release notes that unfold inside them, and written rules for AI agents.
+
+- **Streaming text (`composer.js`):** a reply and its reasoning appear smoothly, a few characters per frame, at the speed the engine actually generates them; the text never lags more than about 50 ms behind the engine and the final reply is identical. Turned off with reduced motion.
+- **Notifications (`core-connection.js`, `engines-and-updates.js`):** the V-Agent update, the maintainer's notices and engine updates share one column at the top right, in that order, instead of the engine card following the message box to the middle of the screen. **Release notes** unfold inside the notification itself, rendered as Markdown and scrollable, and fold away again; engines without notes in the update fetch them when opened.
+- **Repository:** `AGENTS.md` sets the rules for AI coding agents working on V-Agent (the built-in MCP servers are never edited, nothing is published without the maintainer). `CONTRIBUTING.md` now lists the 14 interface languages.
+
 ## 1.2.27
 
 Interface scale, wider chat and larger text, a Terminal style, the engine's own automatic context checkpoints, and exact engine statistics.

@@ -481,11 +481,12 @@ async function generateResponse(replaceIndex=null) {
     const activelyThinking=!streamComplete&&Boolean(topReasoning)&&!timeline.length&&!finalText&&!toolsRunning;
     think.dataset.streaming=String(activelyThinking);
     if(thinkSummary)thinkSummary.textContent=uiText(activelyThinking?'Pensando…':'Pensamiento');
-    if((think.open||streamComplete)&&topReasoning!==paintedReasoning){renderRich(thinkBody,topReasoning,{streaming:!streamComplete});paintedReasoning=topReasoning;}
+    if(think.open||streamComplete){const shownReasoning=revealed('think',topReasoning);if(shownReasoning!==paintedReasoning){renderRich(thinkBody,shownReasoning,{streaming:!streamComplete});paintedReasoning=shownReasoning;}}
     if(tail.trim()){
       bubble.hidden=false;
       bubble.classList.remove('stream-status');
-      if(tail!==paintedBubble){renderRich(bubble,tail,{streaming:!streamComplete});paintedBubble=tail;}
+      const shown=revealed('tail',tail);
+      if(shown!==paintedBubble){renderRich(bubble,shown,{streaming:!streamComplete});paintedBubble=shown;}
     }else if(hasReasoning||hasTools||streamComplete){
       // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.
       bubble.hidden=true;
@@ -498,8 +499,50 @@ async function generateResponse(replaceIndex=null) {
     }
     scrollDown();
     paintCost = performance.now() - lastPaint;
+    // A slow machine or a huge last block: drawing every frame would cost more than it smooths, so the reply goes
+    // back to whole batches (what arrived is shown at once) for the rest of this turn.
+    revealCost = revealCost*0.8 + paintCost*0.2;
+    if (revealOn && revealCost > 10) { revealOn = false; queuePaint(); }
+    else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) paintFrame = requestAnimationFrame(paintStream);
   }
-  let paintCost = 0;
+  let paintCost = 0, revealCost = 0;
+  // Smooth text: what one batch brings is drawn over the next frames instead of all at once. Never slower than
+  // the engine: every frame draws at least the speed text is arriving at (measured), plus dt/REVEAL_LAG of what
+  // is still hidden, so the text stays under REVEAL_LAG ms behind and a pause or the end is caught up at once.
+  const REVEAL_LAG = 50, reveals = new Map();
+  let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches && localStorage.getItem('valSmoothStream') !== '0';
+  function revealed(key, text){
+    if (!revealOn || streamComplete) { reveals.delete(key); return text; }
+    const now = performance.now();
+    let r = reveals.get(key);
+    // A block opened late (reasoning shown after it was written) appears whole; only new text is revealed.
+    if (!r) { r = {source:text.length > 400 ? text : '', shown:text.length > 400 ? text.length : 0, at:now, grewAt:now, rate:0}; reveals.set(key, r); }
+    if (text.length > r.source.length) {
+      // Arrival speed in characters per ms, smoothed over the last batches.
+      const added = text.length - r.source.length, speed = added / Math.max(16, now - r.grewAt);
+      r.rate = r.rate ? r.rate * 0.7 + speed * 0.3 : speed;
+      r.grewAt = now;
+    }
+    if (!text.startsWith(r.source.slice(0, r.shown))) {
+      // Rewritten (the agent cleans text it already showed): keep what is still the same, reveal the rest.
+      let same = 0; const limit = Math.min(r.shown, text.length);
+      while (same < limit && r.source.charCodeAt(same) === text.charCodeAt(same)) same++;
+      r.shown = same;
+    }
+    const idle = r.shown >= r.source.length;
+    r.source = text;
+    const hidden = text.length - r.shown;
+    if (hidden > 0) {
+      // One frame's share; after a pause (nothing was hidden) start from one frame, not from the whole gap.
+      const dt = idle ? 16 : Math.min(33, Math.max(1, now - r.at));
+      let end = r.shown + Math.ceil(r.rate * dt + hidden * Math.min(1, dt / REVEAL_LAG));
+      if (end < text.length) { const code = text.charCodeAt(end - 1); if (code >= 0xD800 && code <= 0xDBFF) end++; }
+      r.shown = Math.min(text.length, end);
+    }
+    r.at = now;
+    return text.slice(0, r.shown);
+  }
+  function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
     // Keep the main thread responsive on long responses: pace paints if the previous frame took >12 ms.
@@ -582,6 +625,7 @@ async function generateResponse(replaceIndex=null) {
     if(paintTimer)clearTimeout(paintTimer);
     const reviewingLive = chatHasSelection(box) || selectingChat;
     streamComplete = !reviewingLive;
+    revealOn = false;   // the end of the reply: everything that arrived is shown now
     paintedReasoning=null;paintedBubble=null;
     paintStream();
     if(generation.stopped)await waitForGenerationEnd();
