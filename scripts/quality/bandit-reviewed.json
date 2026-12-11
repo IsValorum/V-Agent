@@ -10,6 +10,7 @@
     {"test": "B310", "file": "agent/maya_engine.py", "count": 2, "reason": "Fixed https://api.github.com URLs of the official Project Maya releases and tags."},
     {"test": "B310", "file": "agent/pc_mcp.py", "count": 1, "reason": "The core's own API on http://127.0.0.1."},
     {"test": "B310", "file": "agent/render_check.py", "count": 1, "reason": "DevTools endpoint of the bundled browser on 127.0.0.1."},
+    {"test": "B310", "file": "agent/scheduled.py", "count": 1, "reason": "The core's own API on http://127.0.0.1, with the local port the scheduler was started with."},
     {"test": "B310", "file": "agent/templates.py", "count": 2, "reason": "Fixed https://huggingface.co API URLs."},
     {"test": "B310", "file": "agent/vram_policy.py", "count": 2, "reason": "The engine's own server on 127.0.0.1."},
     {"test": "B310", "file": "scripts/release.py", "count": 2, "reason": "Maintainer script: https://api.github.com for the published `notifications` release, then the asset URL GitHub itself returns, read only for its revision number before signing locally."},
