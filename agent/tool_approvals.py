@@ -13,6 +13,9 @@ LOCAL_READS={'pc__fs_list','pc__fs_read','pc__doc_read','pc__fs_search','pc__pro
 AUTO_READS=LOCAL_READS|{'pc__job_list','pc__job_status','pc__job_wait','autobrowser__text','autobrowser__snapshot',
                         'autobrowser__tabs','autobrowser__screenshot','autobrowser__wait'}
 SENSITIVE=re.compile(r'(?i)(?:\.env|credential|secret|token|id_rsa|id_ed25519|password|\.pem|\.pfx|\.p12|\.dpapi|\.key\b)')
+# The assistant's reads over app-owned data (its own notes and the local chats) never ask; saving a
+# note (memory__save) or a skill (skills__save) is a change and follows the normal approval rules.
+SELF_TOOLS={'memory__search_sessions','memory__read_session','skills__list','skills__view'}
 def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     # "Automatic" (run) is the user's explicit choice: no profile adds prompts behind it.
     if mode=='run':return False
@@ -20,6 +23,7 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     # Chat mode offers only web search and page reading, switched on with the globe button: that switch is the
     # permission (the access and approval menu is locked in this mode).
     if agent_profile=='text' and name.split('__')[-1] in ('web_search','web_visit'):return False
+    if name in SELF_TOOLS:return False
     if agent_profile=="light" and name=="pc__console" and args.get("action","run")=="run":return True
     if agent_profile=="light" and name=="pc__shell_run":return True
     if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True

@@ -23,13 +23,17 @@ function setupSettingsHub(){
   navigation.innerHTML='<input id="settingsSearch" type="search" placeholder="Buscar ajustes…" aria-label="Buscar ajustes…"><div id="settingsNav" role="tablist" aria-orientation="vertical"></div>';
   drawer.insertBefore(navigation,body);
   const general=document.createElement('section');general.id='settings-general';general.className='settings-page';
-  general.innerHTML='<h3>General</h3><div class="setting-row"><label for="uiLanguage">Idioma de la interfaz</label><select id="uiLanguage" aria-label="Seleccionar idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="zh">简体中文</option><option value="ko">한국어</option><option value="hi">हिन्दी</option><option value="id">Bahasa Indonesia</option><option value="vi">Tiếng Việt</option><option value="th">ไทย</option><option value="tr">Türkçe</option><option value="ar">العربية</option></select></div><p id="languageSaveState" class="mini" role="status">Guardado en este equipo</p><label class="chk"><input id="notifyOnDone" type="checkbox" checked> Avisar al terminar una respuesta en segundo plano</label><div class="settings-data settings-instructions" id="instructionsBox"><h4>Instrucciones permanentes (AGENTS.md)</h4><p class="mini">Se aplican a todos tus chats. Si un proyecto tiene su propio archivo AGENTS.md, también se carga automáticamente.</p><textarea id="globalInstructions" rows="4" placeholder="Por ejemplo: responde de forma concisa, usa Python 3.12…" aria-label="Instrucciones permanentes" data-ui-aria="Instrucciones permanentes"></textarea><div class="instructions-actions"><button id="saveGlobalInstructions" type="button">Guardar instrucciones</button><span id="instructionsSaveState" class="mini" role="status"></span></div><p id="projectInstructionsHint" class="mini" hidden></p></div><div class="settings-data"><h4>Datos locales</h4><code id="settingsDataPath"></code><button id="copyDataPath" type="button">Copiar ruta</button><a id="userGuide" href="/guide.html" target="_blank" rel="noopener">Guía de uso</a></div>';
+  general.innerHTML='<h3>General</h3><div class="setting-row"><label for="uiLanguage">Idioma de la interfaz</label><select id="uiLanguage" aria-label="Seleccionar idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="zh">简体中文</option><option value="ko">한국어</option><option value="hi">हिन्दी</option><option value="id">Bahasa Indonesia</option><option value="vi">Tiếng Việt</option><option value="th">ไทย</option><option value="tr">Türkçe</option><option value="ar">العربية</option></select></div><p id="languageSaveState" class="mini" role="status">Guardado en este equipo</p><label class="chk"><input id="notifyOnDone" type="checkbox" checked> Avisar al terminar una respuesta en segundo plano</label><label class="chk"><input id="smoothStream" type="checkbox" checked> Texto suave al generar</label><div class="settings-data settings-instructions" id="instructionsBox"><h4>Instrucciones permanentes (AGENTS.md)</h4><p class="mini">Se aplican a todos tus chats. Si un proyecto tiene su propio archivo AGENTS.md, también se carga automáticamente.</p><textarea id="globalInstructions" rows="4" placeholder="Por ejemplo: responde de forma concisa, usa Python 3.12…" aria-label="Instrucciones permanentes" data-ui-aria="Instrucciones permanentes"></textarea><div class="instructions-actions"><button id="saveGlobalInstructions" type="button">Guardar instrucciones</button><span id="instructionsSaveState" class="mini" role="status"></span></div><p id="projectInstructionsHint" class="mini" hidden></p></div><div class="settings-data settings-instructions" id="memoryBox"><h4>Memoria del agente</h4><p class="mini">El asistente guarda notas cuando se lo pides y aquí puedes añadirlas, activarlas, desactivarlas o borrarlas. Solo las activas se usan en los chats.</p><div class="memory-add"><select id="memoryTarget" aria-label="Hechos y preferencias (memoria)"><option value="memory">Hechos y preferencias (memoria)</option><option value="profile">Perfil del usuario</option></select><input id="memoryText" type="text" maxlength="2200" aria-label="Añadir memoria"><button id="addMemory" type="button">Añadir memoria</button></div><p id="memoryAddState" class="mini" role="status"></p><p id="memoryCounts" class="mini" role="status"></p><div id="memoryList" class="memory-list"><p class="mini">Cargando…</p></div><div class="instructions-actions"><button id="deleteAllMemory" type="button" class="soft-btn danger">Borrar todas</button><span id="memoryDeleteState" class="mini" role="status"></span></div></div><div class="settings-data"><h4>Datos locales</h4><code id="settingsDataPath"></code><button id="copyDataPath" type="button">Copiar ruta</button><a id="userGuide" href="/guide.html" target="_blank" rel="noopener">Guía de uso</a></div>';
   const notifyCheck=general.querySelector('#notifyOnDone');
   try{notifyCheck.checked=localStorage.getItem('valNotifyOnDone')!=='0';}catch{}
   notifyCheck.onchange=()=>{
     try{localStorage.setItem('valNotifyOnDone',notifyCheck.checked?'1':'0');}catch{}
     if(notifyCheck.checked&&typeof Notification==='function'&&Notification.permission==='default'){Notification.requestPermission().catch(()=>{});}
   };
+  // The switch composer.js reads when a reply is generated (valSmoothStream).
+  const smoothCheck=general.querySelector('#smoothStream');
+  try{smoothCheck.checked=localStorage.getItem('valSmoothStream')!=='0';}catch{}
+  smoothCheck.onchange=()=>{try{localStorage.setItem('valSmoothStream',smoothCheck.checked?'1':'0');}catch{}};
   async function loadGlobalInstructions(){
     try{
       const q=currentId&&!temporaryChat?'?conversation_id='+encodeURIComponent(currentId):'';
@@ -49,7 +53,76 @@ function setupSettingsHub(){
     }catch(error){if(state)state.textContent=uiText(error?.message||'No se pudieron guardar las instrucciones.');}
     finally{btn.disabled=false;}
   };
-  document.getElementById('drawer')?.addEventListener('fw:open',()=>loadGlobalInstructions());
+  document.getElementById('drawer')?.addEventListener('fw:open',()=>{loadGlobalInstructions();loadMemory();loadSkills();loadScheduled();});
+  // The General page is still detached from the document here, so query inside it (getElementById would find nothing).
+  const memoryList=general.querySelector('#memoryList'),memoryCounts=general.querySelector('#memoryCounts');
+  const memoryTarget=general.querySelector('#memoryTarget'),memoryText=general.querySelector('#memoryText');
+  const memoryAddState=general.querySelector('#memoryAddState'),memoryDeleteState=general.querySelector('#memoryDeleteState');
+  const deleteAllMemory=general.querySelector('#deleteAllMemory');
+  const MEMORY_LABELS={memory:'Hechos y preferencias (memoria)',profile:'Perfil del usuario'};
+  let memoryFocusId=null;
+  // First click arms the button ("Confirmar borrado"), the second deletes; one armed button at a time.
+  let pendingDelete=null;
+  function resetPendingDelete(){
+    if(!pendingDelete)return;
+    clearTimeout(pendingDelete.timer);
+    const button=pendingDelete.button;
+    button.dataset.armed='false';
+    button.textContent=button.dataset.label||uiText('Quitar');
+    pendingDelete=null;
+  }
+  function armDelete(button,run){
+    if(pendingDelete&&pendingDelete.button!==button)resetPendingDelete();
+    if(button.dataset.armed==='true'){resetPendingDelete();run();return;}
+    button.dataset.armed='true';button.dataset.label=button.textContent;
+    button.textContent=uiText('Confirmar borrado');
+    pendingDelete={button,timer:setTimeout(resetPendingDelete,4000)};
+  }
+  const syncMemoryMax=()=>{if(memoryText)memoryText.maxLength=memoryTarget.value==='profile'?1375:2200;};
+  memoryTarget?.addEventListener('change',syncMemoryMax);syncMemoryMax();
+  const paintMemory=data=>{
+    const items=Array.isArray(data.items)?data.items:[];
+    memoryList.replaceChildren();
+    if(!items.length){const empty=document.createElement('p');empty.className='mini';empty.textContent=uiText('Sin memorias guardadas.');memoryList.append(empty);}
+    for(const item of items){
+      const row=document.createElement('div');row.className='memory-row';row.dataset.enabled=String(!!item.enabled);row.dataset.id=item.id;
+      const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=!!item.enabled;
+      toggle.title=uiText('Se usa en los chats');toggle.setAttribute('aria-label',uiText('Se usa en los chats'));
+      toggle.onchange=()=>{memoryFocusId=item.id;memoryAction({action:'toggle',id:item.id,enabled:toggle.checked}).catch(error=>note(error.message));};
+      const text=document.createElement('span');text.className='memory-text';text.textContent=item.text;
+      const chip=document.createElement('span');chip.className='memory-chip';chip.textContent=uiText(MEMORY_LABELS[item.target]||item.target);
+      const remove=document.createElement('button');remove.type='button';remove.className='soft-btn danger';remove.textContent=uiText('Quitar');
+      remove.onclick=()=>armDelete(remove,()=>memoryAction({action:'delete',id:item.id}).catch(error=>note(error.message)));
+      row.append(toggle,text,chip,remove);memoryList.append(row);
+    }
+    if(memoryFocusId){
+      const input=memoryList.querySelector('.memory-row[data-id="'+memoryFocusId+'"] input[type="checkbox"]');
+      memoryFocusId=null;input?.focus();
+    }
+    const limits=data.limits||{},chars=data.chars||{};
+    memoryCounts.textContent=uiText(MEMORY_LABELS.memory)+': '+(chars.memory||0)+' / '+(limits.memory||0)+' · '+
+      uiText(MEMORY_LABELS.profile)+': '+(chars.profile||0)+' / '+(limits.profile||0);
+  };
+  async function memoryAction(body){
+    try{const data=await requestJSON('/api/harness/memory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintMemory(data);return data;}
+    catch(error){await loadMemory();throw error;}
+  }
+  async function loadMemory(){
+    try{paintMemory(await requestJSON('/api/harness/memory'));}catch{}
+  }
+  window.loadMemory=loadMemory;
+  general.querySelector('#addMemory')?.addEventListener('click',async()=>{
+    const text=memoryText.value.trim();
+    if(!text){memoryText.focus();return;}
+    try{
+      await memoryAction({action:'add',target:memoryTarget.value,text});
+      memoryText.value='';memoryAddState.textContent=uiText('Guardado en este equipo');
+    }catch(error){memoryAddState.textContent=uiText(error?.message||'No se pudo guardar la memoria.');}
+  });
+  deleteAllMemory?.addEventListener('click',()=>armDelete(deleteAllMemory,async()=>{
+    try{await memoryAction({action:'delete_all'});memoryDeleteState.textContent=uiText('Borrado.');}
+    catch(error){memoryDeleteState.textContent=uiText(error?.message||'Error');}
+  }));
   const guideLink=document.getElementById('userGuide');if(guideLink)guideLink.onclick=event=>{const invoke=window.__TAURI__?.core?.invoke;if(!invoke)return;event.preventDefault();invoke('open_guide').catch(()=>window.open('/guide.html','_blank','noopener'));};
   const uninstall=document.createElement('div');uninstall.className='settings-data';uninstall.innerHTML='<h4>Desinstalar V-Agent</h4><p class="mini">Se abrirá el desinstalador y se cerrará V-Agent. Puedes elegir si conservar tus datos.</p><button id="openUninstaller" type="button">Abrir desinstalador</button>';general.append(uninstall);
   uninstall.querySelector('button').onclick=async()=>{try{if(busy||engineBusy||preparationState?.active){note('Detén la operación actual antes de desinstalar.');return;}const invoke=window.__TAURI__?.core?.invoke;if(!invoke){note('Disponible en la aplicación de escritorio.');return;}await flushSessionSaves();await invoke('open_uninstaller');await window.__TAURI__.window.getCurrentWindow().close();}catch(error){note(String(error));}};
@@ -61,13 +134,167 @@ function setupSettingsHub(){
   const historyPage=document.createElement('section');historyPage.id='settings-history-page';historyPage.className='settings-page';historyPage.innerHTML='<h3>Historial</h3>';historyPage.append(history);
   const market=document.createElement('section');market.id='settings-market';market.className='settings-page';market.innerHTML='<h3>Mercado y MCPs</h3>';
   const pluginsPage=document.createElement('section');pluginsPage.id='settings-plugins';pluginsPage.className='settings-page';pluginsPage.innerHTML='<h3>Plugins</h3>';
-  const pages={general,appearance,system,chat,tools,market,plugins:pluginsPage,history:historyPage};
+  const skillsBox=document.createElement('div');skillsBox.className='settings-data';skillsBox.id='skillsBox';
+  skillsBox.innerHTML='<h4>Skills del agente</h4><p class="mini">Procedimientos que el asistente carga solo cuando hacen falta. Se crean pidiéndoselo en el chat o colocando un SKILL.md en la carpeta.</p><button id="openSkillsFolder" type="button">Abrir carpeta</button><div id="skillsList" class="skills-list"><p class="mini">Cargando…</p></div>';
+  pluginsPage.append(skillsBox);
+  const skillsList=skillsBox.querySelector('#skillsList');
+  async function loadSkills(){
+    if(!skillsList)return;
+    // The Plugins page is also filled by the plugins module (it replaces its content once):
+    // keep the skills block attached to it on every load instead of assuming one render order.
+    if(!skillsBox.isConnected&&pluginsPage.isConnected){
+      // Right under the page intro (above the plugin toolbar) so the skills list is easy to find.
+      const intro=pluginsPage.querySelector('p.mini');
+      if(intro)intro.after(skillsBox);else pluginsPage.append(skillsBox);
+    }
+    try{
+      const data=await requestJSON('/api/harness/skills');
+      const items=Array.isArray(data.skills)?data.skills:[];
+      skillsList.replaceChildren();
+      if(!items.length){const empty=document.createElement('p');empty.className='mini';empty.textContent=uiText('Sin skills todavía.');skillsList.append(empty);return;}
+      for(const skill of items){
+        const item=document.createElement('details');item.className='skill-entry';
+        const head=document.createElement('summary');head.textContent=skill.name+(skill.description?' · '+skill.description:'');
+        const actions=document.createElement('div');actions.className='instructions-actions';
+        const view=document.createElement('button');view.type='button';view.textContent=uiText('Ver');
+        const remove=document.createElement('button');remove.type='button';remove.className='soft-btn danger';remove.textContent=uiText('Quitar');
+        const body=document.createElement('pre');body.className='skill-body';body.hidden=true;
+        view.onclick=async()=>{
+          try{
+            const detail=await requestJSON('/api/harness/skills',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'view',name:skill.name})});
+            body.textContent=detail.content||'';body.hidden=!body.hidden;
+          }catch(error){note(error.message);}
+        };
+        remove.onclick=()=>armDelete(remove,async()=>{
+          remove.disabled=true;
+          try{
+            await requestJSON('/api/harness/skills',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',name:skill.name})});
+            await loadSkills();
+          }catch(error){note(error.message);remove.disabled=false;}
+        });
+        actions.append(view,remove);item.append(head,actions,body);skillsList.append(item);
+      }
+    }catch{}
+  }
+  window.loadSkills=loadSkills;
+  skillsBox.querySelector('#openSkillsFolder').onclick=async()=>{
+    try{
+      const invoke=window.__TAURI__?.core?.invoke;
+      if(!invoke){note(uiText('Disponible en la aplicación de escritorio.'));return;}
+      await invoke('open_engine_folder',{folder:'skills'});
+    }catch(error){note(String(error));}
+  };
+  const tasksPage=document.createElement('section');tasksPage.id='settings-scheduled';tasksPage.className='settings-page';
+  tasksPage.innerHTML='<h3>Tareas programadas</h3><p class="mini">Se ejecutan solas mientras V-Agent esté abierto, sin preguntar, con el acceso que tengas elegido (Sandbox por defecto). La respuesta queda en la conversación de la tarea.</p>'+
+    '<div class="settings-data" id="taskFormBox"><label class="mini" for="taskName">Nombre</label><input id="taskName" type="text" maxlength="80">'+
+    '<label class="mini" for="taskPrompt">Qué debe hacer</label><textarea id="taskPrompt" rows="3"></textarea>'+
+    '<div class="setting-row"><label for="taskEvery">Frecuencia</label><select id="taskEvery"><option value="15">Cada 15 minutos</option><option value="30">Cada 30 minutos</option><option value="60">Cada hora</option><option value="120">Cada 2 horas</option><option value="360">Cada 6 horas</option><option value="720">Cada 12 horas</option><option value="1440">Cada 24 horas</option><option value="daily">Cada día a las…</option></select></div>'+
+    '<div class="setting-row" id="taskTimeRow" hidden><label for="taskTime">Cada día a las…</label><input id="taskTime" type="time" value="09:00"></div>'+
+    '<div class="instructions-actions"><button id="saveTask" type="button">Guardar tarea</button><button id="cancelTaskEdit" type="button" hidden>Cancelar</button><span id="taskSaveState" class="mini" role="status"></span></div></div>'+
+    '<div id="taskList" class="task-list"><p class="mini">Cargando…</p></div>';
+  let editingTaskId=null,editingTaskEnabled=true;
+  const taskList=tasksPage.querySelector('#taskList');
+  const taskEvery=tasksPage.querySelector('#taskEvery'),taskTimeRow=tasksPage.querySelector('#taskTimeRow');
+  taskEvery.onchange=()=>{taskTimeRow.hidden=taskEvery.value!=='daily';};
+  const resetTaskForm=()=>{
+    editingTaskId=null;editingTaskEnabled=true;
+    tasksPage.querySelector('#taskName').value='';tasksPage.querySelector('#taskPrompt').value='';
+    taskEvery.value='30';taskTimeRow.hidden=true;tasksPage.querySelector('#taskTime').value='09:00';
+    tasksPage.querySelector('#cancelTaskEdit').hidden=true;tasksPage.querySelector('#taskSaveState').textContent='';
+  };
+  const taskStatus=task=>{
+    if(task.running)return uiText('En curso');
+    if(!task.last_at)return uiText('Nunca ejecutada');
+    // last_at/last_finished are seconds since the epoch; Date wants milliseconds.
+    const date=new Date((task.last_finished||task.last_at)*1000).toLocaleString(window.VALI18n?.locale||'es-ES',{dateStyle:'short',timeStyle:'short'});
+    let text=uiText('Última ejecución')+': '+date;
+    if(task.last_status==='error'&&task.last_error)text+=' · '+uiText('Error')+': '+task.last_error;
+    return text;
+  };
+  const TASK_WHEN={15:'Cada 15 minutos',30:'Cada 30 minutos',60:'Cada hora',120:'Cada 2 horas',360:'Cada 6 horas',720:'Cada 12 horas',1440:'Cada 24 horas'};
+  const taskWhen=task=>task.daily_at?uiText('Cada día a las…')+' '+task.daily_at:uiText(TASK_WHEN[task.every_minutes]||uiText('Cada {} min').replace('{}',String(task.every_minutes||'')));
+  const renderTasks=data=>{
+    const items=Array.isArray(data.tasks)?data.tasks:[];
+    taskList.replaceChildren();
+    if(!items.length){const empty=document.createElement('p');empty.className='mini';empty.textContent=uiText('Sin tareas todavía.');taskList.append(empty);return;}
+    for(const task of items){
+      const entry=document.createElement('div');entry.className='task-entry';
+      const head=document.createElement('label');head.className='chk';
+      const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=task.enabled!==false;
+      toggle.onchange=()=>postScheduled({action:'enable',id:task.id,enabled:toggle.checked});
+      const name=document.createElement('strong');name.textContent=task.name;
+      head.append(toggle,name);
+      const when=document.createElement('p');when.className='mini';when.textContent=taskWhen(task)+' · '+taskStatus(task);
+      const actions=document.createElement('div');actions.className='instructions-actions';
+      const edit=document.createElement('button');edit.type='button';edit.textContent=uiText('Editar');
+      edit.onclick=()=>{
+        editingTaskId=task.id;editingTaskEnabled=task.enabled!==false;
+        tasksPage.querySelector('#taskName').value=task.name||'';tasksPage.querySelector('#taskPrompt').value=task.prompt||'';
+        taskEvery.value=task.daily_at?'daily':String(task.every_minutes||30);taskTimeRow.hidden=taskEvery.value!=='daily';
+        if(task.daily_at)tasksPage.querySelector('#taskTime').value=task.daily_at;
+        tasksPage.querySelector('#cancelTaskEdit').hidden=false;
+      };
+      const run=document.createElement('button');run.type='button';run.textContent=uiText('Ejecutar ahora');run.disabled=!!task.running;
+      run.onclick=()=>{postScheduled({action:'run',id:task.id});setTimeout(loadScheduled,4000);setTimeout(loadScheduled,12000);};
+      const remove=document.createElement('button');remove.type='button';remove.className='soft-btn danger';remove.textContent=uiText('Quitar');
+      remove.onclick=()=>armDelete(remove,()=>postScheduled({action:'delete',id:task.id}));
+      actions.append(edit,run,remove);entry.append(head,when,actions);taskList.append(entry);
+    }
+  };
+  async function postScheduled(body){
+    try{const data=await requestJSON('/api/harness/scheduled',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});renderTasks(data);}
+    catch(error){note(error.message);await loadScheduled();}
+  }
+  async function loadScheduled(){
+    try{const data=await requestJSON('/api/harness/scheduled');renderTasks(data);}catch{}
+  }
+  window.loadScheduled=loadScheduled;
+  // Finished tasks are announced once, wherever you are in the app (system notification when hidden).
+  let scheduledPrimed=false;
+  const notifiedTasks=new Map();
+  async function pollScheduledNotices(){
+    try{
+      const data=await requestJSON('/api/harness/scheduled');
+      const tasks=Array.isArray(data.tasks)?data.tasks:[];
+      if(!scheduledPrimed){for(const task of tasks)notifiedTasks.set(task.id,task.last_finished||0);scheduledPrimed=true;return;}
+      for(const task of tasks){
+        const stamp=task.last_finished||0,before=notifiedTasks.get(task.id)||0;
+        if(!stamp||stamp<=before)continue;
+        notifiedTasks.set(task.id,stamp);
+        const text=uiText(task.last_status==='error'?'Tarea con error: {}':'Tarea completada: {}').replace('{}',task.name||'');
+        if(document.hidden&&typeof Notification==='function'&&Notification.permission==='granted'){
+          try{new Notification('V-Agent',{body:text});}catch{}
+        }else note(text);
+      }
+    }catch{}
+  }
+  // Prime right away so completions from now on are announced; the first run of the app doesn't
+  // toast old results.
+  pollScheduledNotices();
+  setInterval(pollScheduledNotices,20000);
+  tasksPage.querySelector('#saveTask').onclick=async()=>{
+    const name=tasksPage.querySelector('#taskName').value.trim(),prompt=tasksPage.querySelector('#taskPrompt').value.trim();
+    const state=tasksPage.querySelector('#taskSaveState');
+    if(!name||!prompt){state.textContent=uiText('Pon un nombre y las instrucciones de la tarea.');return;}
+    const daily=taskEvery.value==='daily';
+    const body={action:'save',name,prompt,every_minutes:daily?null:Number(taskEvery.value),
+                daily_at:daily?tasksPage.querySelector('#taskTime').value:'',enabled:editingTaskId?editingTaskEnabled:true};
+    if(editingTaskId)body.id=editingTaskId;
+    state.textContent=uiText('Guardando…');
+    try{
+      const data=await requestJSON('/api/harness/scheduled',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      renderTasks(data);resetTaskForm();state.textContent=uiText('Guardado en este equipo');
+    }catch(error){state.textContent=uiText(error?.message||'Error');}
+  };
+  tasksPage.querySelector('#cancelTaskEdit').onclick=resetTaskForm;
+  setInterval(()=>{if(!document.getElementById('drawer')?.hidden&&!tasksPage.hidden)loadScheduled();},15000);
+  const pages={general,appearance,system,chat,tools,market,plugins:pluginsPage,scheduled:tasksPage,history:historyPage};
   appearance.classList.add('settings-page');appearance.insertAdjacentHTML('afterbegin','<h3>Apariencia</h3><div class="animation-setting"><div class="setting-row"><label for="animationSpeed">Velocidad de animación</label><output id="animationSpeedValue" for="animationSpeed">620 ms</output></div><input id="animationSpeed" type="range" min="100" max="1600" step="20" value="620"><div class="animation-endpoints mini"><span>Rápidas</span><span>Pausadas</span></div><label class="chk"><input type="checkbox" id="windowAnimations" checked> Animar apertura y cierre de ventanas flotantes</label><p class="mini">La velocidad de arriba también se usa en las ventanas flotantes.</p><p id="animationSaveState" class="mini" role="status"></p></div>');
   // Export / import / reset act on the whole look, so they close the page instead of splitting groups.
   for(const element of appearance.querySelectorAll('.theme-actions,.theme-save-line'))appearance.append(element);
   body.replaceChildren(...Object.values(pages));
   // Ordered by how often people need them; names match the buttons they configure.
-  const entries=[['general','General','idioma language langue Sprache dados data datos AGENTS.md memoria memory instrucciones instructions notificaciones notifications avisos'],['appearance','Apariencia','colores colors cores couleurs Farben blur theme logo escala scale zoom monitor ancho width texto font fuente letra tamaño grande pequeña'],['chat','Cuadro de mensaje','layout font fuente letra botones buttons chat composer'],['tools','Herramientas','tools herramientas MCP Internet buscar arquivos files search'],['market','Mercado y MCPs','plugins MCP marketplace extensions extensiones mercado'],['plugins','Plugins','plugins extensiones comandos instructions commands'],['system','Sistema y motores','CPU RAM VRAM Strata llama.cpp API engine motor memory storage hardware actualizaciones updates'],['history','Historial','export import conversations chats historial histórico']];
+  const entries=[['general','General','idioma language langue Sprache dados data datos AGENTS.md memoria memory instrucciones instructions notificaciones notifications avisos'],['appearance','Apariencia','colores colors cores couleurs Farben blur theme logo escala scale zoom monitor ancho width texto font fuente letra tamaño grande pequeña'],['chat','Cuadro de mensaje','layout font fuente letra botones buttons chat composer'],['tools','Herramientas','tools herramientas MCP Internet buscar arquivos files search'],['market','Mercado y MCPs','plugins MCP marketplace extensions extensiones mercado'],['plugins','Plugins','plugins skills extensiones comandos instructions commands'],['scheduled','Tareas','tareas programadas cron scheduled programar auto'],['system','Sistema y motores','CPU RAM VRAM Strata llama.cpp API engine motor memory storage hardware actualizaciones updates'],['history','Historial','export import conversations chats historial histórico']];
   for(const [id,label,keywords] of entries){
     const button=document.createElement('button');button.type='button';button.id='nav-'+id;button.dataset.category=id;button.dataset.keywords=label+' '+keywords;button.setAttribute('role','tab');button.setAttribute('aria-controls',pages[id].id);button.textContent=label;
     pages[id].setAttribute('role','tabpanel');pages[id].setAttribute('aria-labelledby',button.id);
@@ -86,6 +313,8 @@ function setupSettingsHub(){
   if(engineOptions)engineOptions.append($('#engineSettings'));
   const syncEngineConfigBtn=()=>$('#engineQuickSettings')?.setAttribute('aria-expanded',String(!!window.VALWindows?.isOpen('engineConfig')));
   window.openEngineConfigWindow=(toggle=false)=>{
+    // With "APIs" chosen the connection form is in the model window: this one would have nothing in it.
+    if($('#engineKind')?.value==='api'){if(window.VALWindows?.isOpen('engineConfig'))window.VALWindows.close('engineConfig');syncEngineConfigBtn();return;}
     if(toggle&&window.VALWindows?.isOpen('engineConfig')){window.VALWindows.close('engineConfig');syncEngineConfigBtn();return;}
     window.VALWindows?.open('engineConfig');syncEngineConfigBtn();
     $('#engineKind')?.focus({preventScroll:true});
@@ -106,7 +335,11 @@ function setupSettingsHub(){
   mayaAdvanced.onclick=()=>{if(typeof toggleEngineOptions==='function')toggleEngineOptions();};
   const powerHome=document.createElement('div');powerHome.id='modelPowerHome';powerHome.append(engineOptions.querySelector('#engineToggle').closest('.power-row'));
   const sourceTabs=engineOptions.querySelector('#modelSourceTabs');
-  $('#controls-model').prepend(sourceTabs,quick,powerHome);$('#engineQuickSettings').onclick=()=>window.openEngineConfigWindow(true);
+  $('#controls-model').prepend(sourceTabs,quick,powerHome);
+  // The API connection form belongs under the engine card in this window: choosing "APIs" shows it here
+  // instead of opening a second window that would hold nothing else.
+  const apiOptions=engineOptions.querySelector('#apiOptions');if(apiOptions)quick.after(apiOptions);
+  $('#engineQuickSettings').onclick=()=>window.openEngineConfigWindow(true);
   const remoteInfo=$('#remoteModelInfo');if(remoteInfo)$('#controls-model .model-top').after(remoteInfo);
   if(typeof arrangeLoadPane==='function')arrangeLoadPane();   // draft and vision under the context, the template in the engine's window
   $('#controls-response details').open=false;

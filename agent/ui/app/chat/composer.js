@@ -510,7 +510,8 @@ async function generateResponse(replaceIndex=null) {
   // the engine: every frame draws at least the speed text is arriving at (measured), plus dt/REVEAL_LAG of what
   // is still hidden, so the text stays under REVEAL_LAG ms behind and a pause or the end is caught up at once.
   const REVEAL_LAG = 50, reveals = new Map();
-  let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches && localStorage.getItem('valSmoothStream') !== '0';
+  let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  try { revealOn = revealOn && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
   function revealed(key, text){
     if (!revealOn || streamComplete) { reveals.delete(key); return text; }
     const now = performance.now();

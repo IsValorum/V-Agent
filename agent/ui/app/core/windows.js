@@ -69,6 +69,10 @@
     const value=parseFloat(raw);
     return Number.isFinite(value)?Math.max(0,value):620;
   }
+  // Windows are a fraction of the chosen speed. The ratios are the caps this had at the default 620 ms
+  // (240 / 180 / 280 ms), so the default looks exactly as before and every other speed scales with it:
+  // the caps themselves made the slider do nothing above 240 ms.
+  function motionPart(ms){return Math.round(motionDuration()*ms/620);}
   function cancelAnim(el){
     const animation=animationsMap.get(el);
     if(animation){try{animation.cancel();}catch{}animationsMap.delete(el);}
@@ -87,7 +91,7 @@
     // while it opened and redraw it sharp at the end, which looked like a flicker every time settings opened.
     // fill:backwards holds the first frame (invisible) until the animation really starts.
     const animation=el.animate([{opacity:0,transform:'translate3d(0,8px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
-      {duration:Math.min(motionDuration(),240),easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'});
+      {duration:motionPart(240),easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'});
     animationsMap.set(el,animation);
     animation.onfinish=()=>{if(animationsMap.get(el)===animation)animationsMap.delete(el);};
     track(el,animation);
@@ -96,7 +100,7 @@
     if(!animateWindows||reduce.matches||!el.animate){finished();return;}
     cancelAnim(el);
     const animation=el.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:'translate3d(0,8px,0)'}],
-      {duration:Math.min(motionDuration(),180),easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'});
+      {duration:motionPart(180),easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'});
     animationsMap.set(el,animation);
     // Held invisible until hidden, then dropped (a held animation would keep a reopened window transparent).
     animation.onfinish=()=>{if(animationsMap.get(el)!==animation)return;animationsMap.delete(el);finished();try{animation.cancel();}catch{}};
@@ -109,7 +113,7 @@
   }
   function animateLayout(el,from,to){
     if(!animateWindows||reduce.matches||!el.animate)return;
-    const duration=Math.min(motionDuration(),280);
+    const duration=motionPart(280);
     if(duration<10)return;
     // Only the position glides. Animating the size with scale() squashed and stretched the whole window,
     // text included, for a moment every time its content grew or shrank (it looked like a flicker);

@@ -4,6 +4,19 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.29
+
+Prompt caching for Claude connections, agent memory and skills managed from Settings, tool loading on demand, and scheduled tasks.
+
+- **Claude prompt caching (`remote_protocols.py`, `engine_manager.py`, `engine-controls.js`):** Claude connections send up to four cache breakpoints (the end of the system prompt plus the last three messages), so everything already sent is re-read at the cached rate; one-shot requests stay unmarked. The switch lives in the Claude connection fields, and the message details show "N new · M cached" like OpenAI, with the prompt total unchanged.
+- **Agent memory (`memory_store.py`, `memory_mcp.py`, Settings → General):** the assistant saves short notes across chats with `memory__save` — asking first, and only when asked to remember something. Every note is listed with a switch, a per-note delete (with confirmation), an add form and "Delete all"; only active notes reach the prompt. With no active notes the memory tools and guide stay out of the prompt and the model is told to ask you to enable one instead of claiming a save.
+- **Skills (`skills_store.py`, `skills_mcp.py`, Settings → Plugins):** SKILL.md procedures loaded on demand from a compact index, listed, viewed and removed from Settings (two-click confirmation).
+- **Search inside the history (`session_search.py`, sidebar):** the conversation search also looks inside saved chats (local index) and shows matching snippets; an empty search says "No matches".
+- **Tools on demand (`mcp_options.py`, `agent.py`, Tools window):** an optional switch ("On demand") replaces most tool schemas with two bridge tools (`tools__search`, `tools__call`) and loads the rest when used; off by default, and a hover tooltip explains it.
+- **Scheduled tasks (`scheduled.py`, Settings → Tasks):** a saved instruction runs on an interval or daily while V-Agent is open, each task with its own conversation and automatic permissions (the access mode still applies). Finished runs are announced, and the reply stays in the task's chat.
+- **Memory and skills switches:** the Tools window turns both families off; their tools and their prompt section follow.
+- **Fixes:** deleting a memory, a skill or a task always asks first; searching with no results no longer says there are no chats; form errors for tasks are shown in the interface language.
+
 ## 1.2.28
 
 Smoother streaming text, notifications in one place with release notes that unfold inside them, and written rules for AI agents.

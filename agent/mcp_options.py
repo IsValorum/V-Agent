@@ -20,6 +20,11 @@ SCHEMA = {
     },
     'pc': {'command_timeout': (60, 5, 300), 'max_result_chars': (8000, 1000, 1000000)},
     'hf': {'command_timeout': (60, 5, 300), 'max_result_chars': (12000, 1000, 1000000)},
+    'tools': {
+        # Progressive disclosure: ship two bridge tools and load the rest on demand (its own section,
+        # not a server: it changes what the model receives, not how a server behaves).
+        'defer': (False, bool),
+    },
     'documents': {
         'extract_mode': ('auto', ('auto', 'markdown', 'text', 'tables')),
         'max_pages': (0, 0, 5000),

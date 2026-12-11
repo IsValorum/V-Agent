@@ -70,13 +70,27 @@ async function refreshProjectAssignments(){
     renderConvs();
   }catch{}
 }
-document.addEventListener('input',event=>{if(event.target?.id==='convSearch')renderConvs();});
+const convContent={query:'',results:[],seq:0,timer:0};
+function scheduleContentSearch(raw){
+  clearTimeout(convContent.timer);
+  const query=String(raw||'').trim();
+  if(query.length<2){if(convContent.query||convContent.results.length){convContent.query='';convContent.results=[];renderConvs();}return;}
+  convContent.timer=setTimeout(async()=>{
+    const seq=++convContent.seq;
+    let results=[];
+    try{const data=await requestJSON('/api/v1/sessions/search?q='+encodeURIComponent(query)+'&limit=12');results=Array.isArray(data.results)?data.results:[];}
+    catch{}
+    if(seq!==convContent.seq)return;
+    convContent.query=query;convContent.results=results;renderConvs();
+  },220);
+}
+document.addEventListener('input',event=>{if(event.target?.id==='convSearch'){renderConvs();scheduleContentSearch(event.target.value);}});
 function renderConvs() {
   const box = $("#convs"), current = selectedConversation();
   const wasOpen = $("#archivedChats")?.open;
-  // Title search, shown once the list is long enough to need it; accents and case are ignored.
+  // Title filter plus full-text results from the local index; accents and case are ignored in titles.
   const fold=text=>String(text||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase();
-  const search=$('#convSearch');if(search){search.hidden=convs.length<=5&&!search.value;}
+  const search=$('#convSearch');if(search){search.hidden=convs.length===0&&!search.value;}
   const query=fold(search?.value.trim());
   const sorted = [...convs].sort((a, b) => b.ts - a.ts).filter(chat=>!query||fold(chat.title==='Nuevo chat'?uiText('Nuevo chat'):chat.title).includes(query));
   const active = sorted.filter(chat => !chat.archived);
@@ -150,13 +164,33 @@ function renderConvs() {
     if(pinned.length||nonEmpty.length>1){for(const [label,items] of nonEmpty)addGroup(label,items);}
     else listNodes.push(...rest.map(row));
   }
+  const typed=(search?.value||'').trim();
+  const searching=typed.length>=2&&convContent.query!==typed;
+  const contentMatches=typed.length>=2&&convContent.query===typed?convContent.results:[];
+  if(searching){
+    const h=document.createElement('div');h.className='conv-group-title';h.textContent=uiText('Buscando en el contenido…');listNodes.push(h);
+  }else if(contentMatches.length){
+    const h=document.createElement('div');h.className='conv-group-title';h.textContent=uiText('Coincidencias en el contenido');listNodes.push(h);
+    const seen=new Set();
+    for(const match of contentMatches){
+      if(!match||!match.id||seen.has(match.id))continue;seen.add(match.id);
+      const el=document.createElement('div');el.className='conv conv-content'+(match.id===currentId?' active':'');
+      const title=document.createElement('span');title.className='t';title.textContent=match.title||uiText('Sin título');
+      const snippet=document.createElement('span');snippet.className='conv-snippet';snippet.textContent=match.snippet||'';
+      el.append(title,snippet);el.tabIndex=0;el.setAttribute('role','button');
+      el.setAttribute('aria-label',(match.title||uiText('Sin título'))+(match.snippet?' · '+match.snippet:''));
+      el.onclick=()=>openConv(match.id);
+      el.onkeydown=event=>{if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openConv(match.id);}};
+      listNodes.push(el);
+    }
+  }
   box.replaceChildren(...listNodes);
   $("#convCount").textContent = normal.length;
   $("#chatTitle").textContent = temporaryChat ? uiText("Chat temporal") : ((current?.title==='Nuevo chat'?uiText('Nuevo chat'):current?.title) || uiText("Nuevo chat"));
-  if (!normal.length) {
+  if (!normal.length && !contentMatches.length && !searching) {
     const empty = document.createElement("div");
     empty.className = "history-empty";
-    empty.textContent = uiText(archived.length ? "Sin chats activos" : "Sin chats");
+    empty.textContent = uiText(query ? 'Sin coincidencias.' : (archived.length ? "Sin chats activos" : "Sin chats"));
     box.append(empty);
   }
   if (archived.length) {

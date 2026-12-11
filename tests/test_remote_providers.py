@@ -45,6 +45,31 @@ class RemoteProvidersTests(unittest.TestCase):
   self.assertEqual(body['max_tokens'],4096);self.assertNotIn('temperature',body);self.assertNotIn('top_p',body)
   self.assertEqual(body['messages'][-1]['content'][0]['tool_use_id'],'t1');self.assertEqual(body['messages'][1]['content'][0]['input'],{'path':'.'})
   self.assertEqual(body['messages'][0]['content'][1]['source']['type'],'base64');self.assertEqual(body['tools'][0]['input_schema']['type'],'object')
+ def test_claude_prompt_cache_breakpoints_and_cached_usage(self):
+  # Anthropic never caches without cache_control, however stable the prefix is. Up to 4 breakpoints: the
+  # end of the system prompt (tools travel before it) plus the last three messages. A one-shot call (no
+  # tools, a single user turn: summaries, titles) is left unmarked because nothing would read that write.
+  payload={'model':'claude-test','messages':[{'role':'system','content':'rules'},
+   {'role':'user','content':'a'},{'role':'assistant','content':'b'},{'role':'user','content':'c'},
+   {'role':'assistant','content':'d'},{'role':'user','content':'e'}],
+   'tools':[{'function':{'name':'pc__fs_list','parameters':{'type':'object','properties':{}}}}]}
+  body=claude_payload(payload,'2026-10-21',None,prompt_cache=True)
+  self.assertIn('cache_control',body['system'][-1])
+  self.assertEqual([('cache_control' in message['content'][-1]) for message in body['messages']],[False,False,True,True,True])
+  markers=sum('cache_control' in block for block in [*body['system'],*[part for message in body['messages'] for part in message['content']]])
+  self.assertEqual(markers,4)
+  plain=claude_payload(payload,'2026-10-21',None)
+  self.assertFalse(any('cache_control' in block for block in plain['system']))
+  self.assertEqual([block.get('text') for block in body['system']],[block.get('text') for block in plain['system']])
+  self.assertEqual([[part.get('text') for part in message['content']] for message in body['messages']],
+                   [[part.get('text') for part in message['content']] for message in plain['messages']])
+  one={'model':'claude-test','messages':[{'role':'system','content':'rules'},{'role':'user','content':'summarize this'}]}
+  one_body=claude_payload(one,'2026-10-21',None,prompt_cache=True)
+  self.assertNotIn('cache_control',one_body['system'][-1]);self.assertNotIn('cache_control',one_body['messages'][0]['content'][-1])
+  # The provider's own cache read count is reported the way the interface already shows it ("en caché").
+  decoder=ClaudeStream()
+  decoder.packet({'type':'message_start','message':{'usage':{'input_tokens':12,'cache_read_input_tokens':9,'cache_creation_input_tokens':2,'output_tokens':0}}})
+  self.assertEqual(decoder.usage['prompt_tokens'],23);self.assertEqual(decoder.usage['prompt_tokens_details'],{'cached_tokens':9})
  def test_claude_wire_auth_pagination_stream_and_context(self):
   requests=[]
   class Handler(BaseHTTPRequestHandler):
@@ -72,9 +97,23 @@ class RemoteProvidersTests(unittest.TestCase):
    self.assertEqual(stream_headers['x-api-key'],'local-test');self.assertEqual(stream_headers['anthropic-version'],'2023-06-01');self.assertTrue(stream_headers['User-Agent'].startswith('V-Agent/'))
    self.assertEqual(stream_headers['Accept'],'text/event-stream');self.assertEqual(stream_headers['Cache-Control'],'no-cache');self.assertEqual(stream_headers['Accept-Encoding'],'identity');self.assertFalse(any(k.lower().startswith('x-stainless-') for k in stream_headers))
    self.assertIn('tool_calls',output);self.assertIn('[DONE]',output);self.assertEqual(requests[-1][0],'/v1/messages');self.assertNotIn('temperature',requests[-1][2]);self.assertEqual(m.last_usage['prompt_tokens'],15)
+   self.assertEqual(m.last_usage['prompt_tokens_details'],{'cached_tokens':3})  # its cache reads reach the meter
+   timings=[event.get('timings') for event in (json.loads(line[6:]) for line in output.splitlines() if line.startswith('data: {')) if event.get('timings')]
+   self.assertEqual((timings[0]['prompt_n'],timings[0]['cache_n']),(12,3))  # and the detail line the interface shows
+   # A summary-shaped request (no tools, one user turn) is not marked: nothing would read that write back.
+   self.assertFalse(any('cache_control' in part for part in requests[-1][2]['messages'][0]['content']))
+   # A conversation request carries the breakpoints; turning the setting off stops them.
+   convo=[{'role':'user','content':'inspect'},{'role':'assistant','content':'ok'},{'role':'user','content':'again'}]
+   b''.join(m.stream({'model':'c1','messages':convo},Control()))
+   self.assertEqual(requests[-1][2]['messages'][-1]['content'][-1]['cache_control'],{'type':'ephemeral'})
+   m.configure({'engine':'api','connection_id':m.snapshot()['api']['id'],'prompt_cache':False})
+   b''.join(m.stream({'model':'c1','messages':convo},Control()))
+   self.assertNotIn('cache_control',json.dumps(requests[-1][2]))
+   self.assertIs(m.snapshot()['api']['prompt_cache'],False)
    m.remote_context(identifier,60000);self.assertEqual(m.metrics()['engine']['max_context'],60000);self.assertEqual(m.loaded,identifier);m.remote_context(identifier,None);self.assertEqual(m.metrics()['engine']['max_context'],120000)
    restarted=engine_manager.EngineManager()
    self.assertTrue(restarted.online);self.assertEqual(restarted.loaded,identifier)
+   self.assertIs(restarted.snapshot()['api']['prompt_cache'],False)  # the switch survives a restart
    self.assertTrue(m.release_remote()['engine_online'])
    restarted_after_release=engine_manager.EngineManager()
    self.assertTrue(restarted_after_release.online);self.assertIsNone(restarted_after_release.loaded)

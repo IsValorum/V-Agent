@@ -46,6 +46,30 @@ $("#s_pc").onchange = () => {
   syncServerSwitches();saveSettings();
 };
 syncServerSwitches();
+// Small switch in the tools window header: "Bajo demanda" replaces the tool schemas with the two bridges.
+const deferButton=$('#deferToolsBtn');
+async function syncDeferTools(){
+  if(!deferButton)return;
+  deferButton.title=uiText('Envía solo unas pocas herramientas y carga las demás cuando se usan; ahorra tokens en cada mensaje.');
+  try{
+    const data=await requestJSON('/api/harness/mcp-options');
+    const on=!!(data.tools&&data.tools.defer);
+    deferButton.setAttribute('aria-pressed',String(on));
+    const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
+  }catch{}
+}
+if(deferButton){
+  $('#toolsWindow')?.addEventListener('fw:open',syncDeferTools);
+  deferButton.onclick=async()=>{
+    try{
+      const data=await requestJSON('/api/harness/mcp-options');
+      data.tools={...(data.tools||{}),defer:!(data.tools&&data.tools.defer)};
+      const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      deferButton.setAttribute('aria-pressed',String(!!(saved.tools&&saved.tools.defer)));
+      const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=!!(saved.tools&&saved.tools.defer);
+    }catch(error){note(error.message);}
+  };
+}
 function syncModelPicker() { updateControls(); }
 $("#model").onchange = () => { S.model = $("#model").value; syncContextSelection(); syncDraftSettings(); $("#modelStatus").textContent=""; syncModelPicker(); restoreModelPreferences(); saveSettings(); updateControls(); };
 $("#refreshModels").onclick=async()=>{if(refuseWhileBusy())return;if(activeEngine!=='api'){await loadModels();return;}setEngineBusy(true);try{engineSnapshot=await requestJSON('/api/harness/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(120000)});await loadModels();}catch(error){note(error.message);}finally{setEngineBusy(false);}};
@@ -150,14 +174,14 @@ function updateToolCount() {
     consultarPresupuesto();
     return;
   }
-  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, autobrowser:15, computer:9, admin:4};
+  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, autobrowser:15, computer:9, admin:4, memory:3, skills:3};
   const profile = S.agentProfile || 'balanced';
   $("#toolCount").textContent = Object.entries(S.functions).filter(([k,v]) =>
     k !== "date" && v &&
     (k!=='shell'||pcAccess.mode==='full_pc'||pcAccess.isolation?.available) &&
     (k!=='console'||pcAccess.mode==='full_pc') &&
     ((k!=='web'&&k!=='autobrowser')||profile!=='light') &&
-    (profile!=='text'||k==='search'||k==='visit') &&
+    (profile!=='text'||['search','visit','memory','skills'].includes(k)) &&
     ((k!=='computer'&&k!=='admin')||(profile==='advanced'&&pcAccess.mode==='full_pc'))
   ).reduce((n,[k]) => n + (CUENTA[k]||1),0);
   consultarPresupuesto();

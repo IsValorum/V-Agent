@@ -79,7 +79,7 @@ def claude_content(content):
     return blocks
 
 
-def claude_payload(payload,version,output_limit=None):
+def claude_payload(payload,version,output_limit=None,prompt_cache=False):
     system=[];messages=[]
     # Anthropic refuses a tool_use id used twice in a conversation. A history made with a local engine can
     # repeat one (call_0 on every round): a repeated id gets a suffix, and its results follow it.
@@ -119,7 +119,28 @@ def claude_payload(payload,version,output_limit=None):
         elif isinstance(choice,dict):body['tool_choice']={'type':'tool','name':choice['function']['name']}
     # The current Claude API removed sampling parameters. Older gateways can opt in to the legacy version.
     if version<'2026-10-21' and 'temperature' in payload:body['temperature']=payload['temperature']
+    if prompt_cache and not _one_shot_request(messages,body.get('tools')):
+        # Cache breakpoints (Anthropic caches the prefix up to each marker): the end of the system prompt
+        # (tools travel before it) plus the last three messages, four markers at most. The next turn reads
+        # everything it already sent at the cached rate and only pays for what is new; without markers
+        # Anthropic never caches, however stable the prefix is.
+        marker={'type':'ephemeral'};marked=0
+        if system:
+            system[-1]['cache_control']=dict(marker);marked=1
+        for message in reversed(messages):
+            if marked>=4:break
+            blocks=message.get('content') or []
+            if blocks and isinstance(blocks[-1],dict):
+                blocks[-1]['cache_control']=dict(marker);marked+=1
     return body
+
+
+def _one_shot_request(messages,tools):
+    """A request no later call can read back from cache: no tools and a single user turn (compaction
+    summaries, titles). A marker there only buys a cache write at 1.25x that nothing ever reads."""
+    if tools:return False
+    roles=[m.get('role') for m in messages]
+    return roles.count('user')<=1 and not any(role=='assistant' for role in roles)
 
 
 class ClaudeStream:
@@ -131,6 +152,9 @@ class ClaudeStream:
         if kind=='message_start':
             usage=event.get('message',{}).get('usage',{})
             self.usage={'prompt_tokens':sum(usage.get(k,0) or 0 for k in ('input_tokens','cache_creation_input_tokens','cache_read_input_tokens')),'completion_tokens':usage.get('output_tokens',0)}
+            # What the provider served from its cache, so the same "en caché" figure OpenAI reports is shown.
+            cached=usage.get('cache_read_input_tokens')
+            if isinstance(cached,int) and not isinstance(cached,bool) and cached>=0:self.usage['prompt_tokens_details']={'cached_tokens':cached}
         elif kind=='content_block_start':
             block=event.get('content_block',{});index=event['index']
             if block.get('type')=='tool_use':

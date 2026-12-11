@@ -322,7 +322,7 @@ class EngineManager:
                  'vision':bool(body.get('vision',previous.get('vision',False))),
                  'api_version':version,'timeout':timeout,'include_usage':bool(body.get('include_usage',previous.get('include_usage',True))),
                  'send_sampling':bool(body.get('send_sampling',previous.get('send_sampling',False))),
-                 'send_session_id':send_session_id,**extra}
+                 'send_session_id':send_session_id,'prompt_cache':bool(body.get('prompt_cache',previous.get('prompt_cache',True))),**extra}
             if changed:cfg['models']=[];cfg['model_overrides']={};cfg.pop('selected_model',None)
             self.settings.setdefault('connections',{})[identifier]=cfg;self.settings['api']=dict(cfg)
             self.remote_models=list(cfg.get('models',[]))
@@ -845,7 +845,7 @@ class EngineManager:
         cfg=self.settings.get('api',{});claude=self.kind=='api' and cfg.get('protocol')=='anthropic'
         if self.kind=='api' and not cfg.get('vision') and any(isinstance(m,dict) and isinstance(m.get('content'),list) and any(p.get('type')=='image_url' for p in m['content'] if isinstance(p,dict)) for m in payload.get('messages',[])):
             raise ValueError('Activa imágenes en esta conexión API antes de enviarlas al proveedor.')
-        if claude:body=claude_payload(body,cfg.get('api_version',DEFAULT_ANTHROPIC_VERSION),(self.selected_remote() or {}).get('max_output_tokens'))
+        if claude:body=claude_payload(body,cfg.get('api_version',DEFAULT_ANTHROPIC_VERSION),(self.selected_remote() or {}).get('max_output_tokens'),prompt_cache=cfg.get('prompt_cache',True))
         elif self.kind in ('rust','maya') or self.kind=='api' and cfg.get('include_usage',True):body['stream_options']={'include_usage':True}
         target=urllib.parse.urlsplit(self.url('/messages' if claude else '/chat/completions'));decoder=ClaudeStream() if claude else None
         timeout=cfg.get('timeout',180) if self.kind=='api' else 1800
@@ -897,7 +897,7 @@ class EngineManager:
                     return
                 raise ProviderHTTPError(provider_error(response.status,text,key),response.status,
                                         retry_after_ms({k.lower():v for k,v in response.getheaders()}))
-            sent=time.monotonic();first=None;ended=False;held=None
+            sent=time.monotonic();first=None;ended=False;held=None;timing_sent=False
             splitter=None
             if self.kind=='rust':
                 from think_split import ThinkSplit
@@ -921,6 +921,17 @@ class EngineManager:
                     if self.last_usage.get('prompt_tokens'):self.live_usage={'prompt_tokens':self.last_usage['prompt_tokens']}
                     if packet:
                         ended=ended or stream_finished(packet)
+                        usage=self.last_usage
+                        if (self.kind=='api' and not timing_sent and first and usage.get('prompt_tokens')
+                                and isinstance(usage.get('completion_tokens'),int) and usage['completion_tokens']>0):
+                            # Same figures the OpenAI path reports (prompt_n / cache_n and rates), from Claude's
+                            # usage: measured once per request, on the packet that carries the output count.
+                            timing=measured_timings(usage,sent,first,time.monotonic());self.last_timing=timing;timing_sent=True
+                            if packet.startswith(b'data: [DONE]'):
+                                packet=('data: '+json.dumps({'timings':timing},ensure_ascii=False)+'\n\n').encode()+packet
+                            else:
+                                data=json.loads(packet[6:]);data['timings']=timing
+                                packet=('data: '+json.dumps(data,ensure_ascii=False)+'\n\n').encode()
                         yield packet
                     continue
                 if splitter and line.startswith(b'data: {') and b'"delta"' in line:line=splitter.line(line)

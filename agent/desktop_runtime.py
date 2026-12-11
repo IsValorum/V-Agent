@@ -840,6 +840,15 @@ def install(a):
                         if proj:project_root=proj.get('path')
                     except Exception:project_root=None
                 self._json(200,instructions.snapshot(project_root));return
+            if self.path=='/api/harness/memory':
+                import memory_store
+                self._json(200,memory_store.snapshot());return
+            if self.path=='/api/harness/skills':
+                import skills_store
+                self._json(200,{'skills':skills_store.list_skills(),'folder':str(skills_store.folder()),'max_view':skills_store.MAX_VIEW});return
+            if self.path=='/api/harness/scheduled':
+                import scheduled
+                self._json(200,scheduled.SCHEDULED.snapshot());return
             if self.path=='/api/harness/mcp-options':self._json(200,OPTIONS.get());return
             if self.path=='/api/harness/updates':self._json(200,update_payload());return
             if self.path.startswith('/api/harness/updates/notes?'):
@@ -1136,6 +1145,42 @@ def install(a):
                     self._json(200,instructions.save_global(body.get('content','')))
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
+            if self.path=='/api/harness/memory':
+                import memory_store
+                try:
+                    body=self._read_json_dict(65536)
+                    action=body.get('action')
+                    if action=='add':memory_store.add(body.get('target'),body.get('text',''))
+                    elif action=='toggle':memory_store.set_enabled(body.get('id'),bool(body.get('enabled')))
+                    elif action=='delete':memory_store.delete(body.get('id'))
+                    elif action=='delete_all':memory_store.delete_all()
+                    else:raise ValueError('Unknown memory action.')
+                    self._json(200,memory_store.snapshot())
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
+            if self.path=='/api/harness/skills':
+                import skills_store
+                try:
+                    body=self._read_json_dict(65536)
+                    if body.get('action')=='delete':skills_store.delete(body.get('name'))
+                    elif body.get('action')=='view':self._json(200,skills_store.view(body.get('name')));return
+                    else:raise ValueError('Unknown skills action.')
+                    self._json(200,{'skills':skills_store.list_skills(),'folder':str(skills_store.folder())})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
+            if self.path=='/api/harness/scheduled':
+                import scheduled
+                try:
+                    body=self._read_json_dict(65536)
+                    action=body.get('action')
+                    if action=='save':scheduled.SCHEDULED.save(body)
+                    elif action=='delete':scheduled.SCHEDULED.delete(body.get('id'))
+                    elif action=='enable':scheduled.SCHEDULED.set_enabled(body.get('id'),bool(body.get('enabled')))
+                    elif action=='run':scheduled.SCHEDULED.run_now(body.get('id'))
+                    else:raise ValueError('Unknown scheduled-task action.')
+                    self._json(200,scheduled.SCHEDULED.snapshot())
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path=='/api/harness/notices':
                 # Ask for the notice file again now (the UI's "check now").
                 from notifications import NOTICES
@@ -1426,3 +1471,7 @@ def install(a):
             except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as error:self._json(400,{'error':str(error)})
             finally:a.ENGINE_LOCK.release()
     a.Handler=Handler
+    # Scheduled tasks run on their own thread while the app is open; each run uses the local
+    # /api/chat path, so journaling, permissions and the conversation are the usual ones.
+    import scheduled
+    scheduled.SCHEDULED.start(a.PORT)

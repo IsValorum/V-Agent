@@ -56,7 +56,8 @@ def serve_worker(execute, cancel=None):
 
 class _Worker:
     def __init__(self,script):
-        self.process=subprocess.Popen(__import__('runtime_paths').command('hf' if Path(script).stem=='hf_mcp' else 'pc','--mcp-worker'),
+        self.process=subprocess.Popen(__import__('runtime_paths').command(
+            {'hf_mcp':'hf','memory_mcp':'memory','skills_mcp':'skills'}.get(Path(script).stem,'pc'),'--mcp-worker'),
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             text=True,encoding='utf-8',errors='replace',
             creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0,
@@ -161,7 +162,7 @@ def serve(script, tools, name, version, timeout, protocol='2025-06-18',persisten
                     process=worker.process
                 else:
                     # Same command as _Worker: in the installed app sys.executable is the core, not Python.
-                    process = subprocess.Popen(__import__('runtime_paths').command('hf' if Path(script).stem=='hf_mcp' else 'pc','--mcp-worker'),
+                    process = subprocess.Popen(__import__('runtime_paths').command({'hf_mcp':'hf','memory_mcp':'memory','skills_mcp':'skills'}.get(Path(script).stem,'pc'),'--mcp-worker'),
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                         text=True, encoding='utf-8', errors='replace',
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,

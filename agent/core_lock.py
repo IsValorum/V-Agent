@@ -27,6 +27,8 @@ CORE_FILES = (
     'agent/mcp_options.py', 'agent/mcp_prompt.py', 'agent/shell_hygiene.py', 'agent/sandbox_exec.py',
     'agent/file_versions.py', 'agent/doc_extractor.py', 'agent/access_policy.py', 'agent/verify.py',
     'agent/render_check.py', 'agent/scene_probe.js', 'agent/tool_budget.py', 'agent/core_lock.py',
+    'agent/memory_mcp.py', 'agent/memory_store.py', 'agent/session_search.py', 'agent/stdio_worker.py',
+    'agent/skills_mcp.py', 'agent/skills_store.py',
     'serve/mcp.py',
 )
 UNLOCK = SETTINGS_ROOT / 'core-unlock.json'

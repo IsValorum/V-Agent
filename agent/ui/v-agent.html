@@ -186,7 +186,7 @@ try{
     <p class="mini" id="sandboxPath" style="overflow-wrap:anywhere"></p><button id="openSandbox" type="button">Abrir carpeta del Sandbox</button><p class="mini" id="accessStatus" role="status"></p>
     <label class="chk sub"><input type="checkbox" id="f_files"> Archivos</label><label class="chk sub"><input type="checkbox" id="f_shell"> Comandos</label><label class="chk sub"><input type="checkbox" id="f_sys"> Información del equipo</label></section>
   <section class="tool-group"><h3>Navegador y consola</h3><label class="chk"><input type="checkbox" id="f_browser"> Navegador del agente</label><label class="chk"><input type="checkbox" id="f_autobrowser"> Navegador autónomo</label><label class="chk"><input type="checkbox" id="f_console"> Consola compartida</label><label class="chk"><input type="checkbox" id="f_web"> HTTP, API y descargas</label><label class="chk"><input type="checkbox" id="f_computer"> Control del equipo</label><label class="chk"><input type="checkbox" id="f_admin"> Administrador elevado</label><p class="mini">El agente puede leer la página, hacer clic y escribir en la misma ventana de navegador que ves. La consola es la misma ventana de Consola y requiere «Toda la PC».</p></section>
-  <section class="tool-group"><h3>Hugging Face</h3><label class="chk"><input type="checkbox" id="f_hf"> Cuenta, repositorios y archivos</label><p class="mini">Usa tu sesión local de HF. Permite consultar, publicar, modificar y borrar contenido según tus permisos.</p></section><section class="tool-group"><h3>Opciones</h3><label class="chk"><input type="checkbox" id="f_date"> Fecha y hora</label><div class="row"><label for="p_rounds">Máximo de rondas</label><input id="p_rounds" type="number" min="2" max="100" step="1"></div></section>
+  <section class="tool-group"><h3>Hugging Face</h3><label class="chk"><input type="checkbox" id="f_hf"> Cuenta, repositorios y archivos</label><p class="mini">Usa tu sesión local de HF. Permite consultar, publicar, modificar y borrar contenido según tus permisos.</p></section><section class="tool-group"><h3>Agente</h3><label class="chk"><input type="checkbox" id="f_memory"> Memoria del asistente</label><label class="chk"><input type="checkbox" id="f_skills"> Skills</label></section><section class="tool-group"><h3>Opciones</h3><label class="chk"><input type="checkbox" id="f_date"> Fecha y hora</label><div class="row"><label for="p_rounds">Máximo de rondas</label><input id="p_rounds" type="number" min="2" max="100" step="1"></div></section>
 </div></div>
 </div>
 <aside id="drawer" role="dialog" aria-label="Configuración">
@@ -213,7 +213,7 @@ try{
   </div>
 </aside>
 <section id="toolsWindow" class="fw" role="dialog" aria-label="Herramientas" hidden>
-  <header class="fw-head"><h2>Herramientas</h2><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar herramientas" title="Cerrar">×</button></header>
+  <header class="fw-head"><h2>Herramientas</h2><button id="deferToolsBtn" type="button" aria-pressed="false" aria-label="Bajo demanda" data-ui-aria="Bajo demanda">Bajo demanda</button><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar herramientas" title="Cerrar">×</button></header>
   <div class="fw-body" id="toolsHost"></div>
 </section>
 <section id="engineOptionsWindow" class="fw" role="dialog" aria-labelledby="engineOptionsTitle" hidden>

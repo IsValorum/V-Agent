@@ -153,7 +153,9 @@ class ControlsTests(unittest.TestCase):
                     yield b'\n'
             control=agent.GenerationControl()
             with patch.object(agent,'VRAM_AUTO',False),patch.object(agent,'tokenizer_del_modelo',lambda _:None),patch.object(agent,'tools_for',lambda *args:[]),patch.object(agent,'engine_context',lambda *args:8192),patch.object(agent,'engine_chat_stream',stream):
-                output=b''.join(agent._run_chat_stream({'model':'test','messages':[{'role':'user','content':'Code'}],'native_stream':True},control))
+                streamed=list(agent._run_chat_stream({'model':'test','messages':[{'role':'user','content':'Code'}],'native_stream':True},control))
+            # Dict events (e.g. the one-shot prompt suffix note) are metadata; the engine frames are bytes.
+            output=b''.join(item for item in streamed if isinstance(item,bytes))
             if empty:self.assertTrue(control.bucle);self.assertLess(len(emitted),100)
             else:self.assertFalse(control.bucle);self.assertIn(b'<p>Test</p>',output)
     def test_real_agent_loop_pauses_before_call_and_denial_never_executes(self):

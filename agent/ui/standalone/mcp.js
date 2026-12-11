@@ -24,6 +24,7 @@
     ],
     pc:[['command_timeout','Comandos · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]]],
     hf:[['command_timeout','CLI · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]]],
+    tools:[['defer','Herramientas bajo demanda','checkbox']],
   };
   async function requestJSON(url,init){const response=await fetch(url,init);const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||('HTTP '+response.status));return data;}
   let loaded=null,loading=null;
@@ -36,7 +37,7 @@
     const host=document.createElement('section');host.id='mcpOptions';host.className='mcp-options';
     host.innerHTML='<h4 class="block-title">Configuración de MCPs</h4><div class="mcp-options-body"><p class="mini">Se aplican a las próximas llamadas. No activa herramientas.</p><div id="mcpOptionsFields"></div><div class="mcp-options-actions"><button id="saveMCPOptions" type="button" disabled>Guardar ajustes</button><span id="mcpOptionsState" class="mini" role="status"></span></div></div>';
     document.getElementById('settings-tools').insertBefore(host,document.getElementById('settingsToolsHost'));
-    for(const [server,title] of [['search','Web Search / Web Visit'],['documents','Extractor de PDF y documentos'],['pc','PC · archivos y código'],['hf','Hugging Face']]){
+    for(const [server,title] of [['search','Web Search / Web Visit'],['documents','Extractor de PDF y documentos'],['pc','PC · archivos y código'],['hf','Hugging Face'],['tools','Agente · herramientas']]){
       const group=document.createElement('details');group.className='mcp-option-server';const summary=document.createElement('summary');summary.textContent=title;group.append(summary);
       const content=document.createElement('div');content.className='mcp-option-fields';
       for(const [key,label,type,values] of fields[server]){

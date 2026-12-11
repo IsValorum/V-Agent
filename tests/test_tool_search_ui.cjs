@@ -1,0 +1,34 @@
+// The "tools on demand" switch: in the MCP options UI, translated and read by the agent side.
+const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
+const ROOT=path.join(__dirname,'..');
+const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
+
+const ui=read('agent/ui/standalone/mcp.js');
+assert.match(ui,/tools:\[\['defer','Herramientas bajo demanda','checkbox'\]\]/,'the switch exists in the options UI');
+
+const page=read('agent/ui/v-agent.html');
+assert.match(page,/id="deferToolsBtn"/,'the tools window has the on-demand switch');
+assert.match(page,/data-ui-aria="Bajo demanda"/,'the switch label is translatable for screen readers');
+assert.match(page,/id="f_memory"/,'the tools window has the memory switch');
+assert.match(page,/id="f_skills"/,'the tools window has the skills switch');
+const settingsJs=read('agent/ui/app/settings/settings.js');
+assert.match(settingsJs,/syncDeferTools/,'the header switch reads and writes the option');
+assert.match(settingsJs,/deferButton\.title=uiText/,'the switch explains itself on hover');
+assert.match(settingsJs,/memory:3, skills:3/,'the tool counter knows them');
+const startup=read('agent/ui/app/core/startup.js');
+assert.match(startup,/memory:true, skills:true/,'both default to on');
+
+const agentSrc=read('agent/agent.py');
+assert.match(agentSrc,/'name': 'tools__search'/,'the agent ships the search bridge');
+assert.match(agentSrc,/get\('defer'\)/,'the agent reads the switch');
+assert.match(agentSrc,/def permitted_families/,'memory and skills can be switched off server-side');
+
+const options=read('agent/mcp_options.py');
+assert.match(options,/'tools': \{\s*\n\s*# Progressive disclosure/,'the option is validated server-side');
+
+const locales=JSON.parse(read('agent/ui/locales.json'));
+for(const key of ['Bajo demanda','Agente','Agente · herramientas','Herramientas bajo demanda',
+                  'Envía solo unas pocas herramientas y carga las demás cuando se usan; ahorra tokens en cada mensaje.'])
+  assert.equal(Object.keys(locales[key]||{}).length,13,'the label is written in the 13 languages: '+key);
+
+console.log('The tools-on-demand switch is wired and described.');

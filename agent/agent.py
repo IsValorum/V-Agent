@@ -53,6 +53,8 @@ import vision_settings
 from projects import PROJECTS
 from tool_markup import strip_tool_markup, CallFilter, complete_json_call, complete_draft_call, recover_text_calls, OPEN, CLOSE, LT, GT
 from mcp_prompt import compact_tools, check_search_arguments, validate_tool_arguments, modern_tool_arguments
+import memory_store
+import skills_store
 from model_preparation import ModelPreparation
 from draft_store import DraftStore, read_draft
 from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversation_id, workspace_signature
@@ -155,6 +157,11 @@ def _should_nudge_incomplete_turn(content, messages, tools, workspace, wrote_fil
                 (str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"),
                 "",
             )
+            # Turn notes (date, recovery, memory state) ride the message after "\n\n["; the question
+            # the user actually asked is what decides a continuation, so the notes are cut out here.
+            marker = last_user.find("\n\n[")
+            if marker > 0:
+                last_user = last_user[:marker]
             _, (target_hint, _, _) = pending_now
             target_hint = target_hint or "the target file"
             promised = bool(_PROMISE_TO_ACT_RE.search(clean))
@@ -396,6 +403,100 @@ def ui_origin_allowed(origin, port=None):
 HUB = None
 PLANTILLA_ULTIMA = {}         # veredicto de la plantilla jinja de la ultima carga, por modelo
 ULTIMO_PRESUPUESTO = {}       # informe del presupuesto de tools de la ultima tanda medida
+DIFERIDAS = {}                # con "herramientas bajo demanda": nombre -> función completa fuera del request
+
+
+def deferred_bridges():
+    """The two host-side tools that replace every deferred schema (they never reach a server)."""
+    return [
+        {'type': 'function', 'function': {
+            'name': 'tools__search',
+            'description': ('Check which tools are available: pass a few words about what you want to do and get '
+                            'the matching tools with their parameters. Then run the one you pick with tools__call.'),
+            'parameters': {'type': 'object', 'properties': {
+                'query': {'type': 'string'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, 'required': ['query']}}},
+        {'type': 'function', 'function': {
+            'name': 'tools__call',
+            'description': ('Run a tool found with tools__search. "name" is the exact tool name it returned; '
+                            '"arguments" is the JSON object its parameters describe. Access rules and approvals '
+                            'apply to the real tool.'),
+            'parameters': {'type': 'object', 'properties': {
+                'name': {'type': 'string'},
+                'arguments': {'type': 'object'}}, 'required': ['name', 'arguments']}}},
+    ]
+
+
+def deferred_search(query, limit=8):
+    """Rank the deferred tools by the words of the query (name matches weigh more than the description)."""
+    try:
+        limit = min(max(int(limit), 1), 20)
+    except (TypeError, ValueError):
+        limit = 8
+    terms = [part for part in re.findall(r'\w+', str(query or '').lower(), re.UNICODE) if len(part) >= 2]
+    scored = []
+    for name, function in DIFERIDAS.items():
+        description = str(function.get('description') or '')
+        score = sum((3 if term in name.lower() else 0) + (1 if term in description.lower() else 0) for term in terms)
+        if not terms or score:
+            scored.append((score, name, function, description))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    result = {'tools': [{'name': name, 'description': description[:240],
+                         'parameters': function.get('parameters') or {}} for _, name, function, description in scored[:limit]]}
+    if not result['tools']:
+        result['hint'] = ('No tools match those words. Try other words (file, write, read, web, search) or call '
+                          'a known tool directly with tools__call.')
+    return result
+
+
+def permitted_families(tools, functions):
+    """The tools window can switch memory and skills off; every other family follows its own flags."""
+    off = {family for family in ('memory', 'skills') if (functions or {}).get(family) is False}
+    if not off:
+        return tools
+    return [tool for tool in tools if tool['function']['name'].split('__')[0] not in off]
+
+
+def system_tail(functions):
+    """The volatile end of the system prompt: skills index first, then the assistant's notes."""
+    parts = []
+    if (functions or {}).get('skills') is not False:
+        parts.append(skills_store.prompt_index())
+    if (functions or {}).get('memory') is not False:
+        parts.append(memory_store.prompt_section())
+    return '\n\n'.join(part for part in parts if part)
+
+
+MEMORY_OFF_NOTE = ('Long-term memory has no active notes, so saving notes is unavailable this turn. If the user '
+                   'asks you to remember something, do not claim it is saved: ask them to add or activate a '
+                   'memory in Settings → General first.')
+
+
+def memory_fallback_note(functions, tools):
+    """A constant one-shot note for the latest user message when memory is on but has no active notes.
+
+    It never goes into the system prompt: the cached prefix (system + tools + earlier messages) must stay
+    byte-identical between turns; a note on the current user message costs nothing cached.
+    """
+    if (functions or {}).get('memory') is False:
+        return ''
+    if any(tool['function']['name'].startswith('memory__') for tool in tools or []):
+        return ''
+    return MEMORY_OFF_NOTE
+
+
+def apply_deferred(tools):
+    """Keep the assistant's own notes resident and put every other schema behind the two bridges."""
+    DIFERIDAS.clear()
+    resident = []
+    for tool in tools:
+        function = tool.get('function') or {}
+        name = function.get('name') or ''
+        if name.startswith('memory__'):
+            resident.append(tool)
+        elif name:
+            DIFERIDAS[name] = function
+    return resident + deferred_bridges() if DIFERIDAS else tools
 _TOKENIZADORES_MEDIDOS = {}   # id de modelo -> carpeta del tokenizador (o None)
 ENGINE_LOCK = threading.Lock()
 _SERVER_PROCESS = None
@@ -1296,6 +1397,8 @@ def tokenizer_del_modelo(model):
 
 def tools_for(fn, tpath=None, agent_profile="balanced"):
     global ULTIMO_PRESUPUESTO
+    # What a previous turn deferred must not stay callable after the switch (or a family) is turned off.
+    DIFERIDAS.clear()
     enabled = set()
     if fn.get("search"):
         enabled.add("web_search")
@@ -1319,6 +1422,8 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
         enabled.add("sys_info")
     if fn.get("hf"):
         enabled.update({"hf_account","hf_cli","hf_transfer"})
+    # The assistant's own notes and search over past chats: small tools that every profile keeps.
+    enabled.update({"save","search_sessions","read_session","list","view"})
     if agent_profile == 'advanced' and full_access:
         if fn.get('admin'):enabled.update({'start','status','run','stop'})
         if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window_list','window_focus','mouse_move','mouse_click','mouse_scroll','keyboard_type','keyboard_key'})
@@ -1338,7 +1443,12 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
     # The tool servers start in the background while the window opens; the first reply waits for
     # those still starting (each has its own start timeout), as the whole start-up used to.
     HUB.wait(None)
-    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","autobrowser","admin","computer")) or t["function"]["name"].split("__")[0] in external])
+    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","autobrowser","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external])
+    tools = permitted_families(tools, fn)
+    # With no ACTIVE notes the memory family stays entirely out (tools and prompt) until one is
+    # activated or created again; the switch in the tools window keeps working as before.
+    if (fn or {}).get('memory') is not False and not memory_store.has_enabled():
+        tools = [tool for tool in tools if not tool['function']['name'].startswith('memory__')]
     if not full_access:
         # The shell's own description already says what limited access allows ("only CMD built-ins and
         # python run, offline"); the path rule for files is said once in tool_rule.
@@ -1350,6 +1460,19 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
     tools=distinct_tools(tools_for_profile(tools,agent_profile))
+    # "Herramientas bajo demanda" (Ajustes → Herramientas): two bridge tools replace the schemas and the
+    # model discovers the rest by itself; the schema budget does not apply to the tiny resident set.
+    try:
+        from mcp_options import OPTIONS
+        tool_defer = bool((OPTIONS.get().get('tools') or {}).get('defer'))
+    except Exception:
+        tool_defer = False
+    if tool_defer and tools:
+        tools = apply_deferred(tools)
+        ULTIMO_PRESUPUESTO.clear()
+        ULTIMO_PRESUPUESTO.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0, "token_despues": 0,
+                                   "recortes": "", "fuera": [], "aproximado": True, "diferidas": len(DIFERIDAS)})
+        return tools
     # Presupuesto duro del bloque de tools (ver agent/tool_budget.py): mientras quede lejos del
     # limite no se mueve nada ni se carga el tokenizador; si se acerca, se recorta por niveles.
     try:
@@ -1771,7 +1894,8 @@ def _run_chat_stream(body, control=None):
     if body.get("agent_profile") == "text":
         project_root = None
     plugin_instructions = "\n\n".join(
-        x for x in (language_rule(messages), prompt_block(), instructions.prompt_section(project_root)) if x
+        x for x in (language_rule(messages), prompt_block(), instructions.prompt_section(project_root),
+                    system_tail(body.get('functions') or {})) if x
     )
     if plugin_instructions:
         if messages and messages[0].get('role') == 'system':
@@ -1796,6 +1920,9 @@ def _run_chat_stream(body, control=None):
             messages[0] = {**messages[0], 'content': rule + '\n\n' + messages[0].get('content', '')}
         else:
             messages.insert(0, {'role': 'system', 'content': rule})
+    memory_note = memory_fallback_note(body.get('functions') or {}, tools)
+    if memory_note:
+        messages = attach_turn_note(messages, memory_note)
     if tools and plantilla_del_modelo:
         contract = tool_contract.check_template(plantilla_del_modelo / 'chat_template.jinja')
         if not contract['ok']:
@@ -2395,11 +2522,29 @@ def _run_chat_stream(body, control=None):
             status = "error"
             firma = (name, hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).digest())
             try:
-                if denegada:
+                bridge_answered = False
+                if name == 'tools__search' and name in allowed:
+                    text = json.dumps(deferred_search(args.get('query'), args.get('limit') or 8), ensure_ascii=False)
+                    ok = True; status = 'completed'; executed = True; bridge_answered = True
+                elif name == 'tools__call' and name in allowed:
+                    inner = str(args.get('name') or '').strip()
+                    inner_args = args.get('arguments')
+                    if inner not in DIFERIDAS:
+                        text = ('error: "%s" is not one of the deferred tools. Call tools__search with a few words '
+                                'about what you need, then tools__call with the exact name it returns.' % (inner or '(empty)'))
+                        status = 'blocked'; bridge_answered = True
+                    elif not isinstance(inner_args, dict):
+                        text = 'error: tools__call arguments must be a JSON object with the parameters of the tool.'
+                        status = 'blocked'; bridge_answered = True
+                    else:
+                        name = inner; args = inner_args
+                if bridge_answered:
+                    pass
+                elif denegada:
                     # Tras un "no" del usuario no se pide ni ejecuta nada mas en este turno.
                     text = "error: NOT EXECUTED: the user denied an earlier tool call in this turn."
                     status = "blocked"
-                elif name not in allowed:
+                elif name not in allowed and name not in DIFERIDAS:
                     text = "error: tool is not enabled for this conversation. Do not retry it unless the user enables it."
                     status = "blocked"
                 elif not c["args_valid"]:
@@ -2440,7 +2585,7 @@ def _run_chat_stream(body, control=None):
                         aviso = {"kind": "question", "outcome": outcome, "answer": answer}
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
-                    validate_tool_arguments(allowed[name], args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
+                    validate_tool_arguments(allowed.get(name) or DIFERIDAS.get(name) or {}, args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
                     check_search_arguments(name, args)
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
@@ -2868,6 +3013,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/v1/sessions':
             SESSIONS.recover_runs()
             self._json(200, {'version':1,'sessions':SESSIONS.list()})
+            return
+        if urllib.parse.urlsplit(self.path).path == '/api/v1/sessions/search':
+            from session_search import SessionSearch
+            query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                self._json(200,{'results':SessionSearch(SESSIONS).search((query.get('q') or [''])[0],(query.get('limit') or ['8'])[0])})
+            except ValueError as error:self._json(400,{'error':str(error)})
             return
         if self.path == '/api/vision/status':
             try:

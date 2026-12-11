@@ -59,6 +59,15 @@
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
 }
+/* Notification cards carry text and buttons, and they share one column with the V-Agent update notice and
+   the maintainer's notices, which keep the base opaque fill. Left translucent, the engine card was the only
+   one you could see the page through (20 % of the panel in Liquid: 1-3 RGB units from the day background),
+   so it read as a grey smudge. They keep the base fill and no live blur; menus and dialogs stay glass. */
+:root[data-ui-style=glass] :is(#updateStack .update-card,.update-more-row),
+:root[data-ui-style=liquid] :is(#updateStack .update-card,.update-more-row){
+  background:color-mix(in srgb,var(--panel) 98%,transparent)!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer){
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;

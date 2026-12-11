@@ -70,6 +70,11 @@
 #modelEngineOptions .engine-field select{width:100%;min-width:0;max-width:100%;}
 #modelEngineOptions #apiOptions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;}
 #modelEngineOptions #apiOptions input{width:100%;min-width:0;}
+/* The form also lives under the engine card of the model window (settings-hub.js moves it there):
+   without this it fell back to the old drawer grid (1fr 2fr) and the row and the footer were squeezed
+   into a narrow left column. Same single column it has in the engine window. */
+#controls-model #apiOptions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;}
+#controls-model #apiOptions input{width:100%;min-width:0;}
 #modelEngineOptions .path-picker{min-width:0;}#modelEngineOptions .path-picker input{width:100%;min-width:0;}
 #toolsWindow .execution-settings{border-bottom:1px solid var(--border);padding:4px 0 10px;margin-bottom:8px;}
 #toolsWindow .execution-settings>h3{font-size:11px;color:var(--muted);margin:4px 0;}

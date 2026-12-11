@@ -62,7 +62,7 @@ body[data-theme-mode=day] .soft-btn.danger{color:#b4413a!important;}
 .val-confirm-actions{display:flex;justify-content:flex-end;gap:8px;}
 .tool-approval::backdrop{background:rgb(0 0 0 / .32);backdrop-filter:blur(3px);}
 :root:not([data-ui-style=deco]) .tool-approval{border:1px solid var(--soft-line)!important;box-shadow:var(--soft-shadow);padding:22px;}
-@media(prefers-reduced-motion:no-preference){.val-confirm[open],.tool-approval[open]{animation:valDialogIn .18s cubic-bezier(.2,.8,.2,1);}}
+@media(prefers-reduced-motion:no-preference){.val-confirm[open],.tool-approval[open]{animation:valDialogIn calc(var(--motion-duration) * .29) cubic-bezier(.2,.8,.2,1);}}
 @keyframes valDialogIn{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
 
 

@@ -483,6 +483,12 @@ fn open_engine_folder(app:AppHandle,folder:String)->Result<(),String>{
  let dir=match folder.as_str(){
   "bundled"=>std::env::current_exe().map_err(|e|e.to_string())?.parent().ok_or("No se encontró la carpeta del ejecutable.")?.join("core/lib/runtime"),
   "updates"=>user_data().join("engine-updates"),
+  // The agent's skills folder: SKILL.md documents it loads on demand. Created when missing.
+  "skills"=>{
+   let dir=user_data().join("skills");
+   if !dir.exists(){let _=std::fs::create_dir_all(&dir);}
+   dir
+  },
   // The models folder: the one chosen in the Models window (hub.json), else the default. Created when missing,
   // and opened only if it is a folder (never a file named there).
   "models"=>{

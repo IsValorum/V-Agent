@@ -312,7 +312,9 @@ function renderEngineOptions(){
   const data=engineOptionsCatalog;body.replaceChildren();
   const status=document.getElementById('engineOptionsStatus');
   syncEngineOptionsButton();
-  if(!data||data.engine!==activeEngine){if(status)status.textContent='';return;}
+  // Nothing to draw yet (the catalog is still being read, or belongs to another engine): say so, an empty
+  // window with no message reads as a broken one.
+  if(!data||data.engine!==activeEngine){if(status)status.textContent=uiText('Leyendo las opciones del motor…');return;}
   // Project Maya runs one binary per model: without a model, or before it is prepared, there is no binary to ask.
   if(!data.options.length){status.textContent=uiText(data.probed?'Este motor no ofrece más opciones.':activeEngine==='maya'?(model?'Prepara este modelo con Project Maya para ver las opciones de su binario.':'Elige un modelo de Project Maya para ver las opciones de su binario.'):'Instala el motor para ver sus opciones.');return;}
   status.textContent=uiText('Auto = el motor decide. Lo que cambies se guarda para este modelo y se aplica al cargarlo.');
