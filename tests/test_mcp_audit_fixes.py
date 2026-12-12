@@ -536,7 +536,7 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
         # 3. code_check exposes English keys ('errors', 'warnings') and subfolder linked script paths
         if shutil.which('node'):
             with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve()
                 sub = root / 'sub'
                 sub.mkdir()
                 (sub / 'broken.js').write_text('const a = ;\n', encoding='utf-8')
