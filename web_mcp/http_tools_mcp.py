@@ -341,9 +341,10 @@ def download(url: str, path: str | None = None, headers: dict | None = None,
     total = 0
     request_headers = _build_headers(headers)
     session = _http_session(allow_private)
+    req_hooks = {"response": [_redirect_guard(allow_private)]}
     temporary = None
     try:
-        with session.get(target, headers=request_headers, timeout=(min(8, timeout), timeout), stream=True) as response:
+        with session.get(target, headers=request_headers, timeout=(min(8, timeout), timeout), stream=True, hooks=req_hooks) as response:
             response.raise_for_status()
             with tempfile.NamedTemporaryFile(mode="wb",dir=destination.parent,prefix="."+destination.name+".",suffix=".part",delete=False) as output:
                 temporary=Path(output.name)

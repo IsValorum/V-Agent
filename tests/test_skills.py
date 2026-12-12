@@ -56,6 +56,15 @@ class SkillsStoreTests(unittest.TestCase):
         skills_store.delete('deploy')
         self.assertEqual(skills_store.prompt_index(), '')
 
+    def test_delete_removes_skills_with_subdirectories(self):
+        skills_store.save('nested', 'With helpers', '1. Step one')
+        scripts_dir = self.data / 'skills' / 'nested' / 'scripts'
+        scripts_dir.mkdir(parents=True)
+        (scripts_dir / 'helper.py').write_text('print(1)\n', encoding='utf-8')
+        result = skills_store.delete('nested')
+        self.assertEqual(result, {'deleted': 'nested'})
+        self.assertFalse((self.data / 'skills' / 'nested').exists())
+
 
 class SkillsToolTests(unittest.TestCase):
     def setUp(self):

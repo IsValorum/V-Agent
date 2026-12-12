@@ -99,6 +99,13 @@ class MemoryToolTests(unittest.TestCase):
         listed = memory_mcp.call('save', {'action': 'list', 'target': 'memory'})
         self.assertEqual(listed['items'], [])
         self.assertEqual(listed['limits']['profile'], 1375)
+        # Same text in another target or disabled does not block adding an active memory note.
+        profile_note = memory_store.add('profile', 'Uses dark theme.')
+        self.assertTrue(memory_mcp.call('save', {'action': 'add', 'target': 'memory', 'text': 'Uses dark theme.'})['saved'])
+        disabled_note = memory_store.add('memory', 'Temporary note.')
+        memory_store.set_enabled(disabled_note['id'], False)
+        self.assertTrue(memory_mcp.call('save', {'action': 'add', 'target': 'memory', 'text': 'Temporary note.'})['saved'])
+        memory_store.delete(profile_note['id'])
 
     def test_errors_are_tool_errors_with_guidance(self):
         result = memory_mcp.execute_request({'name': 'save', 'arguments': {'action': 'replace', 'target': 'memory', 'old_text': 'missing', 'text': 'x'}})

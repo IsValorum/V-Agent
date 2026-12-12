@@ -180,9 +180,9 @@ function setupSettingsHub(){
   skillsBox.querySelector('#openSkillsFolder').onclick=async()=>{
     try{
       const invoke=window.__TAURI__?.core?.invoke;
-      if(!invoke){note(uiText('Disponible en la aplicación de escritorio.'));return;}
-      await invoke('open_engine_folder',{folder:'skills'});
-    }catch(error){note(String(error));}
+      if(invoke)await invoke('open_engine_folder',{folder:'skills'});
+      else await requestJSON('/api/harness/skills',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open-folder'})});
+    }catch(error){note(String(error?.message||error));}
   };
   const tasksPage=document.createElement('section');tasksPage.id='settings-scheduled';tasksPage.className='settings-page';
   tasksPage.innerHTML='<h3>Tareas programadas</h3><p class="mini">Se ejecutan solas mientras V-Agent esté abierto, sin preguntar, con el acceso que tengas elegido (Sandbox por defecto). La respuesta queda en la conversación de la tarea.</p>'+
@@ -257,15 +257,18 @@ function setupSettingsHub(){
       const data=await requestJSON('/api/harness/scheduled');
       const tasks=Array.isArray(data.tasks)?data.tasks:[];
       if(!scheduledPrimed){for(const task of tasks)notifiedTasks.set(task.id,task.last_finished||0);scheduledPrimed=true;return;}
+      const finishedIds=[];
       for(const task of tasks){
         const stamp=task.last_finished||0,before=notifiedTasks.get(task.id)||0;
         if(!stamp||stamp<=before)continue;
         notifiedTasks.set(task.id,stamp);
+        if(task.conversation_id)finishedIds.push(task.conversation_id);
         const text=uiText(task.last_status==='error'?'Tarea con error: {}':'Tarea completada: {}').replace('{}',task.name||'');
         if(document.hidden&&typeof Notification==='function'&&Notification.permission==='granted'){
           try{new Notification('V-Agent',{body:text});}catch{}
         }else note(text);
       }
+      if(finishedIds.length&&typeof window.refreshBackgroundSessions==='function')await window.refreshBackgroundSessions(finishedIds);
     }catch{}
   }
   // Prime right away so completions from now on are announced; the first run of the app doesn't

@@ -57,6 +57,10 @@ body[data-theme-mode=day]:not([data-ui-style=deco]){
   background:color-mix(in srgb,var(--bg) 86%,transparent)!important;
   backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
 }
+#chatwrap[data-generating="true"] .topbar{
+  background:var(--bg)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
 :root:not([data-ui-style=deco]) #chatwrap[data-empty="false"] .topbar{border-bottom:1px solid var(--soft-line)!important;}
 :root[data-ui-style=deco] #chatwrap[data-empty="false"] .topbar{border-bottom:3px double var(--double-line)!important;}
 

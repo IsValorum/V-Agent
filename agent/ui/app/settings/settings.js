@@ -54,10 +54,15 @@ async function syncDeferTools(){
   try{
     const data=await requestJSON('/api/harness/mcp-options');
     const on=!!(data.tools&&data.tools.defer);
+    const prev=deferButton.getAttribute('aria-pressed');
     deferButton.setAttribute('aria-pressed',String(on));
     const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
+    if(prev!==String(on)||(lastToolBudget&&Boolean(lastToolBudget.defer)!==on))refreshToolBudget();
   }catch{}
 }
+function refreshToolBudget(){presupuestoFirmado='';lastToolBudget=null;updateToolCount();}
+window.syncDeferTools=syncDeferTools;
+window.refreshToolBudget=refreshToolBudget;
 if(deferButton){
   $('#toolsWindow')?.addEventListener('fw:open',syncDeferTools);
   deferButton.onclick=async()=>{
@@ -65,8 +70,10 @@ if(deferButton){
       const data=await requestJSON('/api/harness/mcp-options');
       data.tools={...(data.tools||{}),defer:!(data.tools&&data.tools.defer)};
       const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-      deferButton.setAttribute('aria-pressed',String(!!(saved.tools&&saved.tools.defer)));
-      const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=!!(saved.tools&&saved.tools.defer);
+      const on=!!(saved.tools&&saved.tools.defer);
+      deferButton.setAttribute('aria-pressed',String(on));
+      const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
+      refreshToolBudget();
     }catch(error){note(error.message);}
   };
 }
@@ -100,7 +107,8 @@ async function pollMCP() {
     const selection=herramientasActivas(),profile=S.agentProfile||'balanced';const data = await requestJSON('/api/mcp?on=' + encodeURIComponent(selection)+'&agent_profile='+encodeURIComponent(profile));
     if(selection!==herramientasActivas()||profile!==(S.agentProfile||'balanced'))return;
     const accessMode=data.access?.mode||pcAccess.mode;
-    const budgetKey=selection+'|'+profile+'|'+accessMode;
+    const deferKey=data.presupuesto&&!data.presupuesto.error?(data.presupuesto.defer?'1':'0'):($('#deferToolsBtn')?.getAttribute('aria-pressed')==='true'?'1':'0');
+    const budgetKey=selection+'|'+profile+'|'+accessMode+'|defer:'+deferKey;
     if(data.presupuesto&&!data.presupuesto.error){
       presupuestoFirmado=budgetKey;
       lastToolBudget={...data.presupuesto,signature:budgetKey};
@@ -165,7 +173,7 @@ syncAccessControls();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollMCP();});
 
 function budgetSignature() {
-  return herramientasActivas() + '|' + (S.agentProfile || 'balanced') + '|' + pcAccess.mode;
+  return herramientasActivas() + '|' + (S.agentProfile || 'balanced') + '|' + pcAccess.mode + '|defer:' + ($('#deferToolsBtn')?.getAttribute('aria-pressed') === 'true' ? '1' : '0');
 }
 function updateToolCount() {
   const signature = typeof budgetSignature === 'function' ? budgetSignature() : ((S.agentProfile || 'balanced') + '|' + pcAccess.mode);
@@ -188,7 +196,7 @@ function updateToolCount() {
 }
 function herramientasActivas(){return Object.entries(S.functions).filter(([k,v])=>k!=='date'&&v&&(k!=='shell'||pcAccess.mode==='full_pc'||pcAccess.isolation?.available)&&(k!=='console'||pcAccess.mode==='full_pc')).map(([k])=>k).sort().join(',');}
 async function consultarPresupuesto(){
-  const activo=herramientasActivas(),profile=S.agentProfile||'balanced',signature=activo+'|'+profile+'|'+pcAccess.mode;
+  const activo=herramientasActivas(),profile=S.agentProfile||'balanced',signature=typeof budgetSignature==='function'?budgetSignature():(activo+'|'+profile+'|'+pcAccess.mode);
   if(signature===presupuestoFirmado){if(lastToolBudget&&lastToolBudget.signature===signature&&typeof lastToolBudget.tools==='number')$('#toolCount').textContent=String(lastToolBudget.tools);return;}            // same set: no volver a medir por cada ajuste de muestreo
   presupuestoFirmado=signature;$('#mcpTokens').textContent=uiText(activo?'Calculando herramientas…':'Sin herramientas activas: no se inyecta bloque de tools.');
   clearTimeout(presupuestoTimer);presupuestoTimer=setTimeout(async()=>{

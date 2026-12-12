@@ -2,7 +2,7 @@
 /* Floating windows: non-modal panels, stable hit boxes and per-window geometry. */
 #floatLayer{position:fixed;inset:0;z-index:75;pointer-events:none;}
 #floatLayer>.fw{pointer-events:auto;}
-.fw{position:fixed;display:flex;flex-direction:column;min-width:220px;min-height:160px;border:1px solid var(--border);border-radius:clamp(6px,var(--radius),20px);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);box-shadow:var(--panel-shadow);overflow:hidden;isolation:isolate;}
+.fw{position:fixed;display:flex;flex-direction:column;min-width:220px;min-height:160px;border:1px solid var(--border);border-radius:clamp(6px,var(--radius),20px);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);overflow:hidden;isolation:isolate;}
 .fw[hidden]{display:none!important;}
 .fw-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);cursor:move;touch-action:none;user-select:none;}
 .fw-head h2{font-size:13px;font-weight:600;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -49,9 +49,9 @@ body.browser-open #chatwrap{margin-inline-end:var(--browser-width);}
 body.browser-open.browser-overlay #chatwrap{margin-inline-end:0;}
 /* Floating over the chat: an opaque surface (the glass panel colour is translucent and the chat showed
    through it), and the update notice stays at the right instead of moving over the sidebar. */
-body.browser-overlay #browserDock{background:linear-gradient(color-mix(in srgb,var(--panel) 97%,transparent),color-mix(in srgb,var(--panel) 97%,transparent)),var(--bg);box-shadow:-18px 0 44px #0007;}
+body.browser-overlay #browserDock{background:linear-gradient(color-mix(in srgb,var(--panel) 97%,transparent),color-mix(in srgb,var(--panel) 97%,transparent)),var(--bg);}
 body.browser-open.browser-overlay #notificationDock{inset-inline-end:16px;}
-#browserDock{position:fixed;top:0;inset-inline-end:0;bottom:0;width:var(--browser-width,520px);z-index:45;display:flex;flex-direction:column;background:color-mix(in srgb,var(--panel) 97%,transparent);border-inline-start:1px solid var(--border);box-shadow:-10px 0 34px #0003;overflow:hidden;}
+#browserDock{position:fixed;top:0;inset-inline-end:0;bottom:0;width:var(--browser-width,520px);z-index:45;display:flex;flex-direction:column;background:color-mix(in srgb,var(--panel) 97%,transparent);border-inline-start:1px solid var(--border);overflow:hidden;}
 #browserDock[hidden]{display:none!important;}
 .browser-dock-head{flex:none;display:flex;align-items:center;gap:4px;padding:5px 7px;border-bottom:1px solid var(--border);min-height:40px;background:color-mix(in srgb,var(--panel) 85%,transparent);}
 .browser-dock-head .icon-btn{flex:none;}
@@ -107,7 +107,7 @@ body.browser-resizing{cursor:ew-resize;user-select:none;}
    the V-Agent update, then the maintainer's notices, then engine updates. The column scrolls if it gets tall. */
 #notificationDock{position:fixed;top:60px;inset-inline-end:16px;z-index:71;display:flex;flex-direction:column;align-items:stretch;gap:8px;
   width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 76px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
-  scrollbar-width:thin;pointer-events:none;padding:2px 2px 14px;box-sizing:border-box;}
+  scrollbar-width:thin;pointer-events:none;padding:0;box-sizing:border-box;}
 #notificationDock:empty{display:none;}
 #notificationDock>*{pointer-events:auto;}
 body.browser-open #notificationDock{inset-inline-end:calc(var(--browser-width) + 16px);}
@@ -155,7 +155,7 @@ body[data-theme-mode=day] .notice-card[data-severity=critical]{border-color:#b44
 body[data-theme-mode=day] .update-card-error{color:#b4413a;}
 .update-notes-btn{background:transparent;color:var(--text);border:1px solid var(--border);font-size:10px;padding:4px 8px;border-radius:7px;cursor:pointer;white-space:nowrap;}
 .update-notes-btn:hover{border-color:var(--accent);color:var(--accent);}
-.update-card{position:relative;pointer-events:auto;width:100%;background:color-mix(in srgb,var(--panel) 98%,transparent);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 30px #0005;padding:8px 28px 8px 9px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 8px;animation:updateToastIn calc(var(--motion-duration) * .28) ease-out both;}
+.update-card{position:relative;pointer-events:auto;width:100%;background:color-mix(in srgb,var(--panel) 98%,transparent);border:1px solid var(--border);border-radius:10px;padding:8px 28px 8px 9px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 8px;animation:updateToastIn calc(var(--motion-duration) * .28) ease-out both;}
 @keyframes updateToastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .update-card-close{position:absolute;top:5px;inset-inline-end:5px;width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:16px;line-height:1;cursor:pointer;}
 .update-card-close:hover{color:var(--text);background:color-mix(in srgb,var(--text) 7%,transparent);}

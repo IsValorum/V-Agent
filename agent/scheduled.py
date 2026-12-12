@@ -102,7 +102,14 @@ class ScheduledTasks:
                 job = next((item for item in jobs if item.get('id') == ident), None)
                 if job is None:
                     raise ValueError('That task does not exist any more.')
+                prev_daily = job.get('daily_at') or ''
                 job.update(fields)
+                if fields['daily_at'] and fields['daily_at'] != prev_daily:
+                    target = dt.datetime.strptime(fields['daily_at'], '%H:%M').time()
+                    if dt.datetime.fromtimestamp(time.time()).time() < target:
+                        job['last_at'] = 0
+                elif fields['every_minutes'] and prev_daily:
+                    job['last_at'] = time.time()
             else:
                 now = time.time()
                 # The first run never happens on creation: an interval waits its turn, a daily time
@@ -175,6 +182,8 @@ class ScheduledTasks:
             raise RuntimeError('The scheduler is not running.')
         base = 'http://127.0.0.1:%d' % int(self.port)
         payload = json.dumps({'conversation_id': job['conversation_id'],
+                              'title': job.get('name') or 'Tarea',
+                              'persist_run': True,
                               'messages': [{'role': 'user', 'content': job['prompt']}],
                               'functions': FUNCTIONS, 'permission_mode': 'run',
                               'agent_profile': 'balanced'}).encode()

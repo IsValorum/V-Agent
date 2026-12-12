@@ -94,27 +94,27 @@ function rawCodeEnd(text,start,root){
   }
   return {end:text.length,complete:false};
 }
-function splitRawCode(text,streaming){
+function splitRawCode(text,streaming,baseOffset=0){
   const result=[],roots=/<!doctype\s+html\b[^>]*>|<(html|svg|head|body|main|section|article|div|form|style|script)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
   let offset=0,match;
   while((match=roots.exec(text))){
     const lineStart=text.lastIndexOf('\n',match.index-1)+1;
     if(text.slice(lineStart,match.index).trim())continue;
     const root=(match[1]||'html').toLowerCase(),end=rawCodeEnd(text,match.index,root);
-    if(match.index>offset)result.push({kind:'text',text:text.slice(offset,match.index)});
+    if(match.index>offset)result.push({kind:'text',text:text.slice(offset,match.index),start:baseOffset+offset});
     const trailing=/^\r?\n/.exec(text.slice(end.end));if(trailing)end.end+=trailing[0].length;
-    result.push({kind:'code',lang:root==='svg'?'svg':'html',text:text.slice(match.index,end.end),partial:streaming&&!end.complete,raw:true});
+    result.push({kind:'code',lang:root==='svg'?'svg':'html',text:text.slice(match.index,end.end),partial:streaming&&!end.complete,raw:true,start:baseOffset+match.index});
     offset=end.end;roots.lastIndex=offset;if(offset===text.length)break;
   }
-  if(offset<text.length)result.push({kind:'text',text:text.slice(offset)});
-  if(!result.length&&text)result.push({kind:'text',text});
+  if(offset<text.length)result.push({kind:'text',text:text.slice(offset),start:baseOffset+offset});
+  if(!result.length&&text)result.push({kind:'text',text,start:baseOffset});
   // Infer other unfenced languages only for source-only messages.
   if(result.length===1&&result[0].kind==='text'){
     const source=text.trimStart();let lang='';
     if(/^(?:#!.*python[^\n]*\n|(?:from\s+[\w.]+\s+import\s+|import\s+\w+|(?:async\s+)?def\s+\w+\s*\())/.test(source))lang='python';
     else if(/^(?:(?:export\s+)?(?:async\s+)?function\s+\w+\s*\(|(?:const|let|var)\s+[\w$]+\s*=)/.test(source))lang='javascript';
     else if(/^(?::root|[.#][\w-]+)\s*\{/.test(source)&&/:\s*[^;\n]+;/.test(source))lang='css';
-    if(lang)result[0]={kind:'code',lang,text,partial:streaming,raw:true};
+    if(lang)result[0]={kind:'code',lang,text,partial:streaming,raw:true,start:baseOffset};
   }
   return result;
 }
@@ -123,14 +123,14 @@ function richSegments(text,streaming=false){
   let offset=0,match;
   while((match=fences.exec(text))){
     if(match.index<offset)continue;
-    if(match.index>offset)result.push(...splitRawCode(text.slice(offset,match.index),streaming));
+    if(match.index>offset)result.push(...splitRawCode(text.slice(offset,match.index),streaming,offset));
     const marker=match[1],bodyStart=fences.lastIndex;
     const closer=new RegExp('^[ \\t]{0,3}'+marker[0]+'{'+marker.length+',}[ \\t]*(?:\\r?\\n|$)','gm');
     closer.lastIndex=bodyStart;const end=closer.exec(text),code=text.slice(bodyStart,end?end.index:text.length);
-    result.push({kind:'code',lang:codeLanguage(match[2],code),text:code,partial:streaming&&!end});
+    result.push({kind:'code',lang:codeLanguage(match[2],code),text:code,partial:streaming&&!end,start:match.index});
     offset=end?closer.lastIndex:text.length;fences.lastIndex=offset;if(offset===text.length)break;
   }
-  if(offset<text.length)result.push(...splitRawCode(text.slice(offset),streaming));
+  if(offset<text.length)result.push(...splitRawCode(text.slice(offset),streaming,offset));
   const merged=[];
   for(const part of result){
     const last=merged.at(-1),gap=merged.at(-2);
@@ -294,7 +294,7 @@ function renderRich(el,text,{streaming=false}={}){
   let parts=null,prefixCount=0;
   // While streaming, reuse closed leading segments when text only appends to the tail.
   if(streaming&&cache&&previous.length>0&&text.startsWith(cache.text)&&cache.tailOffset>0&&cache.tailOffset<=text.length){
-    const tailParts=richSegments(text.slice(cache.tailOffset),true);
+    const tailParts=richSegments(text.slice(cache.tailOffset),true).map(p=>({...p,start:p.start+cache.tailOffset}));
     parts=[...cache.closedParts,...tailParts];
     prefixCount=cache.closedParts.length;
   }else{
@@ -320,11 +320,12 @@ function renderRich(el,text,{streaming=false}={}){
   while(el.childNodes.length>next.length)el.lastChild.remove();
   richViews.set(el,next);
   if(streaming&&parts.length>1){
-    // Compute the exact character offset where the last segment begins so the next tick only parses the tail.
+    // Compute the exact character offset where the last segment begins so the next tick only parses the tail (prose or fenced code).
     const last=parts.at(-1);
-    const tailSearch=last.kind==='code'?null:text.lastIndexOf(last.text);
-    if(tailSearch>0&&tailSearch+last.text.length===text.length&&!parts.slice(0,-1).some(p=>p.partial)){
-      richStreamCache.set(el,{text,tailOffset:tailSearch,closedParts:parts.slice(0,-1)});
+    const tailOffset=last&&Number.isInteger(last.start)&&last.start>0&&!last.raw?last.start:(last&&last.kind==='text'?text.lastIndexOf(last.text):-1);
+    const validEnd=last&&(tailOffset===last.start||tailOffset+last.text.length===text.length);
+    if(tailOffset>0&&validEnd&&!parts.slice(0,-1).some(p=>p.partial)){
+      richStreamCache.set(el,{text,tailOffset,closedParts:parts.slice(0,-1)});
     }else{
       richStreamCache.delete(el);
     }

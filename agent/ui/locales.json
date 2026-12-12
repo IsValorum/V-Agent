@@ -37934,6 +37934,36 @@
     "tr": "Klasörü aç",
     "ar": "فتح المجلد"
   },
+  "Abrir carpeta Models": {
+    "en": "Open Models folder",
+    "pt": "Abrir pasta Models",
+    "fr": "Ouvrir le dossier Models",
+    "de": "Ordner Models öffnen",
+    "ja": "Models フォルダーを開く",
+    "zh": "打开 Models 文件夹",
+    "ko": "Models 폴더 열기",
+    "hi": "Models फ़ोल्डर खोलें",
+    "id": "Buka folder Models",
+    "vi": "Mở thư mục Models",
+    "th": "เปิดโฟลเดอร์ Models",
+    "tr": "Models klasörünü aç",
+    "ar": "فتح مجلد Models"
+  },
+  "Abrir la carpeta Models de V-Agent": {
+    "en": "Open the V-Agent Models folder",
+    "pt": "Abrir a pasta Models do V-Agent",
+    "fr": "Ouvrir le dossier Models de V-Agent",
+    "de": "Den Models-Ordner von V-Agent öffnen",
+    "ja": "V-Agent の Models フォルダーを開く",
+    "zh": "打开 V-Agent 的 Models 文件夹",
+    "ko": "V-Agent의 Models 폴더 열기",
+    "hi": "V-Agent का Models फ़ोल्डर खोलें",
+    "id": "Buka folder Models V-Agent",
+    "vi": "Mở thư mục Models của V-Agent",
+    "th": "เปิดโฟลเดอร์ Models ของ V-Agent",
+    "tr": "V-Agent Models klasörünü aç",
+    "ar": "فتح مجلد Models الخاص بـ V-Agent"
+  },
   "La carpeta de modelos no está disponible.": {
     "en": "The models folder is not available.",
     "pt": "A pasta de modelos não está disponível.",
@@ -42508,6 +42538,21 @@
     "th": "ไม่พบโมเดลแบบสองส่วนในโฟลเดอร์โมเดลของคุณ ใช้ “เลือกไฟล์อื่น…”",
     "tr": "Model klasörlerinde iki parçalı model bulunamadı. “Başka dosya seç…” seçeneğini kullan.",
     "ar": "لم يُعثر على نموذج من جزأين في مجلدات نماذجك. استخدم «اختيار ملف آخر…»."
+  },
+  "Todavía no hay archivos elegidos de combinaciones anteriores. Usa «Elegir otro archivo…».": {
+    "en": "No files chosen from previous combinations yet. Use “Choose another file…”.",
+    "pt": "Ainda não há arquivos escolhidos de combinações anteriores. Use “Escolher outro arquivo…”.",
+    "fr": "Aucun fichier choisi lors de combinaisons précédentes pour le moment. Utilisez « Choisir un autre fichier… ».",
+    "de": "Noch keine Dateien aus früheren Kombinationen vorhanden. Nutze „Andere Datei wählen…“.",
+    "ja": "過去の組み合わせで選んだファイルはまだありません。「別のファイルを選ぶ…」を使ってください。",
+    "zh": "尚未有来自先前组合的已选文件。请使用“选择其他文件…”。",
+    "ko": "이전 조합에서 선택한 파일이 아직 없습니다. ‘다른 파일 선택…’을 사용하세요.",
+    "hi": "पिछले संयोजनों से अभी तक कोई फ़ाइल नहीं चुनी गई है। “दूसरी फ़ाइल चुनें…” का उपयोग करें।",
+    "id": "Belum ada berkas yang dipilih dari kombinasi sebelumnya. Gunakan “Pilih berkas lain…”.",
+    "vi": "Chưa có tệp nào được chọn từ các lần kết hợp trước. Hãy dùng “Chọn tệp khác…”.",
+    "th": "ยังไม่มีไฟล์ที่เลือกไว้จากการรวมครั้งก่อน ใช้ “เลือกไฟล์อื่น…”",
+    "tr": "Önceki birleştirmelerden seçilmiş dosya henüz yok. “Başka dosya seç…” seçeneğini kullan.",
+    "ar": "لا توجد ملفات مختارة من تركيبات سابقة بعد. استخدم «اختيار ملف آخر…»."
   },
   "Los modelos combinados se cargan con llama.cpp, Strata o Strata Rust.": {
     "en": "Combined models load with llama.cpp, Strata or Strata Rust.",

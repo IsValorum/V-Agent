@@ -137,6 +137,48 @@ class DeferRegistryTests(unittest.TestCase):
             agent.DIFERIDAS.clear()
             agent.HUB = saved
 
+    def test_probe_does_not_clobber_global_deferred_tools_or_budget(self):
+        from unittest.mock import patch
+
+        class Hub:
+            def wait(self, *args):
+                pass
+
+            def openai_tools(self):
+                return [tool('pc__fs_read', 'read'), tool('memory__save', 'notes')]
+
+        class Options:
+            def __init__(self, defer):
+                self.defer = defer
+
+            def get(self):
+                return {'tools': {'defer': self.defer}}
+
+        saved_hub = agent.HUB
+        saved_budget = dict(agent.ULTIMO_PRESUPUESTO)
+        try:
+            agent.DIFERIDAS.clear()
+            agent.DIFERIDAS['sentinel__tool'] = tool('sentinel__tool', 'active turn tool')['function']
+            agent.ULTIMO_PRESUPUESTO.clear()
+            agent.ULTIMO_PRESUPUESTO.update({'token_antes': 777, 'token_despues': 777})
+            probe_budget = {}
+            with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(True)):
+                out = agent.tools_for({'files': True}, None, 'balanced', probe=True, budget_out=probe_budget)
+            self.assertEqual(list(agent.DIFERIDAS), ['sentinel__tool'])
+            self.assertEqual(agent.ULTIMO_PRESUPUESTO.get('token_antes'), 777)
+            self.assertTrue(probe_budget.get('defer'))
+            self.assertIn('tools__search', [item['function']['name'] for item in out])
+            probe_budget_off = {}
+            with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(False)):
+                agent.tools_for({'files': True}, None, 'balanced', probe=True, budget_out=probe_budget_off)
+            self.assertEqual(list(agent.DIFERIDAS), ['sentinel__tool'])
+            self.assertEqual(agent.ULTIMO_PRESUPUESTO.get('token_antes'), 777)
+        finally:
+            agent.DIFERIDAS.clear()
+            agent.ULTIMO_PRESUPUESTO.clear()
+            agent.ULTIMO_PRESUPUESTO.update(saved_budget)
+            agent.HUB = saved_hub
+
 
 if __name__ == '__main__':
     unittest.main()

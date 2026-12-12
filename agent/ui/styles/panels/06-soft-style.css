@@ -14,7 +14,7 @@
 :root:not([data-ui-style=deco]) #sidebar{border-inline-end:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) .topbar{border-bottom:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) .compose-surface{border:1px solid var(--soft-line)!important;box-shadow:0 8px 28px rgb(0 0 0 / .10);}
-:root:not([data-ui-style=deco]) :is(#drawer,#composerControls,.fw,.agent-small-menu,#helpCard,#updateStack .update-card){border:1px solid var(--soft-line)!important;box-shadow:var(--soft-shadow);}
+:root:not([data-ui-style=deco]) :is(#drawer,#composerControls,.fw,.agent-small-menu,#helpCard,#updateStack .update-card){border:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) :is(.update-more-row,.plugin-card){border:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) .plugin-card{border-radius:var(--control-radius)!important;}
 :root:not([data-ui-style=deco]) #browserDock{border-inline-start:1px solid var(--soft-line)!important;}
@@ -55,13 +55,13 @@ progress::-moz-progress-bar{background:var(--accent);border-radius:999px;}
 body[data-theme-mode=day] .soft-btn.danger{color:#b4413a!important;}
 
 /* In-app confirmation dialog (replaces the browser's "tauri.localhost says" box). */
-.val-confirm{width:min(400px,calc(100vw - 32px));padding:22px 22px 18px;color:var(--text);background:var(--panel);border:1px solid var(--soft-line,var(--border))!important;box-shadow:var(--soft-shadow,0 18px 48px rgb(0 0 0 / .25));}
+.val-confirm{width:min(400px,calc(100vw - 32px));padding:22px 22px 18px;color:var(--text);background:var(--panel);border:1px solid var(--soft-line,var(--border))!important;}
 .val-confirm::backdrop{background:rgb(0 0 0 / .32);backdrop-filter:blur(3px);}
 .val-confirm h3{margin:0 0 8px;font-size:15px;font-weight:600;}
 .val-confirm p{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.5;}
 .val-confirm-actions{display:flex;justify-content:flex-end;gap:8px;}
 .tool-approval::backdrop{background:rgb(0 0 0 / .32);backdrop-filter:blur(3px);}
-:root:not([data-ui-style=deco]) .tool-approval{border:1px solid var(--soft-line)!important;box-shadow:var(--soft-shadow);padding:22px;}
+:root:not([data-ui-style=deco]) .tool-approval{border:1px solid var(--soft-line)!important;padding:22px;}
 @media(prefers-reduced-motion:no-preference){.val-confirm[open],.tool-approval[open]{animation:valDialogIn calc(var(--motion-duration) * .29) cubic-bezier(.2,.8,.2,1);}}
 @keyframes valDialogIn{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
 

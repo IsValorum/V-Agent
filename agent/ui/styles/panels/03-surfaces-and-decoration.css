@@ -162,15 +162,17 @@ body[data-mark=on] #chatwrap[data-empty=true][data-raised=true] #chat{flex-basis
 .amoled-setting{margin:8px 0 12px;font-size:11px;}
 #sidebar{isolation:isolate;}@media(min-width:761px){#sidebar{position:relative;}}
 :root[data-amoled=true]{--bg:#000000!important;--panel:#000000!important;--codeBg:#000000!important;--userBg:#000000!important;}
-:root[data-amoled=true] :is(body,#ambient,#sidebar,.topbar,.compose-surface,#drawer,#composerControls,.fw,.agent-small-menu,.update-card,#composerAddMenu,#helpCard){background-color:#000!important;background-image:none!important;}
+:root[data-amoled=true] :is(body,#ambient,#sidebar,.topbar,.compose-surface,#drawer,#composerControls,.fw,.agent-small-menu,.update-card,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail){background-color:#000!important;background-image:none!important;}
 :root[data-amoled=true] #chatwrap{background-color:#000!important;}
 
 /* Ornaments occupy chrome gutters, never header or history text. */
-#agentModeTooltip{position:fixed;inset:auto;margin:0;width:max-content;max-width:min(330px,calc(100vw - 24px));padding:12px 14px;font:12px/1.6 var(--ui-font);color:var(--text);background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 50%,var(--border));border-radius:var(--panel-radius,12px);box-shadow:var(--panel-shadow);pointer-events:none;}
+#agentModeTooltip{position:fixed;inset:auto;margin:0;width:max-content;max-width:min(330px,calc(100vw - 24px));padding:10px 13px;font:12px/1.55 var(--ui-font);color:var(--text);background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));border-radius:var(--panel-radius,10px);pointer-events:none;white-space:pre-line;}
 #agentModeTooltip[data-compact=true]{padding:7px 11px;font:11.5px/1.35 var(--ui-font);font-weight:550;letter-spacing:.01em;}
-:root[data-ui-style=glass] #agentModeTooltip{background:var(--glass-fill,color-mix(in srgb,var(--panel) 78%,transparent));-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);border-color:color-mix(in srgb,var(--accent) 44%,var(--glass-edge,var(--border)));}
-:root[data-ui-style=deco] #agentModeTooltip{border-radius:var(--panel-radius,10px);border:1.5px solid color-mix(in srgb,var(--accent) 52%,var(--double-line));box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--panel) 85%,transparent),inset 0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent),var(--panel-shadow);}
-:root[data-amoled=true] #agentModeTooltip{background:#000!important;-webkit-backdrop-filter:none;backdrop-filter:none;}
+:root[data-ui-style=glass] :is(#agentModeTooltip,#helpCard,.metrics-detail),
+:root[data-ui-style=liquid] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:color-mix(in srgb,var(--panel) 94%,var(--bg))!important;color:var(--text)!important;border:1px solid color-mix(in srgb,var(--accent) 32%,var(--glass-edge,var(--border)))!important;border-radius:var(--panel-radius,12px)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
+:root[data-ui-style=soft] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--soft-line,color-mix(in srgb,var(--text) 16%,var(--panel)))!important;border-radius:var(--control-radius,10px)!important;}
+:root[data-ui-style=deco] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:var(--panel)!important;color:var(--text)!important;border-radius:var(--panel-radius,8px)!important;border:1.5px solid color-mix(in srgb,var(--accent) 52%,var(--double-line))!important;}
+:root[data-amoled=true] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:#000!important;color:var(--text)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
 #projectBtn,#agentModeSegments,.welcome h2{text-shadow:var(--readability-shadow,none);}
 #readabilitySettings{margin-block:10px;}.app-icon-setting{margin-block:12px;font-size:11px;}.app-icon-setting select{max-width:55%;}
 

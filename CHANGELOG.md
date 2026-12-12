@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.30
+
+Shadowless windows and menus, smoother scrolling during streaming, combined models without automatic disk scans, themed tooltips, and core MCP/scheduled/packaging fixes.
+
+- **Interface polish & scrolling FPS (`chat.js`, `composer.js`, `markdown.js`, CSS):** removed `box-shadow` halos across all notifications, dialogs, windows, menus, tooltips, and `<select>` pickers; replaced chat `mask-image` and live `backdrop-filter` overhead during generation with GPU layers and paced repaints while scrolling, eliminating frame drops; kept the docked project/mode strip smoothly in its own lane behind the composer box.
+- **Combined models (`combined_models.py`, `desktop_runtime.py`, `combined.js`, `v-agent.html`):** eliminated automatic directory scanning so the Combined Model selector lists only previously chosen files (`combined-choices.json`) alongside an **Open Models folder** button; enforced loaded-model protection for Strata when deleting, editing, or forgetting models.
+- **Themed tooltips & On-demand switch (`agent-modes.js`, `settings.js`, `mcp.js`, CSS):** routed tooltips across the app through the active theme and style (including Terminal and Art Deco), gave `#deferToolsBtn` a permanent border with accent fill when active, and synced the tool budget counter immediately on change.
+- **Core, MCP & scheduled fixes:** added `--role memory` and `--role skills` dispatch in `backend.py` and `core.spec`; closed SSRF redirect bypass in `http_tools_mcp.download()`; fixed multi-run persistence (`/api/chat` `persist_run`), daily reschedule edits, and sidebar refresh for scheduled tasks; stopped `/api/mcp` budget probes from mutating `DIFERIDAS`; fixed `tools__call` saved-file tracking, recursive skill deletion (`skills_store.py`), browser open-folder fallback, and same-target active duplicate checks in `memory_mcp.py`.
+
 ## 1.2.29
 
 Prompt caching for Claude connections, agent memory and skills managed from Settings, tool loading on demand, and scheduled tasks.

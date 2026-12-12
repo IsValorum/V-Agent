@@ -1,6 +1,6 @@
 /* Docked inspector + compact application settings. No hover geometry or blur. */
 :root {--inspector-width:320px;--motion-duration:620ms;--double-line:color-mix(in srgb,var(--border) 55%,var(--muted) 45%);}
-#composerControls,#composerControls[data-pane="tools"] {width:min(var(--inspector-width),calc(100vw - 24px));height:auto;margin:0;transform:none;inset:auto;max-height:calc(100dvh - 76px);border-radius:clamp(6px,var(--radius),20px);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);box-shadow:var(--panel-shadow);}
+#composerControls,#composerControls[data-pane="tools"] {width:min(var(--inspector-width),calc(100vw - 24px));height:auto;margin:0;transform:none;inset:auto;max-height:calc(100dvh - 76px);border-radius:clamp(6px,var(--radius),20px);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);}
 #composerControls::backdrop {background:transparent;backdrop-filter:none;pointer-events:none;}
 #composerControls .controls-head {padding:8px 10px;}
 #composerControls .controls-head h2 {font-size:12px;}
@@ -37,7 +37,7 @@
 #composerControls .tool-group>p {line-height:1.45;font-size:10px;}
 
 /* Settings use their own navigation; model controls are never duplicated. */
-#drawer {transition:none;display:grid;grid-template-columns:126px minmax(0,1fr);grid-template-rows:auto minmax(0,auto);align-content:start;top:54px;inset-inline-end:18px;inset-inline-start:auto;bottom:auto;width:min(620px,calc(100vw - 28px));height:auto;max-height:calc(100dvh - 72px);border-radius:clamp(6px,var(--radius),20px);border:1px solid var(--border);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);backdrop-filter:none;box-shadow:var(--panel-shadow);}
+#drawer {transition:none;display:grid;grid-template-columns:126px minmax(0,1fr);grid-template-rows:auto minmax(0,auto);align-content:start;top:54px;inset-inline-end:18px;inset-inline-start:auto;bottom:auto;width:min(620px,calc(100vw - 28px));height:auto;max-height:calc(100dvh - 72px);border-radius:clamp(6px,var(--radius),20px);border:1px solid var(--border);background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent);backdrop-filter:none;}
 #drawer.closed {transform:translateX(calc(100% + 24px));}
 #drawer .drawer-head {grid-column:1/-1;padding:10px 12px 8px;border-bottom:1px solid var(--border);}
 #drawer .drawer-head h2 {font-size:14px;}
@@ -92,7 +92,7 @@
 #drawer #settings-layout>.settings-group:first-child {border-top:0;}
 #drawer .theme-actions {gap:5px;}
 #drawer .theme-actions button {font-size:10px;padding:5px 7px;}
-#composerAddMenu {position:fixed;inset:auto;margin:0;width:222px;padding:5px;max-height:calc(100dvh - 24px);overflow-y:auto;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:11px;box-shadow:0 8px 30px #0004;}
+#composerAddMenu {position:fixed;inset:auto;margin:0;width:222px;padding:5px;max-height:calc(100dvh - 24px);overflow-y:auto;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:11px;}
 #composerAddMenu:not(:popover-open) {display:none;}
 #composerAddMenu button {display:flex;align-items:center;gap:10px;text-align:start;width:100%;font-size:12px;line-height:1.4;padding:8px 9px;border:0;background:transparent;border-radius:6px;}
 #composerAddMenu button>span:first-child {width:15px;text-align:center;color:var(--muted);font-size:16px;}
@@ -147,7 +147,7 @@ dialog[open]{animation:val-dialog-in var(--motion-duration) cubic-bezier(.4,0,.2
 
 @media(max-width:760px){#sidebar{transition:transform var(--motion-duration) cubic-bezier(.4,0,.2,1),visibility var(--motion-duration) allow-discrete;}
 /* Floating over the chat, the glass transparency let the composer show through the menu. */
-body.sidebar-open #sidebar{background-color:var(--bg)!important;box-shadow:0 0 32px #0004;}}
+body.sidebar-open #sidebar{background-color:var(--bg)!important;}}
 
 #composerControls:popover-open{display:flex;flex-direction:column;overflow:hidden;clip-path:inset(0 round clamp(6px,var(--radius),20px));}
 #composerControls .controls-head{flex:none;position:relative;border-top-left-radius:inherit;border-top-right-radius:inherit;}
@@ -166,7 +166,7 @@ button{transition-duration:var(--motion-duration);}
 #searchToggle{flex:none;margin-inline:2px;color:var(--muted);}
 #searchToggle:hover:not(:disabled){color:var(--text);}
 #searchToggle[aria-pressed=true]{color:var(--accent-ink,#101216)!important;background:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 85%,var(--text))!important;box-shadow:0 2px 8px color-mix(in srgb,var(--accent) 32%,transparent);}
-.agent-small-menu{position:fixed;inset:auto;margin:0;padding:6px;width:230px;max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--text);box-shadow:var(--panel-shadow);}
+.agent-small-menu{position:fixed;inset:auto;margin:0;padding:6px;width:230px;max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--text);}
 .agent-small-menu:not(:popover-open){display:none;}
 .agent-small-menu button{display:block;width:100%;text-align:start;padding:9px 10px;border:0;background:transparent;border-radius:7px;font-size:12px;}
 .agent-small-menu button[aria-checked=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);}

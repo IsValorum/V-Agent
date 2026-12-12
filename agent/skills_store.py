@@ -6,6 +6,7 @@ end; the model loads the full document with skills__view when the index matches 
 """
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from runtime_paths import DATA_ROOT
@@ -113,9 +114,7 @@ def delete(name, data_dir=None):
     target = folder(data_dir) / name
     if not (target / 'SKILL.md').is_file():
         raise ValueError(f'There is no skill named "{name}".')
-    for item in target.iterdir():
-        item.unlink()
-    target.rmdir()
+    shutil.rmtree(target)
     return {'deleted': name}
 
 

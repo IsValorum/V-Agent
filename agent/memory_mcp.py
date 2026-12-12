@@ -59,7 +59,7 @@ def _update(action, target, text, old_text):
         clean = ' '.join(str(text or '').split())
         if not clean:
             raise ValueError('Write the text to save in "text".')
-        if any(item['text'] == clean for item in memory_store.list_items()):
+        if any(item['text'] == clean and item['target'] == target and item.get('enabled', True) for item in memory_store.list_items()):
             return {'saved': False, 'note': 'That text is already in the notes.'}
         item = memory_store.add(target, clean)
         snapshot = memory_store.snapshot()

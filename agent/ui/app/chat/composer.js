@@ -433,10 +433,11 @@ async function generateResponse(replaceIndex=null) {
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
+  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;
+  startActivity();
   setBusy(true);renderChat(replaceIndex??-1);
   const box=addAssistantBox(),think=box.querySelector('.think'),thinkSummary=think?.querySelector('summary'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.classList.add('stream-status');bubble.textContent=uiText('Preparando respuesta…');
   showResponseModel(box,generation.provenance);
-  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;startActivity();
   function paintStream(){
     paintFrame=0;
     lastPaint=performance.now();
@@ -464,7 +465,7 @@ async function generateResponse(replaceIndex=null) {
           else{view=document.createElement('div');view.className='bubble tool-update';}
           view._kind=kind;bubble.before(view);traceViews[index]=view;
         }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length))updateToolTrace(view,segment.calls,toolTrace);
-        if(kind==='text'&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim());}
+        if(kind==='text'&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim(),{streaming:!streamComplete});}
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
           const live=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
@@ -502,8 +503,13 @@ async function generateResponse(replaceIndex=null) {
     // A slow machine or a huge last block: drawing every frame would cost more than it smooths, so the reply goes
     // back to whole batches (what arrived is shown at once) for the rest of this turn.
     revealCost = revealCost*0.8 + paintCost*0.2;
+    const following = typeof followStream === 'undefined' || followStream;
+    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
     if (revealOn && revealCost > 10) { revealOn = false; queuePaint(); }
-    else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) paintFrame = requestAnimationFrame(paintStream);
+    else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) {
+      if (following && !scrolling) paintFrame = requestAnimationFrame(paintStream);
+      else queuePaint();
+    }
   }
   let paintCost = 0, revealCost = 0;
   // Smooth text: what one batch brings is drawn over the next frames instead of all at once. Never slower than
@@ -513,7 +519,9 @@ async function generateResponse(replaceIndex=null) {
   let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   try { revealOn = revealOn && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
   function revealed(key, text){
-    if (!revealOn || streamComplete) { reveals.delete(key); return text; }
+    const following = typeof followStream === 'undefined' || followStream;
+    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
+    if (!revealOn || streamComplete || !following || scrolling) { reveals.delete(key); return text; }
     const now = performance.now();
     let r = reveals.get(key);
     // A block opened late (reasoning shown after it was written) appears whole; only new text is revealed.
@@ -546,8 +554,10 @@ async function generateResponse(replaceIndex=null) {
   function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
-    // Keep the main thread responsive on long responses: pace paints if the previous frame took >12 ms.
-    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48;
+    // Pace paints calmly when scrolled away or actively scrolling so wheel/trackpad frames never contend with DOM updates.
+    const following = typeof followStream === 'undefined' || followStream;
+    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
+    const minInterval = scrolling || !following ? 140 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48);
     paintTimer = setTimeout(() => {
       paintTimer = 0;
       paintFrame = requestAnimationFrame(paintStream);
@@ -704,8 +714,8 @@ function fitComposerRow(){
 if(typeof window!=='undefined'&&typeof ResizeObserver==='function'){
   const startFit=()=>{
     const row=document.querySelector('.composer-tools');if(!row||row.dataset.fitWatch)return;
-    row.dataset.fitWatch='1';let frame=0;
-    const queue=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(fitComposerRow);};
+    row.dataset.fitWatch='1';let timer=0;
+    const queue=()=>{clearTimeout(timer);timer=setTimeout(()=>requestAnimationFrame(fitComposerRow),busy?90:0);};
     new ResizeObserver(queue).observe(row);
     new MutationObserver(queue).observe(row,{subtree:true,childList:true,characterData:true});
     queue();

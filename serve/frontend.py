@@ -1356,7 +1356,6 @@ def inkling2_call_name(text: str) -> str | None:
 def inkling2_call_end(text: str) -> int:
     """First `<|end_message|>` outside JSON strings, or -1 while still arriving."""
     in_str, esc, i = False, False, 0
-    end_len = len(INKLING2_CALL_END)
     while i < len(text):
         ch = text[i]
         if esc:

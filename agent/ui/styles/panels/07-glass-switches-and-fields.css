@@ -14,9 +14,9 @@
    windows below, so windows kept a 26 px live blur and flickered again. They are kept apart now. */
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
   background:var(--glass-fill)!important;-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;
-  border:1px solid var(--glass-edge)!important;box-shadow:var(--glass-shine),0 22px 56px rgb(0 0 0 / .28),0 2px 8px rgb(0 0 0 / .10);}
+  border:1px solid var(--glass-edge)!important;}
 :root[data-ui-style=glass] :is(.fw,#drawer,#composerControls){
-  border:1px solid var(--glass-edge)!important;box-shadow:var(--glass-shine),0 22px 56px rgb(0 0 0 / .28),0 2px 8px rgb(0 0 0 / .10);}
+  border:1px solid var(--glass-edge)!important;}
 :root[data-ui-style=glass] :is(.fw,#drawer,#composerControls) :is(.drawer-head,.controls-head,.fw-head,.dlg-head,.settings-navigation,.drawer-body,.controls-body){background:transparent!important;}
 /* Windows (settings, models, tools, console, model controls) are large and their content keeps
    changing (scrolling, images, progress). A live blur over that much area is recomputed on every
@@ -34,6 +34,7 @@
 :root[data-ui-style=glass] #chatwrap:not([data-generating=true]) .compose-surface{-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;}
 :root[data-ui-style=glass] .compose-surface{background:var(--glass-fill-strong)!important;border:1px solid var(--glass-edge)!important;box-shadow:var(--glass-shine),0 12px 36px rgb(0 0 0 / .18);}
 :root[data-ui-style=glass] :is(#projectBtn,#agentModeSegments){background:var(--glass-fill)!important;-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;border:1px solid var(--glass-edge)!important;}
+:root[data-ui-style=glass] #chatwrap[data-generating=true] :is(#projectBtn,#agentModeSegments){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--panel)!important;}
 :root[data-ui-style=glass] :is(.val-confirm,.tool-approval)::backdrop{background:rgb(0 0 0 / .22);backdrop-filter:blur(6px)!important;}
 
 /* ===================== Switches =====================

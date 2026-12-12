@@ -65,12 +65,11 @@ function combinedRenderList(){
     row.append(text,edit,remove);return row;
   }));
 }
-async function combinedLoad(extraFolder=''){
-  $('#combineStatus').textContent=uiText('Buscando las partes de tus modelos…');
+async function combinedLoad(){
   try{
-    const data=await requestJSON('/api/harness/external/combined'+(extraFolder?'?folder='+encodeURIComponent(extraFolder):''),{cache:'no-store',signal:AbortSignal.timeout(120000)});
+    const data=await requestJSON('/api/harness/external/combined',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     combined.items=data.items||[];combined.first=data.first||[];combined.second=data.second||[];
-    $('#combineStatus').textContent=combined.first.length?'':uiText('No se encontró ningún modelo en dos partes en tus carpetas de modelos. Usa «Elegir otro archivo…».');
+    $('#combineStatus').textContent=combined.first.length||combined.second.length?'':uiText('Todavía no hay archivos elegidos de combinaciones anteriores. Usa «Elegir otro archivo…».');
   }catch(error){$('#combineStatus').textContent=uiText(error.message);}
 }
 // With nothing chosen yet, start from the selected model's main part, or from the only one there is.
@@ -116,9 +115,12 @@ async function combinedPick(select){
   try{
     const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'shard'}),signal:AbortSignal.timeout(310000)});
     if(!picked.path){select.value=keep;return;}
-    const folder=combinedFolderOf(picked.path);
+    const slot=select.id==='combineMain'?'first':'second';
     const main=select.id==='combineMain'?picked.path:$('#combineMain').value,second=select.id==='combineSecond'?picked.path:$('#combineSecond').value;
-    await combinedLoad(folder);combinedDraw(main,second);
+    const data=await requestJSON('/api/harness/external/combined',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remember',slot,path:picked.path}),signal:AbortSignal.timeout(30000)});
+    combined.items=data.items||combined.items;combined.first=data.first||combined.first;combined.second=data.second||combined.second;
+    $('#combineStatus').textContent='';
+    combinedDraw(main,second);
   }catch(error){select.value=keep;$('#combineStatus').textContent=uiText(error.message);}
 }
 async function combinedSave(){
@@ -209,11 +211,22 @@ function markCombinedOptions(){
     else badge?.remove();
   }
 }
+async function openCombinedModelsFolder(){
+  try{
+    const invoke=window.__TAURI__?.core?.invoke;
+    if(invoke)await invoke('open_engine_folder',{folder:'models'});
+    else await requestJSON('/api/harness/hub/open-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
+  }catch(error){
+    const message=uiText(typeof error==='string'?error:(error?.message||String(error)));
+    $('#combineStatus').textContent=message;note(message);
+  }
+}
 function setupCombinedModels(){
   if(!$('#combinePane'))return;
   $('#addModeFile').onclick=()=>setAddMode('file');
   $('#addModeCombine').onclick=()=>openCombined();
   $('#combineModel').onclick=()=>openCombined();
+  const openFolder=$('#combineOpenModelsFolder');if(openFolder)openFolder.onclick=openCombinedModelsFolder;
   // «+ Añadir modelo» always opens on a single file.
   $('#addModel').addEventListener('click',()=>setAddMode('file'));
   for(const select of [$('#combineMain'),$('#combineSecond')]){

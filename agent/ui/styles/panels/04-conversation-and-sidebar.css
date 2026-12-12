@@ -326,7 +326,7 @@ body.sidebar-collapsed #composerControls{max-width:calc(100vw - 24px);}
 @media (max-width:640px){#ctxRingLabel{display:none;}.ctx-ring{padding:0 6px;}}
 .response-metrics .metrics-more{padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:10px/1.5 var(--ui-font);cursor:pointer;}
 .response-metrics .metrics-more:hover,.response-metrics .metrics-more:focus-visible,.response-metrics[data-open="true"] .metrics-more{color:var(--accent);border-color:var(--accent);}
-.metrics-detail{display:none;position:absolute;inset-inline-start:-8px;bottom:calc(100% + 8px);z-index:40;min-width:300px;max-width:min(380px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:var(--panel-shadow,0 10px 30px #0006);color:var(--text);font:11px/1.45 var(--ui-font);}
+.metrics-detail{display:none;position:absolute;inset-inline-start:-8px;bottom:calc(100% + 8px);z-index:40;min-width:300px;max-width:min(380px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--text);font:11px/1.45 var(--ui-font);}
 .response-metrics[data-detail]:hover .metrics-detail,.response-metrics[data-detail]:focus-within .metrics-detail,.response-metrics[data-open="true"] .metrics-detail{display:block;}
 @media (hover:none){.response-metrics[data-detail]:hover .metrics-detail{display:none;}.response-metrics[data-open="true"] .metrics-detail{display:block;}}
 .metrics-detail dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;}

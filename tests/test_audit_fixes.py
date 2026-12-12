@@ -226,6 +226,69 @@ class AuxModulesAudit(unittest.TestCase):
             snap = mgr.check()
         self.assertIn('Sin conexión con GitHub', snap['error'])
 
+    def test_backend_supports_memory_and_skills_roles_and_spec_bundles_them(self):
+        from unittest import mock
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import backend
+        import stdio_worker
+        spec_text = (root / 'scripts' / 'core.spec').read_text(encoding='utf-8')
+        for mod in ('memory_mcp', 'skills_mcp', 'memory_store', 'skills_store', 'session_search'):
+            self.assertIn(f"'{mod}'", spec_text)
+        for role, mod_name in (('memory', 'memory_mcp'), ('skills', 'skills_mcp')):
+            fake_mod = mock.MagicMock()
+            with mock.patch('sys.argv', ['backend.py', '--role', role, '--', '--mcp-worker']), \
+                 mock.patch.object(stdio_worker, 'serve_worker') as serve_w, \
+                 mock.patch('importlib.import_module', return_value=fake_mod) as imp:
+                backend.main()
+            imp.assert_called_once_with(mod_name)
+            serve_w.assert_called_once_with(fake_mod.execute_request)
+            fake_mod.reset_mock()
+            with mock.patch('sys.argv', ['backend.py', '--role', role]), \
+                 mock.patch('importlib.import_module', return_value=fake_mod) as imp:
+                backend.main()
+            imp.assert_called_once_with(mod_name)
+            fake_mod.main.assert_called_once_with()
+
+    def test_download_blocks_redirects_to_private_urls(self):
+        import socket
+        import tempfile
+        from unittest import mock
+        web_mcp = str(Path(__file__).resolve().parents[1] / 'web_mcp')
+        if web_mcp not in sys.path:
+            sys.path.insert(0, web_mcp)
+        import http_tools_mcp
+
+        class RedirectResp:
+            status_code = 302
+            is_redirect = True
+            url = 'https://public.example.com/file.bin'
+            headers = {'Location': 'http://127.0.0.1:19380/secret'}
+
+        class FakeSession:
+            trust_env = True
+
+            def __init__(self):
+                self.cookies = mock.MagicMock()
+
+            def get(self, url, headers=None, timeout=None, stream=False, hooks=None):
+                for fn in (hooks or {}).get('response', []):
+                    fn(RedirectResp())
+                raise AssertionError('Should have been blocked by redirect guard')
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            ip = '127.0.0.1' if host == '127.0.0.1' else '93.184.216.34'
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, port))]
+
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(http_tools_mcp.requests, 'Session', return_value=FakeSession()), \
+             mock.patch.object(socket, 'getaddrinfo', side_effect=fake_getaddrinfo):
+            http_tools_mcp._DNS_CACHE.clear()
+            with self.assertRaises(ValueError) as raised:
+                http_tools_mcp.download('https://public.example.com/file.bin', path=str(Path(folder) / 'out.bin'))
+        self.assertIn('Only public URLs are allowed', str(raised.exception))
+
 
 
 if __name__ == '__main__':

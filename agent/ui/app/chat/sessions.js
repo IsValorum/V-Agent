@@ -49,3 +49,28 @@ addEventListener('pagehide',()=>{
   if(!sessionsReady)return;
   for(const [id,body] of pendingSessionSaves){const chat=convs.find(c=>c.id===id);if(chat)navigator.sendBeacon('/api/v1/sessions/save',new Blob([JSON.stringify({session:body,revision:chat.revision??0})],{type:'application/json'}));}
 });
+async function refreshBackgroundSessions(targetIds){
+  if(!sessionsReady)return;
+  try{
+    const ids=new Set((targetIds||[]).filter(Boolean));
+    const data=await requestJSON('/api/v1/sessions',{cache:'no-store'});
+    let changed=false;
+    for(const serverChat of (data.sessions||[])){
+      if(!ids.has(serverChat.id)&&!String(serverChat.id||'').startsWith('task-'))continue;
+      if(pendingSessionSaves.has(serverChat.id))continue;
+      const bodyText=JSON.stringify(sessionBody(serverChat));
+      if(savedSessionBodies.get(serverChat.id)===bodyText){
+        const local=convs.find(c=>c.id===serverChat.id);
+        if(local&&local.revision===serverChat.revision)continue;
+      }
+      const idx=convs.findIndex(c=>c.id===serverChat.id);
+      if(idx>=0)convs[idx]=serverChat;else convs.unshift(serverChat);
+      savedSessionBodies.set(serverChat.id,bodyText);
+      conflictedSessions.delete(serverChat.id);
+      changed=true;
+      if(currentId===serverChat.id&&!busy){messages=JSON.parse(JSON.stringify(serverChat.messages||[]));renderChat();}
+    }
+    if(changed){saveConvsLS();renderConvs();}
+  }catch{}
+}
+window.refreshBackgroundSessions=refreshBackgroundSessions;

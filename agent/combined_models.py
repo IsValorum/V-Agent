@@ -19,6 +19,7 @@ import unicodedata
 from runtime_paths import DATA_ROOT
 
 STORE = DATA_ROOT / 'combined-models.json'
+CHOICES_STORE = DATA_ROOT / 'combined-choices.json'
 LINK_FOLDER = '.v-agent-combinaciones'
 SUFFIXES = ('.gguf', '.gguf_file')
 LOCK = threading.Lock()
@@ -36,6 +37,59 @@ def _write(items):
     from ui_preferences import atomic_json
     STORE.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(STORE, items)
+
+
+def _read_choices():
+    try:
+        data = json.loads(CHOICES_STORE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {
+        slot: [str(p) for p in (data.get(slot) or []) if isinstance(p, str) and p.strip()]
+        for slot in ('first', 'second')
+    }
+
+
+def _write_choices(data):
+    from ui_preferences import atomic_json
+    CHOICES_STORE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(CHOICES_STORE, data)
+
+
+def _append_choice_unlocked(choices, slot, path):
+    if slot not in ('first', 'second') or not path:
+        return False
+    p = Path(folder_path(path))
+    if not p.is_file():
+        return False
+    key = os.path.normcase(str(p.resolve()))
+    existing = choices.setdefault(slot, [])
+    for item in existing:
+        try:
+            if os.path.normcase(str(Path(folder_path(item)).resolve())) == key:
+                return False
+        except OSError:
+            if os.path.normcase(str(item)) == os.path.normcase(str(p)):
+                return False
+    existing.append(str(p))
+    return True
+
+
+def remember_choice(slot, path):
+    """Persist a user-picked file path for future combined-model selection (no disk scan)."""
+    if slot not in ('first', 'second') or not path:
+        raise ValueError('Elige un archivo válido.')
+    p = Path(folder_path(path))
+    if LINK_FOLDER in p.parts:
+        raise ValueError('Elige el archivo original, no una combinación ya enlazada.')
+    if not p.is_file():
+        raise ValueError('El archivo elegido no existe.')
+    with LOCK:
+        choices = _read_choices()
+        if _append_choice_unlocked(choices, slot, path):
+            _write_choices(choices)
 
 
 @lru_cache(maxsize=512)
@@ -65,6 +119,60 @@ def part_header(path):
     except OSError:
         return None
     return _header(str(path), stat.st_size, stat.st_mtime_ns) if path.is_file() else None
+
+
+def part_entry(path, default_index=0):
+    """Metadata dict for a single existing file path without touching or scanning any folder."""
+    p = Path(folder_path(path))
+    try:
+        stat = p.stat()
+    except OSError:
+        return None
+    if not p.is_file():
+        return None
+    header = part_header(p)
+    return {
+        'path': str(p),
+        'file': p.name,
+        'folder': str(p.parent),
+        'size': stat.st_size,
+        'count': header['count'] if header else 1,
+        'index': header['index'] if header else default_index,
+        'table': header.get('table', False) if header else False,
+        'architecture': header['architecture'] if header else '',
+        'name': header['name'] if header else '',
+    }
+
+
+def chosen_parts(items=None):
+    """Return ONLY files previously chosen by the user for combinations — never scans disk."""
+    items = listing() if items is None else items
+    with LOCK:
+        choices = _read_choices()
+    out = {'first': [], 'second': []}
+    sources = {
+        'first': [item['parts'][0] for item in items if len(item.get('parts') or []) >= 1] + choices.get('first', []),
+        'second': [item['parts'][1] for item in items if len(item.get('parts') or []) >= 2] + choices.get('second', []),
+    }
+    for slot, default_index in (('first', 0), ('second', 1)):
+        seen = set()
+        for raw_path in sources[slot]:
+            if not raw_path:
+                continue
+            p = Path(folder_path(raw_path))
+            if LINK_FOLDER in p.parts:
+                continue
+            try:
+                key = os.path.normcase(str(p.resolve()))
+            except OSError:
+                key = os.path.normcase(str(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            entry = part_entry(p, default_index=default_index)
+            if entry:
+                out[slot].append(entry)
+    return out
 
 
 def folder_path(value):
@@ -244,6 +352,11 @@ def save(name, main, second, ident=None):
                  'model': result['model']['id']}
         items.append(entry)
         _write(items)
+        choices = _read_choices()
+        changed = _append_choice_unlocked(choices, 'first', main)
+        changed = _append_choice_unlocked(choices, 'second', second) or changed
+        if changed:
+            _write_choices(choices)
         return entry
 
 

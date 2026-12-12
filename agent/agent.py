@@ -485,9 +485,10 @@ def memory_fallback_note(functions, tools):
     return MEMORY_OFF_NOTE
 
 
-def apply_deferred(tools):
+def apply_deferred(tools, store=None):
     """Keep the assistant's own notes resident and put every other schema behind the two bridges."""
-    DIFERIDAS.clear()
+    target = DIFERIDAS if store is None else store
+    target.clear()
     resident = []
     for tool in tools:
         function = tool.get('function') or {}
@@ -495,8 +496,8 @@ def apply_deferred(tools):
         if name.startswith('memory__'):
             resident.append(tool)
         elif name:
-            DIFERIDAS[name] = function
-    return resident + deferred_bridges() if DIFERIDAS else tools
+            target[name] = function
+    return resident + deferred_bridges() if target else tools
 _TOKENIZADORES_MEDIDOS = {}   # id de modelo -> carpeta del tokenizador (o None)
 ENGINE_LOCK = threading.Lock()
 _SERVER_PROCESS = None
@@ -1395,10 +1396,12 @@ def tokenizer_del_modelo(model):
     return ruta
 
 
-def tools_for(fn, tpath=None, agent_profile="balanced"):
-    global ULTIMO_PRESUPUESTO
-    # What a previous turn deferred must not stay callable after the switch (or a family) is turned off.
-    DIFERIDAS.clear()
+def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=None):
+    deferred_store = {} if probe else DIFERIDAS
+    budget_target = budget_out if isinstance(budget_out, dict) else ({} if probe else ULTIMO_PRESUPUESTO)
+    if not probe:
+        # What a previous turn deferred must not stay callable after the switch (or a family) is turned off.
+        DIFERIDAS.clear()
     enabled = set()
     if fn.get("search"):
         enabled.add("web_search")
@@ -1434,9 +1437,9 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
         from extensions import enabled_configs
         external=set(enabled_configs())
     if not enabled and not external:
-        ULTIMO_PRESUPUESTO.clear()
-        ULTIMO_PRESUPUESTO.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0,
-                                   "token_despues": 0, "recortes": "", "fuera": [], "aproximado": True})
+        budget_target.clear()
+        budget_target.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0,
+                              "token_despues": 0, "recortes": "", "fuera": [], "aproximado": True})
         return []
     if not HUB:
         return []
@@ -1468,19 +1471,22 @@ def tools_for(fn, tpath=None, agent_profile="balanced"):
     except Exception:
         tool_defer = False
     if tool_defer and tools:
-        tools = apply_deferred(tools)
-        ULTIMO_PRESUPUESTO.clear()
-        ULTIMO_PRESUPUESTO.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0, "token_despues": 0,
-                                   "recortes": "", "fuera": [], "aproximado": True, "diferidas": len(DIFERIDAS)})
+        tools = apply_deferred(tools, store=deferred_store)
+        budget_target.clear()
+        budget_target.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0, "token_despues": 0,
+                              "recortes": "", "fuera": [], "aproximado": True, "defer": True, "diferidas": len(deferred_store)})
         return tools
     # Presupuesto duro del bloque de tools (ver agent/tool_budget.py): mientras quede lejos del
     # limite no se mueve nada ni se carga el tokenizador; si se acerca, se recorta por niveles.
     try:
-        tools, ULTIMO_PRESUPUESTO = tool_budget.escalera(tools, [{"role": "user", "content": "hola"}], tpath)
-        if ULTIMO_PRESUPUESTO.get("nivel"):
-            print("[presupuesto] %s" % tool_budget.resumen_informe(ULTIMO_PRESUPUESTO), flush=True)
+        tools, measured = tool_budget.escalera(tools, [{"role": "user", "content": "hola"}], tpath)
+        budget_target.clear()
+        budget_target.update(measured)
+        if not probe and budget_target.get("nivel"):
+            print("[presupuesto] %s" % tool_budget.resumen_informe(budget_target), flush=True)
     except Exception as error:
-        print("[presupuesto] omitido: %s" % str(error)[:90], flush=True)
+        if not probe:
+            print("[presupuesto] omitido: %s" % str(error)[:90], flush=True)
     return tools
 
 
@@ -2723,10 +2729,10 @@ def _run_chat_stream(body, control=None):
                 # A partir de aqui, seguir escribiendo ficheros es el desborde que vimos:
                 # el trabajo ya esta en disco y lo que viene son versiones de recambio.
                 # (fs_copy also writes a file; "pc__fs_append" was listed here but no such tool exists.)
-                saved_args = c["parsed_args"] or {}
+                saved_args = args if isinstance(args, dict) else (c["parsed_args"] or {})
                 guardado_en_turno = str(saved_args.get("path") or saved_args.get("destination") or saved_args.get("destino") or name)
-                if name == "pc__fs_write" and (c["parsed_args"] or {}).get("path"):
-                    guardados_previos[guardado_en_turno] = str(c["parsed_args"].get("content") or "")[:20000]
+                if name == "pc__fs_write" and saved_args.get("path"):
+                    guardados_previos[guardado_en_turno] = str(saved_args.get("content") or "")[:20000]
             if ok:
                 # A successful change invalidates earlier observations. Keep the
                 # current signature so an immediate duplicate write stays blocked.
@@ -3079,14 +3085,15 @@ class Handler(BaseHTTPRequestHandler):
             info = {**(HUB.status() if HUB else {"servers": [], "tools": 0}), 'access': {**access,'isolation':isolation,'shell_available':access['mode']=='full_pc' or isolation['available']}}
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
             activas = (q.get("on", [None])[0])
-            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":False, "web":False, "autobrowser":False, "browser":False, "console":False, "computer":False, "admin":False}
+            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":False, "web":False, "autobrowser":False, "browser":False, "console":False, "computer":False, "admin":False, "memory":True, "skills":True}
             if activas is not None:
                 elegidas = {x.strip() for x in activas.split(",") if x.strip()}
                 funciones = {k: (k in elegidas) for k in funciones}
             try:
                 # Cuanto cuesta el bloque de tools con lo que hay activado ahora mismo.
-                herramientas = tools_for(funciones, tokenizer_del_modelo((engine_health() or {}).get("model")),q.get("agent_profile",["balanced"])[0])
-                info["presupuesto"] = dict(ULTIMO_PRESUPUESTO or {})
+                presupuesto_probe = {}
+                herramientas = tools_for(funciones, tokenizer_del_modelo((engine_health() or {}).get("model")), q.get("agent_profile",["balanced"])[0], probe=True, budget_out=presupuesto_probe)
+                info["presupuesto"] = presupuesto_probe
                 # The real cost: the prompt counted with and without the tools by the engine or provider
                 # (or this model's tokenizer and template); the estimate stays only where nothing can count.
                 exact = exact_tool_tokens(herramientas, tokenizer_del_modelo((engine_health() or {}).get("model")))
@@ -3605,6 +3612,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body["model"] = require_loaded_model(body.get("model"))
+            persist_run = self.path == '/api/v1/turn' or (bool(body.get('persist_run')) and not body.get('temporary'))
             if self.path=='/api/v1/turn':
                 from conversation_codec import model_history
                 profiles=json.loads(PROFILE_PATH.read_text(encoding='utf-8-sig'))
@@ -3621,6 +3629,16 @@ class Handler(BaseHTTPRequestHandler):
                 chat['ts']=int(time.time()*1000)
                 saved=SESSIONS.save(chat,chat.get('revision',0))
                 body['messages']=model_history(saved['messages'])
+            elif self.path=='/api/chat' and persist_run:
+                user_prompt=next((m for m in reversed(body.get('messages') or []) if isinstance(m,dict) and m.get('role')=='user'),None)
+                if user_prompt is not None:
+                    now_ms=int(time.time()*1000)
+                    chat=SESSIONS.get(body['conversation_id']) or {'id':body['conversation_id'],'messages':[],'title':str(body.get('title') or user_prompt.get('content') or 'Tarea')[:80]}
+                    chat['messages'].append({'role':'user','content':user_prompt.get('content',''),'ts':now_ms})
+                    if body.get('title') and not chat.get('title'):
+                        chat['title']=str(body['title'])[:80]
+                    chat['ts']=now_ms
+                    SESSIONS.save(chat,chat.get('revision',0),api_fallback=True)
         except (ModelStateError, ValueError) as error:
             ENGINE_LOCK.release()
             self._json(error.status if isinstance(error, ModelStateError) else 400, {"error": str(error)})
@@ -3688,7 +3706,7 @@ class Handler(BaseHTTPRequestHandler):
             stream.close()
             try:
                 run_journal.close('closed')
-                if self.path == '/api/v1/turn':
+                if persist_run:
                     SESSIONS.recover_runs(run_journal.id)
             finally:ENGINE_LOCK.release()
         self.close_connection = True

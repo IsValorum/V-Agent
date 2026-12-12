@@ -90,9 +90,9 @@
   .connection { font-size:10px; color:var(--muted); display:flex; align-items:center; gap:7px;  } #mobileMenu { display:none; }
   #chat { flex:1; min-height:0; overflow-y:auto;  scroll-behavior:auto; scrollbar-gutter:stable both-edges; }
   /* volver abajo: aparece solo cuando te has desprendido del stream (ver followStream) */
-  #followBtn { position:absolute;   bottom:0; display:none; z-index:3;
+  #followBtn { position:absolute;   bottom:0; display:none; z-index:6;
     padding:7px 14px; border-radius:999px; border:1px solid var(--border); background:var(--panel);
-    color:var(--muted); font:12px/1.4 inherit; cursor:pointer; box-shadow:0 8px 22px rgba(0,0,0,.22); }
+    color:var(--muted); font:12px/1.4 inherit; cursor:pointer; }
   #followBtn:hover { color:var(--text); border-color:var(--accent); } #followBtn.show { display:block; }
   #chat:has(.welcome) { display:flex; flex-direction:column; }
 
@@ -149,11 +149,11 @@
   .mini { font-size:11px; line-height:1.7; color:var(--muted); margin:12px 0; } .chk { display:flex; gap:9px; align-items:center; font-size:12px; margin:12px 0; } .chk input { margin:0; width:14px; height:14px; } .chk.sub { padding-inline-start:23px; color:var(--muted); font-size:11px; }
   .model-actions { display:flex;  margin-top:16px; } .model-actions button { flex:1; font-size:11px; } #load { color:var(--accent); }
   #scrim { position:fixed; inset:0; z-index:50;   } #sidebarScrim { display:none; }
-  dialog { color:var(--text); background:var(--panel); padding:0; border:1px solid var(--border); border-radius:16px; width:min(940px,94vw); max-height:90dvh; box-shadow:0 24px 100px #0005; }
+  dialog { color:var(--text); background:var(--panel); padding:0; border:1px solid var(--border); border-radius:16px; width:min(940px,94vw); max-height:90dvh; }
   dialog::backdrop { background:#0008; backdrop-filter:blur(5px); } .dlg-head { display:flex; gap:8px; align-items:center; border-bottom:1px solid var(--border); padding:14px 18px; } .dlg-head .t { flex:1; font-size:13px; font-weight:600; } .dlg-head button { font-size:11px; }
   .dlg-body { padding:22px; } #ctxdlg { max-width:520px; } #ctxApply { background:var(--accent); color:var(--accent-ink); border:0; font-weight:600; font-size:12px; } #ctxStatus { display:block; }
   #vcode { margin:0; padding:20px; overflow:auto;  font:12px/1.8 Consolas,monospace; } #vframe { width:100%;  border:0; background:#fff; display:none; } .ctx-quick { display:flex; gap:6px; flex-wrap:wrap; margin:15px 0; } .ctx-quick button { font-size:11px; }
-  #toast { position:fixed; inset-inline-start:50%; bottom:24px; transform:translateX(-50%); background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:10px; box-shadow:0 8px 40px #0005; font-size:12px;  z-index:100; max-width:min(540px,90vw); }
+  #toast { position:fixed; inset-inline-start:50%; bottom:24px; transform:translateX(-50%); background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:10px; font-size:12px;  z-index:100; max-width:min(540px,90vw); }
   * { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--text) 15%,var(--panel)) transparent; }
   @media(min-width:1600px) { #sidebar { width:280px; flex-basis:280px; padding:28px 20px 18px; } }
   @media(max-width:1100px) { #sidebar { width:226px; flex-basis:226px; padding-inline:12px; } .topbar { padding-inline:24px; } #chat { padding-inline:25px; } .connection { margin-inline-end:5px; }   }

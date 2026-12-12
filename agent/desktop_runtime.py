@@ -404,6 +404,11 @@ def install(a):
         before updating engines or the app (users were asked to "unload" an API model, then it failed anyway)."""
         return manager.kind!='api' and bool((health() or {}).get('loaded'))
 
+    def loaded_model_id():
+        """Active local model ID in memory across llama.cpp, Strata, Strata Rust and Maya."""
+        state=health() or {}
+        return state.get('model') if (manager.kind!='api' and state.get('loaded')) else None
+
     def local_preparing():
         return manager.kind!='api' and bool(a.PREPARATION.snapshot().get('active'))
 
@@ -690,21 +695,13 @@ def install(a):
         clean=lambda folders:list({os.path.normcase(str(Path(combined_models.folder_path(f)))):str(Path(combined_models.folder_path(f))) for f in folders if f}.values())
         return combined_models.candidates(clean(deep),shallow=clean(shallow))   # a file seen twice is listed once
 
-    def combined_payload(extra='',scan=True):
-        """The combined models and the parts that can be put together, from every folder V-Agent knows of."""
+    def combined_payload(scan=True):
+        """The combined models and only the parts previously chosen for combinations (never scans disk)."""
         import combined_models
         items=combined_models.listing()
         listed=[{**item,'model':active_model_id(item['model'])} for item in items]
         if not scan:return {'items':listed}
-        found=known_parts(items)
-        if extra:
-            # The folder of a file picked by hand: only that folder. Its subfolders were searched too, and for a file at
-            # the root of a drive that meant the whole drive (slow).
-            more=combined_models.candidates([combined_models.folder_path(extra)],depth=0)
-            for key in ('first','second'):
-                known={os.path.normcase(e['path']) for e in found[key]}
-                found[key]+=[e for e in more[key] if os.path.normcase(e['path']) not in known]
-        return {'items':listed,**found}
+        return {'items':listed,**combined_models.chosen_parts(items)}
 
     hub_downloads=model_hub.Downloads(register=hub_register)
     model_moves=model_mover.ModelMover(hub_downloads.folder,add_gguf)
@@ -891,7 +888,7 @@ def install(a):
                             item['companions']=max(0,len(model_mover.collect_model_files(item['path']))-1)
                         self._json(200,result)
                     elif parts.path=='/api/harness/external/move-status':self._json(200,model_moves.snapshot())
-                    elif parts.path=='/api/harness/external/combined':self._json(200,combined_payload(arg('folder'),arg('list')!='1'))
+                    elif parts.path=='/api/harness/external/combined':self._json(200,combined_payload(arg('list')!='1'))
                     else:self._json(404,{'error':'Ruta desconocida.'})
                 except Exception as error:self._json(400,{'error':str(error)[:300]})
                 return
@@ -1164,6 +1161,10 @@ def install(a):
                     body=self._read_json_dict(65536)
                     if body.get('action')=='delete':skills_store.delete(body.get('name'))
                     elif body.get('action')=='view':self._json(200,skills_store.view(body.get('name')));return
+                    elif body.get('action')=='open-folder':
+                        folder=skills_store.folder();folder.mkdir(parents=True,exist_ok=True)
+                        if not folder.is_dir():raise ValueError('La carpeta de skills no está disponible.')
+                        os.startfile(str(folder));self._json(200,{'folder':str(folder)});return
                     else:raise ValueError('Unknown skills action.')
                     self._json(200,{'skills':skills_store.list_skills(),'folder':str(skills_store.folder())})
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
@@ -1279,13 +1280,18 @@ def install(a):
                         action=body.get('action')
                         if action=='delete':
                             item=next((entry for entry in combined_models.listing() if entry['id']==body.get('id')),None)
-                            if item and manager.loaded in combined_ids(item):raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
+                            loaded=loaded_model_id()
+                            if item and loaded in combined_ids(item):raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
                             combined_models.delete(body.get('id'))
+                            result=combined_payload()
+                        elif action=='remember':
+                            combined_models.remember_choice(body.get('slot'),body.get('path'))
                             result=combined_payload()
                         elif action=='save':
                           try:
                             previous=next((entry for entry in combined_models.listing() if entry['id']==body.get('id')),None) if body.get('id') else None
-                            if previous and manager.loaded in combined_ids(previous):raise ValueError('Expulsa el modelo de la memoria antes de cambiarlo.')
+                            loaded=loaded_model_id()
+                            if previous and loaded in combined_ids(previous):raise ValueError('Expulsa el modelo de la memoria antes de cambiarlo.')
                             entry=combined_models.save(body.get('name'),body.get('main'),body.get('second'),body.get('id') or None)
                             result={**combined_payload(),'saved':{**entry,'model':active_model_id(entry['model'])}}
                           except (ValueError,OSError,KeyError,TypeError):raise
@@ -1299,7 +1305,7 @@ def install(a):
                         ident=str(body.get('model') or '')
                         if not ident:raise ValueError('Elige un modelo.')
                         if manager.kind not in ('llama','rust','strata'):raise ValueError('Este modelo no se puede quitar desde aquí.')
-                        if manager.loaded==ident:raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
+                        if loaded_model_id()==ident:raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
                         import combined_models
                         item=next((entry for entry in combined_models.listing() if ident in combined_ids(entry)),None)
                         if item:combined_models.delete(item['id'])

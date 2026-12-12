@@ -75,13 +75,22 @@ function setupAgentModeSeat(){
   strip.append(segments);button.hidden=true;window.VALI18n?.observe(segments);
   syncAgentModeSeat();window.VALSegmented?.scan();   // drawn with its chosen mode and pill from the first frame
   const tip=document.createElement('div');tip.id='agentModeTooltip';tip.setAttribute('role','tooltip');tip.setAttribute('popover','manual');document.body.append(tip);
-  let tipAnchor=null;
-  const dismissTip=()=>{if(tipAnchor){tipAnchor.removeAttribute('aria-describedby');tipAnchor=null;}if(tip.matches(':popover-open')){if(window.VALMotion)window.VALMotion.hidePopover(tip,()=>{},true);else tip.hidePopover();}};
+  let tipAnchor=null,activeTitleEl=null,activeTitleText='',activeLeaveEl=null,activeBlurEl=null;
+  const restoreNativeTitle=()=>{if(activeTitleEl){if(activeTitleText&&!activeTitleEl.hasAttribute('title'))activeTitleEl.setAttribute('title',activeTitleText);activeTitleEl=null;activeTitleText='';}};
+  const dismissTip=()=>{
+    restoreNativeTitle();
+    if(activeLeaveEl){activeLeaveEl.removeEventListener('pointerleave',dismissTip);activeLeaveEl=null;}
+    if(activeBlurEl){activeBlurEl.removeEventListener('blur',dismissTip);activeBlurEl=null;}
+    if(tipAnchor){tipAnchor.removeAttribute('aria-describedby');tipAnchor=null;}
+    if(tip.matches(':popover-open')){if(window.VALMotion)window.VALMotion.hidePopover(tip,()=>{},true);else tip.hidePopover();}
+  };
   const showTip=(anchor,text,{compact=false,center=false}={})=>{
+    if(!text)return;
+    if(activeTitleEl&&activeTitleEl!==anchor)restoreNativeTitle();
     tipAnchor=anchor;tip.dataset.compact=compact?'true':'false';tip.textContent=text;
     anchor.setAttribute('aria-describedby',tip.id);if(window.VALMotion)window.VALMotion.showPopover(tip);else tip.showPopover();
     const z=window.__valCssZoom||1,r=anchor.getBoundingClientRect(),vw=innerWidth/z,vh=innerHeight/z,rLeft=r.left/z,rWidth=r.width/z,rTop=r.top/z,rBottom=r.bottom/z;
-    const desiredLeft=center?(rLeft+rWidth/2-tip.offsetWidth/2):rLeft;
+    const desiredLeft=(center&&rWidth<=220)?(rLeft+rWidth/2-tip.offsetWidth/2):rLeft;
     tip.style.left=Math.max(10,Math.min(vw-tip.offsetWidth-10,desiredLeft))+'px';
     const aboveTop=rTop-tip.offsetHeight-(compact?8:10);
     const top=aboveTop>=10?aboveTop:Math.min(vh-tip.offsetHeight-10,rBottom+(compact?8:10));
@@ -94,10 +103,34 @@ function setupAgentModeSeat(){
     const showSearchTip=()=>showTip(searchBtn,uiText(searchBtn.getAttribute('aria-pressed')==='true'?'Búsqueda web activada':'Búsqueda web desactivada'),{compact:true,center:true});
     searchBtn.addEventListener('pointerenter',showSearchTip);searchBtn.addEventListener('focus',showSearchTip);searchBtn.addEventListener('pointerleave',dismissTip);searchBtn.addEventListener('blur',dismissTip);
   }
-  // Every icon-only button says what it does on hover or keyboard focus (its translated name), like the mode buttons.
-  const iconOnly=target=>{const b=target?.closest?.('button');return b&&!b.dataset.tipBound&&!b.closest('#agentModeSegments')&&!b.title&&b.getAttribute('aria-label')&&!b.innerText.trim()?b:null;};
-  document.addEventListener('pointerover',event=>{const b=iconOnly(event.target);if(!b||b===tipAnchor)return;showTip(b,uiText(b.getAttribute('aria-label')),{compact:true,center:true});b.addEventListener('pointerleave',dismissTip,{once:true});});
-  document.addEventListener('focusin',event=>{const b=iconOnly(event.target);if(b&&b.matches(':focus-visible')){showTip(b,uiText(b.getAttribute('aria-label')),{compact:true,center:true});b.addEventListener('blur',dismissTip,{once:true});}});
+  // Route ALL native [title] tooltips and icon-only [aria-label] controls through the themed tooltip popover so none fall back to unstyled browser/OS boxes.
+  const tipTarget=target=>{
+    if(!target||typeof target.closest!=='function')return null;
+    if(target.closest('option, optgroup, iframe, .help-trigger'))return null;
+    const hit=target.closest('[title], button[aria-label]');
+    if(!hit||hit.closest('#agentModeSegments')||hit.dataset.tipBound)return null;
+    if(hit.getAttribute('title'))return {el:hit,kind:'title'};
+    if(hit.tagName==='BUTTON'&&hit.getAttribute('aria-label')&&!hit.innerText.trim())return {el:hit,kind:'aria'};
+    const outer=hit.parentElement?.closest?.('[title]');
+    if(outer&&outer.getAttribute('title')&&!outer.closest('#agentModeSegments')&&!outer.dataset.tipBound)return {el:outer,kind:'title'};
+    return null;
+  };
+  const showTargetTip=found=>{
+    const {el,kind}=found;
+    if(el===tipAnchor)return;
+    if(kind==='title'){
+      const rawTitle=el.getAttribute('title');if(!rawTitle)return;
+      if(activeTitleEl!==el){restoreNativeTitle();activeTitleEl=el;activeTitleText=rawTitle;el.removeAttribute('title');}
+      const isLiteral=/^[A-Za-z]:[\\/]|^https?:\/\//i.test(rawTitle);
+      const text=isLiteral?rawTitle:uiText(rawTitle);
+      const compact=text.length<=36&&!text.includes('\n');
+      showTip(el,text,{compact,center:true});
+    }else{
+      showTip(el,uiText(el.getAttribute('aria-label')),{compact:true,center:true});
+    }
+  };
+  document.addEventListener('pointerover',event=>{const found=tipTarget(event.target);if(!found)return;showTargetTip(found);if(activeLeaveEl&&activeLeaveEl!==found.el)activeLeaveEl.removeEventListener('pointerleave',dismissTip);activeLeaveEl=found.el;activeLeaveEl.addEventListener('pointerleave',dismissTip,{once:true});});
+  document.addEventListener('focusin',event=>{const found=tipTarget(event.target);if(found&&found.el.matches(':focus-visible')){showTargetTip(found);if(activeBlurEl&&activeBlurEl!==found.el)activeBlurEl.removeEventListener('blur',dismissTip);activeBlurEl=found.el;activeBlurEl.addEventListener('blur',dismissTip,{once:true});}});
   addEventListener('resize',dismissTip);document.addEventListener('scroll',dismissTip,true);document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#searchToggle,#agentModeSegments button'))dismissTip();});document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissTip();});
 
   const menu=document.createElement('div');menu.id='agentModeMenu';menu.className='agent-small-menu agent-mode-menu';menu.setAttribute('popover','manual');menu.setAttribute('role','menu');menu.setAttribute('aria-label',uiText('Modo del agente'));

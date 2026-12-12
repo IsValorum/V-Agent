@@ -58,7 +58,10 @@ body[data-mark=off] #chatwrap[data-empty=true][data-raised=true] #chat {flex-bas
 #chat {contain:paint;isolation:isolate;overflow-x:hidden;}
 #chat[data-follow=true] {overflow-anchor:none;}
 #chatwrap[data-generating=true] .topbar,
-#chatwrap[data-generating=true] .compose-surface {
+#chatwrap[data-generating=true] .compose-surface,
+#chatwrap[data-generating=true] #projectBtn,
+#chatwrap[data-generating=true] #agentModeSegments,
+#chatwrap[data-generating=true] #followBtn {
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
 }

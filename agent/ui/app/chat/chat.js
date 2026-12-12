@@ -2,8 +2,9 @@
 
 const chatView = $("#chat");
 let followStream = true, programScrollTop = null, selectingChat = false;
-let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null;
-function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;if(direction<0)setFollow(false);}
+let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0;
+function markUserScrolling(ms=160){userScrollingUntil=performance.now()+ms;}
+function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(180);if(direction<0)setFollow(false);}
 chatView.dataset.follow = "true";
 function chatHasSelection(root=chatView) {
   const selection = window.getSelection();
@@ -16,48 +17,55 @@ function syncFollowButton() {
   if (!btn) return;
   const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
   const show = messages.length > 0 && (busy ? (!followStream && dist >= 40) : dist > 140);
-  btn.classList.toggle("show", show);
+  if (followBtnShown !== show) { followBtnShown = show; btn.classList.toggle("show", show); }
 }
 function setFollow(value) {
-  followStream = value;
-  chatView.dataset.follow = String(value);
+  const next = Boolean(value);
+  if (followStream === next) return;
+  followStream = next;
+  chatView.dataset.follow = String(next);
   syncFollowButton();
 }
 function scrollDown(force=false) {
   if (!force) {
-    if (chatHasSelection()) setFollow(false);
-    if (selectingChat || !followStream) {
-      if (!followStream) setFollow(false);
-      return;
-    }
+    if (followStream && chatHasSelection()) setFollow(false);
+    if (selectingChat || !followStream) return;
   }
   const target = chatView.scrollHeight - chatView.clientHeight;
   if (target <= 0 || Math.abs(chatView.scrollTop - target) < 1) return;
   chatView.scrollTop = target;
   programScrollTop = chatView.scrollTop;
 }
+function scheduleTurnNav() {
+  if (turnNavTimer) return;
+  turnNavTimer = setTimeout(() => { turnNavTimer = 0; syncTurnNav(); }, busy ? 140 : 60);
+}
 let scrollUiFrame = 0;
 chatView.addEventListener("scroll", () => {
   const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 1;
   programScrollTop = null;
   if (snapped) return;
+  markUserScrolling(160);
   if (chatHasSelection() || selectingChat) setFollow(false);
-  else if (scrollIntent>0 && performance.now()<scrollIntentUntil && nearBottom(chatView)) setFollow(true);
-  else if (chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight > 120) setFollow(false);
+  else {
+    const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+    if (scrollIntent>0 && performance.now()<scrollIntentUntil && dist<40) setFollow(true);
+    else if (dist > 120) setFollow(false);
+  }
   if (!scrollUiFrame) {
     scrollUiFrame = requestAnimationFrame(() => {
       scrollUiFrame = 0;
       syncFollowButton();
-      syncTurnNav();
     });
   }
+  scheduleTurnNav();
 }, {passive:true});
 chatView.addEventListener("wheel", event => {
   const nested=event.target.closest('pre');
   if(event.deltaY>0&&nested&&nested.scrollHeight-nested.scrollTop-nested.clientHeight>1)return;
   if(event.deltaY)userScrollIntent(Math.sign(event.deltaY));
-  if (chatHasSelection()) setFollow(false);
-  else if (event.deltaY>0 && nearBottom(chatView)) setFollow(true);
+  if (followStream && chatHasSelection()) setFollow(false);
+  else if (!followStream && event.deltaY>0 && nearBottom(chatView)) setFollow(true);
 }, {passive:true});
 chatView.addEventListener('touchstart',event=>{touchScrollY=event.touches[0]?.clientY??null;},{passive:true});
 chatView.addEventListener('touchmove',event=>{const y=event.touches[0]?.clientY;if(touchScrollY!==null&&y!==undefined&&Math.abs(y-touchScrollY)>1)userScrollIntent(Math.sign(touchScrollY-y));touchScrollY=y??null;},{passive:true});
@@ -959,22 +967,39 @@ function cancelStripAnimations(){
   for(const anim of stripMoveAnimations)try{anim.cancel();}catch{}
   stripMoveAnimations=[];
 }
-function animateFlipNodes(targets,boxDelta=0,duration=motionDurationMs()){
+function snapSegmentedPills(root=document){
+  const pills=root?.querySelectorAll?.('#agentModeSegments > .seg-pill');
+  if(!pills?.length)return;
+  for(const pill of pills)pill.classList.add('seg-instant');
+  const raf=typeof requestAnimationFrame==='function'?requestAnimationFrame:fn=>fn();
+  raf(()=>raf(()=>{for(const pill of pills)pill.classList.remove('seg-instant');}));
+}
+function animateFlipNodes(targets,boxDelta=0,duration=motionDurationMs(),dockChanged=false){
   cancelStripAnimations();
   if(!duration)return;
   const z=window.__valCssZoom||1;
+  const easing='cubic-bezier(.22,1,.36,1)';
   for(const {el,from} of targets){
     if(!el||!el.animate||!from||!el.getClientRects().length)continue;
-    const to=el.getBoundingClientRect();
-    const dx=(from.left-to.left)/z, dy=((from.top-to.top)/z)-boxDelta;
-    if(Math.abs(dx)<1&&Math.abs(dy)<1)continue;
-    const anim=el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'translate(0,0)'}],{duration,easing:'cubic-bezier(.4,0,.2,1)'});
+    let frames;
+    if(dockChanged){
+      // Switch top <-> left purely within the target lane behind .compose-surface so pills never cross the composer box.
+      const toLeft=el.closest?.('#chatwrap')?.dataset.stripDocked==='left';
+      frames=[{opacity:0,transform:toLeft?'translate3d(-10px,8px,0)':'translate3d(0,6px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}];
+    }else{
+      const to=el.getBoundingClientRect();
+      const dx=(from.left-to.left)/z, dy=((from.top-to.top)/z)-boxDelta;
+      if(Math.abs(dx)<1&&Math.abs(dy)<1)continue;
+      frames=[{transform:`translate3d(${dx}px,${dy}px,0)`},{transform:'translate3d(0,0,0)'}];
+    }
+    const anim=el.animate(frames,{duration,easing});
     anim.onfinish=()=>{stripMoveAnimations=stripMoveAnimations.filter(item=>item!==anim);};
     stripMoveAnimations.push(anim);
   }
 }
 function syncProjectStripDock(animate=false){
   const wrap=$('#chatwrap');if(!wrap)return;
+  const prevDock=wrap.dataset.stripDocked||'top';
   const nextDock=(wrap.dataset.empty==='false'&&wrap.clientWidth>=720)?'left':'top';
   if(wrap.dataset.stripDocked===nextDock)return;
   const targets=animate?['#projectBtn','#agentModeSegments','#activityChip'].map(sel=>{
@@ -982,7 +1007,8 @@ function syncProjectStripDock(animate=false){
     return el&&!el.hidden&&el.getClientRects().length?{el,from:el.getBoundingClientRect()}:null;
   }).filter(Boolean):[];
   wrap.dataset.stripDocked=nextDock;
-  if(animate&&targets.length)animateFlipNodes(targets,0);
+  snapSegmentedPills(wrap);
+  if(animate&&targets.length)animateFlipNodes(targets,0,motionDurationMs(),prevDock!==nextDock);
 }
 function updateComposerMetrics(){
   const box=$('#composerBox'),wrap=$('#chatwrap');if(!box||!wrap)return;
@@ -1012,6 +1038,9 @@ function updateComposerMetrics(){
 function updateComposerPosition(empty){
   const wrap=$('#chatwrap'), box=$('#composerBox'), next=String(empty);
   if(wrap.dataset.empty===next){syncProjectStripDock(false);return;}
+  const prevDock=wrap.dataset.stripDocked||'top';
+  const nextDock=(next==='false'&&wrap.clientWidth>=720)?'left':'top';
+  const dockChanged=prevDock!==nextDock;
   const z=window.__valCssZoom||1;
   const from=box.getBoundingClientRect();
   const stripTargets=['#projectBtn','#agentModeSegments','#activityChip'].map(sel=>{
@@ -1021,16 +1050,17 @@ function updateComposerPosition(empty){
   composerMoveAnimation?.cancel();
   cancelStripAnimations();
   wrap.dataset.empty=next;
-  wrap.dataset.stripDocked=(next==='false'&&wrap.clientWidth>=720)?'left':'top';
+  wrap.dataset.stripDocked=nextDock;
+  if(dockChanged)snapSegmentedPills(wrap);
   updateComposerMetrics();
   const to=box.getBoundingClientRect(), delta=(from.top-to.top)/z;
   const duration=motionDurationMs();
   if(duration>0){
     if(Math.abs(delta)>1 && box.animate){
-      composerMoveAnimation=box.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],{duration,easing:'cubic-bezier(.4,0,.2,1)'});
+      composerMoveAnimation=box.animate([{transform:`translate3d(0,${delta}px,0)`},{transform:'translate3d(0,0,0)'}],{duration,easing:'cubic-bezier(.22,1,.36,1)'});
       composerMoveAnimation.onfinish=()=>{composerMoveAnimation=null;};
     }
-    animateFlipNodes(stripTargets,delta,duration);
+    animateFlipNodes(stripTargets,delta,duration,dockChanged);
   }
 }
 (function reserveComposerSpace(){
