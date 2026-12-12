@@ -19,6 +19,7 @@
     {"test": "B314", "file": "agent/verify.py", "count": 1, "reason": "Syntax check of the user's own XML/SVG; DTD and entity declarations are refused before parsing."},
     {"test": "B324", "file": "agent/plugins.py", "count": 1, "reason": "SHA-1 used as a short folder name, not for security."},
     {"test": "B324", "file": "agent/tool_budget.py", "count": 2, "reason": "SHA-1 used to detect repeated tool calls, not for security."},
+    {"test": "B604", "file": "agent/admin_mcp.py", "count": 1, "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."},
     {"test": "B608", "file": "agent/file_versions.py", "count": 1, "reason": "Only a fixed clause is concatenated; every value is a bound SQL parameter."},
     {"test": "B615", "file": "agent/hf_mcp.py", "count": 2, "reason": "Downloads the repository and file the user chose; integrity comes from Hugging Face's published hashes."},
     {"test": "B701", "file": "agent/thinking_policy.py", "count": 1, "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."}
