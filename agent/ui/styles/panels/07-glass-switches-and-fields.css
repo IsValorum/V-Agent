@@ -32,7 +32,7 @@
 :root:not([data-ui-style=glass]) :is(.fw,#drawer,#composerControls){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
 /* The composer keeps the older rule of pausing blur while a reply streams (GPU cost). */
 :root[data-ui-style=glass] #chatwrap:not([data-generating=true]) .compose-surface{-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;}
-:root[data-ui-style=glass] .compose-surface{background:var(--glass-fill-strong)!important;border:1px solid var(--glass-edge)!important;box-shadow:var(--glass-shine),0 12px 36px rgb(0 0 0 / .18);}
+:root[data-ui-style=glass] .compose-surface{background:var(--glass-fill-strong)!important;border:1px solid var(--glass-edge)!important;box-shadow:none;}
 :root[data-ui-style=glass] :is(#projectBtn,#agentModeSegments){background:var(--glass-fill)!important;-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;border:1px solid var(--glass-edge)!important;}
 :root[data-ui-style=glass] #chatwrap[data-generating=true] :is(#projectBtn,#agentModeSegments){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--panel)!important;}
 :root[data-ui-style=glass] :is(.val-confirm,.tool-approval)::backdrop{background:rgb(0 0 0 / .22);backdrop-filter:blur(6px)!important;}
@@ -70,7 +70,7 @@
 :root:not([data-ui-style=deco]) [data-segmented]>button:hover:not(:disabled):not([aria-pressed=true]):not([aria-selected=true]){color:var(--text);}
 .seg-pill{position:absolute;top:0;left:0;/* offsetLeft is measured from the left, also in RTL */
   z-index:0;pointer-events:none;border-radius:calc(var(--control-radius) - 3px);
-  background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:0 1px 4px rgb(0 0 0 / .22),inset 0 1px 0 color-mix(in srgb,#fff 8%,transparent);
+  background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:none;
   transition:transform calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),width calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),height calc(var(--motion-duration,620ms) * .55) cubic-bezier(.3,.8,.25,1),opacity .2s;}
 .seg-pill.seg-instant{transition:none;}
 :root[data-ui-style=deco] .seg-pill{display:none;}

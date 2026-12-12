@@ -166,7 +166,7 @@ def read_public_page(url, find_in_page=None):
                 if doc_max > 0 and len(text) > doc_max:
                     text = text[:doc_max] + (
                         f"\n\n[Document truncated at documents.max_chars={doc_max} (of {len(text)} chars). "
-                        "Set 0 in MCP Options for unlimited.]"
+                        "The user can set documents.max_chars to 0 in MCP Options for unlimited.]"
                     )
             elif looks_html:
                 text = trafilatura.extract(raw, url=current, output_format='markdown',
@@ -208,7 +208,7 @@ def web_search(query: str | None = None, url: str | None = None,
                find_in_page: str | None = None, offset: int = 0,
                page_id: str | None = None) -> str:
     """Search titles, links and snippets. Defaults are user-configured. region: wt-wt (global), us-en, es-es...
-    timelimit: d/w/m/y. Use web_visit to read URLs.
+    timelimit: d/w/m/y. Use search__web_visit (if enabled) to read URLs.
     """
     if url:
         return web_visit(url, find_in_page, offset, page_id)

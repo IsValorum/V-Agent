@@ -13,7 +13,7 @@
 }
 :root:not([data-ui-style=deco]) #sidebar{border-inline-end:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) .topbar{border-bottom:1px solid var(--soft-line)!important;}
-:root:not([data-ui-style=deco]) .compose-surface{border:1px solid var(--soft-line)!important;box-shadow:0 8px 28px rgb(0 0 0 / .10);}
+:root:not([data-ui-style=deco]) .compose-surface{border:1px solid var(--soft-line)!important;box-shadow:none;}
 :root:not([data-ui-style=deco]) :is(#drawer,#composerControls,.fw,.agent-small-menu,#helpCard,#updateStack .update-card){border:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) :is(.update-more-row,.plugin-card){border:1px solid var(--soft-line)!important;}
 :root:not([data-ui-style=deco]) .plugin-card{border-radius:var(--control-radius)!important;}

@@ -1,4 +1,6 @@
 """code_check finds mistakes that parse fine and break when the code runs (they used to pass as OK)."""
+import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -8,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
 
 import code_insight  # noqa: E402
+import diagnostics  # noqa: E402
 import verify  # noqa: E402
 
 
@@ -56,6 +59,21 @@ class PythonTests(unittest.TestCase):
                 report = check(folder, 'needs.py', 'import surely_not_a_module_xyz\nprint(surely_not_a_module_xyz)\n')
         self.assertFalse(any('surely_not_a_module_xyz' in w for w in report['avisos']))
 
+    def test_missing_symbol_from_local_module_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report_missing = check(folder, 'bad.py', 'from helper import nope\nprint(nope)\n',
+                                   {'helper.py': 'def ok_fn(x):\n    return x\n'})
+        self.assertFalse(report_missing['ok'], report_missing)
+        joined = ' '.join(report_missing['errores'])
+        self.assertIn("'nope'", joined)
+        self.assertIn('ok_fn', joined)
+
+    def test_dynamic_exports_in_local_module_do_not_false_positive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = check(folder, 'use.py', 'from dyn import built\nprint(built)\n',
+                           {'dyn.py': 'def __getattr__(name):\n    return name\n'})
+        self.assertTrue(report['ok'], report)
+
 
 class WebTests(unittest.TestCase):
     def test_page_loading_a_missing_script_or_style_fails(self):
@@ -100,11 +118,58 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(code_ok), 2, code_ok)
         self.assertEqual(code_fixed, [])
 
+    def test_linked_external_script_syntax_error_fails_html_check(self):
+        if not shutil.which('node'):
+            self.skipTest('node required for linked script syntax check')
+        with tempfile.TemporaryDirectory() as folder:
+            report = check(folder, 'index.html', '<!doctype html><html><body><script src="broken.js"></script></body></html>',
+                           {'broken.js': 'const a = 1;\nconst x = ;\n'})
+        self.assertFalse(report['ok'], report)
+        joined = ' '.join(report['errores'])
+        self.assertIn('broken.js', joined)
+        self.assertIn('line 2', joined)
+        self.assertIn('const x = ;', joined)
+        self.assertIn('fs_edit', joined)
+        self.assertNotIn('fs_read and fix', joined)
+
     def test_css_url_to_a_missing_file_is_warned(self):
         with tempfile.TemporaryDirectory() as folder:
             report = check(folder, 'site.css', 'body{background:url("img/bg.png")}\n.a{background:url(data:image/png;base64,AA)}\n')
         self.assertTrue(report['ok'])
         self.assertTrue(any('img/bg.png' in w for w in report['avisos']), report['avisos'])
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_mixed_project_deduplicates_check_ids_and_detects_project_venv(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'package.json').write_text(json.dumps({'name': 'mix', 'scripts': {'test': 'node -v'}}), encoding='utf-8')
+            (root / 'pyproject.toml').write_text('[project]\nname = "mix"\n', encoding='utf-8')
+            venv_dir = root / '.venv' / ('Scripts' if sys.platform == 'win32' else 'bin')
+            venv_dir.mkdir(parents=True)
+            exe_name = 'pytest.exe' if sys.platform == 'win32' else 'pytest'
+            fake_pytest = venv_dir / exe_name
+            fake_pytest.write_text('', encoding='utf-8')
+            if sys.platform != 'win32':
+                fake_pytest.chmod(0o755)
+            info = diagnostics.inspect(root, run=False, full_access=True, root_limit=root)
+            ids = [c['id'] for c in info['checks']]
+            self.assertEqual(len(ids), len(set(ids)), ids)
+            self.assertIn('test', ids)
+            self.assertIn('test-python', ids)
+            py_test = next(c for c in info['checks'] if c['id'] == 'test-python')
+            self.assertTrue(py_test['available'], py_test)
+
+    def test_npm_script_executes_without_file_not_found_on_windows(self):
+        if not shutil.which('npm'):
+            self.skipTest('npm required')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'package.json').write_text(json.dumps({'name': 'mix', 'scripts': {'test': 'node -v'}}), encoding='utf-8')
+            res = diagnostics.inspect(root, run=True, check='test', full_access=True, root_limit=root)
+            self.assertTrue(res['executed'])
+            self.assertTrue(res['ok'], res)
+            self.assertEqual(res['exit_code'], 0)
 
 
 if __name__ == '__main__':

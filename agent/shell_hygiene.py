@@ -79,9 +79,9 @@ UNIX_EQUIVALENTS = {
     'rm': 'del FILE / rmdir /s /q DIR (cmd) or Remove-Item -Recurse (PowerShell)',
     'cp': 'copy (cmd) or Copy-Item (PowerShell)', 'mv': 'move (cmd) or Move-Item (PowerShell)',
     'touch': 'type nul > FILE (cmd) or New-Item FILE (PowerShell)', 'pwd': 'cd with no argument (cmd)',
-    'head': 'PowerShell: Get-Content FILE -TotalCount N', 'tail': 'PowerShell: Get-Content FILE -Tail N',
-    'wc': 'PowerShell: (Get-Content FILE | Measure-Object -Line).Lines', 'find': 'dir /s /b *PATTERN* (cmd); or the fs_search tool',
-    'sed': 'the fs_edit tool', 'awk': 'PowerShell, or a short python script', 'export': 'set NAME=value (cmd, same command line with &&)',
+    'head': 'shell="powershell" with Get-Content FILE -TotalCount N', 'tail': 'shell="powershell" with Get-Content FILE -Tail N',
+    'wc': 'shell="powershell" with (Get-Content FILE | Measure-Object -Line).Lines', 'find': 'dir /s /b *PATTERN* (cmd); or the fs_search tool',
+    'sed': 'the fs_edit tool', 'awk': 'shell="powershell", or a short python script', 'export': 'set NAME=value (cmd, same command line with &&)',
     'chmod': 'not needed on Windows', 'sudo': 'not available; ask the user to run it with Administrator rights',
     'bash': 'not available; this tool runs cmd or PowerShell', 'sh': 'not available; this tool runs cmd or PowerShell',
     'curl': 'curl.exe (built into Windows 10+) or the web__http_request tool', 'wget': 'curl.exe -L -o FILE URL',
@@ -145,7 +145,7 @@ def command_notes(command, shell):
     return ''.join('\n[note] ' + note for note in notes)
 
 
-def failure_hint(command, output, timed_out=False, sandboxed=False):
+def failure_hint(command, output, timed_out=False, sandboxed=False, allow_background=True):
     """One line saying what to do after a typical failure, or ''."""
     text = output or ''
     stripped = (command or '').strip()
@@ -153,8 +153,12 @@ def failure_hint(command, output, timed_out=False, sandboxed=False):
         if sandboxed:
             return ('\n[hint] The command did not finish within its time limit (partial output above). Raise timeout '
                     '(up to 300 s), or split the work into shorter commands.')
+        if not allow_background:
+            return ('\n[hint] The command did not finish within its time limit (partial output above). For servers, '
+                    'watchers and long builds, use pc__shell_run with background=true and then call pc__job(action="wait") once; '
+                    'otherwise raise timeout (up to 300 s).')
         return ('\n[hint] The command did not finish within its time limit (partial output above). For servers, '
-                'watchers and long builds, run it with background=true and then call job_wait once; otherwise raise '
+                'watchers and long builds, run it with background=true and then call pc__job(action="wait") once; otherwise raise '
                 'timeout (up to 300 s).')
     if stripped.startswith('```') or re.match(r'^[$>#]\s', stripped):
         return '\n[hint] Send only the command itself, without a prompt sign ($, >, #) or markdown fences (```).'

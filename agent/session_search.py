@@ -51,7 +51,7 @@ def chat_text(chat):
 def _query_expression(query):
     tokens = [t for t in re.findall(r'\w+', str(query or ''), re.UNICODE) if len(t) >= 2 or t.isdigit()]
     if not tokens:
-        raise ValueError('Type at least one word of two or more letters to search.')
+        raise ValueError('Type at least one word of two or more characters (or a digit) to search.')
     return ' AND '.join(f'"{token}"*' for token in tokens[:8])
 
 

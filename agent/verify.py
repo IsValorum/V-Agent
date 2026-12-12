@@ -267,7 +267,7 @@ def _css(texto, info):
         elif texto.startswith('/*', i):
             fin = texto.find('*/', i + 2)
             if fin < 0:
-                return _falla(info, 'line %d: comment /* is never closed' % linea)
+                return _falla(info, 'line %d: comment /* is never closed' % linea, texto)
             linea += texto.count('\n', i, fin)
             i = fin + 2
             continue
@@ -277,10 +277,10 @@ def _css(texto, info):
                 if texto[j] == '\\':
                     j += 1
                 elif texto[j] == '\n':
-                    return _falla(info, 'line %d: string is never closed' % linea)
+                    return _falla(info, 'line %d: string is never closed' % linea, texto)
                 j += 1
             if j >= n:
-                return _falla(info, 'line %d: string is never closed' % linea)
+                return _falla(info, 'line %d: string is never closed' % linea, texto)
             i = j + 1
             continue
         elif c in '{([':
@@ -288,16 +288,16 @@ def _css(texto, info):
         elif c in '})]':
             esperado = {'}': '{', ')': '(', ']': '['}[c]
             if not pila or pila[-1][0] != esperado:
-                return _falla(info, 'line %d: unexpected %r' % (linea, c))
+                return _falla(info, 'line %d: unexpected %r' % (linea, c), texto)
             pila.pop()
         i += 1
     if pila:
-        return _falla(info, 'line %d: %r is never closed' % (pila[-1][1], pila[-1][0]))
+        return _falla(info, 'line %d: %r is never closed' % (pila[-1][1], pila[-1][0]), texto)
     return {'ok':True,'checked':True,'errores':[],'avisos':[],'info':info}
 
 
-def _falla(info, mensaje):
-    return {'ok':False,'checked':True,'errores':[mensaje],'avisos':[],'info':info}
+def _falla(info, mensaje, texto=None):
+    return {'ok':False,'checked':True,'errores':[_placed(mensaje, texto) if texto else mensaje],'avisos':[],'info':info}
 
 
 def _powershell(texto, info):
@@ -323,7 +323,7 @@ def _powershell(texto, info):
             return {'ok':None,'checked':False,'errores':[],'avisos':['PowerShell parser did not finish: %s' % error],'info':info}
     if result.returncode != 0 and not result.stdout.strip():
         return {'ok':None,'checked':False,'errores':[],'avisos':[(result.stderr or 'PowerShell parser failed.')[:300]],'info':info}
-    errores = [line for line in result.stdout.splitlines() if line.strip()]
+    errores = [_placed(line, texto) for line in result.stdout.splitlines() if line.strip()]
     return {'ok':not errores,'checked':True,'errores':errores[:8],'avisos':[],'info':info}
 
 
@@ -387,7 +387,7 @@ def _externo(texto, ruta, info):
         avisos = [salida[:600]] if salida and not fallo and programa != 'gofmt' else []
         return {'ok':not fallo,'checked':True,'errores':[salida[:1200] or 'Check failed.'] if fallo else [],'avisos':avisos,'info':info}
     nombres = ', '.join(sorted({programa for programa, _ in EXTERNOS[extension]}))
-    why = 'Not compiled: install %s for a definitive check of %s files.' % (nombres, extension)
+    why = 'Not compiled (%s is not installed on this PC); %s files could not be definitively checked.' % (nombres, extension)
     if syntax_fallback.supported(ruta):
         return _generico(texto, ruta, info, why)
     return {'ok':None,'checked':False,'errores':[],'avisos':[why],'info':info}
@@ -403,7 +403,7 @@ def _java(texto, ruta, info):
     import subprocess, tempfile
     javac = shutil.which('javac')
     if not javac:
-        return _generico(texto, ruta, info, 'Not compiled: install a JDK (javac) for a definitive check of .java files.')
+        return _generico(texto, ruta, info, 'Not compiled (javac / JDK is not installed on this PC); .java files could not be definitively checked.')
     with tempfile.TemporaryDirectory(prefix='val-java-') as folder:
         source = Path(folder) / Path(ruta).name
         source.write_text(texto, encoding='utf-8')
@@ -420,8 +420,16 @@ def _java(texto, ruta, info):
 def verificar_archivo(ruta):
     try:
         text = Path(ruta).read_text(encoding='utf-8-sig', errors='strict')
+    except FileNotFoundError:
+        return {'ok':False,'checked':False,'errores':[f'File not found: {ruta}'],'avisos':[],'info':{}}
+    except PermissionError:
+        return {'ok':False,'checked':False,'errores':[f'Permission denied reading file: {ruta}'],'avisos':[],'info':{}}
+    except IsADirectoryError:
+        return {'ok':False,'checked':False,'errores':[f'Path is a directory, not a file: {ruta}'],'avisos':[],'info':{}}
+    except UnicodeDecodeError as error:
+        return {'ok':False,'checked':False,'errores':[f'File is not valid UTF-8 text: {error.reason}'],'avisos':[],'info':{}}
     except (OSError, UnicodeError) as error:
-        return {'ok':False,'checked':False,'errores':[str(error)],'avisos':[],'info':{}}
+        return {'ok':False,'checked':False,'errores':[type(error).__name__],'avisos':[],'info':{}}
     result = verificar_contenido(text, ruta)
     result['info'].update(ruta=str(ruta), chars=len(text))
     from verification_evidence import evidence

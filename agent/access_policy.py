@@ -201,7 +201,7 @@ class AccessPolicy:
             inside = False
         if not inside:
             raise AccessDenied(f'Sandbox: "{value}" is outside the working folder ({self.root}). '
-                               f'Enable "Toda la PC" (Full-PC access) in the interface to work outside it.')
+                               f'Enable Full-PC access in the interface to work outside it.')
         self._check_links(candidate)
         return candidate
 
@@ -224,6 +224,11 @@ class AccessPolicy:
             core_lock.check_read(source) if args.get('action') == 'stat' else core_lock.check_write(source)
             if args.get('destination'):core_lock.check_write(self.path(args.get('destination'), full_access))
         elif name == 'file_history' and args.get('revision'):
-            core_lock.check_write(self.path(args.get('path'), full_access))
+            src_path = self.path(args.get('path'), full_access)
+            if args.get('destination'):
+                core_lock.check_read(src_path)
+                core_lock.check_write(self.path(args.get('destination'), full_access, 'destination'))
+            else:
+                core_lock.check_write(src_path)
         # shell_run is permitted here only because the worker itself enforces
         # the verified OS-isolated runner when no full-access key is present.

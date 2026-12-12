@@ -29,9 +29,9 @@ TOOLS = [
          'action': {'type': 'string', 'enum': ['list', 'add', 'replace', 'remove']},
          'target': {'type': 'string', 'enum': ['memory', 'profile']},
          'text': {'type': 'string'},
-         'old_text': {'type': 'string'}}, 'required': ['action', 'target']}},
+         'old_text': {'type': 'string'}}, 'required': ['action']}},
     {'name': 'search_sessions',
-     'description': ('Search the user\'s past conversations by words (full text). Returns id, title, date '
+     'description': ('Search the user\'s past conversations by words (full text). Returns id, title, ts (timestamp) '
                      'and a snippet; read one with memory__read_session before answering from it.'),
      'inputSchema': {'type': 'object', 'properties': {
          'query': {'type': 'string'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}},

@@ -7,7 +7,7 @@ admin helper and are out of scope for this basic layer.
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 import atexit
 import ctypes
 from ctypes import wintypes
@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from pydantic import Field
 from PIL import ImageGrab
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -338,14 +339,14 @@ def _screenshot() -> dict:
     return {"ok": True, "path": str(path), "width": image.width, "height": image.height,
             "screen_origin": [left, top], "active": _active_window(),
             "ocr": _located_text(result, left, top),
-            **({"note": "Each OCR line ends with [x,y]: the screen point at its centre, ready for mouse_click."}
+            **({"note": "Each OCR line ends with [x,y]: the screen point at its centre, ready for computer__mouse(action='click', x=..., y=...)."}
                if result["lines"] else {})}
 
 
 @mcp.tool(annotations=READ)
 def screen_capture() -> str:
     """Capture the full desktop as PNG (saved under data/screenshots) and return the active window and the OCR text,
-    each line followed by [x,y], the screen point at its centre to use with mouse_click."""
+    each line followed by [x,y], the screen point at its centre to use with computer__mouse(action='click')."""
     return json.dumps(_screenshot(), ensure_ascii=False)
 
 
@@ -408,7 +409,7 @@ def window_focus(title_contains: str) -> str:
 
     user32.EnumWindows(callback, 0)
     if not found:
-        raise ValueError(f"No visible window title contains {title_contains!r}. Call window_list to see the open windows.")
+        raise ValueError(f"No visible window title contains {title_contains!r}. Call computer__window(action='list') to see open windows.")
     hwnd, title = found[0]
     for attempt in range(2):
         user32.ShowWindow(hwnd, 9)
@@ -436,7 +437,7 @@ def window_focus(title_contains: str) -> str:
 
 @mcp.tool(annotations=WRITE)
 def mouse_move(x: int, y: int) -> str:
-    """Move the mouse to absolute screen coordinates (physical pixels, as screen_capture reports them)."""
+    """Move the mouse to absolute screen coordinates (physical pixels, as computer__screen_capture reports them)."""
     if not user32.SetCursorPos(int(x), int(y)):
         raise OSError("SetCursorPos failed (desktop may be locked, disconnected, or blocked).")
     return json.dumps({"ok": True, "x": int(x), "y": int(y)})
@@ -444,7 +445,7 @@ def mouse_move(x: int, y: int) -> str:
 
 @mcp.tool(annotations=WRITE)
 def mouse_click(x: int, y: int, button: Literal["left", "right", "middle"] = "left", clicks: int = 1) -> str:
-    """Click at absolute screen coordinates (physical pixels; the [x,y] after an OCR line of screen_capture)."""
+    """Click at absolute screen coordinates (physical pixels; the [x,y] after an OCR line of computer__screen_capture)."""
     count = int(clicks)
     if not 1 <= count <= 3:
         raise ValueError("clicks must be between 1 and 3.")
@@ -553,6 +554,60 @@ def keyboard_key(keys: str) -> str:
             except OSError:
                 pass
     return json.dumps({"ok": True, "keys": keys}, ensure_ascii=False)
+
+
+@mcp.tool(annotations=WRITE)
+def window(
+    action: Annotated[Literal["list", "focus"], Field(description="Operation: list open windows, or focus a window matching title_contains.")] = "list",
+    title_contains: Annotated[str, Field(description="Substring of the window title to focus (required for action='focus').")] = "",
+    limit: Annotated[int, Field(description="Max windows to list (used for action='list').")] = 40,
+) -> str:
+    """List visible windows or focus one by title substring. action: list=list windows, focus=bring matching window to foreground."""
+    act = str(action or "list").strip().lower()
+    if act == "list":
+        return window_list(limit=limit)
+    if act == "focus":
+        return window_focus(title_contains=title_contains)
+    raise ValueError(f"Invalid window action {act!r}; valid actions are: list, focus.")
+
+
+@mcp.tool(annotations=WRITE)
+def mouse(
+    action: Annotated[Literal["click", "move", "scroll"], Field(description="Operation: click, move, or scroll.")] = "click",
+    x: Annotated[int | None, Field(description="Physical pixel X coordinate (required for click and move).")] = None,
+    y: Annotated[int | None, Field(description="Physical pixel Y coordinate (required for click and move).")] = None,
+    button: Annotated[Literal["left", "right", "middle"], Field(description="Mouse button for action='click'.")] = "left",
+    clicks: Annotated[int, Field(description="Number of clicks for action='click' (1-3).")] = 1,
+    amount: Annotated[int | None, Field(description="Wheel scroll delta: positive=up, negative=down, e.g. 120 or -120 (required for action='scroll').")] = None,
+) -> str:
+    """Control the desktop mouse in physical screen pixels (the [x,y] from computer__screen_capture OCR).
+    action: click=click at x,y (button, clicks); move=move cursor to x,y; scroll=scroll wheel by amount (positive up, negative down, e.g. 120 or -120)."""
+    act = str(action or "click").strip().lower()
+    if act == "scroll":
+        if amount is None:
+            raise ValueError("amount is required for mouse(action='scroll') (e.g. 120 up or -120 down).")
+        return mouse_scroll(amount=amount)
+    if act in ("click", "move"):
+        if x is None or y is None:
+            raise ValueError(f"x and y coordinates are required for mouse(action={act!r}).")
+        return mouse_click(x=x, y=y, button=button, clicks=clicks) if act == "click" else mouse_move(x=x, y=y)
+    raise ValueError(f"Invalid mouse action {act!r}; valid actions are: click, move, scroll.")
+
+
+@mcp.tool(annotations=WRITE)
+def keyboard(
+    action: Annotated[Literal["type", "key"], Field(description="Operation: type verbatim text, or key for shortcut/key press.")] = "type",
+    text: Annotated[str, Field(description="Text to type verbatim (required for action='type').")] = "",
+    keys: Annotated[str, Field(description="Key or combo like Enter, Tab, Ctrl+L, Alt+F4 (required for action='key').")] = "",
+) -> str:
+    """Type Unicode text or press a key/shortcut into the focused window.
+    action: type=type text verbatim; key=press a key or combo in keys (Enter, Tab, Ctrl+L, Alt+F4)."""
+    act = str(action or "type").strip().lower()
+    if act == "type":
+        return keyboard_type(text=text)
+    if act == "key":
+        return keyboard_key(keys=keys)
+    raise ValueError(f"Invalid keyboard action {act!r}; valid actions are: type, key.")
 
 
 if __name__ == "__main__":

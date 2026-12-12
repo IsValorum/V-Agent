@@ -496,6 +496,210 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
             self.assertFalse(by_name['hf__hf_cli']['truncated'])
             self.assertFalse(by_name['pc__shell_run']['truncated'])
 
+    def test_llm_facing_outputs_are_english_and_redirections_accurate(self):
+        import agent
+        import agent_resilience
+        import code_insight
+        import file_versions
+        import mcp_prompt
+        import os
+        import render_check
+        import shell_hygiene
+        import shutil
+        import skills_store
+
+        # 1. render_check, access_policy, file_versions, skills_store use English without invalid redirections
+        self.assertIn('sandboxed iframe', render_check.PISTA_VISTA_PREVIA)
+        self.assertNotIn('aisla la pagina', render_check.PISTA_VISTA_PREVIA.lower())
+        with tempfile.TemporaryDirectory() as tmp:
+            pol = AccessPolicy(tmp)
+            outside = str(Path(tmp).parent / 'outside.txt')
+            with self.assertRaises(Exception) as ctx:
+                pol.path(outside, False)
+            self.assertNotIn('Toda la PC', str(ctx.exception))
+            self.assertIn('Full-PC access', str(ctx.exception))
+            fv = file_versions.FileVersions(Path(tmp) / 'v.sqlite3')
+            with self.assertRaises(ValueError) as fv_err:
+                fv.restore(Path(tmp) / 'missing.py', tmp)
+            self.assertNotIn('No hay una', str(fv_err.exception))
+            skill_dir = Path(tmp) / 'skills' / 'demo'
+            skill_dir.mkdir(parents=True)
+            (skill_dir / 'SKILL.md').write_text('---\nname: demo\ndescription: x\n---\n' + ('a' * 17000), encoding='utf-8')
+            viewed = skills_store.view('demo', data_dir=tmp)
+            self.assertNotIn('open the file', viewed['content'])
+
+        # 2. console timeout points to pc__shell_run rather than console(background=true)
+        hint_console = shell_hygiene.failure_hint('npm test', '', timed_out=True, allow_background=False)
+        self.assertIn('pc__shell_run', hint_console)
+        self.assertIn('background=true', hint_console)
+
+        # 3. code_check exposes English keys ('errors', 'warnings') and subfolder linked script paths
+        if shutil.which('node'):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sub = root / 'sub'
+                sub.mkdir()
+                (sub / 'broken.js').write_text('const a = ;\n', encoding='utf-8')
+                (sub / 'index.html').write_text('<!doctype html><html><body><script src="broken.js"></script></body></html>', encoding='utf-8')
+                out = json.loads(pc_mcp.call('code_check', {'path': 'sub/index.html'}, policy=AccessPolicy(root)))
+                self.assertIn('errors', out)
+                self.assertIn('warnings', out)
+                self.assertNotIn('errores', out)
+                self.assertNotIn('avisos', out)
+                self.assertIn('broken.js', out['errors'][0])
+                self.assertIn('fs_edit', out['next_step'])
+                self.assertIn(str(sub / 'broken.js'), out['errors'][0])
+                old_cwd = Path.cwd()
+                try:
+                    os.chdir(root)
+                    errs, _ = code_insight.html((sub / 'index.html').read_text(), 'sub/index.html', [])
+                finally:
+                    os.chdir(old_cwd)
+                self.assertIn('sub/broken.js', errs[0])
+
+        # 4. _shorten_old uses line + end_line (never lines) and checks enabled tools; _tool_rule skips fs_write when off
+        msgs = [{'role': 'tool', 'content': 'X' * 1500}, {'role': 'assistant', 'content': 'ok'}]
+        short_no_fs, _ = agent_resilience._shorten_old(msgs, 1, tools=[])
+        self.assertNotIn('fs_read', short_no_fs[0]['content'])
+        short_with_fs, _ = agent_resilience._shorten_old(msgs, 1, tools=[{'function': {'name': 'pc__fs_read'}}])
+        self.assertIn('line and end_line', short_with_fs[0]['content'])
+        self.assertNotIn('line and lines', short_with_fs[0]['content'])
+
+        rule_no_fs = agent._tool_rule({'save', 'http_request'}, False)
+        self.assertNotIn('file tools', rule_no_fs.lower())
+        rule_defer = agent._tool_rule({'search', 'call'}, False)
+        self.assertIn('tools__search', rule_defer)
+
+        # 5. mcp_prompt guards cross-tool references when sibling tools are disabled
+        search_tool = {'type': 'function', 'function': {'name': 'search__web_search', 'description': 'orig', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'region': {'type': 'string'}, 'timelimit': {'type': 'string'}}, 'required': ['query']}}}
+        compacted = mcp_prompt.compact_tools([search_tool])[0]['function']
+        self.assertNotIn('web_visit', compacted['description'])
+        with self.assertRaises(ValueError) as search_err:
+            mcp_prompt.check_search_arguments('search__web_search', {'url': 'https://example.com'}, {'search__web_search'})
+        self.assertNotIn('web_visit', str(search_err.exception))
+
+        # 6. file_history destination restores prior revision without overwriting current edits;
+        #    clean HTML code_check surfaces runtime_note; browser text truncation avoids text->text loop.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pol = AccessPolicy(root)
+            pc_mcp.call('fs_write', {'path': 'page.html', 'content': '<!doctype html><html><body>v1</body></html>'}, policy=pol)
+            pc_mcp.call('fs_write', {'path': 'page.html', 'content': '<!doctype html><html><body>v2</body></html>'}, policy=pol)
+            hist = json.loads(pc_mcp.call('file_history', {'path': 'page.html'}, policy=pol))
+            rev = hist['versions'][0]['id']
+            branched = json.loads(pc_mcp.call('file_history', {'path': 'page.html', 'revision': rev, 'destination': 'page_2.html'}, policy=pol))
+            self.assertTrue(branched['copied_to_new_file'])
+            self.assertIn('v2', (root / 'page.html').read_text(encoding='utf-8'))
+            self.assertIn('v1', (root / 'page_2.html').read_text(encoding='utf-8'))
+            clean_html = json.loads(pc_mcp.call('code_check', {'path': 'page.html'}, policy=pol))
+            self.assertIn('pc__web_render', clean_html['runtime_note'])
+        fmt_text = pc_mcp._format_browser_snapshot({'title': 'T', 'url': 'https://a.test', 'text': 'X' * 20000, 'items': []}, 12000, action='text')
+        self.assertNotIn("use action='text'", fmt_text)
+        self.assertIn("action='eval'", fmt_text)
+
+    def test_fs_manage_harness_case_rename_exdev_history_and_conflicts(self):
+        import errno
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pol = AccessPolicy(root)
+            # 1. Case-only file & folder renames update actual disk casing on Windows/POSIX
+            (root / 'notes.txt').write_text('hello', encoding='utf-8')
+            pc_mcp.call('fs_manage', {'action': 'move', 'path': 'notes.txt', 'destination': 'NOTES.txt'}, policy=pol)
+            names = [p.name for p in root.iterdir()]
+            self.assertIn('NOTES.txt', names)
+            self.assertNotIn('notes.txt', names)
+
+            (root / 'folder').mkdir()
+            (root / 'folder' / 'a.txt').write_text('a', encoding='utf-8')
+            pc_mcp.call('fs_manage', {'action': 'move', 'path': 'folder', 'destination': 'Folder'}, policy=pol)
+            self.assertIn('Folder', [p.name for p in root.iterdir()])
+
+            # 2. Moving over an existing file preserves overwritten file's previous version in file_history
+            (root / 'src.txt').write_text('new body', encoding='utf-8')
+            (root / 'dst.txt').write_text('old dst body', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'overwrite=true'):
+                pc_mcp.call('fs_manage', {'action': 'move', 'path': 'src.txt', 'destination': 'dst.txt'}, policy=pol)
+            pc_mcp.call('fs_manage', {'action': 'move', 'path': 'src.txt', 'destination': 'dst.txt', 'overwrite': True}, policy=pol)
+            self.assertEqual((root / 'dst.txt').read_text(encoding='utf-8'), 'new body')
+            self.assertFalse((root / 'src.txt').exists())
+            hist = json.loads(pc_mcp.call('file_history', {'path': 'dst.txt'}, policy=pol))
+            self.assertTrue(any('old dst body' in v.get('preview', '') for v in hist['versions']))
+
+            # 3. Cross-device move (EXDEV) falls back to staged copy + atomic replace + unlink
+            (root / 'cross.txt').write_text('cross drive', encoding='utf-8')
+            real_replace = os.replace
+            calls = {'n': 0}
+            def exdev_once(a, b):
+                calls['n'] += 1
+                if calls['n'] == 1:
+                    raise OSError(errno.EXDEV, 'Cross-device link')
+                return real_replace(a, b)
+            with patch('os.replace', side_effect=exdev_once):
+                pc_mcp.call('fs_manage', {'action': 'move', 'path': 'cross.txt', 'destination': 'moved_cross.txt'}, policy=pol)
+            self.assertFalse((root / 'cross.txt').exists())
+            self.assertEqual((root / 'moved_cross.txt').read_text(encoding='utf-8'), 'cross drive')
+
+            # 4. Empty directory copies without recursive=true; non-empty requires recursive=true; dir overwrites file cleanly
+            (root / 'empty_dir').mkdir()
+            pc_mcp.call('fs_manage', {'action': 'copy', 'path': 'empty_dir', 'destination': 'empty_copy'}, policy=pol)
+            self.assertTrue((root / 'empty_copy').is_dir())
+            (root / 'replace_me').write_text('file', encoding='utf-8')
+            pc_mcp.call('fs_manage', {'action': 'move', 'path': 'empty_copy', 'destination': 'replace_me', 'overwrite': True}, policy=pol)
+            self.assertTrue((root / 'replace_me').is_dir())
+
+            # 5. Passing action='rename' or omitting destination gives exact actionable errors
+            with self.assertRaisesRegex(ValueError, "action='move'"):
+                pc_mcp.call('fs_manage', {'action': 'rename', 'path': 'dst.txt', 'destination': 'x.txt'}, policy=pol)
+            with self.assertRaisesRegex(ValueError, 'destination is required'):
+                pc_mcp.call('fs_manage', {'action': 'move', 'path': 'dst.txt'}, policy=pol)
+
+    def test_consolidated_action_tools_reduce_saturation_and_keep_approvals(self):
+        from agent_profiles import distinct_tools
+        from tool_approvals import needs_approval
+        import admin_mcp
+        import computer_mcp
+        import skills_mcp
+        import skills_store
+
+        def fake_tool(name):
+            return {'type': 'function', 'function': {'name': name, 'description': name, 'parameters': {'type': 'object', 'properties': {}}}}
+
+        raw = [fake_tool(n) for n in (
+            'pc__job', 'pc__job_wait', 'pc__job_status', 'pc__job_list', 'pc__job_stop',
+            'admin__admin', 'admin__start', 'admin__status', 'admin__run', 'admin__stop',
+            'skills__skill', 'skills__list', 'skills__view', 'skills__save',
+            'computer__window', 'computer__window_list', 'computer__window_focus',
+            'computer__mouse', 'computer__mouse_click', 'computer__mouse_move', 'computer__mouse_scroll',
+            'computer__keyboard', 'computer__keyboard_type', 'computer__keyboard_key',
+        )]
+        kept = [t['function']['name'] for t in distinct_tools(raw)]
+        self.assertEqual(kept, ['pc__job', 'admin__admin', 'skills__skill', 'computer__window', 'computer__mouse', 'computer__keyboard'])
+
+        # Execution & validation on unified action tools
+        self.assertEqual(json.loads(pc_mcp.call('job', {'action': 'list'}, full_access=True, policy=AccessPolicy(Path.cwd()))), [])
+        with self.assertRaisesRegex(ValueError, 'job_id is required'):
+            pc_mcp.call('job', {'action': 'wait'}, full_access=True, policy=AccessPolicy(Path.cwd()))
+        self.assertTrue(json.loads(admin_mcp.admin(action='status'))['ok'])
+        with self.assertRaisesRegex(ValueError, 'x and y'):
+            computer_mcp.mouse(action='click')
+        with self.assertRaisesRegex(ValueError, 'amount cannot be 0'):
+            computer_mcp.mouse(action='scroll', amount=0)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(skills_store, 'DATA_ROOT', Path(tmp)):
+            self.assertEqual(skills_mcp.call('skill', {'action': 'list'}), {'skills': []})
+            skills_mcp.call('skill', {'action': 'save', 'name': 'demo', 'description': 'd', 'content': 'step 1'})
+            self.assertIn('step 1', skills_mcp.call('skill', {'action': 'view', 'name': 'demo'})['content'])
+
+        # Approval boundaries stay strict per action
+        self.assertFalse(needs_approval('auto', 'skills__skill', {'action': 'view'}, 'balanced', False))
+        self.assertTrue(needs_approval('auto', 'skills__skill', {'action': 'save'}, 'balanced', False))
+        self.assertFalse(needs_approval('auto', 'pc__job', {'action': 'list'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'pc__job', {'action': 'stop'}, 'balanced', True))
+        self.assertFalse(needs_approval('auto', 'admin__admin', {'action': 'status'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'admin__admin', {'action': 'run'}, 'balanced', True))
+        self.assertFalse(needs_approval('auto', 'computer__window', {'action': 'list'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'computer__window', {'action': 'focus'}, 'balanced', True))
+
 
 if __name__ == '__main__':
     unittest.main()

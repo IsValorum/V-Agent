@@ -9,6 +9,17 @@ for stream in (sys.stdin, sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8')
 
 TOOLS = [
+    {'name': 'skill',
+     'description': ('List, view, or save reusable local skills (SKILL.md procedures). '
+                     'action="list": list skill names and short descriptions; '
+                     'action="view": read one skill\'s full steps (requires name); '
+                     'action="save": create/update a skill (requires name and content, optional one-line description).'),
+     'inputSchema': {'type': 'object', 'properties': {
+         'action': {'type': 'string', 'enum': ['list', 'view', 'save'], 'default': 'list'},
+         'name': {'type': 'string', 'description': 'Lowercase skill name (e.g. "release-checklist"); required for view/save.'},
+         'description': {'type': 'string', 'description': 'One-line summary (optional for save).'},
+         'content': {'type': 'string', 'description': 'Markdown procedure steps (required for save).'}},
+         'required': ['action']}},
     {'name': 'list',
      'description': ('List the user\'s skills: short procedures saved for specific tasks, each with a name and '
                      'a one-line description. Load one with skills__view when it matches what you are about to do.'),
@@ -30,6 +41,15 @@ TOOLS = [
 
 def call(name, args):
     args = args or {}
+    if name == 'skill':
+        action = str(args.get('action') or 'list').strip().lower()
+        if action == 'list':
+            return {'skills': list_skills()}
+        if action == 'view':
+            return view(args.get('name'))
+        if action == 'save':
+            return save(args.get('name'), args.get('description'), args.get('content'))
+        raise ValueError(f'Invalid skill action {action!r}; valid actions are: list, view, save.')
     if name == 'list':
         return {'skills': list_skills()}
     if name == 'view':

@@ -81,7 +81,7 @@ def _url(value: str, allow_private: bool) -> str:
             elif entry:
                 _DNS_CACHE.pop(cache_key, None)
         if cached_public is False:
-            raise ValueError("Only public URLs are allowed; pass allow_private=true for localhost/LAN.")
+            raise ValueError("Only public URLs are allowed; pass allow_private=true for localhost/LAN (requires Full-PC access).")
         if cached_public is None:
             import ipaddress
             import socket
@@ -97,7 +97,7 @@ def _url(value: str, allow_private: bool) -> str:
                     _DNS_CACHE.clear()
                 _DNS_CACHE[cache_key] = (now + _DNS_TTL_S, is_public)
             if not is_public:
-                raise ValueError("Only public URLs are allowed; pass allow_private=true for localhost/LAN.")
+                raise ValueError("Only public URLs are allowed; pass allow_private=true for localhost/LAN (requires Full-PC access).")
     return parsed.geturl()
 
 
@@ -281,13 +281,13 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
             text_like = _is_text_response(raw, content_type)
             if save_path:
                 if byte_truncated:
-                    raise ValueError(f"Response exceeded {max_bytes} bytes before save; use download or increase max_bytes.")
+                    raise ValueError(f"Response exceeded {max_bytes} bytes before save; use web__download (if enabled) or increase max_bytes up to 100000000.")
                 destination = _target(save_path, _fallback_name(response.url, "response.bin"), download_dir)
                 destination.write_bytes(raw)
                 saved = str(destination)
             elif fmt == "auto" and not ext and not text_like:
                 if byte_truncated:
-                    raise ValueError(f"Binary response exceeded {max_bytes} bytes before auto-save; use download or increase max_bytes.")
+                    raise ValueError(f"Binary response exceeded {max_bytes} bytes before auto-save; use web__download (if enabled) or increase max_bytes up to 100000000.")
                 destination = _target(None, _fallback_name(response.url, "response.bin"), download_dir)
                 destination.write_bytes(raw)
                 saved = str(destination)

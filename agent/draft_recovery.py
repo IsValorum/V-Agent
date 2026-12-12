@@ -7,12 +7,12 @@ from pathlib import Path
 def extract_file(snapshot):
     args = snapshot.get('args') or {}
     if isinstance(args.get('content'), str):
-        return args.get('path') or 'archivo.txt', args['content'], True
+        return args.get('path') or 'file.txt', args['content'], True
     raw = snapshot.get('raw') or ''
     from tool_markup import complete_draft_call
     decoded = complete_draft_call(raw, {'pc__fs_write': {}})
     if decoded and isinstance(decoded[1].get('content'), str):
-        return decoded[1].get('path') or 'archivo.txt', decoded[1]['content'], True
+        return decoded[1].get('path') or 'file.txt', decoded[1]['content'], True
     # A stopped JSON string: keep only complete decoded characters. Never invent
     # missing escapes, closing HTML or the rest of the program.
     match = re.search(r'"content"\s*:\s*"', raw)
@@ -44,7 +44,7 @@ def extract_file(snapshot):
         if not complete and content and 0xD800 <= ord(content[-1]) <= 0xDBFF:
             content = content[:-1]
         path = re.search(r'"path"\s*:\s*("(?:[^"\\]|\\.)*")', raw)
-        return json.loads(path[1]) if path else 'archivo.html', content, complete
+        return json.loads(path[1]) if path else 'file.html', content, complete
     match = re.search(r'<parameter=content>\r?\n?', raw)
     if match:
         tail = raw[match.end():]
@@ -53,7 +53,7 @@ def extract_file(snapshot):
         if closed and text.endswith('\n'):
             text = text[:-1]
         path = re.search(r'<parameter=path>\s*(.*?)\s*</parameter>', raw, re.S)
-        return (path[1].strip() if path else '') or 'archivo.html', text, closed
+        return (path[1].strip() if path else '') or 'file.html', text, closed
     return None
 
 
@@ -86,7 +86,7 @@ def resume_draft(workspace, draft_id=None):
     if not found:
         raise ValueError('No recoverable file draft found in this conversation.')
     snapshot, (name, content, complete) = found
-    filename = re.sub(r'[^\w. -]', '_', Path(str(name).replace('\\', '/')).name)[:100] or 'archivo.txt'
+    filename = re.sub(r'[^\w. -]', '_', Path(str(name).replace('\\', '/')).name)[:100] or 'file.txt'
     relative = 'recuperados/' + snapshot['id'] + '-' + filename
     target = workspace.path(relative)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -100,4 +100,4 @@ def resume_draft(workspace, draft_id=None):
             'chars': len(text),
             'lines': (text.count('\n') + 1) if text else 0,
             'note': 'Continue working on this file; copy/edit only what is needed with pc__fs_copy and pc__fs_edit to produce the final target file (' + filename + ').' if complete else
-                    'Generation interrupted: this file contains only the partial prefix received so far. Copy it with pc__fs_copy(desde=' + repr(relative) + ', destino=' + repr(filename) + ', modo="nuevo") and inspect/complete the cut ending with pc__fs_edit instead of rewriting from scratch.'}
+                    'Generation interrupted: this file contains only the partial prefix received so far. Copy it with pc__fs_copy(source=' + repr(relative) + ', destination=' + repr(filename) + ', mode="new") and inspect/complete the cut ending with pc__fs_edit instead of rewriting from scratch.'}

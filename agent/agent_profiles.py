@@ -8,15 +8,15 @@ PROFILES={
 LIGHT_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
  'web_render','draft_resume','file_history','code_check','project_map','sys_info','console','shell_run',
- 'save','search_sessions','read_session','list','view',
+ 'save','search_sessions','read_session','skill','list','view',
 }
 # Text only: a conversation that may look things up on the web and remember its own notes (no files, shell or other MCPs).
-TEXT_TOOLS={'web_search','web_visit','save','search_sessions','read_session','list','view'}
+TEXT_TOOLS={'web_search','web_visit','save','search_sessions','read_session','skill','list','view'}
 ALL_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
  'web_render','draft_resume','file_history','code_check','project_map','browser',
- 'http_request','download','job_wait','job_status','job_list','job_stop','start','status','run','stop','screen_capture','ocr_image','window_list','window_focus','mouse_move','mouse_click','mouse_scroll','keyboard_type','keyboard_key','open','navigate','snapshot','text','click','fill','press','evaluate','wait','screenshot','cookies','network','browser_console','browser_download','tabs','close',
- 'sys_info','hf_account','hf_cli','hf_transfer','save','search_sessions','read_session','list','view',
+ 'http_request','download','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key','open','navigate','snapshot','text','click','fill','press','evaluate','wait','screenshot','cookies','network','browser_console','browser_download','tabs','close',
+ 'sys_info','hf_account','hf_cli','hf_transfer','save','search_sessions','read_session','skill','list','view',
 }
 def normalize(value):return value if value in PROFILES else 'balanced'
 def filter_enabled(enabled,profile,full_access):
@@ -26,8 +26,8 @@ def filter_enabled(enabled,profile,full_access):
     if mode=='advanced':
         result=set(enabled)
         # A profile permits capabilities, but never enables an MCP by itself.
-        if full_access and 'shell_run' in enabled:result.update({'job_wait','job_status','job_list','job_stop'})
-        if not full_access:result.difference_update({'console','job_wait','job_status','job_list','job_stop','start','status','run','stop','screen_capture','ocr_image','window_list','window_focus','mouse_move','mouse_click','mouse_scroll','keyboard_type','keyboard_key'})
+        if full_access and 'shell_run' in enabled:result.update({'job','job_wait','job_status','job_list','job_stop'})
+        if not full_access:result.difference_update({'console','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
         return result
     return set(enabled)
 def external_allowed(profile,full_access):
@@ -37,7 +37,14 @@ def tools_for_profile(tools,profile):
     return tools
 
 def distinct_tools(tools):
-    """Hide exact aliases from discovery; existing routes/history remain intact."""
+    """Hide redundant split/alias tools when a unified tool or primary tool is present; backend routes stay intact."""
     names={item['function']['name'] for item in tools}
-    redundant={'autobrowser__navigate'} if 'autobrowser__open' in names else set()
+    redundant=set()
+    if 'autobrowser__open' in names:redundant.add('autobrowser__navigate')
+    if 'pc__job' in names:redundant.update({'pc__job_wait','pc__job_status','pc__job_list','pc__job_stop'})
+    if 'admin__admin' in names:redundant.update({'admin__start','admin__status','admin__run','admin__stop'})
+    if 'skills__skill' in names:redundant.update({'skills__list','skills__view','skills__save'})
+    if 'computer__window' in names:redundant.update({'computer__window_list','computer__window_focus'})
+    if 'computer__mouse' in names:redundant.update({'computer__mouse_click','computer__mouse_move','computer__mouse_scroll'})
+    if 'computer__keyboard' in names:redundant.update({'computer__keyboard_type','computer__keyboard_key'})
     return [item for item in tools if item['function']['name'] not in redundant]

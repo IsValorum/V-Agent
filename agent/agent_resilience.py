@@ -111,7 +111,7 @@ def chars(messages, tools=None):
 CHARS_PER_TOKEN = 3.0
 
 
-def _shorten_old(messages, keep_last, calls_everywhere=False):
+def _shorten_old(messages, keep_last, calls_everywhere=False, tools=None):
     """Cut long tool outputs and long file contents in calls, except in the last `keep_last` messages.
 
     The system message and every user message stay whole; so does the shape of each call/result pair
@@ -122,6 +122,9 @@ def _shorten_old(messages, keep_last, calls_everywhere=False):
     out = copy.deepcopy(messages)
     limit = max(0, len(out) - keep_last)
     removed = 0
+    enabled = {((t.get('function') or {}).get('name') or '') for t in (tools or [])}
+    has_fs_tools = bool(enabled & {'pc__fs_read', 'pc__fs_search', 'fs_read', 'fs_search'})
+    fs_hint = ' (pc__fs_read with line and end_line, or pc__fs_search for the text you need)' if has_fs_tools else ''
     for i in range(len(out)):
         message = out[i]
         role = message.get('role')
@@ -133,8 +136,7 @@ def _shorten_old(messages, keep_last, calls_everywhere=False):
             # sent Ling Tiny back to the same full read, which was shortened again (2026-12-07): ask for a part.
             message['content'] = (text[:500] + '\n[... older tool output shortened: %d characters removed from the middle '
                                   'to keep the conversation within the model\'s context. Repeating the same call brings back the same long '
-                                  'output; to see the missing part, ask for just that part (fs_read with line and '
-                                  'lines, or fs_search for the text you need).]\n' % (len(text) - 700) + text[-200:])
+                                  'output; to see the missing part, ask for just that part%s.]\n' % (len(text) - 700, fs_hint) + text[-200:])
             removed += len(text) - 700
         elif role == 'assistant':
             for call in message.get('tool_calls') or []:
@@ -191,7 +193,7 @@ def fit(messages, window_tokens, *, tools=None, archive=None, force=False):
                 # Already inside the window: the latest call stays whole (the model copies from it for fs_edit).
                 # The last pass is for a latest step that alone does not fit, not for reaching the safety margin.
                 break
-            shortened, removed = _shorten_old(current, keep, everywhere)
+            shortened, removed = _shorten_old(current, keep, everywhere, tools=tools)
             if target and chars(shortened, tools) <= target:
                 break
         current = shortened

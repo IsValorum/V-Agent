@@ -749,7 +749,7 @@ def click(selector: str) -> str:
         before_url = page.evaluate("location.href") or ""
     except CdpError:
         before_url = ""
-    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; take a new snapshot for current selectors'}; el.scrollIntoView({block:'center',inline:'center'}); el.focus({preventScroll:true}); el.click(); return {ok:true,tag:el.tagName.toLowerCase(),text:(el.innerText||'').slice(0,120)}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
+    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; call autobrowser__snapshot for current selectors'}; el.scrollIntoView({block:'center',inline:'center'}); el.focus({preventScroll:true}); el.click(); return {ok:true,tag:el.tagName.toLowerCase(),text:(el.innerText||'').slice(0,120)}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
     if isinstance(value, dict) and value.get("ok"):
         value.update(_await_load(page, before_url, before_ids, timeout=1.2))
     return _result(value)
@@ -793,7 +793,7 @@ def fill(selector: str, text: str) -> str:
     probe = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {found:false}; return {found:true,tag:el.tagName,type:(el.type||'').toLowerCase()}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
     if isinstance(probe, dict) and probe.get("found") and probe.get("tag") == "INPUT" and probe.get("type") == "file":
         return _result(_fill_file_input(page, selector, text))
-    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; take a new snapshot for current selectors'}; el.focus({preventScroll:true});
+    value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; call autobrowser__snapshot for current selectors'}; el.focus({preventScroll:true});
       if(el.isContentEditable){el.textContent=%s;el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:%s}));}
       else {const w=el.ownerDocument.defaultView||window;
         if(el instanceof w.HTMLTextAreaElement||el instanceof w.HTMLSelectElement||el instanceof w.HTMLInputElement){
@@ -811,8 +811,8 @@ def press(key: str = "Enter", selector: str | None = None) -> str:
     page = _page()
     if selector and not page.evaluate(f"(() => {{ {_FIND_EL_JS} return !!findEl({json.dumps(selector)}); }})()"):
         # The key used to go to the page body and report ok:true, as if the named field had received it.
-        return _result({"ok": False, "error": "selector not found on the current page; take a new snapshot for current "
-                                              "selectors", "selector": selector})
+        return _result({"ok": False, "error": "selector not found on the current page; call autobrowser__snapshot for "
+                                              "current selectors", "selector": selector})
     selector = selector or "body"
     before_ids = {item.get("id") for item in _list_pages() if item.get("id")}
     try:
@@ -972,7 +972,7 @@ def browser_console(clear: bool = False) -> str:
 
 @mcp.tool(annotations=WRITE)
 def browser_download(url: str, path: str | None = None, timeout: int = 120) -> str:
-    """Download a URL through Edge and return the saved path, bytes and sha256."""
+    """Download a URL through the autonomous browser and return the saved path, bytes and sha256."""
     import hashlib
     _require_http_url(url)
     folder = DATA_ROOT / "downloads"
@@ -1076,7 +1076,7 @@ def tabs(action: Literal["list", "new", "switch", "close"] = "list", url: str | 
 
 @mcp.tool(annotations=WRITE)
 def close() -> str:
-    """Close the autonomous Edge browser and its isolated profile process."""
+    """Close the autonomous browser and its isolated profile process."""
     _close_browser()
     return _result({"ok": True, "closed": True})
 

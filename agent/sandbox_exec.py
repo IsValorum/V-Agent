@@ -107,7 +107,7 @@ def _hint(code,err):
     if code==3221225794 or 'no se reconoce' in text or 'not recognized' in text or 'acceso denegado' in text or 'access is denied' in text:
         tools=', '.join(runtimes()) or 'none'
         return ('\n[hint] Isolated mode runs CMD built-ins (echo, type, set, cd, mkdir, copy) plus: '+tools+
-                '. dir, where, node, git and the drive root are unavailable here. List or read files with fs_list/fs_read; '
+                '. where, node, git and the drive root are unavailable here. List or read files with fs_list/fs_read; '
                 'do not guess other commands. Programs outside this list need the user to switch to Full PC access.')
     return ''
 

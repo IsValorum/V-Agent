@@ -48,7 +48,7 @@ from mcp_options import options
 
 TOOLS = [
     {"name":"project_map","description":"List project files and key symbols on demand, without reading whole files into context.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":[]}},
-    {"name":"file_history","description":"List previous versions of a file, or restore one. Omit revision to list; use a listed revision ID to restore.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"}},"required":["path"]}},
+    {"name":"file_history","description":"List previous versions of a file, or restore one. Omit revision to list; pass revision to restore path in-place, or pass both revision and destination to save that revision to a separate file without overwriting the current file.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"},"destination":{"type":"string","description":"Optional target path to save the restored revision to, leaving path untouched (e.g. copy_2.html)."}},"required":["path"]}},
     {"name":"code_check","description":"Check a file without running it (omit check and run): syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). Languages without a compiler here get only a generic syntax read (ok:null, advisory). Directory: pass only path to list the project's own checks without running them; pass run=true with a listed check ID to run one (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
     {"name": "draft_resume", "description": "Resume the latest saved draft in this conversation without regenerating it. Takes no arguments.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -105,7 +105,7 @@ TOOLS = [
          "case_sensitive": {"type": "boolean", "description": "Default false."},
          "max_results": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 80."},
          "max_file_bytes": {"type": "integer", "minimum": 1024, "maximum": 5000000, "description": "Skip larger files; default 2 MB."}}}},
-    {"name": "fs_manage", "description": "Create, delete, move, copy or inspect files/directories. Destructive actions require recursive=true for non-empty directories.",
+    {"name": "fs_manage", "description": "Create, delete, move, rename, copy, or inspect whole files/directories (text or binary). Pass action='copy'/'move' with path, destination, and overwrite=true if replacing an existing file; destructive actions require recursive=true for non-empty directories. For partial line edits/pastes, use fs_edit or fs_copy.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["mkdir", "delete", "move", "copy", "stat"]},
          "path": {"type": "string", "description": "Source path."},
@@ -113,7 +113,7 @@ TOOLS = [
          "recursive": {"type": "boolean", "description": "Required for non-empty directory delete/copy."},
          "overwrite": {"type": "boolean", "description": "Replace destination if it exists."}},
          "required": ["action", "path"]}},
-    {"name": "fs_copy", "description": "Copy existing text without retyping. mode: new=create the destination (an existing destination is replaced whole), insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves. Omit line/end_line for the whole file.",
+    {"name": "fs_copy", "description": "Copy or move selected text lines (UTF-8) between files without retyping (to copy/move whole files or directories untouched, prefer fs_manage). mode: new=create/replace whole destination, insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves lines. Omit line/end_line for all lines.",
      "inputSchema": {"type": "object", "properties": {
          "source": {"type": "string", "description": "Source path."},
          "destination": {"type": "string", "description": "Destination path."},
@@ -124,14 +124,21 @@ TOOLS = [
          "cut": {"type": "boolean", "description": "Move instead of copying."}},
          "required": ["source", "destination"]}},
     {"name": "shell_run", "description": "Run a Windows cmd (default) or PowerShell command; not bash, so no ls/cat/grep/which. "
-        "Each call starts in the working folder (cd does not persist: chain with &&). No keyboard input: pass flags such as -y. "
+        "Each call starts in the working folder (cd does not persist). No keyboard input: pass flags such as -y. "
         "Several lines run as a batch script. "
         "Returns exit code, stdout and stderr. With limited access only CMD built-ins and python run; use fs_list/fs_read for files.",
      "inputSchema": {"type": "object", "properties": {
          "command": {"type": "string", "description": "Command to run."},
          "shell": {"type": "string", "enum": ["cmd", "powershell"], "default": "cmd"},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds; omit for user settings."},
-         "background": {"type": "boolean", "description": "Start without waiting; use job_wait once with the returned id."}}, "required": ["command"]}},
+         "background": {"type": "boolean", "description": "Start without waiting (Full-PC access only); manage later with job(action='wait'|'status'|'list'|'stop')."}}, "required": ["command"]}},
+    {"name": "job", "description": "Manage background shell jobs started with shell_run(background=true). action: wait=wait for finish or until='ready text'; status=read new output without waiting; list=list all jobs; stop=terminate a job.",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["wait", "status", "list", "stop"], "default": "wait"},
+         "job_id": {"type": "string", "description": "Job ID returned by shell_run (required for wait, status, stop)."},
+         "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds to wait (action=wait); default 60."},
+         "until": {"type": "string", "description": "Stop waiting when new output contains this text (action=wait), e.g. 'ready'."}},
+         "required": ["action"]}},
     {"name": "job_wait", "description": "Wait for a background shell job to finish, or until its output shows a given text (e.g. a server's ready line), and return the output that is new since the last check. Prefer this over repeated job_status polling.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}, "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds; default 60."},
          "until": {"type": "string", "description": "Return as soon as the new output contains this text (case-insensitive), e.g. \"ready\" or \"listening on\"."}}, "required": ["job_id"]}},
@@ -340,6 +347,21 @@ def _job(job_id):
     if job is None:
         raise ValueError("job_id does not exist.")
     return job
+
+
+def job(args):
+    action = str(args.get("action") or "wait").strip().lower()
+    if action == "list":
+        return job_list(args)
+    if action not in ("wait", "status", "stop"):
+        raise ValueError(f"Invalid job action {action!r}; valid actions are: wait, status, list, stop.")
+    if not str(args.get("job_id") or "").strip():
+        raise ValueError(f"job_id is required for job(action={action!r}); call job(action='list') to see running job IDs.")
+    if action == "wait":
+        return job_wait(args)
+    if action == "status":
+        return job_status(args)
+    return job_stop(args)
 
 
 def job_wait(args):
@@ -673,12 +695,13 @@ def pista_de_linea(errores):
     """
     pistas = []
     for e in (errores or [])[:3]:
-        m = re.search(r"([\w.\-]+\.html\.strata-candidata\.html|[\w.\-]+\.html):(\d+)", str(e))
+        m = re.search(r"([\w.\-/\\]+\.(?:html\.strata-candidata\.html|html|htm|mjs|cjs|js)):(\d+)", str(e))
         if not m:
             continue
+        fname = os.path.basename(m.group(1)).replace(".html.strata-candidata.html", ".html")
         n = int(m.group(2))
-        pistas.append("line %d (read fs_read(path, line=%d, end_line=%d), then edit that block with "
-                      "fs_edit; old_text excludes the line number)" % (n, max(1, n - 9), n + 14))
+        pistas.append("%s line %d (read only with fs_read(path, line=%d, end_line=%d), then edit only that "
+                      "block with fs_edit; old_text excludes the line number)" % (fname, n, max(1, n - 9), n + 14))
     if not pistas:
         return ""
     return "\nInspect: " + "; ".join(dict.fromkeys(pistas)) + "."
@@ -1052,7 +1075,7 @@ def _local_json(path, body=None, timeout=15):
             hint = 'Use pc__shell_run to run commands directly.'
             target = 'Visible V-Agent console'
         else:
-            hint = 'Use autobrowser__* for headless browser automation or web__http_request to fetch URLs.'
+            hint = 'If enabled, use autobrowser__open / autobrowser__snapshot for headless browser automation or web__http_request to fetch URLs.'
             target = 'Visible V-Agent browser'
         reason = ('connection refused: the V-Agent app is not running or not ready' if isinstance(error.reason, ConnectionRefusedError)
                   else 'timed out' if isinstance(error.reason, TimeoutError)
@@ -1091,7 +1114,7 @@ def _clean_snapshot_href(raw):
         return value[:180]
 
 
-def _format_browser_snapshot(result, max_chars):
+def _format_browser_snapshot(result, max_chars, action='snapshot'):
     if not isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False)
     if result.get('ok') is False:
@@ -1120,10 +1143,15 @@ def _format_browser_snapshot(result, max_chars):
             break
         item_lines.append(line)
     text = str(result.get('text') or '')
-    budget = 7600 - sum(len(value) + 1 for value in item_lines) - 250
+    budget = (max_chars if action == 'text' else 7600) - sum(len(value) + 1 for value in item_lines) - 250
     text_cap = max(500, min(max_chars, budget))
     if len(text) > text_cap:
-        text = text[:text_cap] + '\n[text truncated; use action=text to read the page]'
+        hint_trunc = (
+            "[text truncated; raise max_chars up to 20000 or use action='eval' for a specific section]"
+            if action == 'text' else
+            "[text truncated; use action='text' to read the page]"
+        )
+        text = text[:text_cap] + '\n' + hint_trunc
     if text:
         lines.append('')
         lines.append(text)
@@ -1132,7 +1160,7 @@ def _format_browser_snapshot(result, max_chars):
         lines.append('Interactive elements:')
         lines.extend(item_lines)
         if len(items) > len(item_lines):
-            lines.append('[more elements omitted; run snapshot again or use eval]')
+            lines.append("[more elements omitted; filter with action='eval' or read content with action='text']")
     return '\n'.join(lines)
 
 
@@ -1150,7 +1178,7 @@ def _browser_tool(args):
     result = data.get('result')
     if action in ('snapshot', 'text'):
         max_chars = max(500, min(int(args.get('max_chars') or 12000), 20000))
-        return _format_browser_snapshot(result, max_chars)
+        return _format_browser_snapshot(result, max_chars, action=action)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -1190,7 +1218,7 @@ def _console_tool(args, full_access, policy):
         result = shell_hygiene.fit_output(result, options('pc')['max_result_chars'], lambda text: _save_output(policy, text))
         result += shell_hygiene.command_notes(command, shell)
         if timed_out or state.get('exit_code') not in (0, None):
-            result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(command, output, timed_out=timed_out))
+            result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(command, output, timed_out=timed_out, allow_background=False))
         return result
     if action == 'status':
         state = _local_json('/api/harness/console', None, timeout=10)
@@ -1386,7 +1414,14 @@ def call(name, args, *, full_access=False, policy=None):
             if args['revision'] not in known:
                 raise ValueError(f"Revision {args['revision']} is not a saved version of {args.get('path')}. "
                                  "Call file_history without revision to list the versions and pick one of their ids.")
-            return json.dumps(VERSIONS.restore(path,policy.root,args['revision']),ensure_ascii=False)
+            dest = None
+            if args.get('destination') is not None:
+                if not isinstance(args['destination'], str) or not args['destination'].strip():
+                    raise ValueError('destination must be a non-empty file path.')
+                dest = policy.path(args['destination'], full_access, 'destination')
+                if os.path.isdir(dest):
+                    raise ValueError(f"{dest} is a directory; pass a target file path in destination.")
+            return json.dumps(VERSIONS.restore(path,policy.root,args['revision'],destination=dest),ensure_ascii=False)
         return json.dumps(VERSIONS.describe(path,policy.root),ensure_ascii=False)
     if name == "code_check":
         import verify
@@ -1408,6 +1443,22 @@ def call(name, args, *, full_access=False, policy=None):
         else:
             result=verify.verificar_archivo(str(path))
             if not result.get('checked'):result['project_checks']=diagnostics.inspect(path,root_limit=None if full_access else policy.root)
+            if 'errores' in result:result['errors']=result.pop('errores')
+            if 'avisos' in result:result['warnings']=result.pop('avisos')
+            if result.get('errors'):
+                own_lines = [int(m.group(1)) for e in result['errors'][:4]
+                             if 'linked script "' not in str(e)
+                             for m in [re.match(r'^(?:Script \d+: )?line (\d+)\b', str(e))] if m]
+                if own_lines:
+                    span = ", ".join("line %d (fs_read(path, line=%d, end_line=%d))" % (n, max(1, n - 6), n + 10) for n in dict.fromkeys(own_lines))
+                    result['next_step'] = ("Use fs_read only to inspect context (%s), then use fs_edit to fix only those "
+                                           "failing lines (exact old_text without line numbers); do not rewrite the whole file." % span)
+                else:
+                    result['next_step'] = ("Use fs_read only to inspect the failing file/lines named in errors if needed, then use "
+                                           "fs_edit to fix only those lines (exact old_text without line numbers); do not rewrite the whole file.")
+            elif (result.get('info') or {}).get('language') == 'html':
+                result['runtime_note'] = ("Static HTML, linked script/style syntax, and ID checks passed; browser JS execution and DOM were not tested here. "
+                                          "Call pc__web_render to verify runtime behavior.")
         from verification_evidence import evidence
         result=evidence(result,'project' if path.is_dir() or project_check else 'syntax')
         return json.dumps(result,ensure_ascii=False)
@@ -1449,7 +1500,11 @@ def call(name, args, *, full_access=False, policy=None):
                     path = policy.path(restored["path"], full_access)
                     draft_restored_rel = str(restored["path"]).replace("\\", "/")
                     draft_target_hint = _restored_target_name(restored, raw_arg)
-                    prefix_note = f"[Draft auto-restored to {restored['path']} (target: {draft_target_hint}). Read complete, edit, and write the final target file.]\n"
+                    prefix_note = (
+                        f"[Draft auto-restored to {restored['path']} (target: {draft_target_hint}). "
+                        f"Copy with fs_copy(source={restored['path']!r}, destination={draft_target_hint!r}, mode='new') "
+                        f"and finish with fs_edit on {draft_target_hint!r} instead of rewriting from scratch.]\n"
+                    )
                 else:
                     path = candidate_path
             else:
@@ -1464,8 +1519,13 @@ def call(name, args, *, full_access=False, policy=None):
         # Every part of a read loads the whole file: a log of hundreds of MB made each call slow and memory-heavy.
         size = os.path.getsize(path)
         if size > 64 * 2**20:
+            slice_hint = (
+                "read a slice with shell_run(shell=\"powershell\", command='Get-Content \"...\" -Tail 200')"
+                if full_access else
+                "read a slice with python via shell_run"
+            )
             raise ValueError(f"{path} is {size // 2**20} MB, too large to read in parts; search it with fs_search "
-                             "(contains=...) or read a slice with shell_run (e.g. PowerShell Get-Content -Tail 200).")
+                             f"(contains=...) or {slice_hint}.")
         try:
             with open(path, "r", encoding="utf-8-sig", errors="strict") as f:
                 texto_completo = f.read()
@@ -1511,7 +1571,8 @@ def call(name, args, *, full_access=False, policy=None):
             raise ValueError(f"end_line ({fin}) is before line ({inicio}); give the first line, then the last one.")
         if inicio > total:
             return prefix_note + (f"[line {inicio} is past the end of the file, which has {total} lines. "
-                                  "Read the whole file with fs_read(path).]")
+                                  f"Read a valid range such as fs_read(path, line={max(1, total - 40)}, end_line={total}) "
+                                  "or omit line/end_line if the file is short.]")
         fin = min(fin, total)
         cuerpo = "\n".join("%*d\t%s" % (ancho, k, lineas[k - 1]) for k in range(inicio, fin + 1))
         return prefix_note + cuerpo + (
@@ -1788,8 +1849,9 @@ def call(name, args, *, full_access=False, policy=None):
                     "to confirm rendering; use the GPU-enabled "
                     "preview or retry with a larger wait_ms." % informe["error"])
         if not informe.get("ok"):
+            pista = pista_de_linea(informe.get("errores"))
             raise ValueError("Runtime or geometry errors found. Fix only the affected "
-                             "block with fs_edit (exact, unique old_text), then check again:\n" + texto)
+                             "block with fs_edit (exact, unique old_text), then check again:\n" + texto + pista)
         return texto
     if name == "fs_search":
         import fnmatch
@@ -1869,21 +1931,23 @@ def call(name, args, *, full_access=False, policy=None):
                 continue
         return json.dumps({"root": str(base), "pattern": pattern, "files": files, "matches": matches, "truncated": truncated}, ensure_ascii=False)
     if name == "fs_manage":
+        import errno
         import shutil
-        action = str(args.get("action") or "")
+        action = str(args.get("action") or "").strip().lower()
         source = policy.path(args.get("path"), full_access)
         if action == "mkdir":
             if source.is_dir():
                 return "already exists (nothing changed): " + str(source)
-            if source.exists():
+            if source.exists() or source.is_symlink():
                 raise ValueError(f"{source} already exists as a file, so no folder was created there.")
             source.mkdir(parents=True, exist_ok=True)
             return "created: " + str(source)
         if action == "stat":
             if not source.exists() and not source.is_symlink():
                 raise ValueError("Path does not exist: " + str(source))
-            info = source.stat()
-            return json.dumps({"path": str(source), "is_dir": source.is_dir(), "bytes": info.st_size, "mtime": info.st_mtime, "mode": oct(info.st_mode)}, ensure_ascii=False)
+            info = source.lstat() if source.is_symlink() else source.stat()
+            return json.dumps({"path": str(source), "is_dir": source.is_dir(), "is_symlink": source.is_symlink(),
+                               "bytes": info.st_size, "mtime": info.st_mtime, "mode": oct(info.st_mode)}, ensure_ascii=False)
         if source == policy.root:
             raise ValueError("Cannot modify the workspace root.")
         if action == "delete":
@@ -1899,59 +1963,101 @@ def call(name, args, *, full_access=False, policy=None):
             else:
                 # Kept in the file's history first (file_history restores it), as fs_write and fs_edit do:
                 # a deletion the user did not want must not be final.
-                if source.is_file():
+                if source.is_file() and not source.is_symlink():
                     try:VERSIONS.capture(source, policy.root)
                     except (OSError, ValueError):pass
                 source.unlink()
             return "deleted: " + str(source)
         if action in ("move", "copy"):
-            destination = policy.path(args.get("destination"), full_access)
-            # Check the source before touching anything: a mistaken move must never cost the destination.
-            if not source.exists():
+            raw_dest = args.get("destination")
+            if not isinstance(raw_dest, str) or not raw_dest.strip():
+                raise ValueError(f"destination is required for fs_manage(action={action!r}).")
+            destination = policy.path(raw_dest, full_access, "destination")
+            if not source.exists() and not source.is_symlink():
                 raise ValueError("Source does not exist: %s.%s" % (args.get("path"), _missing_source_hint(source, policy)))
+            if source.is_symlink() and not source.exists():
+                raise ValueError("Source is a broken symlink: %s." % args.get("path"))
             # Copying/moving a file into an existing directory places it inside that directory (never wipes the folder).
-            if source.is_file() and destination.is_dir() and not destination.is_symlink():
+            if not source.is_dir() and destination.is_dir() and not destination.is_symlink():
                 destination = destination / source.name
-            if source.resolve() == destination.resolve():
+            src_resolved = source.resolve()
+            dst_resolved = destination.resolve()
+            case_only_rename = (
+                action == "move"
+                and src_resolved == dst_resolved
+                and source.name != destination.name
+                and source.parent.resolve() == destination.parent.resolve()
+            )
+            if src_resolved == dst_resolved and not case_only_rename:
                 raise ValueError("Source and destination are the same; nothing was changed.")
-            if source.is_dir() and destination.resolve().is_relative_to(source.resolve()):
+            if source.is_dir() and not case_only_rename and dst_resolved.is_relative_to(src_resolved):
                 raise ValueError("A folder cannot be copied or moved into itself; nothing was changed.")
-            if action == "copy" and source.is_dir() and not bool(args.get("recursive")):
-                raise ValueError("Directory copy requires recursive=true.")
-            if destination.exists() and not bool(args.get("overwrite")):
+            if action == "copy" and source.is_dir() and any(source.iterdir()) and not bool(args.get("recursive")):
+                raise ValueError("Directory copy requires recursive=true for non-empty directories.")
+            overwrite = bool(args.get("overwrite"))
+            if not case_only_rename and (destination.exists() or destination.is_symlink()) and not overwrite:
                 raise ValueError("Destination exists; pass overwrite=true to replace it.")
+            if not case_only_rename and not source.is_dir() and destination.is_dir() and not destination.is_symlink():
+                raise ValueError(f"Destination {destination} is a directory and cannot be overwritten by a file.")
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if not case_only_rename and destination.is_file() and not destination.is_symlink():
+                try:VERSIONS.capture(destination, policy.root)
+                except (OSError, ValueError):pass
             backup = None
-            if destination.is_dir() and not destination.is_symlink():
-                # Keep the old folder aside until the new one is complete, so a failure restores it.
-                backup = destination.with_name(destination.name + ".val-replace")
-                if backup.exists():
-                    shutil.rmtree(backup)
+            if not case_only_rename and (destination.is_dir() or (source.is_dir() and (destination.exists() or destination.is_symlink()))):
+                backup = destination.with_name(f".{destination.name}.{secrets.token_hex(4)}.val-replace")
                 destination.rename(backup)
             staged = None
             try:
-                if action == "move":
-                    if source.is_file() and destination.is_file():
-                        os.replace(source, destination)  # atomic swap of one file for another
+                if case_only_rename:
+                    # Two-step hop via unique temp name guarantees exact casing update on case-insensitive NTFS.
+                    hop = source.with_name(f".{source.name}.{secrets.token_hex(4)}.val-rename")
+                    source.rename(hop)
+                    try:
+                        hop.rename(destination)
+                    except Exception:
+                        if hop.exists() and not source.exists():
+                            hop.rename(source)
+                        raise
+                elif action == "move":
+                    if not source.is_dir() and not source.is_symlink():
+                        try:
+                            os.replace(source, destination)
+                        except OSError as err:
+                            if err.errno != errno.EXDEV:
+                                raise
+                            staged = destination.with_name(f".{destination.name}.{secrets.token_hex(4)}.val-move")
+                            shutil.copy2(source, staged)
+                            os.replace(staged, destination)
+                            staged = None
+                            source.unlink()
                     else:
                         shutil.move(str(source), str(destination))
                 elif source.is_dir():
                     shutil.copytree(source, destination, symlinks=False)
                 else:
-                    staged = destination.with_name("." + destination.name + ".val-copy")
+                    staged = destination.with_name(f".{destination.name}.{secrets.token_hex(4)}.val-copy")
                     shutil.copy2(source, staged)
-                    os.replace(staged, destination)  # the old file is replaced only once the copy is complete
+                    os.replace(staged, destination)
                     staged = None
             except Exception:
                 if staged is not None:
                     staged.unlink(missing_ok=True)
-                if backup is not None and not destination.exists():
+                if backup is not None and not destination.exists() and not destination.is_symlink():
                     backup.rename(destination)
                 raise
             if backup is not None:
-                shutil.rmtree(backup, ignore_errors=True)
+                if backup.is_file() or backup.is_symlink():
+                    backup.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(backup, ignore_errors=True)
+            if not destination.is_dir():
+                _clear_resolved_drafts(policy, destination)
             return ("moved: " if action == "move" else "copied: ") + str(source) + " -> " + str(destination)
-        raise ValueError("Invalid fs_manage action.")
+        alias_map = {"rename": "move", "mv": "move", "cp": "copy", "rm": "delete", "remove": "delete", "rmdir": "delete", "info": "stat"}
+        if action in alias_map:
+            raise ValueError(f"Invalid fs_manage action {action!r}; use action={alias_map[action]!r} (valid actions: mkdir, delete, move, copy, stat).")
+        raise ValueError(f"Invalid fs_manage action {action!r}; valid actions are: mkdir, delete, move, copy, stat.")
     if name == "shell_run":
         import shell_hygiene
         refusal = shell_hygiene.background_idiom(args.get("command"), args.get("shell", "cmd"), sandboxed=not full_access)
@@ -1967,6 +2073,8 @@ def call(name, args, *, full_access=False, policy=None):
         if args.get("background"):
             return _start_background(args, policy)
         return shell_run(args, policy)
+    if name == "job":
+        return job(args)
     if name == "job_wait":
         return job_wait(args)
     if name == "job_status":
@@ -2052,7 +2160,7 @@ def _execute_request(params):
             from projects import PROJECTS
             policy = PROJECTS.workspace(POLICY,chat_id)
         no_ok_cap = {'fs_read', 'doc_read', 'code_check', 'web_render', 'fs_write', 'fs_edit',
-                     'fs_copy', 'fs_search', 'job_wait', 'job_status', 'browser'}
+                     'fs_copy', 'fs_search', 'job', 'job_wait', 'job_status', 'browser'}
         return ok(call(params.get('name'), args, full_access=full_access, policy=policy),
                   cap=0 if params.get('name') in no_ok_cap else None)
     except Exception as error:

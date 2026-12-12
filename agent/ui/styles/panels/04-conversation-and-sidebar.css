@@ -135,7 +135,7 @@
 #chat .msg:hover .message-actions,#chat .msg:focus-within .message-actions{opacity:1;}
 #chat .response-model{margin-top:4px;}
 #composerBox{background:var(--bg);}
-.compose-surface{background:var(--panel)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:3px double var(--double-line)!important;box-shadow:0 8px 26px #0001!important;}
+.compose-surface{background:var(--panel)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:3px double var(--double-line)!important;box-shadow:none!important;}
 #newchat{min-height:34px;padding:6px 8px;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;font-weight:500;}
 #newchat:hover{background:color-mix(in srgb,var(--text) 5%,transparent)!important;}
 #newchat svg{width:16px;height:16px;color:var(--accent);}

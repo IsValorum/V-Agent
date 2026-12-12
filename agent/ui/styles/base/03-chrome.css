@@ -21,8 +21,8 @@ body {
 .sidebar-local {display:flex;align-items:center;gap:5px;margin-inline-start:auto;}
 .topbar {height:48px;padding-inline:22px;background:color-mix(in srgb,var(--rail) 45%,transparent);}
 .breadcrumb {font-size:13px;}
-.compose-surface {box-shadow:0 0 0 4px var(--composer-rim),0 0 0 5px var(--border),var(--panel-shadow);}
-.compose-surface:focus-within {box-shadow:0 0 0 4px var(--composer-rim),0 0 0 5px color-mix(in srgb,var(--accent) 23%,var(--panel)),var(--panel-shadow);}
+.compose-surface {box-shadow:none;}
+.compose-surface:focus-within {box-shadow:none;}
 #composerBox {padding-top:13px;}
 .composer-tools {gap:5px;}
 .composer-control {min-height:29px;font-size:12px;}

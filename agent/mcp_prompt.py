@@ -3,6 +3,7 @@ import copy
 import re
 
 DESCRIPTIONS = {
+    'pc__file_history': 'List previous versions of a file, or restore one. Omit revision to list; pass revision to restore path in-place, or pass both revision and destination to save that revision as a separate file without losing current changes.',
     'pc__code_check': 'File: check syntax by default (structured JSON: ok:false when a real checker finds errors, ok:null when only a generic read was possible). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
     'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(source=..., destination=..., mode="new") + fs_edit. Do not read drafts/ directly with fs_read.',
     'search__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
@@ -12,9 +13,9 @@ DESCRIPTIONS = {
     'pc__doc_read': 'Extract text, tables and metadata from PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, RTF, HTML, XML and CSV (relative or absolute path).',
     'pc__fs_write': 'Create or overwrite a UTF-8 file (relative or absolute path); creates parent directories.',
     'pc__fs_edit': 'Replace exact blocks in an existing file: one old_text/new_text, or edits=[{old_text,new_text},...] (all or nothing). old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
-    'pc__fs_copy': 'Transfer selected text lines between files without retyping. This edits text; use fs_manage to copy/move whole files or directories. mode selects insertion/replacement; cut=true moves text.',
+    'pc__fs_copy': 'Copy or move selected text lines (UTF-8) between files without retyping (for copying/moving whole files or directories untouched, prefer fs_manage). mode selects new, insert_before, insert_after, or replace (with anchor); cut=true moves lines.',
     'pc__fs_search': 'Search files by glob and/or literal/regex text in path (default ".", or any directory path); returns paths and line matches.',
-    'pc__fs_manage': 'Create, delete, move, copy or inspect whole files/directories. For text replacements use fs_edit; for transferring selected lines use fs_copy.',
+    'pc__fs_manage': 'Create, delete, move, rename, copy or inspect whole files/directories (text or binary). Pass overwrite=true to replace an existing file; set recursive=true for directories. For partial text edits/pastes use fs_edit or fs_copy.',
     'admin__start': 'Start the elevated Administrator helper session (prompts Windows UAC once).',
     'admin__status': 'Report whether the elevated Administrator helper is running or on standby (ready to auto-start on admin__run or admin__start).',
     'admin__run': 'Run a PowerShell or CMD command with elevated Administrator privileges (auto-starts the UAC helper on first call if on standby).',
@@ -33,7 +34,13 @@ DESCRIPTIONS = {
     'computer__keyboard_type': 'Type Unicode text into the focused control.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
     'pc__web_render': 'Execute HTML in a headless browser and report runtime errors, console.log output, visible text and available scene diagnostics. Timeouts are inconclusive. No console errors does not prove correct visuals, interactions or requirements.',
-    'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access only CMD built-ins and python run, offline; use fs_list/fs_read for files. background=true starts a job for job_wait/job_status/job_stop. Environment is not kept between calls; use console for a persistent session.',
+    'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access only CMD built-ins and python run, offline; use fs_list/fs_read for files. background=true starts a job for pc__job(action="wait|status|list|stop"). Environment is not kept between calls; use console for a persistent session.',
+    'pc__job': 'Manage background jobs from shell_run(background=true). action: wait (for finish or until="ready text"), status (new output), list (all jobs), stop (kill job).',
+    'admin__admin': 'Manage or run commands in the elevated Administrator session (auto-starts Windows UAC once on first run/start). action: run (needs command), status, start, stop.',
+    'computer__window': 'Manage desktop windows. action="list": list open windows; action="focus": bring window matching title_contains to foreground.',
+    'computer__mouse': 'Mouse control in physical screen pixels (from computer__screen_capture). action: click (x, y, button, clicks), move (x, y), scroll (amount: positive up, negative down).',
+    'computer__keyboard': 'Type text or press keys in the focused window. action="type" (text) or action="key" (keys like Enter, Tab, Ctrl+L).',
+    'skills__skill': 'List, view, or save reusable skills. action="list"; action="view" (needs name); action="save" (needs name, content, optional description).',
     'pc__sys_info': 'Exact CPU model, OS, RAM, disks and GPU.',
     'pc__browser': 'Control the visible V-Agent browser. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
     'pc__console': 'Use the visible persistent shell session; cwd and environment survive between calls. Full-PC only; Light mode requires approval for each execution. For background jobs use shell_run. Exit 0 only confirms the command completed.',
@@ -74,7 +81,8 @@ def _dynamic_description(name, enabled_names):
         return (
             'Call a URL/API directly, with explicit method, headers, cookies and body. '
             f'Does not execute page JavaScript (prefer {alt_text}; if blocked on the server side, suggest the user open it in a visible browser). '
-            'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.'
+            'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text.'
+            + (' For large files use web__download.' if 'web__download' in enabled_names else '')
         )
     if name == 'autobrowser__open':
         alts = [t for t in ('pc__browser', 'search__web_search') if t in enabled_names]
@@ -83,7 +91,16 @@ def _dynamic_description(name, enabled_names):
             if alts
             else "If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; suggest the user open it directly in a visible browser."
         )
-        return f'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). {gate} Get selectors with snapshot before click/fill.'
+        snap = 'autobrowser__snapshot' if 'autobrowser__snapshot' in enabled_names else 'snapshot'
+        return f'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). {gate} Get selectors with {snap} before click/fill.'
+    if name == 'search__web_search':
+        if 'search__web_visit' in enabled_names:
+            return DESCRIPTIONS['search__web_search']
+        return 'Search the web; returns titles, URLs and snippets.'
+    if name == 'pc__console':
+        bg = ' For background jobs use pc__shell_run.' if 'pc__shell_run' in enabled_names else ''
+        return ('Use the visible persistent shell session; cwd and environment survive between calls. '
+                f'Full-PC only; Light mode requires approval for each execution.{bg} Exit 0 only confirms the command completed.')
     if name == 'web__download':
         if 'autobrowser__browser_download' in enabled_names:
             return DESCRIPTIONS['web__download']
@@ -99,13 +116,16 @@ def _dynamic_description(name, enabled_names):
             limit = int(options('pc').get('command_timeout') or 60)
         except Exception:
             limit = 60
+        fs_hint = '; use pc__fs_list/pc__fs_read for files' if ({'pc__fs_list', 'pc__fs_read'} <= enabled_names) else ''
         parts = [
             'Run a Windows cmd command (default) or shell="powershell"; not bash: no ls/cat/grep/which, quote with "double '
             'quotes" (single quotes are literal in cmd), %VAR% not $VAR, & or && between commands. No keyboard input: pass '
             'flags such as -y. Several lines run as a batch script. Default time limit LIMIT s (timeout up to 300). With limited '
-            'access only CMD built-ins and python run, offline; use fs_list/fs_read for files.'.replace('LIMIT', str(limit))
+            'access only CMD built-ins and python run, offlineFSHINT.'.replace('LIMIT', str(limit)).replace('FSHINT', fs_hint)
         ]
-        if 'pc__job_wait' in enabled_names:
+        if 'pc__job' in enabled_names:
+            parts.append('For servers, watchers and long builds use background=true, then pc__job(action="wait", job_id=..., until="ready text").')
+        elif 'pc__job_wait' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true, then job_wait (until="ready text").')
         if 'pc__console' in enabled_names:
             parts.append('Each call starts in the working folder and cd/set are not kept; use console for a persistent session.')
@@ -131,7 +151,7 @@ def compact_tools(tools):
             orig_desc = str(fn.get('description') or '').strip()
             dyn_desc = _dynamic_description(name, enabled_names)
             # Never shorten an existing MCP description when no dynamic routing adjustment applies.
-            if name in ('web__http_request', 'autobrowser__open', 'web__download', 'pc__shell_run'):
+            if name in ('web__http_request', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search', 'pc__console'):
                 fn['description'] = dyn_desc
             else:
                 fn['description'] = orig_desc if len(orig_desc) > len(dyn_desc) else dyn_desc
@@ -151,11 +171,13 @@ def compact_tools(tools):
         output.append(item)
     return output
 
-def check_search_arguments(name, args):
+def check_search_arguments(name, args, allowed=None):
     """The legacy search->visit alias must not bypass the separate Visit switch."""
     if name in ('search__web_search', 'duckduckgo__web_search'):
         if any(key not in ('query', 'region', 'timelimit') for key in args):
-            raise ValueError('web_search accepts query, region, timelimit. Use web_visit to read URLs.')
+            can_visit = allowed is None or ('search__web_visit' in allowed)
+            hint = ' Use search__web_visit to read URLs.' if can_visit else ''
+            raise ValueError('web_search accepts query, region, timelimit.' + hint)
         if not isinstance(args.get('query'), str) or not args['query'].strip():
             raise ValueError('web_search requires a nonempty query.')
 

@@ -25,7 +25,7 @@
 :root[data-ui-style=glass] :is(.fw,#drawer,#composerControls){
   box-shadow:none!important;
 }
-:root[data-ui-style=glass] .compose-surface{box-shadow:var(--glass-shine),var(--panel-shadow)!important;}
+:root[data-ui-style=glass] .compose-surface{box-shadow:none!important;}
 /* The sidebar and top bar show the chat behind them through the same glass. */
 :root[data-ui-style=glass] #sidebar{
   background:color-mix(in srgb,var(--panel) calc(var(--alpha,.7) * 100%),transparent)!important;
@@ -51,7 +51,7 @@
 }
 :root[data-ui-style=liquid] .compose-surface{
   border:1px solid var(--glass-edge)!important;
-  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 16px 40px rgb(0 0 0 / .24)!important;
+  box-shadow:none!important;
 }
 /* Live blur only on small, short-lived layers. Windows are large and their content keeps changing, and a
    live blur over them is recomputed on every change and flickers on hybrid-GPU laptops (the reason the
@@ -113,7 +113,7 @@
   border-color:var(--soft-line)!important;
   background:color-mix(in srgb,var(--text) 3.5%,var(--panel))!important;
 }
-:root[data-ui-style=soft] .compose-surface{box-shadow:var(--panel-shadow)!important;}
+:root[data-ui-style=soft] .compose-surface{box-shadow:none!important;}
 
 /* ===================== Buttons =====================
    Every button keeps clear contrast and visible boundaries in every style (Liquid glass, Soft, Art Deco)
@@ -556,7 +556,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 }
 :root[data-ui-style=cli] .compose-surface:focus-within{
   border-color:var(--accent)!important;
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)!important;
+  box-shadow:none!important;
 }
 :root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#send,#followBtn){
   border-radius:6px!important;
@@ -730,8 +730,9 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 :root[data-ui-style=deco] .fw-head #deferToolsBtn{border-radius:var(--control-radius,3px)!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:6px!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-pressed=true]{border-color:var(--accent)!important;}
-/* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs and popup menus. */
-:root:not(#_) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar){
+/* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
+:root:not(#_) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
+:root:not([data-ui-style=deco]) :is(.compose-surface,.compose-surface:focus-within){
   box-shadow:none!important;
 }
 @supports (appearance: base-select){

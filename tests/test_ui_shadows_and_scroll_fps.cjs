@@ -29,6 +29,12 @@ const panelsCss = fs.readFileSync(path.join(root, 'agent/ui/dist/assets/ui-panel
     '#agentModeTooltip',
     '.metrics-detail',
     '::picker(select)',
+    '.compose-surface',
+    '#projectBtn',
+    '#agentModeSegments',
+    '.seg-pill',
+    '#composerBox .composer-control',
+    '#composerBox #send',
   ];
   for (const selector of mustHaveNoShadow) {
     assert.ok(panelsCss.includes(selector), `expected flat no-shadow rule referencing ${selector}`);
@@ -159,6 +165,12 @@ const panelsCss = fs.readFileSync(path.join(root, 'agent/ui/dist/assets/ui-panel
   ctx.scrollDown(false);
   assert.equal(heightReads, 0, 'scrollDown skips reading scrollHeight when user scrolled up');
   assert.equal(followDatasetWrites, 0, 'scrollDown does not redundantly mutate dataset.follow when already false');
+}
+
+// 5. Combined model card stays compact vertically with single-line part names and all controls visible.
+{
+  assert(panelsCss.includes('.combined-part-file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'), 'combined part filenames truncate on one line cleanly');
+  assert(panelsCss.includes('#composerControls #modelCard .combined-card .combined-edit{min-height:0;height:auto;padding:2px 8px;font-size:10.5px;'), 'combined-edit button uses compact height');
 }
 
 console.log('No-shadow CSS, mask-free chat scroll fade, combined no-scan UI and zero-reflow scrollDown passed.');

@@ -154,7 +154,7 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 }
 .compose-surface:focus-within{
   border-color:color-mix(in srgb,var(--accent) 46%,var(--soft-line,var(--border)))!important;
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent),0 12px 32px rgb(0 0 0 / .16)!important;
+  box-shadow:none!important;
 }
 #input{font-size:var(--chat-font);line-height:1.55;}
 .composer-tools{margin-top:8px;padding-top:6px;gap:6px;}

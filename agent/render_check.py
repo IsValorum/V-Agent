@@ -299,9 +299,9 @@ SANDBOX_VISTA_PREVIA = r"""(() => {
     return null;
   };
 })();"""
-PISTA_VISTA_PREVIA = ("la vista previa de V-Agent aisla la pagina (iframe sandbox sin allow-same-origin): "
-                      "localStorage, sessionStorage, cookies e IndexedDB lanzan SecurityError. "
-                      "Envuelve su uso en try/catch y usa un respaldo en memoria.")
+PISTA_VISTA_PREVIA = ("the V-Agent preview isolates the page (sandboxed iframe without allow-same-origin): "
+                      "localStorage, sessionStorage, cookies, and IndexedDB throw SecurityError. "
+                      "Wrap their usage in try/catch and fall back to in-memory storage.")
 
 
 def _evento(msg, consola, errores):
@@ -321,7 +321,7 @@ def _evento(msg, consola, errores):
         d = msg.get("params", {}).get("exceptionDetails", {})
         des = (d.get("exception") or {}).get("description") or d.get("text") or ""
         # La linea (CDP la da desde 0) deja al modelo ir con fs_read(linea=...) al punto exacto.
-        donde = ((d.get("url") or "").split("/")[-1] or "pagina")[:34]
+        donde = ((d.get("url") or "").split("/")[-1] or "page")[:34]
         if isinstance(d.get("lineNumber"), int):
             donde += ":%d" % (d["lineNumber"] + 1)
         errores.append("%s: %s" % (donde, str(des)[:230]))
@@ -471,9 +471,11 @@ def _con_plazo(trabajo, segundos):
     if hilo.is_alive():
         _SESION.cierra()
         hilo.join(6)
+        retry = ("Retry with a larger wait_ms (up to 40000) or check it in the V-Agent preview."
+                 if segundos < TECHO_S else
+                 "Wait limit reached (45 s); check it in the V-Agent preview or simplify heavy startup work.")
         return {"_error": ("the page did not finish loading within %d s (this headless browser draws WebGL on the CPU, "
-                           "so heavy scenes are slow here). Retry with a larger wait_ms or check it in the "
-                           "V-Agent preview.") % segundos}
+                           "so heavy scenes are slow here). %s") % (segundos, retry)}
     if "e" in caja:
         return {"_error": "CDP: %s" % str(caja["e"])[:180]}
     return caja.get("r") or {"_error": "no result"}
@@ -552,7 +554,7 @@ def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantene
         if destino:
             try:
                 pathlib.Path(destino).mkdir(parents=True, exist_ok=True)
-                nombre = pathlib.Path(urllib.request.url2pathname(url.split("file://")[-1])).stem[:48] or "pagina"
+                nombre = pathlib.Path(urllib.request.url2pathname(url.split("file://")[-1])).stem[:48] or "page"
                 archivo = pathlib.Path(destino) / (nombre + ".jpg")
                 archivo.write_bytes(base64.b64decode(resultado["captura"]))
                 salida["captura"] = str(archivo)

@@ -53,8 +53,8 @@ ALLOWED={
 }
 TOOLS=[
  {'name':'hf_account','description':'Read the authenticated HF username and organizations. Never returns tokens.','inputSchema':{'type':'object','properties':{}}},
- {'name':'hf_cli','description':'Official HF CLI for repository, model, dataset, Space, collection and discussion management. args omit hf. Use --help to inspect exact syntax. Use hf_transfer for local uploads/downloads. Never use auth token/login/logout.','inputSchema':{'type':'object','properties':{'args':{'type':'array','items':{'type':'string'}},'timeout':{'type':'integer','minimum':5,'maximum':300}},'required':['args']}},
- {'name':'hf_transfer','description':'Upload/download HF files or folders. path is a local conversation-relative source or destination; full-PC mode permits other paths. filename selects a remote file for download.','inputSchema':{'type':'object','properties':{'action':{'type':'string','enum':['upload','download']},'repo_id':{'type':'string'},'path':{'type':'string'},'filename':{'type':'string'},'repo_type':{'type':'string','enum':['model','dataset','space']},'revision':{'type':'string'},'message':{'type':'string'}},'required':['action','repo_id','path']}}
+ {'name':'hf_cli','description':'Official HF CLI for repository, model, dataset, Space, collection and discussion management. args omit hf. Use --help to inspect exact syntax. Use hf__hf_transfer for local uploads/downloads. Never use auth token/login/logout.','inputSchema':{'type':'object','properties':{'args':{'type':'array','items':{'type':'string'}},'timeout':{'type':'integer','minimum':5,'maximum':300}},'required':['args']}},
+ {'name':'hf_transfer','description':'Upload/download HF files or folders. path is a local conversation-relative source or destination; full-PC mode permits other paths. filename sets the remote file or folder path in the repository (for download or upload).','inputSchema':{'type':'object','properties':{'action':{'type':'string','enum':['upload','download']},'repo_id':{'type':'string'},'path':{'type':'string'},'filename':{'type':'string'},'repo_type':{'type':'string','enum':['model','dataset','space']},'revision':{'type':'string'},'message':{'type':'string'}},'required':['action','repo_id','path']}}
 ]
 
 def redact(value):
@@ -74,16 +74,16 @@ def validate_cli(args, full_access=False):
     if any(x.split('=')[0] in ('--token','--hf-token','--access-token','--explore') for x in args):raise AccessDenied('Use cached local authentication; token arguments are blocked.')
     if args in (['--help'], ['-h']):return
     group=args[0]
-    if group not in ALLOWED:raise AccessDenied('This command is outside HF profile/repository management. Use hf_transfer for files.')
+    if group not in ALLOWED:raise AccessDenied('This command is outside HF profile/repository management. Use hf__hf_transfer for files.')
     if len(args)==1 or args[1] in ('--help','-h'):return
     if args[1] not in ALLOWED[group]:raise AccessDenied('Unsupported HF subcommand; inspect the group with --help.')
     if group=='auth' and args[1:]!=['whoami'] and '--help' not in args and '-h' not in args:raise AccessDenied('Only auth whoami is exposed; token and login management stay outside the model.')
     if group=='discussions' and args[1] not in ('list','ls','info','diff') and not full_access:raise AccessDenied('Discussion writes can read local attachments. Enable full-PC access explicitly for this CLI operation.')
-    if not full_access and any(x.split('=')[0] in ('--body-file','--file','--output','--output-file','--local-dir','--cache-dir') or x.startswith('@') for x in args):raise AccessDenied('Local file options require full-PC mode. Use hf_transfer for scoped files.')
+    if not full_access and any(x.split('=')[0] in ('--body-file','--file','--output','--output-file','--local-dir','--cache-dir') or x.startswith('@') for x in args):raise AccessDenied('Local file options require full-PC mode. Use hf__hf_transfer for scoped files.')
 
 def call(name,args,policy=POLICY,full_access=False):
     if name=='hf_account':
-        if not get_token():return {'authenticated':False,'note':'Run the dedicated HF CLI auth login outside the model.'}
+        if not get_token():return {'authenticated':False,'note':'No HF token is configured. Public queries and downloads work without authentication; for private access or uploads, ask the user to run hf auth login or set HF_TOKEN outside the model.'}
         try:data=_hf_api().whoami()
         except Exception as error:
             if 'Invalid user token' in str(error) or '401' in str(error):
@@ -150,7 +150,7 @@ def call(name,args,policy=POLICY,full_access=False):
                         continue
                     raise
         if args['action']!='upload':raise ValueError('Invalid action.')
-        if not path.exists():raise ValueError(f'Local source does not exist: {path}. Check the path with fs_list.')
+        if not path.exists():raise ValueError(f'Local source does not exist: {path}. Check the path with pc__fs_list.')
         api=_hf_api();common['commit_message']=args.get('message') or 'Upload from V-Agent'
         if path.is_dir():
             for parent,dirs,files in os.walk(path,followlinks=False):

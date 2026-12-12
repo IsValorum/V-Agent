@@ -100,7 +100,7 @@
 /* Stable contrast against custom chat backgrounds, without moving blur layers. */
 body{--outside-surface:rgba(0,0,0,.70);--outside-text:#f5f7f6;--outside-border:rgba(255,255,255,.16);}
 body[data-theme-mode=day]{--outside-surface:rgba(255,255,255,.82);--outside-text:#151a19;--outside-border:rgba(0,0,0,.14);}
-#projectBtn,#agentModeSegments,.welcome h2{background:var(--outside-surface);color:var(--outside-text);border:1px solid var(--outside-border);box-shadow:0 2px 9px #0001;}
+#projectBtn,#agentModeSegments,.welcome h2{background:var(--outside-surface);color:var(--outside-text);border:1px solid var(--outside-border);box-shadow:none;}
 #projectBtn{padding:6px 10px;border-radius:9px;}#agentModeSegments{display:inline-flex;gap:2px;padding:3px;border-radius:10px;max-width:100%;}
 #agentModeSegments button{font-size:11px;padding:5px 9px;border:0;border-radius:7px;white-space:nowrap;background:transparent;color:inherit;}
 #agentModeSegments button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 30%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent);}

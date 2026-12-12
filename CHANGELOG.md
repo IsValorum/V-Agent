@@ -4,6 +4,14 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.31
+
+Consolidated single-tool MCP actions for small models, hardened file harness and code diagnostics on existing files, compact combined-model card, and shadowless composer styling.
+
+- **Consolidated MCP action tools (`pc_mcp.py`, `admin_mcp.py`, `computer_mcp.py`, `skills_mcp.py`, `agent_profiles.py`, `mcp_prompt.py`, `tool_approvals.py`):** unified repetitive endpoints into `pc__job`, `admin__admin`, `skills__skill`, `computer__window`, `computer__mouse`, and `computer__keyboard` with explicit `action` enums, per-parameter schema descriptions, and `distinct_tools` discovery deduplication while keeping legacy routes and per-action approvals intact.
+- **Diagnostics & file harness (`code_insight.py`, `diagnostics.py`, `verify.py`, `render_check.py`, `file_versions.py`, `pc_mcp.py`):** fixed `code_check` diagnostics on pre-existing files (accurate line ranges, multi-language checks, and direct `fs_edit` surgical flow), added non-destructive `destination` restores to `file_history`, hardened `fs_manage`/`fs_copy` (case-only renames, cross-drive moves, conflict checks), and standardized all model-facing MCP outputs in English.
+- **Interface & localization (`chat.js`, `locales.json`, `styles/`):** compacted the Combined Model summary card, removed `box-shadow` from the composer box and controls across themes, and added localized titles for the consolidated tools (`Trabajos`, `Administrador`, `Habilidades`, `Ventana`, `Ratón`, `Teclado`).
+
 ## 1.2.30
 
 Shadowless windows and menus, smoother scrolling during streaming, combined models without automatic disk scans, themed tooltips, and core MCP/scheduled/packaging fixes.

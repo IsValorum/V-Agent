@@ -24,6 +24,7 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     # permission (the access and approval menu is locked in this mode).
     if agent_profile=='text' and name.split('__')[-1] in ('web_search','web_visit'):return False
     if name in SELF_TOOLS:return False
+    if name=='skills__skill' and args.get('action','list') in ('list','view'):return False
     if agent_profile=="light" and name=="pc__console" and args.get("action","run")=="run":return True
     if agent_profile=="light" and name=="pc__shell_run":return True
     if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True
@@ -43,7 +44,10 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     if sensitive and name in LOCAL_READS:return True
     if name in SAFE or name in AUTO_READS:return False
     if name=='pc__code_check' and (not args.get('run') or args.get('check') in (None,'','syntax')):return False
+    if name=='pc__job' and args.get('action','wait') in ('list','status','wait'):return False
+    if name=='computer__window' and args.get('action','list')=='list':return False
     if name=='pc__console' and args.get('action')=='status':return False
+    if name=='admin__admin' and args.get('action')=='status':return False
     return True
 
 class Approvals:

@@ -225,6 +225,14 @@ def tool_is_observational(name, args):
         return str(args.get('method') or 'GET').upper() in ('GET', 'HEAD')
     if name == 'autobrowser__tabs':
         return args.get('action', 'list') == 'list'
+    if name == 'pc__job':
+        return args.get('action', 'wait') in ('wait', 'status', 'list')
+    if name == 'admin__admin':
+        return args.get('action') == 'status'
+    if name == 'computer__window':
+        return args.get('action', 'list') == 'list'
+    if name == 'skills__skill':
+        return args.get('action', 'list') in ('list', 'view')
     return name in READ_ONLY_TOOLS and not (name == 'pc__file_history' and args.get('revision'))
 
 
@@ -1167,6 +1175,13 @@ def _tool_rule(names, full_access):
     if names <= {"web_search", "web_visit"}:
         return ("You can look things up on the web with the tools listed above. When the answer needs current or outside "
                 "information, search and read the sources instead of guessing; otherwise answer directly.")
+    if {"search", "call"} <= names and not (names - {"search", "call", "save", "search_sessions", "read_session", "skill", "list", "view"}):
+        return ("Additional tools are available on demand: call tools__search with keywords to discover matching tools "
+                "and their parameters, then call tools__call with the exact tool name. Use tools instead of describing what you would do.")
+    fs_names = {"fs_list", "fs_read", "doc_read", "fs_write", "fs_edit", "fs_copy", "fs_search", "fs_manage"}
+    if not (names & fs_names):
+        return ("Use the appropriate tool listed above when the user's request needs it; call it instead of "
+                "describing what you would do.")
     scope = (
         "You have full-PC access on the user's computer through the tools listed above: file tools accept both "
         "relative paths (in the working folder) and absolute paths anywhere on the PC (e.g. C:\\Users\\...)."
@@ -1179,8 +1194,8 @@ def _tool_rule(names, full_access):
                 "call it instead of describing what you would do.")
     verify = [n for n in ("code_check", "web_render") if n in names]
     rule = (scope + " When the user asks you to "
-            "create, save or change a file, do it with the tools (fs_write creates or replaces a file"
-            + (", fs_edit changes part of one" if "fs_edit" in names else "")
+            "create, save or change a file, do it with the tools (pc__fs_write creates or replaces a file"
+            + (", pc__fs_edit changes part of one" if "fs_edit" in names else "")
             + ") instead of only showing the code in your reply.")
     if verify:
         rule += " After writing, check it with " + " or ".join(verify) + " and fix what the check reports."
@@ -1418,7 +1433,7 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
     full_access = ACCESS.snapshot()['mode'] == 'full_pc'
     if fn.get("shell"):
         enabled.add('shell_run')
-        if full_access:enabled.update({"job_wait","job_status","job_list","job_stop"})
+        if full_access:enabled.update({"job","job_wait","job_status","job_list","job_stop"})
     if fn.get("console") and full_access:
         enabled.add("console")
     if fn.get("sys"):
@@ -1426,10 +1441,10 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
     if fn.get("hf"):
         enabled.update({"hf_account","hf_cli","hf_transfer"})
     # The assistant's own notes and search over past chats: small tools that every profile keeps.
-    enabled.update({"save","search_sessions","read_session","list","view"})
+    enabled.update({"save","search_sessions","read_session","skill","list","view"})
     if agent_profile == 'advanced' and full_access:
-        if fn.get('admin'):enabled.update({'start','status','run','stop'})
-        if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window_list','window_focus','mouse_move','mouse_click','mouse_scroll','keyboard_type','keyboard_key'})
+        if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
+        if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
     from agent_profiles import external_allowed,filter_enabled
     enabled=filter_enabled(enabled,agent_profile,full_access)
     external=set()
@@ -1938,7 +1953,7 @@ def _run_chat_stream(body, control=None):
     if tools and body.get("ask_user") is True and agent_profile != "text":
         # Only the interface can answer: API clients never get this tool.
         tools = tools + [ask_user.TOOL]
-    if workspace is not ACCESS and any(t['function']['name'] == 'pc__draft_resume' for t in tools):
+    if workspace is not ACCESS and (any(t['function']['name'] == 'pc__draft_resume' for t in tools) or 'pc__draft_resume' in DIFERIDAS):
         from draft_recovery import extract_file, pending_draft, resume_draft
         pending = pending_draft(workspace)
         recovery_state = ''
@@ -1947,8 +1962,9 @@ def _run_chat_stream(body, control=None):
             if restored:
                 recovery_state = (
                     'Recovered working file: ' + restored['path'] + '. ' + restored['note'] +
-                    ' Immediately call pc__fs_read on `' + restored['path'] + '` (do not read `drafts/`), '
-                    'then finish and write the final target file with pc__fs_write / pc__fs_edit.'
+                    ' Immediately inspect its end with pc__fs_read on `' + restored['path'] + '` (do not read `drafts/`), '
+                    'then finish the final target file using pc__fs_copy and pc__fs_edit'
+                    + (' (or pc__fs_write if needed).' if restored.get('complete') else '.')
                 )
         if not recovery_state and pending:
             snapshot, (_, saved_content, complete) = pending
@@ -2336,9 +2352,9 @@ def _run_chat_stream(body, control=None):
                 last_round_failed = True
                 retry_draft = bool(tools) and not wrap_up and fallos_forma < REFLEXIONES_MAX and rnd < rounds - 1
                 if retry_draft:
-                    has_resume = any(
-                        ((t.get("function") or {}).get("name") or "") == "pc__draft_resume"
-                        for t in (tools or [])
+                    has_resume = (
+                        any(((t.get("function") or {}).get("name") or "") == "pc__draft_resume" for t in (tools or []))
+                        or "pc__draft_resume" in DIFERIDAS
                     )
                     hint = (
                         "An incomplete large write was saved as a draft on disk and NOT written to the final file. "
@@ -2415,10 +2431,15 @@ def _run_chat_stream(body, control=None):
                     and rnd < rounds - 1 and solo_razonamiento < 2):
                 solo_razonamiento += 1
                 if finish_reason == "length":
+                    has_fs_write = (
+                        any(((t.get("function") or {}).get("name") or "") == "pc__fs_write" for t in (tools or []))
+                        or "pc__fs_write" in DIFERIDAS
+                    )
+                    part_hint = (" (for a large file, write the first part with pc__fs_write, then complete/extend "
+                                 "the ending block with pc__fs_edit)") if has_fs_write else ""
                     aviso_vacio = ("[Recovery: your reasoning used up the whole output budget before you acted, so "
                                    "nothing was done. Do not plan again in detail. Act now: call the tool for the next "
-                                   "step (write a large file in smaller parts: fs_write the first part, then fs_edit to "
-                                   "add the rest), or answer the user.]")
+                                   "step" + part_hint + ", or answer the user.]")
                 else:
                     aviso_vacio = ("[Recovery: you ended the turn after thinking, with no reply and no tool call. "
                                    "Continue now: call the next tool, or give the user your answer.]")
@@ -2536,8 +2557,13 @@ def _run_chat_stream(body, control=None):
                     inner = str(args.get('name') or '').strip()
                     inner_args = args.get('arguments')
                     if inner not in DIFERIDAS:
-                        text = ('error: "%s" is not one of the deferred tools. Call tools__search with a few words '
-                                'about what you need, then tools__call with the exact name it returns.' % (inner or '(empty)'))
+                        matches = sorted(k for k in DIFERIDAS if k.endswith('__' + inner)) if inner else []
+                        if matches:
+                            text = ('error: "%s" is missing its server prefix; call tools__call with the exact full name %s.'
+                                    % (inner, ' or '.join(repr(m) for m in matches[:3])))
+                        else:
+                            text = ('error: "%s" is not one of the deferred tools. Call tools__search with a few words '
+                                    'about what you need, then tools__call with the exact name it returns.' % (inner or '(empty)'))
                         status = 'blocked'; bridge_answered = True
                     elif not isinstance(inner_args, dict):
                         text = 'error: tools__call arguments must be a JSON object with the parameters of the tool.'
@@ -2558,9 +2584,13 @@ def _run_chat_stream(body, control=None):
                 elif firma in llamadas_hechas:
                     # La misma llamada exacta, otra vez: es el bucle observado (versiones del
                     # mismo fichero) y cada vuelta cuesta prefill y contexto.
+                    if name.startswith("pc__fs_") and any(t in allowed or t in DIFERIDAS for t in ("pc__fs_copy", "pc__fs_edit", "pc__fs_write")):
+                        next_action = "use the earlier result, or switch to pc__fs_copy / pc__fs_edit / pc__fs_write with corrected arguments."
+                    else:
+                        next_action = "use the earlier result, or change arguments or choose another enabled tool."
                     text = ("error: that exact tool call already ran in this conversation and returned: %s. "
-                            "Do not repeat the same call; use the earlier result, switch to pc__fs_copy / pc__fs_edit / pc__fs_write with corrected arguments."
-                            % str(llamadas_hechas[firma])[:160])
+                            "Do not repeat the same call; %s"
+                            % (str(llamadas_hechas[firma])[:160], next_action))
                     status, ok = "blocked", False
                 elif name == "pc__fs_write" and isinstance(args.get("path"), str) and args["path"] in guardados_previos and \
                         _parecido(args.get("content"), guardados_previos[args["path"]]):
@@ -2592,7 +2622,7 @@ def _run_chat_stream(body, control=None):
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
                     validate_tool_arguments(allowed.get(name) or DIFERIDAS.get(name) or {}, args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
-                    check_search_arguments(name, args)
+                    check_search_arguments(name, args, set(allowed) | set(DIFERIDAS))
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
                     if name.startswith(('pc__','hf__')):
@@ -2628,7 +2658,7 @@ def _run_chat_stream(body, control=None):
                         text, ok = str(res), True
                     if name == "search__web_search" and not ok:
                         blocked_search_tools.add(name)
-                    text = _filter_server_gate_result(name, text, allowed, blocked_search_tools)
+                    text = _filter_server_gate_result(name, text, set(allowed) | set(DIFERIDAS), blocked_search_tools)
                     if not ok and not text.lower().startswith("error:"):
                         text = "error: " + (text or "Tool returned an error.")
                     status = "completed" if ok else "error"

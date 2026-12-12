@@ -77,7 +77,7 @@ def view(name, data_dir=None):
         raise ValueError('That skill could not be read.')
     content = skill['content']
     if len(content) > MAX_VIEW:
-        content = content[:MAX_VIEW].rstrip() + '\n\n[Truncated; open the file for the rest.]'
+        content = content[:MAX_VIEW].rstrip() + f'\n\n[Truncated at {MAX_VIEW} characters.]'
     return {'name': skill['name'], 'description': skill['description'], 'content': content}
 
 

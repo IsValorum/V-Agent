@@ -17,8 +17,10 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Annotated, Literal
 import uuid
 
+from pydantic import Field
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from runtime_paths import DATA_ROOT, SOURCE_ROOT
@@ -170,7 +172,7 @@ def status() -> str:
                 "active": False,
                 "admin": False,
                 "standby": True,
-                "note": "The elevated Administrator helper is on standby (not started yet). Call admin__run (or admin__start) when you need to execute an elevated command; Windows will prompt UAC once and run with full Administrator privileges."
+                "note": "The elevated Administrator helper is on standby (not started yet). Call admin__admin(action='run', command=...) when you need to execute an elevated command; Windows will prompt UAC once and run with full Administrator privileges."
             })
     try:
         reply = _request({"action": "status"}, timeout=8, auto_start=False)
@@ -190,6 +192,28 @@ def run(command: str, shell: str = "powershell", timeout: int = 120, cwd: str | 
     reply = _request({"action": "run", "command": command, "shell": shell,
                       "timeout": run_timeout, "cwd": cwd}, timeout=run_timeout + 30)
     return _status_text(reply)
+
+
+@mcp.tool(annotations=WRITE)
+def admin(
+    action: Annotated[Literal["run", "start", "status", "stop"], Field(description="Operation: run (execute command), status, start (open UAC session), or stop.")] = "run",
+    command: Annotated[str, Field(description="Command to execute (required for action='run').")] = "",
+    shell: Annotated[Literal["powershell", "cmd"], Field(description="Shell for action='run': powershell or cmd.")] = "powershell",
+    timeout: Annotated[int, Field(description="Timeout in seconds for action='run' (1-3600).")] = 120,
+    cwd: Annotated[str | None, Field(description="Optional working directory for action='run'.")] = None,
+) -> str:
+    """Manage or run commands in the elevated Administrator session (shows Windows UAC once on first run/start).
+    action: run=execute command (needs command), status=check helper state, start=open UAC session early, stop=close session."""
+    act = str(action or "run").strip().lower()
+    if act == "start":
+        return start()
+    if act == "status":
+        return status()
+    if act == "stop":
+        return stop()
+    if act == "run":
+        return run(command=command, shell=shell, timeout=timeout, cwd=cwd)
+    raise ValueError(f"Invalid admin action {act!r}; valid actions are: run, start, status, stop.")
 
 
 @mcp.tool(annotations=WRITE)

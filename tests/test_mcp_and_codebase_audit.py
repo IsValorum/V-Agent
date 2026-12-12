@@ -229,7 +229,15 @@ class McpSevenServerAuditTests(unittest.TestCase):
 
         allowed_adv = {t["function"]["name"] for t in offered_adv}
         allowed_light = {t["function"]["name"] for t in offered_light}
-        self.assertEqual(allowed_adv, raw_names - {"autobrowser__navigate"})
+        consolidated_legacy = {
+            "pc__job_wait", "pc__job_status", "pc__job_list", "pc__job_stop",
+            "admin__start", "admin__status", "admin__run", "admin__stop",
+            "computer__window_list", "computer__window_focus",
+            "computer__mouse_move", "computer__mouse_click", "computer__mouse_scroll",
+            "computer__keyboard_type", "computer__keyboard_key",
+        }
+        self.assertEqual(allowed_adv, raw_names - {"autobrowser__navigate"} - consolidated_legacy)
+        self.assertTrue({"pc__job", "admin__admin", "computer__window", "computer__mouse", "computer__keyboard"}.issubset(allowed_adv))
         self.assertIn("autobrowser__evaluate", allowed_adv)
         self.assertTrue({"search__web_search", "pc__fs_read", "pc__sys_info", "pc__shell_run"}.issubset(allowed_light))
         self.assertTrue(all("parameters" in t["function"] for t in compact_tools(offered_adv)))

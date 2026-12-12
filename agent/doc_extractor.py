@@ -379,7 +379,7 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
     if truncated_pages:
         sections.append(
             f"[Limit max_pages={cfg['max_pages']} applied: read {len(selected_pages)} of {total_pages} pages. "
-            f"Pass pages='...' or set max_pages=0 in MCP Settings to read the rest.]"
+            f"Pass pages='...' to read other pages (or ask the user to set max_pages=0 in MCP Options).]"
         )
 
     body = "\n\n".join(sections)
