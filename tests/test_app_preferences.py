@@ -32,7 +32,7 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(self.store.get()['animation_ms'],620)
         self.store.save({'language':'en','animation_ms':1000})
         self.store.save({'language':'fr'})
-        self.assertEqual(AppPreferences(self.path).get(),{'language':'fr','animation_ms':1000,'agent_profile':'balanced','decoration':{},'windows':{},'tour_done':False})
+        self.assertEqual(AppPreferences(self.path).get(),{'language':'fr','animation_ms':1000,'agent_profile':'balanced','decoration':{},'windows':{},'tour_done':False,'system_prompts':[],'active_system_prompt':''})
         for value in (0,1601,True,620.5,'620'):
             with self.assertRaises(ValueError):self.store.save({'animation_ms':value})
         self.assertEqual(self.store.get()['animation_ms'],1000)
@@ -76,4 +76,12 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(AppPreferences(self.path).get()['decoration']['uiStyle'],'cli')
         self.assertEqual(self.store.get()['agent_profile'],'light')
         self.assertEqual(self.store.get()['language'],'de')
+    def test_system_prompts_round_trip(self):
+        prompts=[{'id':'sp-1','name':'Concise','content':'Be brief.'}]
+        self.store.save({'system_prompts':prompts,'active_system_prompt':'sp-1'})
+        saved=AppPreferences(self.path).get()
+        self.assertEqual(saved['system_prompts'],prompts)
+        self.assertEqual(saved['active_system_prompt'],'sp-1')
+        for bad in ([{'id':'','name':'x','content':'y'}],[{'id':'sp-1','name':'','content':'y'}],[{'id':'sp-1','name':'x','content':''}],'not-a-list'):
+            with self.assertRaises(ValueError):self.store.save({'system_prompts':bad})
 if __name__=='__main__':unittest.main()
