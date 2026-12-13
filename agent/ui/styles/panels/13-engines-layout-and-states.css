@@ -119,10 +119,6 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
   outline:1px solid color-mix(in srgb,var(--text) 22%,transparent)!important;
   outline-offset:5px!important;
 }
-:root:not([data-ui-style=deco]) .compose-surface:focus-within{
-  border-color:color-mix(in srgb,var(--accent) 55%,var(--text))!important;
-  outline-color:color-mix(in srgb,var(--accent) 48%,var(--text))!important;
-}
 :root:not([data-ui-style=deco]) #composerBox{padding-top:14px;padding-bottom:10px;}
 
 /* Nothing important appears only on hover, and every control is at least 24 px to hit. */

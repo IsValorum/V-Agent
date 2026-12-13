@@ -2,7 +2,7 @@
 (()=>{
   const fields={
     search:[
-      ['provider','Motor de búsqueda prioritario','select',[['exa','Exa (predeterminado)'],['auto','Automático (ddgs)'],['yahoo','Yahoo (índice Bing)'],['yandex','Yandex'],['brave','Brave'],['duckduckgo','DuckDuckGo'],['bing','Bing'],['google','Google'],['startpage','Startpage'],['mojeek','Mojeek']]],
+      ['provider','Motor de búsqueda prioritario','select',[['exa','Exa (predeterminado)'],['auto','Automático (ddgs)'],['yandex','Yandex'],['bing','Bing'],['yahoo','Yahoo (índice Bing)'],['brave','Brave']]],
       ['region','Región','select',[['wt-wt','Global'],['sv-es','El Salvador'],['us-en','United States'],['uk-en','United Kingdom'],['es-es','España'],['mx-es','México'],['ar-es','Argentina'],['de-de','Deutschland'],['fr-fr','France'],['br-pt','Brasil'],['pt-pt','Portugal'],['jp-jp','日本']]],
       ['language','Idioma de búsqueda','select',[['auto','Según la región'],['es','Español'],['en','English'],['pt','Português'],['fr','Français'],['de','Deutsch'],['ja','日本語']]],
       ['timelimit','Antigüedad','select',[['','Sin límite'],['d','Último día'],['w','Última semana'],['m','Último mes'],['y','Último año']]],

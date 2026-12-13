@@ -55,10 +55,6 @@
   outline-offset:5px!important;
   box-shadow:none!important;
 }
-:root[data-ui-style=liquid] .compose-surface:focus-within{
-  border-color:color-mix(in srgb,var(--accent) 55%,var(--text))!important;
-  outline-color:color-mix(in srgb,var(--accent) 48%,var(--text))!important;
-}
 /* Live blur only on small, short-lived layers. Windows are large and their content keeps changing, and a
    live blur over them is recomputed on every change and flickers on hybrid-GPU laptops (the reason the
    other styles never blur windows, see 07-glass-switches-and-fields.css). Liquid had put windows back in
@@ -562,8 +558,6 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   box-shadow:none!important;
 }
 :root[data-ui-style=cli] .compose-surface:focus-within{
-  border-color:var(--accent)!important;
-  outline-color:var(--accent)!important;
   box-shadow:none!important;
 }
 :root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#send,#followBtn){
