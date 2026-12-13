@@ -5,7 +5,11 @@
   const snappy=(cap=240)=>({duration:Math.min(timing.duration,cap),easing:'cubic-bezier(.22,1,.36,1)'});
   function setDuration(value){const duration=Number(value);if(!Number.isInteger(duration)||duration<100||duration>1600)return;timing.duration=duration;document.documentElement.style.setProperty('--motion-duration',duration+'ms');}
   const visibility=new WeakMap();
-  function cancelVisibility(el){const old=visibility.get(el);visibility.delete(el);old?.cancel();}
+  function cancelVisibility(el){
+    const old=visibility.get(el);visibility.delete(el);
+    if(old){try{old.cancel();}catch{}}
+    if(typeof el.getAnimations==='function'){for(const anim of el.getAnimations()){try{anim.cancel();}catch{}}}
+  }
   // Clear data-motion synchronously on finish/cancel so there is never a 1-frame post-animation pop.
   function settle(el,motion){el.dataset.motion='1';const done=()=>{if(visibility.get(el)!==motion||motion.playState==='finished')delete el.dataset.motion;};if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
   function showPopover(el,position){
@@ -23,7 +27,7 @@
     settle(el,motion);
   }
   function hidePopover(el,finished=()=>{},immediate=false){
-    if(!el.matches(':popover-open')){finished();return;}
+    if(!el.matches(':popover-open')){cancelVisibility(el);delete el.dataset.motionClosing;finished();return;}
     if(el.dataset.motionClosing==='true'&&!immediate)return;
     const current=getComputedStyle(el),from={opacity:current.opacity,transform:current.transform};
     cancelVisibility(el);
@@ -31,7 +35,7 @@
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
     const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)'}],{...snappy(180),fill:'forwards'});visibility.set(el,motion);settle(el,motion);
-    motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();};
+    motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();try{motion.cancel();}catch{}};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};
   function stop(el){

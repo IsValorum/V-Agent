@@ -278,7 +278,10 @@ async function navigateChat(step){
   syncChatTrail();
 }
 function showConvMenu(anchor,chat){
-  convMenuChat=chat;const menu=document.getElementById('convMenu');if(!menu)return;if(menu.matches(':popover-open'))window.VALMotion.hidePopover(menu);
+  const menu=document.getElementById('convMenu');if(!menu)return;
+  if(menu.matches(':popover-open')&&menu.dataset.motionClosing!=='true'&&menu._anchor===anchor){window.VALMotion.hidePopover(menu);return;}
+  if(menu.matches(':popover-open'))window.VALMotion.hidePopover(menu,()=>{},true);
+  convMenuChat=chat;menu._anchor=anchor;
   const pin=menu.querySelector('[data-action=pin]');if(pin)pin.querySelector('span').textContent=uiText(chat.pinned?'Desfijar':'Fijar');
   const archive=menu.querySelector('[data-action=archive]');if(archive)archive.querySelector('span').textContent=uiText(chat.archived?'Restaurar':'Archivar');
   showAgentMenu(menu,anchor);
@@ -290,7 +293,11 @@ async function startProjectChat(project){
   newConv(true);window.__chooseProject?.({project_id:project.id});
 }
 function showProjectMenu(anchor,project){
-  projectMenuProject=project;const menu=document.getElementById('projectMenu');if(!menu)return;if(menu.matches(':popover-open'))window.VALMotion.hidePopover(menu);showAgentMenu(menu,anchor);
+  const menu=document.getElementById('projectMenu');if(!menu)return;
+  if(menu.matches(':popover-open')&&menu.dataset.motionClosing!=='true'&&menu._anchor===anchor){window.VALMotion.hidePopover(menu);return;}
+  if(menu.matches(':popover-open'))window.VALMotion.hidePopover(menu,()=>{},true);
+  projectMenuProject=project;menu._anchor=anchor;
+  showAgentMenu(menu,anchor);
 }
 async function openConv(id,remember=true) {
   if (busy) { note(uiText("Espera a que termine la respuesta para cambiar de conversación.")); return false; }

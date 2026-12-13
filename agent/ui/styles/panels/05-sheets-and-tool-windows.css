@@ -7,7 +7,7 @@
 .val-sheet:not(:popover-open){display:none;}
 :root:not([data-ui-style=deco]) .val-sheet{border:1px solid var(--soft-line,var(--border));}
 :root[data-amoled=true] .val-sheet{background:#000;}
-.val-switcher{top:54px;inset-inline-start:50%;transform:translateX(-50%);width:min(520px,calc(100vw - 24px));max-height:min(70vh,500px);}
+.val-switcher{top:54px;inset-inline:0;margin-inline:auto;width:min(520px,calc(100vw - 24px));max-height:min(70vh,500px);}
 .cmd-head{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--border);}
 .cmd-head svg{width:16px;height:16px;flex:0 0 auto;color:var(--accent);fill:none;stroke:currentColor;stroke-width:1.8;}
 .cmd-head input{flex:1 1 auto;min-width:0;border:0;background:transparent;color:var(--text);font:13.5px/1.4 var(--ui-font);outline:none;}

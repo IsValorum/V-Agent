@@ -143,7 +143,7 @@ function setupAgentModeSeat(){
   }
   document.body.append(menu);
   button.onclick=()=>{
-    if(menu.matches(':popover-open')){window.VALMotion.hidePopover(menu);return;}
+    if(menu.matches(':popover-open')&&menu.dataset.motionClosing!=='true'){window.VALMotion.hidePopover(menu);return;}
     closeChatControls(false,true);showAgentMenu(menu,button);
   };
   document.addEventListener('pointerdown',event=>{if(menu.matches(':popover-open')&&!event.target.closest('#agentModeMenu,#agentModeBtn'))window.VALMotion.hidePopover(menu);});

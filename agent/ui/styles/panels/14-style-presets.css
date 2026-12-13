@@ -132,14 +132,26 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border-radius:12px!important;
   box-shadow:none!important;
 }
-:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn){
+:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.topbar .icon-btn){
   background:var(--liquid-pill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
 }
-:root[data-ui-style=liquid] :is(#agentModeSegments button[aria-pressed=true],.seg-pill button[aria-selected=true],.settings-navigation button[aria-current=page],.settings-navigation button[aria-selected=true],.settings-navigation button.active){
+:root[data-ui-style=liquid] .seg-pill{
+  background:var(--liquid-pill-active)!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:999px!important;
+  will-change:transform,width;
+}
+:root[data-ui-style=liquid] #agentModeSegments button[aria-pressed=true]{
+  background:transparent!important;
+  border-color:transparent!important;
+}
+:root[data-ui-style=liquid] :is(.settings-navigation button[aria-current=page],.settings-navigation button[aria-selected=true],.settings-navigation button.active){
   background:var(--liquid-pill-active)!important;
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
