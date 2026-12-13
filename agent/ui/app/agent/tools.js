@@ -10,88 +10,324 @@
   if(openConsole)openConsole.onclick=()=>window.VALWindows?.open('console');
   if(consoleWindow){
     const output=document.getElementById('consoleOutput');
-    const history=[];let historyIndex=0;
-    let polling=0,running=false,lastKey='',reqEpoch=0;
-    const state=text=>{document.getElementById('consoleState').textContent=text;};
+    const tabsBox=document.getElementById('consoleTabs');
+    const shellSel=document.getElementById('consoleShell');
+    const commandInput=document.getElementById('consoleCommand');
+    const runBtn=document.getElementById('consoleRun');
+    const stopBtn=document.getElementById('consoleStop');
+    const hintEl=document.getElementById('consoleHint');
+    const findBar=document.getElementById('consoleFindBar');
+    const findInput=document.getElementById('consoleFindInput');
+    const findCount=document.getElementById('consoleFindCount');
+    const HIST_KEY='valConsoleHistoryV1',FONT_KEY='valConsoleFontV1',WRAP_KEY='valConsoleWrapV1';
+    let history=[];try{const saved=JSON.parse(localStorage.getItem(HIST_KEY)||'[]');if(Array.isArray(saved))history=saved.slice(-200);}catch{}
+    let historyIndex=history.length;
+    let fontSize=12;try{const s=Number(localStorage.getItem(FONT_KEY));if(s>=9&&s<=22)fontSize=s;}catch{}
+    let wordWrap=true;try{wordWrap=localStorage.getItem(WRAP_KEY)!=='0';}catch{}
+    let polling=0,consoleStream=null,running=false,lastKey='',reqEpoch=0,activeTabId='t1',lastRawText='',findHits=[],findIdx=-1;
+
+    const applyConsoleViewPrefs=()=>{
+      output.style.setProperty('--console-font-size',fontSize+'px');
+      output.classList.toggle('no-wrap',!wordWrap);
+      document.getElementById('consoleWrapBtn')?.setAttribute('aria-pressed',String(wordWrap));
+    };
+    applyConsoleViewPrefs();
+
+    const escHtml=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const ANSI16=['#1e1e1e','#e06c75','#98c379','#e5c07b','#61afef','#c678dd','#56b6c2','#dcdfe4'];
+    const ANSI16_BRIGHT=['#636d83','#ff7b86','#a8e08a','#ffd68a','#7cc4ff','#e091ff','#6cd6e3','#ffffff'];
+    const ansi256=n=>{
+      if(n<8)return ANSI16[n];
+      if(n<16)return ANSI16_BRIGHT[n-8];
+      if(n>=232){const v=8+(n-232)*10;return `rgb(${v},${v},${v})`;}
+      const idx=n-16,r=Math.floor(idx/36),g=Math.floor((idx%36)/6),b=idx%6;
+      const toC=x=>x?55+x*40:0;
+      return `rgb(${toC(r)},${toC(g)},${toC(b)})`;
+    };
+    const ESC=String.fromCharCode(27),BEL=String.fromCharCode(7);
+    const RE_OSC=new RegExp(ESC+'\\][^'+BEL+ESC+']*(?:'+BEL+'|'+ESC+'\\\\)','g');
+    const RE_CSI_NON_SGR=new RegExp(ESC+'\\[[0-9;?]*[A-LN-Za-ln-z]','g');
+    const RE_SGR_SPLIT=new RegExp('('+ESC+'\\[[0-9;]*m)');
+    const RE_ALL_ANSI=new RegExp(ESC+'\\[[0-9;?]*[A-Za-z]','g');
+    function normalizeCarriageReturns(text){
+      // Handle progress bars (e.g. pip/git/npm) that overwrite the current line with \r.
+      const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');
+      return lines.map(line=>{
+        if(!line.includes('\r'))return line;
+        const segs=line.split('\r');
+        let last='';
+        for(const s of segs){if(s)last=s;}
+        return last;
+      }).join('\n');
+    }
+    function ansiToHtml(raw){
+      // Strip non-SGR CSI and OSC sequences so control noise never appears as raw escape text.
+      const cleaned=normalizeCarriageReturns(raw).replace(RE_OSC,'').replace(RE_CSI_NON_SGR,'');
+      const parts=cleaned.split(RE_SGR_SPLIT);
+      let fg='',bg='',bold=false,dim=false,italic=false,under=false,strike=false;
+      const linkify=txt=>escHtml(txt).replace(/https?:\/\/[^\s<>"'`]+/g,url=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+url+'</a>');
+      const out=[];
+      for(const part of parts){
+        if(!part)continue;
+        if(part.startsWith(ESC+'[')&&part.endsWith('m')){
+          const codes=part.slice(2,-1).split(';').map(x=>x===''?0:Number(x));
+          for(let i=0;i<codes.length;i++){
+            const c=codes[i];
+            if(c===0){fg='';bg='';bold=dim=italic=under=strike=false;}
+            else if(c===1)bold=true;
+            else if(c===2)dim=true;
+            else if(c===3)italic=true;
+            else if(c===4)under=true;
+            else if(c===9)strike=true;
+            else if(c===22){bold=false;dim=false;}
+            else if(c===23)italic=false;
+            else if(c===24)under=false;
+            else if(c===29)strike=false;
+            else if(c>=30&&c<=37)fg=ANSI16[c-30];
+            else if(c===39)fg='';
+            else if(c>=90&&c<=97)fg=ANSI16_BRIGHT[c-90];
+            else if(c>=40&&c<=47)bg=ANSI16[c-40];
+            else if(c===49)bg='';
+            else if(c>=100&&c<=107)bg=ANSI16_BRIGHT[c-100];
+            else if((c===38||c===48)&&codes[i+1]===5&&i+2<codes.length){const col=ansi256(codes[i+2]);if(c===38)fg=col;else bg=col;i+=2;}
+            else if((c===38||c===48)&&codes[i+1]===2&&i+4<codes.length){const col=`rgb(${codes[i+2]},${codes[i+3]},${codes[i+4]})`;if(c===38)fg=col;else bg=col;i+=4;}
+          }
+          continue;
+        }
+        const styles=[];
+        if(fg)styles.push('color:'+fg);
+        if(bg)styles.push('background:'+bg);
+        if(bold)styles.push('font-weight:700');
+        if(dim)styles.push('opacity:.68');
+        if(italic)styles.push('font-style:italic');
+        const deco=[under?'underline':'',strike?'line-through':''].filter(Boolean).join(' ');
+        if(deco)styles.push('text-decoration:'+deco);
+        const chunk=linkify(part);
+        out.push(styles.length?'<span style="'+styles.join(';')+'">'+chunk+'</span>':chunk);
+      }
+      return out.join('');
+    }
+    const stripAnsi=s=>String(s||'').replace(RE_OSC,'').replace(RE_ALL_ANSI,'');
+
+    function applyFind(){
+      findHits=[];findIdx=-1;
+      const query=(findInput?.value||'').trim();
+      output.innerHTML=ansiToHtml(lastRawText);
+      if(!query||findBar.hidden){if(findCount)findCount.textContent='';return;}
+      const low=query.toLowerCase();
+      const walker=document.createTreeWalker(output,NodeFilter.SHOW_TEXT);
+      const nodes=[];let n;while((n=walker.nextNode()))nodes.push(n);
+      for(const node of nodes){
+        const val=node.nodeValue;if(!val||!val.toLowerCase().includes(low))continue;
+        const frag=document.createDocumentFragment();let pos=0,idx;
+        const vLow=val.toLowerCase();
+        while((idx=vLow.indexOf(low,pos))>=0){
+          if(idx>pos)frag.append(val.slice(pos,idx));
+          const mark=document.createElement('mark');mark.className='console-hit';mark.textContent=val.slice(idx,idx+query.length);
+          frag.append(mark);findHits.push(mark);pos=idx+query.length;
+        }
+        if(pos<val.length)frag.append(val.slice(pos));
+        node.parentNode.replaceChild(frag,node);
+      }
+      if(findHits.length){findIdx=0;highlightFind();}
+      else if(findCount)findCount.textContent='0 / 0';
+    }
+    function highlightFind(){
+      findHits.forEach((m,i)=>m.classList.toggle('active',i===findIdx));
+      if(findHits[findIdx])findHits[findIdx].scrollIntoView({block:'nearest'});
+      if(findCount)findCount.textContent=(findIdx+1)+' / '+findHits.length;
+    }
+
+    const state=text=>{document.getElementById('consoleState').textContent=uiText(text);};
+    const shellLabel=s=>s==='pwsh'?'PowerShell 7':s==='cmd'?'CMD':'PowerShell';
+    function syncShellOptions(shells){
+      if(!Array.isArray(shells)||!shells.length||!shellSel)return;
+      const cur=shellSel.value;
+      const sig=shells.join(',');
+      if(shellSel.dataset.shells===sig)return;
+      shellSel.dataset.shells=sig;
+      shellSel.replaceChildren(...shells.map(s=>new Option(shellLabel(s),s)));
+      if(shells.includes(cur))shellSel.value=cur;
+    }
+    function paintTabs(tabs,activeId){
+      if(!tabsBox||!Array.isArray(tabs))return;
+      tabsBox.replaceChildren();
+      for(const t of tabs){
+        const btn=document.createElement('button');btn.type='button';btn.className='console-tab';
+        btn.setAttribute('role','tab');btn.setAttribute('aria-selected',String(t.id===activeId));
+        if(t.running){const dot=document.createElement('span');dot.className='console-tab-dot';btn.append(dot);}
+        const name=document.createElement('span');name.textContent=t.title||t.id;btn.append(name);
+        btn.onclick=()=>{if(t.id!==activeTabId)postConsole({action:'select_tab',tab_id:t.id});};
+        btn.ondblclick=async ev=>{
+          ev.stopPropagation();
+          const next=await valConfirm({title:'Renombrar pestaña',confirm:'Guardar',input:{label:'Nombre',value:t.title||t.id,maxLength:40}});
+          if(next&&next!==t.title)postConsole({action:'rename_tab',tab_id:t.id,title:next});
+        };
+        if(tabs.length>1){
+          const x=document.createElement('span');x.className='console-tab-close';x.textContent='×';x.title=uiText('Cerrar');
+          x.onclick=ev=>{ev.stopPropagation();postConsole({action:'close_tab',tab_id:t.id});};
+          x.ondblclick=ev=>ev.stopPropagation();
+          btn.append(x);
+        }
+        tabsBox.append(btn);
+      }
+    }
     function paint(snapshot){
       if(!snapshot)return;
-      const key=(snapshot.id||'')+'|'+(snapshot.session||'')+'|'+snapshot.offset+'|'+(snapshot.text||'').length+'|'+snapshot.running+'|'+snapshot.exit_code;
+      if(snapshot.available_shells)syncShellOptions(snapshot.available_shells);
+      const tabChanged=!!snapshot.tab_id&&snapshot.tab_id!==activeTabId;
+      if(snapshot.tab_id)activeTabId=snapshot.tab_id;
+      if(snapshot.tabs)paintTabs(snapshot.tabs,activeTabId);
+      if(snapshot.shell&&shellSel&&(tabChanged||snapshot.session>0)&&document.activeElement!==shellSel&&[...shellSel.options].some(o=>o.value===snapshot.shell))shellSel.value=snapshot.shell;
+      const key=(snapshot.tab_id||'')+'|'+(snapshot.id||'')+'|'+(snapshot.session||'')+'|'+snapshot.offset+'|'+(snapshot.text||'').length+'|'+snapshot.running+'|'+snapshot.exit_code+'|'+(snapshot.cwd||'')+'|'+(snapshot.duration_ms??'');
       if(key===lastKey)return;lastKey=key;
-      const nearBottom=output.scrollHeight-output.scrollTop-output.clientHeight<40;
-      output.textContent=snapshot.text||'';
+      const nearBottom=output.scrollHeight-output.scrollTop-output.clientHeight<48;
+      lastRawText=snapshot.text||'';
+      if(!findBar.hidden&&findInput.value.trim())applyFind();
+      else output.innerHTML=ansiToHtml(lastRawText);
       if(nearBottom||snapshot.running)output.scrollTop=output.scrollHeight;
       running=!!snapshot.running;
       state(running?'Ejecutando':'Inactiva');
-      document.getElementById('consoleStop').disabled=!running;
-      document.getElementById('consoleRun').disabled=running;
+      stopBtn.disabled=!running;
+      runBtn.disabled=false;
+      runBtn.textContent=uiText(running?'Enviar':'Ejecutar');
+      commandInput.placeholder=uiText(running?'Enviar entrada (stdin) al proceso…':'Escribe un comando y pulsa Enter');
       const bits=[];
-      if(snapshot.shell)bits.push(snapshot.shell==='cmd'?'CMD':'PowerShell');
+      if(snapshot.shell)bits.push(shellLabel(snapshot.shell));
       if(snapshot.cwd)bits.push(snapshot.cwd);
-      bits.push(running?'Ejecutando':snapshot.id?('Finalizado'+(snapshot.exit_code!==null&&snapshot.exit_code!==undefined?' · código '+snapshot.exit_code:'')):'Sin ejecuciones en esta sesión');
-      if(snapshot.offset)bits.push(snapshot.offset+' caracteres anteriores omitidos');
+      bits.push(running?uiText('Ejecutando'):snapshot.id?(uiText('Finalizado')+(snapshot.exit_code!==null&&snapshot.exit_code!==undefined?' · '+uiText('código')+' '+snapshot.exit_code:'')+(typeof snapshot.duration_ms==='number'?' · '+(snapshot.duration_ms<1000?snapshot.duration_ms+' ms':(snapshot.duration_ms/1000).toFixed(1)+' s'):'')):uiText('Sin ejecuciones en esta sesión'));
+      if(snapshot.offset)bits.push(snapshot.offset+' '+uiText('caracteres anteriores omitidos'));
       document.getElementById('consoleMeta').textContent=bits.join(' · ');
+    }
+    async function postConsole(body){
+      const epoch=++reqEpoch;
+      try{
+        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tab_id:activeTabId,...body})});
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error||'No se pudo completar la acción.');
+        if(epoch===reqEpoch){lastKey='';paint(data);}
+        return data;
+      }catch(error){hintEl.textContent=uiText(error.message);return null;}
+    }
+    function stopConsoleStream(){
+      if(consoleStream){try{consoleStream.close();}catch{}consoleStream=null;}
+    }
+    function startConsoleStream(){
+      if(typeof EventSource!=='function'||consoleWindow.hidden)return false;
+      stopConsoleStream();
+      try{
+        const src=new EventSource((window.VAL_CORE_BASE||'')+'/api/harness/console/stream');
+        consoleStream=src;
+        src.onmessage=ev=>{try{paint(JSON.parse(ev.data));}catch{}};
+        src.onerror=()=>{stopConsoleStream();if(!consoleWindow.hidden)polling=setTimeout(poll,running?120:1500);};
+        return true;
+      }catch{stopConsoleStream();return false;}
     }
     async function warm(){
       if(running||pcAccess.mode!=='full_pc')return;
       const epoch=reqEpoch;
       try{
-        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'warm',shell:document.getElementById('consoleShell').value,conversation_id:currentId||undefined})});
+        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'warm',tab_id:activeTabId,shell:shellSel.value,conversation_id:currentId||undefined})});
         if(response.ok&&epoch===reqEpoch)paint(await response.json());
       }catch{}
     }
     async function poll(){
       clearTimeout(polling);
       const epoch=reqEpoch;
-      try{const response=await fetch('/api/harness/console',{cache:'no-store'});if(response.ok&&epoch===reqEpoch)paint(await response.json());}catch{}
-      if(!consoleWindow.hidden)polling=setTimeout(poll,running?80:1500);
+      try{const response=await fetch('/api/harness/console?ui=1',{cache:'no-store'});if(response.ok&&epoch===reqEpoch)paint(await response.json());}catch{}
+      if(!consoleWindow.hidden&&!consoleStream)polling=setTimeout(poll,running?80:1500);
     }
     async function run(){
-      const inputEl=document.getElementById('consoleCommand');
-      const command=inputEl.value;
-      if(!command.trim()||running)return;
-      if(pcAccess.mode!=='full_pc'){document.getElementById('consoleHint').textContent=uiText('Activa «Toda la PC» en el botón Acceso del chat antes de ejecutar comandos.');return;}
-      document.getElementById('consoleHint').textContent='';
-      if(history[history.length-1]!==command)history.push(command);
+      const command=commandInput.value;
+      if(running){
+        if(command===undefined)return;
+        commandInput.value='';resizeCmd();
+        await postConsole({action:'input',text:command});
+        commandInput.focus({preventScroll:true});
+        return;
+      }
+      if(!command.trim())return;
+      if(pcAccess.mode!=='full_pc'){hintEl.textContent=uiText('Activa «Toda la PC» en el botón Acceso del chat antes de ejecutar comandos.');return;}
+      hintEl.textContent='';
+      if(history[history.length-1]!==command){history.push(command);if(history.length>200)history=history.slice(-200);try{localStorage.setItem(HIST_KEY,JSON.stringify(history));}catch{}}
       historyIndex=history.length;
       const epoch=++reqEpoch;
-      document.getElementById('consoleRun').disabled=true;state('Iniciando');
+      runBtn.disabled=true;state('Iniciando');
       try{
-        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'run',command,shell:document.getElementById('consoleShell').value,conversation_id:currentId||undefined})});
+        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'run',tab_id:activeTabId,command,shell:shellSel.value,conversation_id:currentId||undefined})});
         const data=await response.json();
         if(!response.ok)throw new Error(data.error||'No se pudo ejecutar el comando.');
-        inputEl.value='';
+        commandInput.value='';resizeCmd();
         if(epoch===reqEpoch){lastKey='';paint(data);}
-        if(!consoleWindow.hidden){clearTimeout(polling);polling=setTimeout(poll,running?80:1500);}
-        if(!running)inputEl.focus({preventScroll:true});
-      }catch(error){document.getElementById('consoleHint').textContent=error.message;document.getElementById('consoleRun').disabled=false;state('Error');}
+        if(!consoleWindow.hidden&&!consoleStream){clearTimeout(polling);polling=setTimeout(poll,running?80:1500);}
+        commandInput.focus({preventScroll:true});
+      }catch(error){hintEl.textContent=uiText(error.message);runBtn.disabled=false;state('Error');}
     }
     async function stop(){
       const epoch=++reqEpoch;
-      document.getElementById('consoleStop').disabled=true;
-      try{const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'stop'})});if(response.ok&&epoch===reqEpoch)paint(await response.json());}catch{}
-      clearTimeout(polling);polling=setTimeout(poll,120);
+      stopBtn.disabled=true;
+      try{const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'stop',tab_id:activeTabId})});if(response.ok&&epoch===reqEpoch){lastKey='';paint(await response.json());}}catch{lastKey='';}
+      if(!consoleStream){clearTimeout(polling);polling=setTimeout(poll,120);}
     }
-    document.getElementById('consoleRun').onclick=run;
-    document.getElementById('consoleStop').onclick=stop;
-    document.getElementById('consoleShell')?.addEventListener('change',()=>{if(!consoleWindow.hidden&&!running)warm();});
-    const commandInput=document.getElementById('consoleCommand');
-    commandInput.addEventListener('keydown',event=>{
-      if(event.key==='Enter'){event.preventDefault();run();return;}
-      if(event.key==='ArrowUp'&&history.length){event.preventDefault();historyIndex=Math.max(0,historyIndex-1);commandInput.value=history[historyIndex]||'';return;}
-      if(event.key==='ArrowDown'&&history.length){event.preventDefault();historyIndex=Math.min(history.length,historyIndex+1);commandInput.value=history[historyIndex]||'';}
-    });
-    document.getElementById('consoleCopy').onclick=async()=>{try{await navigator.clipboard.writeText(output.textContent);note('Salida copiada.');}catch{note('No se pudo copiar la salida.');}};
-    document.getElementById('consoleClear').onclick=async()=>{
-      const epoch=++reqEpoch;
-      try{
-        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clear'})});
-        const data=await response.json();
-        if(!response.ok)throw new Error(data.error||'No se pudo limpiar.');
-        if(epoch===reqEpoch){lastKey='';paint(data);}
-      }catch(error){document.getElementById('consoleHint').textContent=error.message;}
+    runBtn.onclick=run;
+    stopBtn.onclick=stop;
+    shellSel?.addEventListener('change',()=>{if(!consoleWindow.hidden&&!running)warm();});
+    document.getElementById('consoleNewTab').onclick=()=>postConsole({action:'new_tab',shell:shellSel.value,conversation_id:currentId||undefined});
+    document.getElementById('consoleRestart').onclick=async()=>{
+      if(pcAccess.mode!=='full_pc'){hintEl.textContent=uiText('Activa «Toda la PC» en el botón Acceso del chat antes de ejecutar comandos.');return;}
+      await postConsole({action:'restart',shell:shellSel.value,conversation_id:currentId||undefined});
     };
-    consoleWindow.addEventListener('fw:open',()=>{warm();poll();commandInput.focus({preventScroll:true});});
-    consoleWindow.addEventListener('fw:close',()=>clearTimeout(polling));
+    document.getElementById('consoleWrapBtn').onclick=()=>{wordWrap=!wordWrap;try{localStorage.setItem(WRAP_KEY,wordWrap?'1':'0');}catch{}applyConsoleViewPrefs();};
+    document.getElementById('consoleFontDown').onclick=()=>{fontSize=Math.max(9,fontSize-1);try{localStorage.setItem(FONT_KEY,String(fontSize));}catch{}applyConsoleViewPrefs();};
+    document.getElementById('consoleFontUp').onclick=()=>{fontSize=Math.min(22,fontSize+1);try{localStorage.setItem(FONT_KEY,String(fontSize));}catch{}applyConsoleViewPrefs();};
+    const openFind=()=>{findBar.hidden=false;findInput.focus();findInput.select();applyFind();};
+    const closeFind=()=>{findBar.hidden=true;findInput.value='';applyFind();commandInput.focus({preventScroll:true});};
+    document.getElementById('consoleFindBtn').onclick=()=>findBar.hidden?openFind():closeFind();
+    document.getElementById('consoleFindClose').onclick=closeFind;
+    findInput.oninput=applyFind;
+    findInput.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();if(findHits.length){findIdx=(findIdx+(ev.shiftKey?-1:1)+findHits.length)%findHits.length;highlightFind();}}else if(ev.key==='Escape'){ev.preventDefault();closeFind();}};
+    document.getElementById('consoleFindPrev').onclick=()=>{if(findHits.length){findIdx=(findIdx-1+findHits.length)%findHits.length;highlightFind();}};
+    document.getElementById('consoleFindNext').onclick=()=>{if(findHits.length){findIdx=(findIdx+1)%findHits.length;highlightFind();}};
+    consoleWindow.addEventListener('keydown',ev=>{
+      if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='f'){ev.preventDefault();ev.stopPropagation();openFind();return;}
+      if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='l'&&!running){ev.preventDefault();document.getElementById('consoleClear').click();return;}
+      if(ev.ctrlKey&&ev.key.toLowerCase()==='c'&&running&&!window.getSelection()?.toString()){ev.preventDefault();stop();return;}
+    });
+    let tabComp=null;
+    const resizeCmd=()=>{commandInput.style.height='auto';commandInput.style.height=Math.min(86,Math.max(30,commandInput.scrollHeight))+'px';};
+    commandInput.addEventListener('input',()=>{tabComp=null;resizeCmd();});
+    output.addEventListener('click',ev=>{
+      if(ev.target.closest('a'))return;
+      if(window.getSelection()?.toString())return;
+      commandInput.focus({preventScroll:true});
+    });
+    async function completeTab(){
+      if(running)return;
+      if(tabComp&&tabComp.matches.length>1){
+        tabComp.index=(tabComp.index+1)%tabComp.matches.length;
+        commandInput.value=tabComp.prefix+tabComp.matches[tabComp.index];
+        resizeCmd();return;
+      }
+      try{
+        const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'complete',tab_id:activeTabId,text:commandInput.value,conversation_id:currentId||undefined})});
+        if(!response.ok)return;
+        const data=await response.json();
+        if(!Array.isArray(data.matches)||!data.matches.length)return;
+        tabComp={prefix:data.prefix||'',matches:data.matches,index:0};
+        commandInput.value=tabComp.prefix+tabComp.matches[0];
+        resizeCmd();
+      }catch{}
+    }
+    commandInput.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();tabComp=null;run();resizeCmd();return;}
+      if(event.key==='Tab'&&!running){event.preventDefault();completeTab();return;}
+      if(!running&&event.key==='ArrowUp'&&history.length&&!commandInput.value.includes('\n')){event.preventDefault();tabComp=null;historyIndex=Math.max(0,historyIndex-1);commandInput.value=history[historyIndex]||'';resizeCmd();return;}
+      if(!running&&event.key==='ArrowDown'&&history.length&&!commandInput.value.includes('\n')){event.preventDefault();tabComp=null;historyIndex=Math.min(history.length,historyIndex+1);commandInput.value=history[historyIndex]||'';resizeCmd();}
+    });
+    document.getElementById('consoleCopy').onclick=async()=>{try{await navigator.clipboard.writeText(stripAnsi(lastRawText));note(uiText('Salida copiada.'));}catch{note(uiText('No se pudo copiar la salida.'));}};
+    document.getElementById('consoleClear').onclick=()=>postConsole({action:'clear'});
+    consoleWindow.addEventListener('fw:open',()=>{warm();if(!startConsoleStream())poll();commandInput.focus({preventScroll:true});});
+    consoleWindow.addEventListener('fw:close',()=>{clearTimeout(polling);stopConsoleStream();});
     poll();
   }
 
@@ -322,7 +558,8 @@
         await waitReady(tab);await refreshTab(tab);record(tab.url,tab.title);setStatus('');setState('Abierta');syncBounds();
         return true;
       }catch(error){
-        tab.view=false;setStatus(String(error&&error.message||error));showStart();setState('Abierta');
+        if(tab.view){tauri('browser_tab_close',{label:tab.label}).catch(()=>{});tab.view=false;}
+        setStatus(String(error&&error.message||error));showStart();setState('Abierta');
         return false;
       }
     }

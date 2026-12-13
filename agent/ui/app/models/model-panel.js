@@ -66,7 +66,7 @@ function setupModelWindow(){
   const actions=document.createElement('div');
   const reset=document.createElement('button');reset.id='creatorReset';reset.textContent='Valores del autor';reset.type='button';
   reset.onclick=()=>{
-    const pref=modelPreferences[$('#model').value];if(!pref)return;
+    const pref=modelPreferences[$('#model').value];if(!pref?.creator?.sampling)return;
     S.sampling={...DEF_SAMPLING,...pref.creator.sampling};S.effort=pref.creator.effort||S.effort;
     S.profile='custom';syncProfileControls();queueModelPreferences();saveSettings();
   };
@@ -160,6 +160,8 @@ function arrangeLoadPane(){
   if(loadSettings&&engineWindow&&loadSettings.parentElement!==engineWindow){
     engineWindow.insertBefore(loadSettings,status);loadSettings.querySelector(':scope>h4')?.removeAttribute('hidden');
   }
+  const profileBar=$('#engineProfileBar');
+  if(profileBar&&engineWindow&&engineWindow.firstElementChild!==profileBar)engineWindow.prepend(profileBar);
   // Strata's template fix ("Reaplicar del repo") is a repair tool: it goes to the engine's window too.
   const template=$('#templateSettings');
   if(template&&engineWindow){
@@ -187,7 +189,9 @@ function syncLoadPaneTexts(){
   if(draft)draft.hidden=[...draft.querySelectorAll('#modelDraftSettings,#draftSettings,#mayaDraftSettings')].every(node=>node.hidden);
 }
 function updateCreatorNotice(){
-  const notice=$('#creatorNotice'),pref=modelPreferences[$('#model').value];if(!notice||!pref)return;
+  const notice=$('#creatorNotice'),pref=modelPreferences[$('#model').value];
+  if(!notice)return;
+  if(!pref){notice.replaceChildren();notice.dataset.custom='false';if($('#creatorReset'))$('#creatorReset').disabled=true;return;}
   const creator=pref.creator||{},values=creator.sampling||{};
   const changed=Object.keys(values).filter(key=>Math.abs(Number(values[key])-Number(S.sampling[key]))>1e-7);
   if(creator.effort&&creator.effort!==S.effort)changed.push('effort');
@@ -201,7 +205,7 @@ function updateCreatorNotice(){
 }
 function restoreModelPreferences(){
   const pref=modelPreferences[$('#model').value];if(!pref)return;
-  S.sampling={...DEF_SAMPLING,...pref.sampling};S.effort=pref.effort;S.rounds=pref.rounds;S.profile='custom';
+  S.sampling={...DEF_SAMPLING,...(pref.sampling||{})};S.effort=pref.effort??S.effort;S.rounds=pref.rounds??S.rounds;S.profile='custom';
   S.model=$('#model').value;syncProfileControls();syncContextSelection();syncKVSettings();syncVisionSettings();updateCreatorNotice();syncLoadSettings();
 }
 function syncKVSettings(){
@@ -232,8 +236,16 @@ function queueModelPreferences(){
   // The draft goes as the user left it: what the engine takes is the engine's own answer at load.
   if(['llama','rust'].includes(activeEngine)&&document.getElementById('modelDraftSettings')&&(modelPreferences[id]?.draft||draftCurrent.enabled))settings.draft=structuredClone(draftCurrent);
   // Every engine with options (Project Maya too: its load reads them, but they were never sent).
-  if(ENGINE_OPTION_KINDS.includes(activeEngine)&&document.getElementById('engineOptions'))settings.engine=structuredClone(engineCurrent);
-  modelPreferences[id]={...modelPreferences[id],...structuredClone(settings)};pendingPreferences.set(id,settings);updateCreatorNotice();requestMemoryEstimate();
+  let cleanEngine=null;
+  if(ENGINE_OPTION_KINDS.includes(activeEngine)&&document.getElementById('engineOptions')){
+    cleanEngine=structuredClone(engineCurrent);
+    const prevKeys=Object.keys(modelPreferences[id]?.engine||{});
+    const nextEngine={...cleanEngine};
+    for(const k of prevKeys)if(!(k in nextEngine))nextEngine[k]=null;
+    settings.engine=nextEngine;
+    if(typeof engineProfileMode==='string')settings.engine_profile=engineProfileMode;
+  }
+  modelPreferences[id]={...modelPreferences[id],...structuredClone(settings),...(cleanEngine?{engine:cleanEngine}:{})};pendingPreferences.set(id,settings);updateCreatorNotice();requestMemoryEstimate();
   clearTimeout(preferencesTimer);preferencesTimer=setTimeout(()=>flushModelPreferences().catch(error=>note(error.message)),350);
 }
 async function flushModelPreferences(){

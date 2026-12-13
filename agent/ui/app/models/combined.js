@@ -242,7 +242,8 @@ function setupCombinedModels(){
   $('#combineCancel').onclick=()=>$('#cancelAddModel').click();
   $('#combineNew').onclick=()=>{combined.editing='';combined.named=false;$('#combineName').value='';combinedDraw();$('#combineStatus').textContent='';};
   $('#model').addEventListener('change',()=>refreshCombinedCard(false));
-  new MutationObserver(()=>refreshCombinedCard(true)).observe($('#model'),{childList:true});
+  let combinedRefreshTimer=0;
+  new MutationObserver(()=>{clearTimeout(combinedRefreshTimer);combinedRefreshTimer=setTimeout(()=>refreshCombinedCard(true),120);}).observe($('#model'),{childList:true});
   refreshCombinedCard(true);
 }
 setupCombinedModels();

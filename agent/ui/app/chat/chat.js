@@ -850,6 +850,10 @@ function updateResponsePerformance(generation,timings,live=false){
   if(n('prompt_ms')!==null)detail.promptMs+=n('prompt_ms');else if(n('prompt_n')&&n('prompt_per_second'))detail.promptMs+=n('prompt_n')/n('prompt_per_second')*1000;
   if(n('predicted_n')!==null)detail.generated+=n('predicted_n');
   if(n('predicted_ms')!==null)detail.genMs+=n('predicted_ms');else if(n('predicted_n')&&n('predicted_per_second'))detail.genMs+=n('predicted_n')/n('predicted_per_second')*1000;
+  if(detail.rounds>1){
+    if(detail.generated>0&&detail.genMs>0)(generation.performance??={}).decode=Math.round(detail.generated/(detail.genMs/1000)*10)/10;
+    if(detail.promptNew>0&&detail.promptMs>0)(generation.performance??={}).prefill=Math.round(detail.promptNew/(detail.promptMs/1000)*10)/10;
+  }
 }
 const FINISH_LABELS={stop:'Terminó por sí mismo',length:'Llegó al límite de salida',tool_calls:'Llamada de herramienta',stopped:'Detenida por ti',error:'Error'};
 function formatSeconds(ms){return ms<1000?Math.round(ms)+' ms':(ms/1000).toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:ms<10000?2:1})+' s';}
@@ -1194,7 +1198,8 @@ function openMessageEditor(index) {
 $('#cancelMessageEdit').onclick=$('#closeMessageEdit').onclick=()=>$('#editMessageDialog').close();
 $('#saveMessageEdit').onclick=()=>{
   const index=editingMessageIndex,text=$('#editMessageInput').value.trim();
-  if(busy||engineBusy||index===null||!text)return;
+  if(busy||engineBusy||index===null)return;
+  if(!text){$('#editMessageInput').focus();return;}
   if(!requireModelForChat())return;
   const original=messages[index],rawOriginal=userMessageRawText(original),suffix=rawOriginal.includes('\n\n[Adjuntos]\n')?'\n\n[Adjuntos]\n'+rawOriginal.split('\n\n[Adjuntos]\n').slice(1).join('\n\n[Adjuntos]\n'):'';
   messages=JSON.parse(JSON.stringify(messages.slice(0,index)));messages.push({role:'user',content:text+suffix,...(original.images?{images:structuredClone(original.images)}:{})});currentId=null;

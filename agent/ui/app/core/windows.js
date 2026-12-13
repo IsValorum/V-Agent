@@ -336,7 +336,10 @@
   function setWindowAnimations(value){
     animateWindows=!!value;
     try{localStorage.setItem('valWindowAnimations',animateWindows?'1':'0');}catch{}
-    if(!animateWindows)for(const item of entries.values()){cancelAnim(item.el);cancelLayout(item.el);}
+    if(!animateWindows)for(const item of entries.values()){
+      cancelAnim(item.el);cancelLayout(item.el);
+      if(item.closing){item.el.hidden=true;item.closing=false;}
+    }
   }
   function queueSave(id){dirtySizes.add(id);clearTimeout(saveTimer);saveTimer=setTimeout(flush,420);}
   function flush(){

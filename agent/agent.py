@@ -75,7 +75,7 @@ __import__('runtime_paths').seed_agent_files()
 MCP_CONFIG = str(DATA_ROOT/"mcp.json")
 WEB_MCP = str(DATA_ROOT/"engine-mcp.json")
 DEFAULT_CONFIG = str(ROOT/"strata-qwen36-apex.json")
-VRAM_AUTO = os.environ.get("STRATA_AGENT_VRAM_AUTO", "1") != "0"   # ver agent/vram_policy.py
+VRAM_AUTO = os.environ.get("STRATA_AGENT_VRAM_AUTO", "0") == "1"   # opt-in only; let engine/user control --vram-reserve-mib
 
 # Barrera de bucle descontrolado. Medido el 2026-11-03: tras guardar el fichero pedido, el
 # modelo siguio emitiendo 56 versiones distintas del mismo HTML (108 bloques, 166.871
@@ -1039,46 +1039,132 @@ def kill_server_tree():
     return True
 
 
-def compact_local_context(model_id, messages, instructions=None, engine_port=ENGINE_PORT):
-    from remote_protocols import COMPACT_INSTRUCTIONS, compact_transcript, default_user_agent
-    import app_updates
-    transcript = compact_transcript(messages)
-    if not transcript.strip():
-        raise ValueError("No hay historial suficiente para comprimir.")
-    prompt = instructions or COMPACT_INSTRUCTIONS
-    payload = {
-        "model": model_id,
-        "stream": False,
-        "chat_template_kwargs": {"no_date": True, "enable_thinking": False},
-        "messages": [
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": "Conversation history to compress:\n\n" + transcript},
-        ],
-    }
-    connection = http.client.HTTPConnection("127.0.0.1", engine_port, timeout=600)
+def count_local_prompt_tokens(messages, tools=None, model_id=None, engine_port=ENGINE_PORT):
+    """Exact prompt token count from Strata's /v1/messages/count_tokens endpoint, or None when offline."""
+    from remote_protocols import DEFAULT_ANTHROPIC_VERSION, claude_payload
     try:
-        connection.request("POST", "/v1/chat/completions", json.dumps(payload, ensure_ascii=False).encode(),
-                           {"Content-Type": "application/json", "Accept": "application/json",
-                            "Accept-Encoding": "identity", "User-Agent": default_user_agent(app_updates.VERSION)})
-        response = connection.getresponse()
-        raw = response.read(4 * 1024 * 1024).decode("utf-8", "replace")
-        if response.status != 200:
-            raise ValueError(f"Error del motor ({response.status}): {raw[:400]}")
-        data = json.loads(raw)
-        choice = (data.get("choices") or [None])[0] or {}
-        summary = str(((choice.get("message") or {}).get("content")) or "").strip()
-        summary = re.sub(r"<think>.*?</think>", "", summary, flags=re.S).strip() or summary
+        req = claude_payload({'model': str(model_id or 'strata'),
+                              'messages': messages, **({'tools': tools} if tools else {})},
+                             DEFAULT_ANTHROPIC_VERSION)
+        req.pop('max_tokens', None); req.pop('stream', None); req.pop('tool_choice', None)
+    except Exception:
+        return None
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", engine_port, timeout=10)
+        try:
+            connection.request("POST", "/v1/messages/count_tokens",
+                               json.dumps(req, ensure_ascii=False).encode(),
+                               {"Content-Type": "application/json", "Accept": "application/json"})
+            resp = connection.getresponse()
+            raw = resp.read(256 * 1024).decode("utf-8", "replace")
+            if resp.status != 200:
+                return None
+            data = json.loads(raw)
+            val = data.get("input_tokens")
+            return val if isinstance(val, int) and not isinstance(val, bool) and val >= 0 else None
+        finally:
+            connection.close()
+    except Exception:
+        return None
+
+
+def _estimate_compacted_tokens(summary, method_label, kept_messages=None, token_counter=None):
+    """Token size of the post-compaction history ([checkpoint] + kept_messages) for the context meter."""
+    compacted = [
+        {"role": "user", "content": f"Compressed prior context ({method_label}):\n\n{summary}"},
+        {"role": "assistant", "content": "Understood. I will continue using this compressed context."},
+    ]
+    if isinstance(kept_messages, list) and kept_messages:
+        compacted.extend(kept_messages)
+    if token_counter is not None:
+        try:
+            counted = token_counter(compacted, None)
+            if isinstance(counted, int) and counted > 0:
+                return counted
+        except Exception:
+            pass
+    try:
+        return max(1, int(len(json.dumps(compacted, ensure_ascii=False)) / 3.5))
+    except Exception:
+        return max(1, int(len(str(summary or "")) / 3.5))
+
+
+def _apply_compact_thinking(payload, model_id, kind='strata'):
+    """Turn off thinking cleanly for the loaded model's template while keeping no_date=True."""
+    payload["chat_template_kwargs"] = {"no_date": True, "enable_thinking": False}
+    try:
+        if model_id and callable(globals().get("selected_model")):
+            import thinking_policy
+            entry = selected_model(model_id)
+            if isinstance(entry, dict) and entry.get("config"):
+                info = thinking_policy.capability(entry, kind)
+                if info.get("mode") != "fixed":
+                    thinking_policy.apply(payload, "none", info)
+                    payload.setdefault("chat_template_kwargs", {})["no_date"] = True
+    except Exception:
+        pass
+
+
+def compact_local_context(model_id, messages, instructions=None, engine_port=ENGINE_PORT,
+                          *, context_limit=None, kept_messages=None):
+    from remote_protocols import (
+        COMPACT_INSTRUCTIONS, clean_compaction_summary, compact_chunks, default_user_agent,
+    )
+    import app_updates
+    window = _entero(context_limit) or (ventana_contexto() if engine_port == ENGINE_PORT else 0)
+    counter = (lambda m, t=None: count_local_prompt_tokens(m, t, model_id=model_id, engine_port=engine_port)) if engine_port == ENGINE_PORT else None
+    prompt = instructions or COMPACT_INSTRUCTIONS
+    chunks = compact_chunks(messages, window_tokens=window, token_counter=counter, instructions=prompt)
+    if not chunks:
+        raise ValueError("No hay historial suficiente para comprimir.")
+    max_tokens = min(4096, max(768, window // 6)) if window else 2048
+
+    def _run_pass(user_text):
+        payload = {
+            "model": model_id,
+            "stream": False,
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": user_text},
+            ],
+        }
+        _apply_compact_thinking(payload, model_id, 'strata')
+        connection = http.client.HTTPConnection("127.0.0.1", engine_port, timeout=600)
+        try:
+            connection.request("POST", "/v1/chat/completions", json.dumps(payload, ensure_ascii=False).encode(),
+                               {"Content-Type": "application/json", "Accept": "application/json",
+                                "Accept-Encoding": "identity", "User-Agent": default_user_agent(app_updates.VERSION)})
+            response = connection.getresponse()
+            raw = response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+            if response.status != 200:
+                raise ValueError(f"Error del motor ({response.status}): {raw[:400]}")
+            data = json.loads(raw)
+            choice = (data.get("choices") or [None])[0] or {}
+            msg = choice.get("message") or {}
+            return clean_compaction_summary(msg.get("content") or "", msg.get("reasoning_content") or ""), data.get("usage")
+        finally:
+            connection.close()
+
+    running = ""
+    last_raw_usage = None
+    for chunk in chunks:
+        prefix = f"Previous summary so far:\n{running}\n\nAdditional conversation history to merge and compress:\n\n" if running else "Conversation history to compress:\n\n"
+        summary, last_raw_usage = _run_pass(prefix + chunk)
         if not summary:
             raise ValueError("El modelo no devolvió texto al comprimir el contexto.")
-        raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
-        usage = None
-        if raw_usage and isinstance(raw_usage.get("prompt_tokens"), int):
-            usage = {"prompt_tokens": raw_usage["prompt_tokens"],
-                     "completion_tokens": int(raw_usage.get("completion_tokens") or 0)}
-        return {"ok": True, "method": "local_chat_completions", "method_label": "Resumen con modelo local",
-                "summary": summary, **({"usage": usage} if usage else {})}
-    finally:
-        connection.close()
+        running = summary
+
+    usage = None
+    if isinstance(last_raw_usage, dict) and isinstance(last_raw_usage.get("prompt_tokens"), int):
+        usage = {"prompt_tokens": last_raw_usage["prompt_tokens"],
+                 "completion_tokens": int(last_raw_usage.get("completion_tokens") or 0)}
+    method_label = "Resumen con modelo local"
+    post_tokens = _estimate_compacted_tokens(running, method_label, kept_messages, token_counter=counter or PROMPT_TOKEN_COUNTER)
+    return {"ok": True, "method": "local_chat_completions", "method_label": method_label,
+            "summary": running, **({"usage": usage} if usage else {}),
+            "post_usage": {"prompt_tokens": post_tokens, "completion_tokens": 0}}
 
 
 def change_context(tokens, name=None):
@@ -1143,7 +1229,7 @@ def engine_context():
 def set_vram_reserve(reserve_mib):
     """`POST /v1/vram` en el motor: recolma la cache de expertos sin reiniciar nada."""
     out = vram_policy.resize(ENGINE_PORT, reserve_mib)
-    vram_policy.set_manual(reserve_mib)          # kept while this model stays loaded
+    vram_policy.set_manual(reserve_mib, clamp=False)  # kept while this model stays loaded
     return {"status": "ok", "applied": out, "plan_16k_128k": [
         {"context": t, "reserve_mib": vram_policy.reserve_for(t)} for t in (16384, 32768, 65536, 98304, 131072)]}
 
@@ -1334,29 +1420,153 @@ def create_agent_hub():
     return hub
 
 
+LAST_TURN_LOCK = threading.Lock()
+LAST_TURN_METRICS = None
+
+
+def record_turn_timings(model, turn_timings):
+    """Aggregate real engine timings for a completed turn so Rendimiento matches the message footer."""
+    global LAST_TURN_METRICS
+    items = [t for t in (turn_timings or []) if isinstance(t, dict)]
+    if not items or not model:
+        return
+    num = lambda d, k: float(d[k]) if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool) and d[k] >= 0 else None
+    gen_n = gen_ms = prompt_n = prompt_ms = 0.0
+    last_dec = last_pre = None
+    for t in items:
+        dec = num(t, "predicted_per_second")
+        pre = num(t, "prompt_per_second")
+        if dec and 0 < dec < 1e9:
+            last_dec = dec
+        if pre and 0 < pre < 1e9:
+            last_pre = pre
+        pn, pms = num(t, "prompt_n"), num(t, "prompt_ms")
+        gn, gms = num(t, "predicted_n"), num(t, "predicted_ms")
+        if pn is not None:
+            prompt_n += pn
+        if pms is not None:
+            prompt_ms += pms
+        elif pn and pre and pre > 0:
+            prompt_ms += pn / pre * 1000.0
+        if gn is not None:
+            gen_n += gn
+        if gms is not None:
+            gen_ms += gms
+        elif gn and dec and dec > 0:
+            gen_ms += gn / dec * 1000.0
+    if len(items) == 1:
+        decode = last_dec
+        prefill = last_pre
+    else:
+        decode = round(gen_n / (gen_ms / 1000.0), 1) if gen_n > 0 and gen_ms > 0 else last_dec
+        prefill = round(prompt_n / (prompt_ms / 1000.0), 1) if prompt_n > 0 and prompt_ms > 0 else last_pre
+    if decode is None and prefill is None:
+        return
+    with LAST_TURN_LOCK:
+        LAST_TURN_METRICS = {
+            "model": model,
+            "decode": decode,
+            "prefill": prefill,
+            "prompt_ms": round(prompt_ms, 1) if prompt_ms > 0 else None,
+            "prompt_read": int(round(prompt_n)) if prompt_n > 0 else None,
+            "raw_decode": last_dec,
+            "raw_prefill": last_pre,
+        }
+
+
+def apply_turn_last_metrics(out):
+    """Keep Rendimiento's idle `last` synced with the completed chat turn across all engines."""
+    global LAST_TURN_METRICS
+    if not isinstance(out, dict) or not out.get("loaded"):
+        return out
+    state = ((out.get("live") or {}).get("state") or "")
+    if state in ("reading", "generating", "decoding"):
+        return out
+    with LAST_TURN_LOCK:
+        snap = dict(LAST_TURN_METRICS) if LAST_TURN_METRICS else None
+    if not snap or snap.get("model") != out.get("model"):
+        return out
+    last = out.setdefault("last", {})
+    cur_dec = last.get("decode")
+    cur_pre = last.get("prefill")
+    # If the engine's latest single request still matches the turn's last round (or engine reported nothing
+    # newer), surface the exact turn metrics matching the message footer; otherwise yield to newer requests.
+    dec_match = (cur_dec is None or snap["raw_decode"] is None or abs(float(cur_dec) - float(snap["raw_decode"])) <= 0.15)
+    pre_match = (cur_pre is None or snap["raw_prefill"] is None or abs(float(cur_pre) - float(snap["raw_prefill"])) <= 0.5)
+    if dec_match and pre_match:
+        if snap.get("decode") is not None:
+            last["decode"] = snap["decode"]
+        if snap.get("prefill") is not None:
+            last["prefill"] = snap["prefill"]
+        if snap.get("prompt_ms") is not None:
+            last["prompt_ms"] = snap["prompt_ms"]
+        if snap.get("prompt_read") is not None:
+            last["prompt_read"] = snap["prompt_read"]
+    else:
+        with LAST_TURN_LOCK:
+            if LAST_TURN_METRICS and LAST_TURN_METRICS.get("model") == snap.get("model"):
+                LAST_TURN_METRICS = None
+    return out
+
+
+STATS_COND = threading.Condition()
+STATS_SEQ = 0
+_LAST_STATUS_LOCK = threading.Lock()
+_LAST_STATUS_CACHE = None
+
+
+def notify_stats():
+    """Wake any open /api/stats/stream subscribers immediately (0 ms wait)."""
+    global STATS_SEQ
+    with STATS_COND:
+        STATS_SEQ += 1
+        STATS_COND.notify_all()
+
+
 def stats():
+    global _LAST_STATUS_CACHE
     out = {"preparation": PREPARATION.snapshot()}
     try:
-        m = http_json(STRATA + "/metrics", timeout=5)
+        m = http_json(STRATA + "/metrics", timeout=3)
     except Exception:
         m = {}
     eng = m.get("engine") or {}
     live = m.get("live") or {}
     reqs = m.get("requests") or []
     last = reqs[0] if reqs else {}
-    try:
-        h = http_json(STRATA + "/health", timeout=5)
+    if eng and live.get("state"):
         out["engine_online"] = True
-        out["loaded"] = bool(h.get("loaded"))
-        out["model"] = h.get("model")
-    except Exception:
-        out["loaded"] = False
-        out["engine_online"] = False
-    try:
-        st = http_json(STRATA + "/v1/status", timeout=2)
-    except Exception:
-        st = {}
-    lt = st.get("last_timings") if isinstance(st, dict) and isinstance(st.get("last_timings"), dict) else {}
+        out["loaded"] = live.get("state") != "unloaded" and bool(eng.get("model"))
+        out["model"] = eng.get("model")
+    else:
+        try:
+            h = http_json(STRATA + "/health", timeout=2)
+            out["engine_online"] = True
+            out["loaded"] = bool(h.get("loaded"))
+            out["model"] = h.get("model")
+        except Exception:
+            out["loaded"] = False
+            out["engine_online"] = False
+    lt = {}
+    if out.get("loaded"):
+        totals = m.get("totals") or {}
+        cache_key = (id(http_json), out.get("model"), totals.get("requests"), len(reqs), last.get("time"), last.get("decode_tok_s"))
+        with _LAST_STATUS_LOCK:
+            cached = _LAST_STATUS_CACHE if _LAST_STATUS_CACHE and _LAST_STATUS_CACHE[0] == cache_key else None
+        if cached is not None:
+            lt = cached[1]
+        elif totals.get("requests") != 0 or reqs:
+            try:
+                st = http_json(STRATA + "/v1/status", timeout=2)
+            except Exception:
+                st = {}
+            lt = st.get("last_timings") if isinstance(st, dict) and isinstance(st.get("last_timings"), dict) else {}
+            if lt:
+                with _LAST_STATUS_LOCK:
+                    _LAST_STATUS_CACHE = (cache_key, lt)
+    else:
+        with _LAST_STATUS_LOCK:
+            _LAST_STATUS_CACHE = None
     num = lambda value: value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
     out["model"] = out.get("model") or eng.get("model")
     out["context"] = eng.get("context") or eng.get("max_context")
@@ -1379,11 +1589,13 @@ def stats():
     out.update(measured)
     hardware = m.get("hardware") or {}
     if isinstance(hardware.get("gpu_mem_total"), (int, float)) and hardware["gpu_mem_total"] > 0:
+        gpu = out.setdefault("gpu", {})
         source = {"util": hardware.get("gpu_util"), "vram_mib": hardware.get("gpu_mem_used") / 2 ** 20 if isinstance(hardware.get("gpu_mem_used"), (int,float)) else None,
                   "vram_total_mib": hardware["gpu_mem_total"] / 2 ** 20, "temp": hardware.get("gpu_temp"), "power": hardware.get("gpu_power")}
         for key,value in source.items():
-            if value is not None:out.setdefault("gpu",{})[key]=value
-    return out
+            # Never overwrite real-time NVML measurements with Strata's 1 s telemetry cache; fill only missing sensors (AMD/Metal).
+            if value is not None and gpu.get(key) is None:gpu[key]=value
+    return apply_turn_last_metrics(out)
 
 
 def tokenizer_del_modelo(model):
@@ -1984,8 +2196,11 @@ def _run_chat_stream(body, control=None):
     # Chat mode has no file tools: attachments stay in the message, with no note about tools it does not offer.
     if workspace is not ACCESS and (body.get('functions') or {}).get('files') and agent_profile != "text":
         messages, _staged_attachments = _stage_user_attachments(messages, workspace, is_project=bool(project_root))
-        from context_policy import project_messages
-        messages,context_projection=project_messages(messages,workspace,block=8)
+        import agent_resilience
+        ventana_pre = ventana_contexto() or _entero(body.get("context_limit"))
+        if (ventana_pre > 0 and agent_resilience.needs_trim(messages, ventana_pre, token_counter=PROMPT_TOKEN_COUNTER, threshold=0.85)) or (ventana_pre == 0 and len(json.dumps(messages, ensure_ascii=False)) > 160000):
+            from context_policy import project_messages
+            messages,context_projection=project_messages(messages,workspace,block=8)
     user_suffix = turn_user_suffix(list(body.get("messages") or []), messages)
     # Every message this turn adds to the engine's history, exactly as the engine saw it. "done" carries it
     # so the interface sends the same rounds back next turn instead of a reconstruction.
@@ -2054,14 +2269,15 @@ def _run_chat_stream(body, control=None):
         if control.cancelled.is_set():
             return
         if rnd and tools:
-            # A long autonomous turn: keep the prompt within the model's window as results pile up.
-            messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar)
+            # A long autonomous turn: keep the prompt within the model's window only once it nears the end.
+            messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, token_counter=PROMPT_TOKEN_COUNTER)
             if ajuste:
                 yield from _tarjeta_contexto(rnd, ajuste)
         payload = {
             "model": model,
             "messages": messages,
             "stream": True,
+            "return_progress": True,
             "conversation_id": body.get("conversation_id"),
             "chat_template_kwargs": {"no_date": True, "enable_thinking": effort != "none", "preserve_thinking": True,
                                      "compact_tool_prompt": False, "strata_native_tools": True},
@@ -2165,6 +2381,16 @@ def _run_chat_stream(body, control=None):
                             slot["arguments"] = json.dumps(complete["arguments"], ensure_ascii=False)
                     if isinstance(obj.get("usage"), dict):
                         yield {"type": "usage", "usage": obj["usage"], "round": rnd + 1}
+                    if isinstance(obj.get("live_telemetry"), dict):
+                        yield {"type": "live_telemetry", "live": obj["live_telemetry"], "round": rnd + 1}
+                    elif isinstance(obj.get("prompt_progress"), dict):
+                        lp = obj["prompt_progress"]
+                        pt, pr, pm = lp.get("total"), lp.get("processed"), lp.get("time_ms")
+                        pc = lp.get("cache") or 0
+                        live_pp = {"state": "reading", "prompt_read": pr, "prompt_total": pt}
+                        if isinstance(pm, (int, float)) and pm > 0 and isinstance(pr, (int, float)) and pr > pc:
+                            live_pp["prefill"] = round((pr - pc) / (pm / 1000.0), 1)
+                        yield {"type": "live_telemetry", "live": live_pp, "round": rnd + 1}
                     if isinstance(obj.get("timings"), dict):
                         yield {"type": "timings", "timings": obj["timings"], "round": rnd + 1}
                     ch = (obj.get("choices") or [{}])[0]
@@ -2235,7 +2461,7 @@ def _run_chat_stream(body, control=None):
                            "executed": False, "status": "interrupted",
                            "result": "La respuesta se interrumpió antes de completar la llamada; se repite."}
                 if tipo == "overflow":
-                    messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, force=True)
+                    messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, force=True, token_counter=PROMPT_TOKEN_COUNTER)
                     payload["messages"] = messages
                     if not ajuste:
                         raise
@@ -2691,16 +2917,16 @@ def _run_chat_stream(body, control=None):
                           "pc__fs_copy", "pc__draft_resume", "pc__file_history"):
                 # Keep verification, scene diagnostics, diff receipts and line-fix hints intact.
                 limite = max(limite, 16000)
-            elif name == "hf__hf_cli" and _mcp_opts:
+            elif name.startswith("hf__") and _mcp_opts:
                 hf_cap = int(_mcp_opts("hf").get("max_result_chars") or 0)
                 if hf_cap > 0:
                     limite = hf_cap
             elif name == "search__web_search" and _mcp_opts:
                 s_cap = int(_mcp_opts("search").get("max_result_chars") or 0)
-                limite = s_cap if s_cap > 0 else max(limite, 16000)
+                limite = s_cap if s_cap > 0 else len(text) + 100000
             elif name.startswith("pc__") and _mcp_opts:
                 pc_cap = int(_mcp_opts("pc").get("max_result_chars") or 0)
-                if pc_cap > 0 and pc_cap != 8000:
+                if pc_cap > 0:
                     limite = pc_cap
             limit_note = nota_presupuesto(rnd, rounds) if i == len(ordered) - 1 else ""
             if len(text) > limite - len(limit_note):
@@ -3164,6 +3390,47 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, PREPARATION.snapshot())
         elif self.path == "/api/stats":
             self._json(200, stats())
+        elif self.path == "/api/stats/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            last_sent = None
+            last_key = None
+            last_write_at = 0.0
+            last_ping_at = time.monotonic()
+            with STATS_COND:
+                seen = STATS_SEQ
+            try:
+                while not getattr(self.server, "_BaseServer__shutdown_request", False):
+                    snap = stats()
+                    live = snap.get("live") or {}
+                    state = live.get("state") or ""
+                    prep = snap.get("preparation") or {}
+                    active = (bool(snap.get("loaded")) and (state in ("reading", "generating", "decoding") or ENGINE_LOCK.locked())) or bool(prep.get("active"))
+                    key = (snap.get("engine_online"), snap.get("loaded"), snap.get("model"), state, snap.get("last"), prep.get("stage"))
+                    now = time.monotonic()
+                    transition = key != last_key
+                    if last_sent is None or transition or (snap != last_sent and now - last_write_at >= 0.016):
+                        self.wfile.write(("data: " + json.dumps(snap, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                        self.wfile.flush()
+                        last_sent = snap
+                        last_key = key
+                        last_write_at = now
+                        last_ping_at = now
+                    elif now - last_ping_at >= 5.0:
+                        self.wfile.write(b": \n\n")
+                        self.wfile.flush()
+                        last_ping_at = now
+                    wait_s = 0.025 if active else 0.05
+                    with STATS_COND:
+                        if STATS_SEQ == seen and not getattr(self.server, "_BaseServer__shutdown_request", False):
+                            STATS_COND.wait(timeout=wait_s)
+                        seen = STATS_SEQ
+            except (OSError, ValueError, BrokenPipeError):
+                pass
+            self.close_connection = True
         elif urllib.parse.urlsplit(self.path).path == "/api/template":
             # Que plantilla jinja tiene cada modelo, y si es la correccion de su repo.
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -3581,6 +3848,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"error": str(e)})
             finally:
                 ENGINE_LOCK.release()
+                notify_stats()
             return
         if self.path == "/api/context/compact":
             try:
@@ -3608,6 +3876,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"error": str(error)})
             finally:
                 ENGINE_LOCK.release()
+                notify_stats()
             return
         if self.path not in ("/api/chat",'/api/v1/turn'):
             self._json(404, {"error": "not found"})
@@ -3700,6 +3969,7 @@ class Handler(BaseHTTPRequestHandler):
         with ACTIVE_CONTEXT_LOCK:
             ACTIVE_CONTEXT_RUN.clear()
             ACTIVE_CONTEXT_RUN.update(run_id=run_journal.id,model=body['model'],conversation_id=body['conversation_id'])
+        turn_timings = []
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -3709,16 +3979,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             raw_stream = False
+            notify_stats()
             for ev in stream:
                 if isinstance(ev, bytes):
                     raw_stream = True
+                    if b'"timings"' in ev:
+                        for raw_line in ev.splitlines():
+                            line = raw_line.strip()
+                            if line.startswith(b"data: "):
+                                try:
+                                    obj = json.loads(line[6:])
+                                    if isinstance(obj, dict) and isinstance(obj.get("timings"), dict):
+                                        turn_timings.append(obj["timings"])
+                                except ValueError:
+                                    pass
                     run_journal.append(ev)
                     self.wfile.write(ev)
                 else:
+                    is_live = isinstance(ev, dict) and ev.get("type") == "live_telemetry"
+                    if isinstance(ev, dict) and ev.get("type") == "timings" and isinstance(ev.get("timings"), dict):
+                        turn_timings.append(ev["timings"])
                     packet=("data: " + json.dumps(ev, ensure_ascii=False) + "\n\n").encode()
-                    run_journal.append(packet)
+                    if not is_live:
+                        run_journal.append(packet)
                     self.wfile.write(packet)
                 self.wfile.flush()
+                notify_stats()
             if not raw_stream:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
@@ -3729,6 +4015,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
         finally:
+            if turn_timings:
+                record_turn_timings(body.get("model"), turn_timings)
             with ACTIVE_CONTEXT_LOCK:
                 ACTIVE_CONTEXT_RUN.clear()
             watch_done.set()
@@ -3738,7 +4026,9 @@ class Handler(BaseHTTPRequestHandler):
                 run_journal.close('closed')
                 if persist_run:
                     SESSIONS.recover_runs(run_journal.id)
-            finally:ENGINE_LOCK.release()
+            finally:
+                ENGINE_LOCK.release()
+                notify_stats()
         self.close_connection = True
 
 

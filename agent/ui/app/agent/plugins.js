@@ -207,7 +207,7 @@ async function pluginAction(body) {
   });
 }
 
-async function pluginLoad() {
+async function pluginLoad(keepStatus = false) {
   if (pluginLoading) return;
   pluginLoading = true;
   pluginSetBusy(true);
@@ -216,7 +216,7 @@ async function pluginLoad() {
     pluginItems = Array.isArray(data.plugins) ? data.plugins : [];
     pluginRootPath = data.root || '';
     pluginRender();
-    pluginSetStatus('');
+    if (!keepStatus) pluginSetStatus('');
   } catch (error) {
     pluginSetStatus(error.message, true);
   } finally {
@@ -343,7 +343,7 @@ function pluginRender() {
         try {
           await pluginAction({ action: 'reload', id: item.id });
           pluginSetStatus(uiText('Plugin recargado desde su carpeta.'));
-          await pluginLoad();
+          await pluginLoad(true);
         } catch (error) {
           pluginSetStatus(error.message, true);
           reload.disabled = false;
@@ -360,14 +360,17 @@ function pluginRender() {
       if (!await valConfirm({
         title: uiText('¿Quitar este plugin?'),
         message: uiText('Se eliminará de tu lista de plugins. Los archivos originales de tu carpeta no se borran.'),
-        confirm: uiText('Quitar')
+        confirm: uiText('Quitar'),
+        danger: true
       })) return;
+      remove.disabled = true;
       try {
         await pluginAction({ action: 'remove', id: item.id });
         if (pluginEditingId === item.id) pluginResetForm();
         await pluginLoad();
       } catch (error) {
         pluginSetStatus(error.message, true);
+        remove.disabled = false;
       }
     };
     actions.append(remove);
@@ -407,7 +410,7 @@ async function pluginSaveForm() {
     }
     pluginResetForm();
     document.getElementById('pluginEditorBox').open = false;
-    await pluginLoad();
+    await pluginLoad(true);
   } catch (error) {
     pluginSetStatus(error.message, true, true);
   } finally {
@@ -428,7 +431,7 @@ async function pluginInstallFolder() {
     if (!picked.path) return;
     await pluginAction({ action: 'install_path', path: picked.path });
     pluginSetStatus(uiText('Plugin instalado.'));
-    await pluginLoad();
+    await pluginLoad(true);
   } catch (error) {
     pluginSetStatus(error.message, true);
   } finally {
@@ -442,7 +445,7 @@ async function pluginInstallJson() {
   try {
     manifest = JSON.parse(document.getElementById('pluginManifest').value || '{}');
   } catch {
-    pluginSetStatus(uiText('El JSON del plugin no es válido.'), true);
+    pluginSetStatus(uiText('El JSON del plugin no es válido.'), true, true);
     return;
   }
   pluginSetBusy(true);
@@ -451,9 +454,9 @@ async function pluginInstallJson() {
     document.getElementById('pluginManifest').value = '';
     document.getElementById('pluginEditorBox').open = false;
     pluginSetStatus(uiText('Plugin instalado.'));
-    await pluginLoad();
+    await pluginLoad(true);
   } catch (error) {
-    pluginSetStatus(error.message, true);
+    pluginSetStatus(error.message, true, true);
   } finally {
     pluginSetBusy(false);
   }

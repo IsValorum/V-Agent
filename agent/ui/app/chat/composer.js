@@ -25,6 +25,7 @@ function renderAttachments() {
 $("#attach").onclick = () => $("#file").click();
 // One path for the + button, pasted files/screenshots and files dropped on the composer.
 async function addFiles(files) {
+  if (busy) { note(uiText('Espera a que termine la respuesta para adjuntar archivos.')); return; }
   for (const f of files) {
     if (busy) break;
     if(/^image\/(png|jpeg|webp)$/.test(f.type)){
@@ -32,9 +33,9 @@ async function addFiles(files) {
       if(f.size>2000000||attachments.filter(a=>a.image).length>=4){note('Máximo 4 imágenes de 2 MB.');continue;}
       const vision=await requestJSON('/api/vision/status');
       if(!vision.vision?.enabled||vision.model!==loadedModel){note(activeEngine==='api'?'Activa imágenes en la conexión API y selecciona un modelo compatible.':'Activa un mmproj compatible en Modelo y carga ese modelo antes de adjuntar imágenes.');continue;}
-      const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f);});
+      const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
       attachments.push({name:f.name,image:data});
-      }catch(error){note('No se pudo adjuntar la imagen: '+error.message);}
+      }catch(error){note(uiText('No se pudo adjuntar la imagen:')+' '+(error?.message||String(error)));}
       continue;
     }
     if (f.size > 400000) { note("«" + f.name + "» " + uiText("es demasiado grande (máx. 400 KB).")); continue; }
@@ -280,7 +281,20 @@ async function compactConversationContext() {
       if(messages[i]?.role==='user'){splitIndex=i;break;}
     }
   }
-  const toCompact=conversationForModel(messages.slice(0,splitIndex));
+  let toCompact=conversationForModel(messages.slice(0,splitIndex));
+  let keptRaw=messages.slice(splitIndex);
+  let keptForModel=keptRaw.length?conversationForModel(keptRaw):[];
+  // If the trailing turn itself holds >35% of the conversation (e.g. a massive tool-heavy turn),
+  // compress the entire history instead of leaving the context mostly full afterwards.
+  if(keptForModel.length){
+    const compactChars=JSON.stringify(toCompact).length,keptChars=JSON.stringify(keptForModel).length;
+    if(keptChars>16000&&keptChars>compactChars*0.55){
+      splitIndex=messages.length;
+      toCompact=conversationForModel(messages);
+      keptRaw=[];
+      keptForModel=[];
+    }
+  }
   if(!toCompact.length){note(uiText('No hay mensajes suficientes para comprimir.'));return;}
   const originalCount=splitIndex;
   setEngineBusy(true);
@@ -292,8 +306,16 @@ async function compactConversationContext() {
     const result=await requestJSON('/api/harness/context/compact',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({conversation_id:activeChatId(),model:loadedModel,messages:toCompact})
+      body:JSON.stringify({
+        conversation_id:activeChatId(),
+        model:loadedModel,
+        messages:toCompact,
+        kept_messages:keptForModel,
+        context_limit:contextCapacity||modelContexts[loadedModel]||null
+      }),
+      signal:AbortSignal.timeout(600000)
     });
+    const postUsage=result.post_usage||result.usage;
     const checkpoint={
       role:'assistant',
       content:result.summary||'',
@@ -306,9 +328,9 @@ async function compactConversationContext() {
       },
       model:loadedModel,
       model_name:modelNames[loadedModel]||loadedModel,
-      ...(result.usage?{usage:{...result.usage,limit:contextCapacity||modelContexts[loadedModel]||null}}:{})
+      ...(postUsage?{usage:{...postUsage,limit:contextCapacity||modelContexts[loadedModel]||null}}:{})
     };
-    const kept=messages.slice(splitIndex).map(m=>m&&typeof m==='object'&&m.usage?{...m,pre_compaction:true}:m);
+    const kept=keptRaw.map(m=>m&&typeof m==='object'&&m.usage?{...m,pre_compaction:true}:m);
     messages=[checkpoint,...kept];
     persistConv();
     renderChat();
@@ -352,7 +374,7 @@ function flushQueuedFollowUp(){
   if(queued.held)return;
   sendMsg();
 }
-$('#queuedSendNow')?.addEventListener('click',()=>{if(!queuedFollowUp)return;queuedFollowUp.redirect=true;if(busy)stopGeneration(true);else flushQueuedFollowUp();});
+$('#queuedSendNow')?.addEventListener('click',()=>{if(!queuedFollowUp)return;queuedFollowUp.held=false;queuedFollowUp.redirect=true;if(busy)stopGeneration(true);else flushQueuedFollowUp();});
 $('#queuedRemove')?.addEventListener('click',()=>{if(!queuedFollowUp)return;const text=queuedFollowUp.text;queuedFollowUp=null;renderQueuedMessage();if(!$('#input').value.trim()){$('#input').value=text;resizeInput();}$('#input').focus();});
 function stopGeneration(redirect=false) {
   if(!activeGeneration||activeGeneration.stopped)return;
@@ -580,10 +602,34 @@ async function generateResponse(replaceIndex=null) {
     pollLiveContext(generation);
     generation.modelConfirmed=true;
     reader=response.body.getReader();const decoder=new TextDecoder();let buffer='';
+    function applyStreamTelemetry(tel){
+      if(!tel||typeof tel!=='object')return;
+      const num=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
+      const liveRates={};
+      if(num(tel.tok_s)>0)liveRates.predicted_per_second=tel.tok_s;
+      if(num(tel.prefill)>0)liveRates.prompt_per_second=tel.prefill;
+      if(typeof lastHardwareState==='object'&&lastHardwareState&&lastHardwareState.loaded&&typeof renderHardwareStats==='function'){
+        const next={...lastHardwareState,live:{...(lastHardwareState.live||{}),state:tel.state||(num(tel.tok_s)>0?'generating':'reading')}};
+        if(num(tel.tok_s)!==null)next.live.tok_s=tel.tok_s;
+        if(num(tel.prefill)!==null)next.live.prefill=tel.prefill;
+        if(num(tel.prompt_read)!==null)next.live.prompt_read=tel.prompt_read;
+        if(num(tel.prompt_total)!==null)next.live.prompt_total=tel.prompt_total;
+        renderHardwareStats(next);
+      }else if(Object.keys(liveRates).length){
+        updateResponsePerformance(generation,liveRates,true);
+        showResponseMetrics(box,generation.performance);
+      }
+    }
     function consume(chunk) {
       const payload=chunk.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n').trim();
       if(!payload||payload==='[DONE]')return;let event;try{event=JSON.parse(payload);}catch{return;}
       if(event.error)throw new Error(typeof event.error==='string'?uiText(event.error):uiText(event.error.message||'El motor devolvió un error.'));
+      if(event.live_telemetry||event.type==='live_telemetry'){applyStreamTelemetry(event.live_telemetry||event.live);if(event.type==='live_telemetry')return;}
+      if(event.prompt_progress){
+        const pp=event.prompt_progress,pr=pp.processed,pt=pp.total,pc=pp.cache||0,pm=pp.time_ms;
+        applyStreamTelemetry({state:'reading',prompt_read:pr,prompt_total:pt,prefill:pm>0&&pr>pc?Math.round((pr-pc)/(pm/1000)*10)/10:null});
+        if(!event.choices?.[0]?.delta?.content&&!event.choices?.[0]?.delta?.reasoning_content&&!event.timings&&!event.usage)return;
+      }
       if(event.timings)updateResponsePerformance(generation,event.timings);
       // First visible output (reasoning, text or a tool call being written), as measured here.
       if(!generation.firstAt&&(event.type==='reasoning'||event.type==='content'||event.type==='tool_draft'||event.type==='tool'||event.choices?.[0]?.delta?.content||event.choices?.[0]?.delta?.reasoning_content))generation.firstAt=performance.now();
@@ -659,7 +705,7 @@ async function generateResponse(replaceIndex=null) {
     else messages.push(response);
     showResponseMetrics(box,response.performance);
     persistConv();activeGeneration=null;renderActivity();setBusy(false);
-    if(typeof pollStats==='function')setTimeout(()=>{if(!statsPending)pollStats();},60);
+    if(typeof pollStats==='function'&&!statsStreamOk&&!statsPending)pollStats();
     if (reviewingLive) {
       const finishView = () => {
         if (box.isConnected && (chatHasSelection(box) || selectingChat)) return;

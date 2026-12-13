@@ -2,6 +2,7 @@
 (()=>{
   const fields={
     search:[
+      ['provider','Motor de búsqueda prioritario','select',[['exa','Exa (predeterminado)'],['auto','Automático (ddgs)'],['yahoo','Yahoo (índice Bing)'],['yandex','Yandex'],['brave','Brave'],['duckduckgo','DuckDuckGo'],['bing','Bing'],['google','Google'],['startpage','Startpage'],['mojeek','Mojeek']]],
       ['region','Región','select',[['wt-wt','Global'],['sv-es','El Salvador'],['us-en','United States'],['uk-en','United Kingdom'],['es-es','España'],['mx-es','México'],['ar-es','Argentina'],['de-de','Deutschland'],['fr-fr','France'],['br-pt','Brasil'],['pt-pt','Portugal'],['jp-jp','日本']]],
       ['language','Idioma de búsqueda','select',[['auto','Según la región'],['es','Español'],['en','English'],['pt','Português'],['fr','Français'],['de','Deutsch'],['ja','日本語']]],
       ['timelimit','Antigüedad','select',[['','Sin límite'],['d','Último día'],['w','Última semana'],['m','Último mes'],['y','Último año']]],
@@ -55,14 +56,14 @@
       group.append(content);document.getElementById('mcpOptionsFields').append(group);
     }
     // A section now (it was a fold whose opening loaded the values): load when it is first on screen.
-    const seen=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)&&!loaded){seen.disconnect();load();}});
+    const seen=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)&&!loaded){load().then(()=>{if(loaded)seen.disconnect();});}});
     seen.observe(host);
     document.getElementById('saveMCPOptions').onclick=async()=>{
       const button=document.getElementById('saveMCPOptions'),status=document.getElementById('mcpOptionsState'),body={};
       for(const server in fields){body[server]={};for(const [key,,type] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(!input.checkValidity()){input.reportValidity();return;}body[server][key]=type==='checkbox'?input.checked:type==='number'?Number(input.value):input.value;}}
       button.disabled=true;
       try{loaded=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});status.textContent=t('Guardado en este equipo');const deferBtn=document.getElementById('deferToolsBtn');if(deferBtn)deferBtn.setAttribute('aria-pressed',String(!!(loaded?.tools&&loaded.tools.defer)));if(typeof window.refreshToolBudget==='function')window.refreshToolBudget();}
-      catch(error){status.textContent=t('No se pudieron guardar los ajustes.');}finally{button.disabled=false;}
+      catch(error){status.textContent=t('No se pudieron guardar los ajustes.')+(error?.message?' '+error.message:'');}finally{button.disabled=false;}
     };
     window.VALI18n?.observe?.(host);
   };

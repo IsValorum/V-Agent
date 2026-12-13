@@ -14,6 +14,76 @@ function shownCheckpoints(load){return load.checkpoints<0?engineAutoCheckpoints(
 const LOAD_LLAMA_FIELDS=new Set(['gpu_layers','cpu_moe','fit_target']);
 const DRAFT_DEFAULTS={enabled:false,path:'',type:'auto',max:3,min:0};
 let loadCurrent={...LOAD_DEFAULTS},draftCurrent={...DRAFT_DEFAULTS},memoryTimer=0,memoryController=null,memoryKey='',memoryLast=null,loadCapabilities=null;
+let engineProfilesByKind={strata:[],llama:[],rust:[],maya:[]},engineProfilesLoaded=false,engineProfileMode='auto',engineProfileModel=null;
+function isEngineAutoMode(){return engineProfileMode==='auto';}
+function activeEngineProfiles(){return engineProfilesByKind[activeEngine]||[];}
+function currentEngineProfile(){return activeEngineProfiles().find(p=>p.id===engineProfileMode)||null;}
+function cleanEngineValues(obj){const out={};for(const [k,v] of Object.entries(obj||{}))if(v!==null&&v!==undefined&&v!=='')out[k]=v;return out;}
+function applyEngineProfileMode(mode){
+  const prevModel=document.getElementById('model')?.value;
+  if(mode==='auto'){
+    engineProfileMode='auto';
+    loadCurrent={...LOAD_DEFAULTS,auto:true};
+    engineCurrent={};
+  }else if(mode==='custom'){
+    engineProfileMode='custom';
+    loadCurrent={...loadCurrent,auto:false};
+  }else{
+    const prof=activeEngineProfiles().find(p=>p.id===mode);
+    if(!prof)return;
+    engineProfileMode=prof.id;
+    loadCurrent={...LOAD_DEFAULTS,...(prof.load||{}),auto:false};
+    engineCurrent=structuredClone(prof.engine||{});
+  }
+  if(prevModel){
+    modelPreferences[prevModel]={...modelPreferences[prevModel],load:structuredClone(loadCurrent),engine:structuredClone(engineCurrent),engine_profile:engineProfileMode};
+  }
+  queueModelPreferences();
+  syncLoadSettings();
+}
+async function loadEngineProfiles(force=false){
+  if(!ENGINE_OPTION_KINDS.includes(activeEngine))return;
+  if(engineProfilesLoaded&&!force){renderEngineProfileBar();return;}
+  try{
+    const data=await requestJSON('/api/harness/engine-profiles',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+    if(data&&typeof data.profiles==='object'){
+      for(const k of ENGINE_OPTION_KINDS)engineProfilesByKind[k]=Array.isArray(data.profiles[k])?data.profiles[k]:[];
+      engineProfilesLoaded=true;
+    }
+  }catch{}
+  renderEngineProfileBar();
+}
+function renderEngineProfileBar(){
+  const bar=document.getElementById('engineProfileBar');if(!bar)return;
+  const visible=ENGINE_OPTION_KINDS.includes(activeEngine);
+  bar.hidden=!visible;if(!visible)return;
+  const sel=document.getElementById('engineProfileSelect');
+  const profiles=activeEngineProfiles();
+  if(engineProfileMode!=='auto'&&engineProfileMode!=='custom'&&!profiles.some(p=>p.id===engineProfileMode)){
+    engineProfileMode=loadCurrent.auto&&!engineOptionsChanged()?'auto':'custom';
+  }
+  if(sel){
+    sel.replaceChildren(
+      new Option(uiText('Automático (predeterminado del motor)'),'auto'),
+      new Option(uiText('Personalizado'),'custom'),
+      ...profiles.map(p=>new Option(p.name,p.id))
+    );
+    sel.value=engineProfileMode;
+    sel.disabled=busy||engineBusy;
+  }
+  const prof=currentEngineProfile();
+  const isAuto=isEngineAutoMode();
+  const saveAs=document.getElementById('engineProfileSaveAs');
+  const upd=document.getElementById('engineProfileUpdate');
+  const ren=document.getElementById('engineProfileRename');
+  const del=document.getElementById('engineProfileDelete');
+  if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Guardar perfil');}
+  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Actualizar');}
+  if(ren){ren.hidden=!prof;ren.disabled=busy||engineBusy||!prof;ren.textContent=uiText('Renombrar');}
+  if(del){del.hidden=!prof;del.disabled=busy||engineBusy||!prof;del.textContent=uiText('Eliminar');}
+  const title=bar.querySelector('h4');
+  if(title)title.textContent=uiText('Perfil de configuración');
+}
 function modelHasIntegratedMtp(id){return ['llama','rust'].includes(activeEngine)&&!!id&&!!modelDrafts[id]?.integrated;}
 function sameModelPath(a,b){if(!a||!b)return false;const norm=value=>String(value).replace(/\//g,'\\').toLowerCase();return norm(a)===norm(b);}
 function setupLoadSettings(){
@@ -23,13 +93,13 @@ function setupLoadSettings(){
   const contextBlock=document.getElementById('contextBlock'),contextWarn=document.getElementById('contextMemoryWarning');
   if(contextBlock){if(contextWarn)contextWarn.before(memory);else contextBlock.append(memory);}else pane.prepend(memory);
   pane.prepend(group);
-  for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{loadCurrent=button.dataset.loadAuto==='true'?{...LOAD_DEFAULTS}:{...loadCurrent,auto:false};queueModelPreferences();syncLoadSettings();};
+  for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{applyEngineProfileMode(button.dataset.loadAuto==='true'?'auto':'custom');};
   for(const key of ['parallel','batch','ubatch','checkpoints','gpu_layers','cpu_moe','fit_target']){
     const input=document.getElementById('load_'+key);
     input.onchange=()=>{const text=input.value.trim().toLowerCase(),automatic=text===''||text==='auto'||text===uiText('Auto').toLowerCase();
       const all=key==='gpu_layers'&&['todas','all',uiText('Todas').toLowerCase()].includes(text);
       const value=all?999:automatic?((key==='checkpoints'||key==='gpu_layers')?-1:0):Number(text);const valid=Number.isSafeInteger(value);
-      input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent='Escribe Auto o un número válido.';return;}
+      input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent=uiText('Escribe Auto o un número válido.');return;}
       loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();syncLoadSettings();};
     input.onblur=()=>{if(input.getAttribute('aria-invalid')!=='true')syncLoadSettings(false);};
   }
@@ -118,7 +188,21 @@ function setupLoadSettings(){
 function syncLoadSettings(estimate=true){
   const group=document.getElementById('modelLoadSettings');if(!group)return;
   const currentModel=document.getElementById('model').value;
-  loadCurrent={...LOAD_DEFAULTS,...modelPreferences[currentModel]?.load};
+  if(currentModel){
+    loadCurrent={...LOAD_DEFAULTS,...modelPreferences[currentModel]?.load};
+    const savedProfile=modelPreferences[currentModel]?.engine_profile;
+    const savedEngine=modelPreferences[currentModel]?.engine||{};
+    if(savedProfile==='auto'||savedProfile==='custom'||activeEngineProfiles().some(p=>p.id===savedProfile)){
+      engineProfileMode=savedProfile;
+    }else if(currentModel!==engineProfileModel){
+      const hasEngineCustom=Object.values(savedEngine).some(v=>v!==null&&v!==undefined);
+      const hasLoadCustom=['llama','strata'].includes(activeEngine)&&!loadCurrent.auto;
+      engineProfileMode=(hasEngineCustom||hasLoadCustom)?'custom':'auto';
+    }
+    engineProfileModel=currentModel;
+  }
+  if(isEngineAutoMode()){loadCurrent={...LOAD_DEFAULTS,auto:true};}
+  else if(['llama','strata'].includes(activeEngine)){loadCurrent={...loadCurrent,auto:false};}
   const savedDraft=modelPreferences[currentModel]?.draft;
   const hasIntegratedMtp=modelHasIntegratedMtp(currentModel);
   const detectedMtp=activeEngine==='llama'?(modelDrafts[currentModel]?.detected_path||''):'';
@@ -163,14 +247,14 @@ function syncLoadSettings(estimate=true){
       :(draftCurrent.path.split(/[\\/]/).pop()+' · '+uiText(label)+' · '+draftCurrent.max+' '+uiText('tokens')+' · '+uiText('suma memoria y debe ser compatible con el modelo principal.'));
   }
   if(typeof syncLoadPaneTexts==='function')syncLoadPaneTexts();
-  for(const key of ['parallel','batch','ubatch','checkpoints']){const input=document.getElementById('load_'+key);input.closest('.setting-row').hidden=isRust||(activeEngine==='strata'&&key!=='checkpoints');if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];input.disabled=(loadCurrent.auto&&!(key==='checkpoints'&&['llama','strata'].includes(activeEngine)))||busy||engineBusy||(key==='checkpoints'&&activeEngine==='llama'&&loadCapabilities?.checkpoints===false);}
+  for(const key of ['parallel','batch','ubatch','checkpoints']){const input=document.getElementById('load_'+key);input.closest('.setting-row').hidden=isRust||(activeEngine==='strata'&&key!=='checkpoints');if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];input.disabled=isEngineAutoMode()||loadCurrent.auto||busy||engineBusy||(key==='checkpoints'&&activeEngine==='llama'&&loadCapabilities?.checkpoints===false);}
   // llama.cpp: the VRAM margin belongs to automatic (--fit); layers and MoE experts to manual.
   const layers=memoryLast?.memory?.block_count,moe=memoryLast?.memory?.moe!==false;
   for(const key of LOAD_LLAMA_FIELDS){const input=document.getElementById('load_'+key),row=input.closest('.setting-row');
     row.hidden=activeEngine!=='llama'||(key==='fit_target'?!loadCurrent.auto||loadCapabilities?.fit===false:loadCurrent.auto)||(key==='cpu_moe'&&(!moe||loadCapabilities?.cpu_moe===false));
     const value=loadCurrent[key];if(document.activeElement!==input)input.value=key==='gpu_layers'?(value<0?uiText('Auto'):value>=999?uiText('Todas'):value):value?value:uiText('Auto');
-    input.placeholder=key==='gpu_layers'&&layers?uiText('Auto')+' · '+layers+' '+uiText('capas'):uiText('Auto');input.disabled=busy||engineBusy;}
-  for(const button of group.querySelectorAll('[data-load-auto]')){button.setAttribute('aria-pressed',String(String(loadCurrent.auto)===button.dataset.loadAuto));button.disabled=busy||engineBusy;}
+    input.placeholder=key==='gpu_layers'&&layers?uiText('Auto')+' · '+layers+' '+uiText('capas'):uiText('Auto');input.disabled=isEngineAutoMode()||loadCurrent.auto||busy||engineBusy;}
+  for(const button of group.querySelectorAll('[data-load-auto]')){button.setAttribute('aria-pressed',String(button.dataset.loadAuto==='true'?isEngineAutoMode():!isEngineAutoMode()));button.disabled=busy||engineBusy;}
   const status=document.getElementById('loadSettingsStatus');
   status.hidden=isRust;
   if(activeEngine==='llama')status.textContent=loadCurrent.auto?uiText('Automático: llama.cpp ajusta capas y contexto a tu memoria (--fit).'):uiText('Personalizado: tú eliges las capas (sin --fit). Se aplicará en la próxima carga.')+(layers?' '+uiText('El modelo tiene')+' '+layers+' '+uiText('capas')+'.':'');
@@ -223,7 +307,7 @@ function requestMemoryEstimate(force=false){
   const payload={model,context:Number(document.getElementById('ctxInput').value),kv:document.getElementById('kvCache').value,load:{...loadCurrent},draft:draftPayload};
   const key=JSON.stringify([activeEngine,engineSnapshot?.llama,payload]);if(!force&&key===memoryKey)return;
   memoryController?.abort();const controller=new AbortController();memoryController=controller;
-  memoryTimer=setTimeout(async()=>{const warn=document.getElementById('memoryWarning');for(const id of ['memoryGpu','memoryTotal'])document.getElementById(id).textContent='—';document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';warn.textContent='';warn.hidden=true;document.getElementById('memoryHeadline').textContent=uiText('Calculando…');try{const result=await requestJSON('/api/harness/memory-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});if(memoryController!==controller)return;memoryKey=key;paintMemory(result);}catch(error){if(error.name==='AbortError'||memoryController!==controller)return;paintMemory({memory:null,reason:error.message},false);}},240);
+  memoryTimer=setTimeout(async()=>{for(const id of ['memoryGpu','memoryTotal'])document.getElementById(id).textContent='—';document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';showMemoryWarning('');document.getElementById('memoryHeadline').textContent=uiText('Calculando…');try{const result=await requestJSON('/api/harness/memory-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});if(memoryController!==controller)return;memoryKey=key;paintMemory(result);}catch(error){if(error.name==='AbortError'||memoryController!==controller)return;paintMemory({memory:null,reason:error.message},false);}},240);
 }
 
 /* Engine options: everything else llama.cpp, Strata, Strata Rust and Project Maya accept (Flash Attention,
@@ -244,11 +328,66 @@ function fillDraftTypes(types){
 }
 function setupEngineOptions(){
   const win=document.getElementById('engineOptionsWindow');if(!win)return;
+  const host=document.getElementById('engineOptions')||win.querySelector('.fw-body');
+  if(host&&!document.getElementById('engineProfileBar')){
+    const bar=document.createElement('section');bar.id='engineProfileBar';bar.className='sec engine-profile-bar';
+    bar.innerHTML='<h4>Perfil de configuración</h4><div class="engine-profile-row"><select id="engineProfileSelect" aria-label="Perfil de configuración"></select></div><div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Guardar perfil</button><button type="button" id="engineProfileUpdate" hidden>Actualizar</button><button type="button" id="engineProfileRename" hidden>Renombrar</button><button type="button" id="engineProfileDelete" class="soft-btn danger" hidden>Eliminar</button></div><p id="engineProfileStatus" class="mini" role="status"></p>';
+    host.prepend(bar);
+    const status=bar.querySelector('#engineProfileStatus');
+    bar.querySelector('#engineProfileSelect').onchange=ev=>{
+      applyEngineProfileMode(ev.target.value);
+      status.textContent=ev.target.value==='auto'?uiText('Modo Automático: el motor decide.'):ev.target.value==='custom'?uiText('Modo Personalizado: puedes editar los valores.'):uiText('Perfil aplicado. Se usará en la próxima carga.');
+    };
+    bar.querySelector('#engineProfileSaveAs').onclick=async()=>{
+      if(busy||engineBusy||isEngineAutoMode())return;
+      const name=await valConfirm({title:'Guardar perfil del motor',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
+      if(!name)return;
+      try{
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine:activeEngine,name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
+        engineProfilesByKind[activeEngine]=res.profiles||[];engineProfilesLoaded=true;
+        engineProfileMode=res.profile.id;
+        queueModelPreferences();syncLoadSettings();
+        status.textContent=uiText('Perfil guardado.');
+      }catch(error){status.textContent=uiText(error.message);}
+    };
+    bar.querySelector('#engineProfileUpdate').onclick=async()=>{
+      const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      try{
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine:activeEngine,id:prof.id,name:prof.name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
+        engineProfilesByKind[activeEngine]=res.profiles||[];
+        renderEngineProfileBar();
+        status.textContent=uiText('Perfil actualizado.');
+      }catch(error){status.textContent=uiText(error.message);}
+    };
+    bar.querySelector('#engineProfileRename').onclick=async()=>{
+      const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      const name=await valConfirm({title:'Renombrar perfil',confirm:'Guardar',input:{label:'Nombre del perfil',value:prof.name,maxLength:80}});
+      if(!name||name===prof.name)return;
+      try{
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rename',engine:activeEngine,id:prof.id,name})});
+        engineProfilesByKind[activeEngine]=res.profiles||[];
+        renderEngineProfileBar();
+        status.textContent=uiText('Perfil renombrado.');
+      }catch(error){status.textContent=uiText(error.message);}
+    };
+    bar.querySelector('#engineProfileDelete').onclick=async()=>{
+      const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Eliminar',danger:true}))return;
+      try{
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine:activeEngine,id:prof.id})});
+        engineProfilesByKind[activeEngine]=res.profiles||[];
+        engineProfileMode='custom';
+        queueModelPreferences();syncLoadSettings();
+        status.textContent=uiText('Perfil eliminado.');
+      }catch(error){status.textContent=uiText(error.message);}
+    };
+  }
   window.VALWindows?.register('engineOptions',win);
-  win.addEventListener('fw:open',()=>{loadEngineOptions();syncEngineOptionsButton();});
+  win.addEventListener('fw:open',()=>{loadEngineProfiles();loadEngineOptions();syncEngineOptionsButton();});
   win.addEventListener('fw:close',()=>syncEngineOptionsButton());
-  document.getElementById('composerControls')?.addEventListener('fw:open',()=>{engineOptionsCatalog=null;syncEngineOptions();});
-  window.VALI18n?.onChange?.(()=>renderEngineOptions());
+  document.getElementById('composerControls')?.addEventListener('fw:open',()=>{engineOptionsCatalog=null;loadEngineProfiles();syncEngineOptions();});
+  window.VALI18n?.onChange?.(()=>{renderEngineProfileBar();renderEngineOptions();});
+  loadEngineProfiles();
   syncEngineOptions();
 }
 function syncEngineOptionsButton(){
@@ -273,33 +412,38 @@ function syncEngineOptions(){
     syncEngineOptionsButton();
     return;
   }
-  const model=document.getElementById('model')?.value;engineCurrent={...(modelPreferences[model]?.engine||{})};
+  const model=document.getElementById('model')?.value;engineCurrent=isEngineAutoMode()?{}:{...(modelPreferences[model]?.engine||{})};
+  renderEngineProfileBar();
   syncEngineOptionsButton();
   if(engineOptionsCatalog&&(engineOptionsCatalog.engine!==activeEngine||activeEngine==='maya'&&(engineOptionsCatalog.model||'')!==(model||'')))engineOptionsCatalog=null;
   // Called on every memory estimate: redraw only when something shown changed, so a value being
   // typed, its focus and an "invalid" mark are not wiped out.
   const open=!!window.VALWindows?.isOpen('engineOptions');
-  const signature=JSON.stringify([activeEngine,model,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,open]);
+  const signature=JSON.stringify([activeEngine,model,engineProfileMode,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,open]);
   if(box.dataset.signature===signature)return;
   if(open)loadEngineOptions();else renderEngineOptions();
 }
+let engineOptionsSeq=0;
 async function loadEngineOptions(){
   if(!ENGINE_OPTION_KINDS.includes(activeEngine))return;
   // Each Project Maya model runs its own binary, so its options are read per model.
   const model=document.getElementById('model')?.value||'';
   const forModel=activeEngine==='maya'?model:'';
   if(engineOptionsCatalog?.engine===activeEngine&&(engineOptionsCatalog.model||'')===forModel){renderEngineOptions();return;}
+  const seq=++engineOptionsSeq;
   const status=document.getElementById('engineOptionsStatus');if(status)status.textContent=uiText('Leyendo las opciones del motor…');
-  try{engineOptionsCatalog=await requestJSON('/api/harness/engine-options'+(forModel?'?model='+encodeURIComponent(forModel):''),{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  try{const catalog=await requestJSON('/api/harness/engine-options'+(forModel?'?model='+encodeURIComponent(forModel):''),{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    if(seq!==engineOptionsSeq)return;
+    engineOptionsCatalog=catalog;
     engineOptionsCatalog.model=forModel;if(engineOptionsCatalog.draft_types)fillDraftTypes(engineOptionsCatalog.draft_types);if(engineOptionsCatalog.capabilities){loadCapabilities=engineOptionsCatalog.capabilities;syncLoadSettings(false);}}
-  catch(error){if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+error.message;return;}
+  catch(error){if(seq!==engineOptionsSeq)return;if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+uiText(error.message);return;}
   renderEngineOptions();
 }
 function engineOptionSet(option,value){
   engineCurrent={...engineCurrent,[option.key]:value};
   // The value is already on screen: mark it drawn so saving it does not redraw the list.
   const box=document.getElementById('engineOptions'),model=document.getElementById('model')?.value;
-  box.dataset.signature=JSON.stringify([activeEngine,model,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
+  box.dataset.signature=JSON.stringify([activeEngine,model,engineProfileMode,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
   queueModelPreferences();
   syncEngineOptionsButton();
   document.getElementById('engineOptionsStatus').textContent=uiText('Se aplicará en la próxima carga del modelo.');
@@ -307,7 +451,7 @@ function engineOptionSet(option,value){
 function renderEngineOptions(){
   const body=document.getElementById('engineOptionsBody');if(!body)return;
   const box=document.getElementById('engineOptions'),model=document.getElementById('model')?.value;
-  box.dataset.signature=JSON.stringify([activeEngine,model,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
+  box.dataset.signature=JSON.stringify([activeEngine,model,engineProfileMode,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
   document.getElementById('engineOptionsTitle').textContent=ENGINE_OPTION_NAMES[activeEngine]?uiText('Opciones de {}').replace('{}',ENGINE_OPTION_NAMES[activeEngine]):uiText('Opciones del motor');
   const data=engineOptionsCatalog;body.replaceChildren();
   const status=document.getElementById('engineOptionsStatus');
@@ -317,8 +461,9 @@ function renderEngineOptions(){
   if(!data||data.engine!==activeEngine){if(status)status.textContent=uiText('Leyendo las opciones del motor…');return;}
   // Project Maya runs one binary per model: without a model, or before it is prepared, there is no binary to ask.
   if(!data.options.length){status.textContent=uiText(data.probed?'Este motor no ofrece más opciones.':activeEngine==='maya'?(model?'Prepara este modelo con Project Maya para ver las opciones de su binario.':'Elige un modelo de Project Maya para ver las opciones de su binario.'):'Instala el motor para ver sus opciones.');return;}
-  status.textContent=uiText('Auto = el motor decide. Lo que cambies se guarda para este modelo y se aplica al cargarlo.');
-  const locked=busy||engineBusy;
+  const autoMode=isEngineAutoMode();
+  status.textContent=autoMode?uiText('Modo Automático: el motor decide todos los ajustes. Cambia a Personalizado o a un perfil para editar.'):uiText('Auto = el motor decide. Lo que cambies se guarda para este modelo y se aplica al cargarlo.');
+  const locked=busy||engineBusy||autoMode;
   const arch=(modelKV[model]?.architecture||'').toLowerCase();
   for(const group of data.groups){
     const options=data.options.filter(option=>option.group===group.id&&(!option.archs||!arch||option.archs.includes(arch)));if(!options.length)continue;
@@ -356,7 +501,7 @@ function renderEngineOptions(){
           engineOptionSet(option,value);
         };
       }
-      control.id=id;control.disabled=locked;control.title=option.flag;
+      control.id=id;control.disabled=locked;control.title=option.flag||'';
       row.append(label,control,help);body.append(row);
     }
   }

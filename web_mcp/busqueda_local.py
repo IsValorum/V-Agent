@@ -227,13 +227,14 @@ def _content_filter(rows, safesearch):
     return kept
 
 
-def search(query, count=5, region=None, timelimit=None, filter_list=None, threads=1, strict_errors=False, safesearch='off', timeout=10, filter_ads=True):
+def search(query, count=5, region=None, timelimit=None, filter_list=None, threads=1, strict_errors=False, safesearch='off', timeout=10, filter_ads=True, provider='exa'):
     from ddgs import DDGS
     if not query or not query.strip():
         return []
     if timelimit not in (None, '', 'd', 'w', 'm', 'y'):
         timelimit = None
     count = max(1, min(5 if count is None else int(count), 10))
+    provider = str(provider or 'exa').strip().lower()
     # Request a little extra to compensate for filtered advertisements and
     # incomplete entries, without fetching several pages for five results.
     candidates = min(15, count + 3)
@@ -248,10 +249,20 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
         target_region = 'sv-es'
 
     raw = []
+    seen_links = set()
+
+    def _add_rows(rows):
+        for r in rows or []:
+            link = r.get('href') or r.get('url') or ''
+            if not link or link in seen_links:
+                continue
+            seen_links.add(link)
+            raw.append(r)
+
     # Real network calls benefit from short caching, cooldown of failing backends,
-    # Exa primary search, and Yahoo/Yandex/auto fallbacks.
+    # configurable priority provider, and automatic top-up across fallbacks up to `count`.
     is_real_ddgs = getattr(DDGS, '__module__', '').startswith('ddgs')
-    cache_key = (query.strip().lower(), count, target_region, timelimit or '', safesearch, bool(filter_ads))
+    cache_key = (query.strip().lower(), count, target_region, timelimit or '', safesearch, bool(filter_ads), provider)
     if is_real_ddgs and not filter_list:
         now = time.monotonic()
         with _CACHE_LOCK:
@@ -269,13 +280,13 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
         if backend in ('auto', 'yandex', 'duckduckgo'):
             return reg
         return reg if reg not in ('', 'wt-wt', None) else 'us-en'
-    def plan_attempts(chosen, reg):
-        plan = _fallback_plan(chosen, timelimit)
+    def plan_attempts(chosen, reg, tl=timelimit):
+        plan = _fallback_plan(chosen, tl)
         ready = [b for b in plan if _BACKEND_COOLDOWN.get(b, 0) <= now] or plan
         return [(b, region_for(b, reg)) for b in ready]
     yahoo_region = region_for('yahoo', target_region)
     if is_real_ddgs:
-        attempts = plan_attempts(region_chosen, target_region)
+        attempts = plan_attempts(region_chosen, target_region, timelimit)
     else:
         attempts = [
             ('yahoo', yahoo_region),
@@ -296,12 +307,18 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
             seen.add(link);out.append(result)
         return _content_filter(out, safesearch)
 
-    def _call_one(search_query, backend_choice, reg, per_timeout, worker_threads, max_res=None):
+    def _supports_time(backend_choice):
+        if backend_choice == 'auto' or ',' in backend_choice:
+            return True
+        return 'time' in _ENGINE_CAPS.get(backend_choice, set())
+
+    def _call_one(search_query, backend_choice, reg, per_timeout, worker_threads, max_res=None, tl=timelimit):
         with DDGS(proxy=proxy, timeout=per_timeout) as client:
             client.threads = worker_threads
+            effective_tl = (tl or None) if _supports_time(backend_choice) else None
             kwargs = {
                 'safesearch': safesearch,
-                'timelimit': timelimit or None,
+                'timelimit': effective_tl,
                 'max_results': max_res if max_res is not None else candidates
             }
             if backend_choice:
@@ -310,18 +327,22 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
                 kwargs['region'] = reg
             return usable(client.text(search_query, **kwargs))
 
-    def run_attempts(search_query, pairs):
-        nonlocal raw, completed
+    def run_attempts(search_query, pairs, tl=timelimit):
+        nonlocal completed
         for backend_choice, reg in pairs:
+            if len(raw) >= count:
+                return True
             try:
                 group = ',' in backend_choice
                 per_timeout = min(timeout, 5) if (is_real_ddgs and (group or backend_choice in ('yahoo', 'yandex'))) else timeout
                 worker_threads = ((backend_choice.count(',') + 1) if group else 6 if backend_choice == 'auto' else 1) if is_real_ddgs else (threads or 1)
                 max_res = count if (is_real_ddgs and safesearch == 'off' and (group or backend_choice == 'auto')) else candidates
-                raw = _call_one(search_query, backend_choice, reg, per_timeout, worker_threads, max_res=max_res)
+                found = _call_one(search_query, backend_choice, reg, per_timeout, worker_threads, max_res=max_res, tl=tl)
                 completed = True
-                if raw:
-                    return True
+                if found:
+                    _add_rows(found)
+                    if len(raw) >= count:
+                        return True
             except Exception as error:
                 if _is_no_results_error(error):
                     completed = True
@@ -330,34 +351,54 @@ def search(query, count=5, region=None, timelimit=None, filter_list=None, thread
                 if is_real_ddgs and backend_choice != 'auto':
                     with _CACHE_LOCK:
                         _BACKEND_COOLDOWN[backend_choice] = time.monotonic() + _COOLDOWN_S
-        return False
+        return len(raw) >= count
 
-    # Tier 0: Exa public MCP search (fast neural search, ~500 ms). The region is only a preference in its
-    # objective; the time limit is applied to its publication dates and the content filter by usable().
-    # Ask for extra pages when either may drop some.
-    if is_real_ddgs and _BACKEND_COOLDOWN.get('exa', 0) <= now:
+    exa_all = []
+    def _run_exa():
+        nonlocal completed, exa_all
+        if not is_real_ddgs or _BACKEND_COOLDOWN.get('exa', 0) > now:
+            return
         try:
             wide = bool(timelimit) or safesearch != 'off'
-            exa_rows = _search_exa(query, count=10 if wide else count, timeout=min(timeout, 8), region=target_region, timelimit=timelimit)
-            exa_rows = usable(_published_within(exa_rows, timelimit))
+            exa_raw = _search_exa(query, count=10 if wide else count, timeout=min(timeout, 8), region=target_region, timelimit=timelimit)
+            exa_all = usable(exa_raw)
+            exa_fresh = usable(_published_within(exa_raw, timelimit))
             completed = True
-            if exa_rows:
-                raw = exa_rows
+            _add_rows(exa_fresh)
         except Exception as error:
             failures.append(f'exa: {type(error).__name__}: {str(error)[:180]}')
             with _CACHE_LOCK:
                 _BACKEND_COOLDOWN['exa'] = time.monotonic() + _COOLDOWN_S
 
-    if not raw:
-        run_attempts(query, attempts)
-    if not raw and completed:
+    # Priority provider first: Exa (default) or the user-chosen ddgs backend (ignoring unsupported options).
+    if is_real_ddgs and provider != 'exa':
+        run_attempts(query, [(provider, region_for(provider, target_region))], tl=timelimit)
+        if len(raw) < count:
+            _run_exa()
+    else:
+        _run_exa()
+
+    # Top up from fallback engines until we reach the user's requested `count`.
+    if len(raw) < count:
+        rest = [(b, reg) for b, reg in attempts if b != provider] if is_real_ddgs else attempts
+        run_attempts(query, rest, tl=timelimit)
+
+    # If a strict timelimit left fewer than `count` results (e.g. evergreen topic or undated pages),
+    # top up with relevant undated Exa hits and fallbacks without the time filter.
+    if len(raw) < count and timelimit:
+        if exa_all:
+            _add_rows(exa_all)
+        if len(raw) < count and is_real_ddgs:
+            run_attempts(query, plan_attempts(region_chosen, target_region, None), tl=None)
+
+    if (len(raw) < count if is_real_ddgs else not raw) and completed:
         relaxed = ' '.join(re.sub(r'["“”]+', ' ', query).split())
         if relaxed and relaxed != query.strip():
-            run_attempts(relaxed, attempts)
+            run_attempts(relaxed, attempts, tl=timelimit)
         else:
             relaxed = query.strip()
-        if not raw and target_region and target_region != 'wt-wt':
-            run_attempts(relaxed or query, plan_attempts(False, 'wt-wt') if is_real_ddgs else [('auto', 'wt-wt')])
+        if len(raw) < count and target_region and target_region != 'wt-wt':
+            run_attempts(relaxed or query, plan_attempts(False, 'wt-wt', None) if is_real_ddgs else [('auto', 'wt-wt')], tl=None)
 
     if strict_errors and not completed:
         summary = '; '.join(list(dict.fromkeys(failures))[:3])

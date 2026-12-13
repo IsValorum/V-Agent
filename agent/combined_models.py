@@ -22,7 +22,7 @@ STORE = DATA_ROOT / 'combined-models.json'
 CHOICES_STORE = DATA_ROOT / 'combined-choices.json'
 LINK_FOLDER = '.v-agent-combinaciones'
 SUFFIXES = ('.gguf', '.gguf_file')
-LOCK = threading.Lock()
+LOCK = threading.RLock()
 
 
 def _read():
@@ -279,31 +279,120 @@ def _links(main, second, ident):
     return first
 
 
-def _forget_registration(link):
-    """The model registered for a combination's first link: its config, its prepared files and its profiles."""
+def _forget_registration(link, model_id=None):
+    """Remove the registered model config, assets, and profiles entry for a combination (even if its files are gone)."""
     import model_import
-    existing = model_import._existing(Path(link), combination=True) if Path(link).exists() else None
+    link_path = Path(folder_path(link)) if str(link or '').strip() else None
+    existing = None
+    if link_path:
+        try:
+            target_norm = os.path.normcase(os.path.abspath(str(link_path)))
+        except OSError:
+            target_norm = os.path.normcase(str(link_path))
+        for config_path in model_import.ROOT.glob('strata-*.json'):
+            try:
+                cfg = json.loads(config_path.read_text(encoding='utf-8-sig'))
+                if not cfg.get('_val_combination'):
+                    continue
+                args = cfg.get('args') or []
+                for flag in ('--model', '--native'):
+                    if flag in args[:-1]:
+                        cand = Path(cfg.get('cwd') or model_import.ROOT) / args[args.index(flag) + 1]
+                        if os.path.normcase(os.path.abspath(str(cand))) == target_norm:
+                            existing = (config_path, cfg.get('model_name') or config_path.stem.removeprefix('strata-'))
+                            break
+                if existing:
+                    break
+            except (OSError, ValueError, TypeError):
+                continue
+    if not existing and model_id:
+        for config_path in model_import.ROOT.glob('strata-*.json'):
+            try:
+                cfg = json.loads(config_path.read_text(encoding='utf-8-sig'))
+                cid = cfg.get('model_name') or config_path.stem.removeprefix('strata-')
+                if cfg.get('_val_combination') and cid == model_id:
+                    existing = (config_path, cid)
+                    break
+            except (OSError, ValueError, TypeError):
+                continue
     if not existing:
         return
-    config = Path(existing['config'])
-    try:
-        cfg = json.loads(config.read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError):
-        cfg = {}
-    if not cfg.get('_val_combination'):
-        return
-    model_id = existing['id']
+    config, found_id = existing
     config.unlink(missing_ok=True)
-    asset = model_import.ASSETS / model_id
-    if asset.is_dir() and asset.resolve().is_relative_to(model_import.ASSETS.resolve()):
+    asset = model_import.ASSETS / found_id
+    if found_id and asset.is_dir() and asset.resolve().is_relative_to(model_import.ASSETS.resolve()):
         shutil.rmtree(asset, ignore_errors=True)
     try:
         profiles = json.loads(model_import.PROFILES.read_text(encoding='utf-8'))
-        if model_id in (profiles.get('models') or {}):
-            profiles['models'].pop(model_id)
+        if found_id in (profiles.get('models') or {}):
+            profiles['models'].pop(found_id)
             model_import._atomic_json(model_import.PROFILES, profiles)
     except (OSError, ValueError):
         pass
+
+
+def cleanup_orphans(loaded_ids=()):
+    """Delete orphan `_val_combination` configs left behind when combinations or their files were removed."""
+    import model_import
+    loaded = {str(x) for x in (loaded_ids or ()) if x}
+    with LOCK:
+        items = _read()
+        valid_models = {str(item.get('model') or '') for item in items if item.get('model')}
+        valid_links = set()
+        for item in items:
+            raw = item.get('link')
+            if raw:
+                try:
+                    valid_links.add(os.path.normcase(os.path.abspath(folder_path(raw))))
+                except OSError:
+                    valid_links.add(os.path.normcase(str(raw)))
+        removed = []
+        for config_path in model_import.ROOT.glob('strata-*.json'):
+            try:
+                cfg = json.loads(config_path.read_text(encoding='utf-8-sig'))
+                if not isinstance(cfg, dict) or not cfg.get('_val_combination'):
+                    continue
+                mid = str(cfg.get('model_name') or config_path.stem.removeprefix('strata-'))
+                if mid in loaded:
+                    continue
+                args = cfg.get('args') or []
+                link_norm = ''
+                cand = None
+                if '--model' in args[:-1]:
+                    cand = Path(cfg.get('cwd') or model_import.ROOT) / args[args.index('--model') + 1]
+                    try:
+                        link_norm = os.path.normcase(os.path.abspath(str(cand)))
+                    except OSError:
+                        link_norm = os.path.normcase(str(cand))
+                if mid in valid_models or (link_norm and link_norm in valid_links):
+                    continue
+                config_path.unlink(missing_ok=True)
+                if cand is not None and cand.name.endswith('.gguf') and cand.parent.parent.name == LINK_FOLDER and cand.parent.is_dir():
+                    shutil.rmtree(cand.parent, ignore_errors=True)
+                    try:
+                        cand.parent.parent.rmdir()
+                    except OSError:
+                        pass
+                asset = model_import.ASSETS / mid
+                if mid and asset.is_dir() and asset.resolve().is_relative_to(model_import.ASSETS.resolve()):
+                    shutil.rmtree(asset, ignore_errors=True)
+                removed.append(mid)
+            except (OSError, ValueError, TypeError):
+                continue
+        if removed:
+            try:
+                profiles = json.loads(model_import.PROFILES.read_text(encoding='utf-8'))
+                models = profiles.get('models') or {}
+                changed = False
+                for mid in removed:
+                    if mid in models:
+                        models.pop(mid, None)
+                        changed = True
+                if changed:
+                    model_import._atomic_json(model_import.PROFILES, profiles)
+            except (OSError, ValueError):
+                pass
+        return removed
 
 
 def listing():
@@ -361,9 +450,9 @@ def save(name, main, second, ident=None):
 
 
 def _remove_files(item):
-    link = Path(item.get('link') or '')
+    link = Path(folder_path(item.get('link') or '')) if item.get('link') else Path('')
     if str(link) and link.name.endswith('.gguf'):
-        _forget_registration(link)
+        _forget_registration(link, model_id=item.get('model'))
         folder = link.parent
         if folder.parent.name == LINK_FOLDER and folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)   # only links: the two files themselves are untouched
@@ -371,6 +460,8 @@ def _remove_files(item):
                 folder.parent.rmdir()
             except OSError:
                 pass
+    elif item.get('model'):
+        _forget_registration('', model_id=item.get('model'))
 
 
 def delete(ident):

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -132,7 +133,7 @@ def describe(config: Path) -> dict | None:
         else:
             try:
                 g = _gguf(path)
-            except (OSError, ValueError, KeyError, EOFError) as err:
+            except (OSError, ValueError, KeyError, EOFError, struct.error) as err:
                 e["status"], e["problem"] = "unavailable", f"the model file cannot be read ({err})"
             else:
                 e["backend"] = g["backend"]

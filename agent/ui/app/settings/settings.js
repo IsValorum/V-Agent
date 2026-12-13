@@ -200,7 +200,9 @@ async function consultarPresupuesto(){
   if(signature===presupuestoFirmado){if(lastToolBudget&&lastToolBudget.signature===signature&&typeof lastToolBudget.tools==='number')$('#toolCount').textContent=String(lastToolBudget.tools);return;}            // same set: no volver a medir por cada ajuste de muestreo
   presupuestoFirmado=signature;$('#mcpTokens').textContent=uiText(activo?'Calculando herramientas…':'Sin herramientas activas: no se inyecta bloque de tools.');
   clearTimeout(presupuestoTimer);presupuestoTimer=setTimeout(async()=>{
-    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(signature===budgetSignature())pintarPresupuesto(d.presupuesto,signature);}catch{}},500);
+    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(signature===budgetSignature())pintarPresupuesto(d.presupuesto,signature);}
+    catch{if(presupuestoFirmado===signature){presupuestoFirmado='';$('#mcpTokens').textContent='';}}
+  },500);
 }
 function pintarPresupuesto(p,signature=budgetSignature()){
   lastToolBudget=p&&typeof p==='object'?{...p,signature}:p;
@@ -218,7 +220,7 @@ function pintarPresupuesto(p,signature=budgetSignature()){
   // actually left out deserve the warning colour.
   el.dataset.bad=(p.fuera||[]).length?'1':'';
 }
-function themeUnit(key) {return ['alpha','composerAlpha','drawerAlpha','outsideOpacity','textShadow','responseOpacity','strength','grain','border','shadow','lineHeight','uiScale'].includes(key)?'%':key==='angle'?'°':'px';}
+function themeUnit(key) {return ['alpha','composerAlpha','drawerAlpha','outsideOpacity','textShadow','responseOpacity','strength','grain','border','lineHeight','uiScale'].includes(key)?'%':key==='angle'?'°':'px';}
 function composerMotionDuration(){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return 0;
   const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
@@ -284,9 +286,9 @@ function renderComposerEditor(){
       const name=document.createElement('span');name.className='layout-label';name.textContent=COMPOSER_LABELS[id];
       const select=document.createElement('select');select.setAttribute('aria-label','Lado de '+COMPOSER_LABELS[id]);select.add(new Option('Izquierda','left'));select.add(new Option('Derecha','right'));select.value=side;
       select.disabled=busy||engineBusy;select.onchange=()=>{changeComposerControl(id,select.value,null,true);editor.querySelector('[data-control="'+id+'"] select')?.focus({preventScroll:true});};row.append(name,select);
-      for(const [symbol,label,delta] of [['↑','Subir',-1],['↓','Bajar',1]]){
-        const button=document.createElement('button');button.type='button';button.textContent=symbol;button.setAttribute('aria-label',label+' '+COMPOSER_LABELS[id]);button.disabled=busy||engineBusy||(delta<0?index===0:index===layout[side].length-1);
-        button.onclick=()=>{const before=layout[side][index+(delta<0?-1:2)]||null;changeComposerControl(id,side,before,true);editor.querySelector('[data-control="'+id+'"] button[aria-label="'+label+' '+COMPOSER_LABELS[id]+'"]')?.focus({preventScroll:true});};row.append(button);
+      for(const [symbol,label,delta,dir] of [['↑','Subir',-1,'up'],['↓','Bajar',1,'down']]){
+        const button=document.createElement('button');button.type='button';button.textContent=symbol;button.dataset.move=dir;button.setAttribute('aria-label',label+' '+COMPOSER_LABELS[id]);button.disabled=busy||engineBusy||(delta<0?index===0:index===layout[side].length-1);
+        button.onclick=()=>{const before=layout[side][index+(delta<0?-1:2)]||null;changeComposerControl(id,side,before,true);editor.querySelector('[data-control="'+id+'"] button[data-move="'+dir+'"]')?.focus({preventScroll:true});};row.append(button);
       }
       editor.append(row);
     });

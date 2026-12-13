@@ -552,6 +552,7 @@ function setupPolishUI() {
     if (event.key === 'Escape') {
       const open = [...document.querySelectorAll('.val-sheet:popover-open')];
       if (open.length) { event.preventDefault(); open.forEach(hideSheet); }
+      else if (!findBar.hidden) { event.preventDefault(); closeChatFind(); }
       else if (!modelStrip.hidden) { event.preventDefault(); modelStrip.hidden = true; }
     }
   });
@@ -568,7 +569,7 @@ function setupPolishUI() {
     const key = event.key.toLowerCase();
     if (key === 'k') { event.preventDefault(); isSheetOpen(palette) ? closeCommandPalette() : openCommandPalette(); }
     else if (key === 'f' && !event.shiftKey && messages.length > 0 && !document.querySelector('dialog[open]')) { event.preventDefault(); openChatFind(); }
-    else if (event.key === '/' && !event.shiftKey) { event.preventDefault(); isSheetOpen(shortcutsDlg) ? hideSheet(shortcutsDlg) : openShortcutsDialog(); }
+    else if (event.key === '/') { event.preventDefault(); isSheetOpen(shortcutsDlg) ? hideSheet(shortcutsDlg) : openShortcutsDialog(); }
     else if ((event.key === '+' || (event.key === '=' && !event.shiftKey)) && typeof window.stepUiScale === 'function') { event.preventDefault(); window.stepUiScale(5); }
     else if (event.key === '-' && !event.shiftKey && typeof window.stepUiScale === 'function') { event.preventDefault(); window.stepUiScale(-5); }
     else if (event.key === '0' && !event.shiftKey && typeof window.setUiScale === 'function') { event.preventDefault(); window.setUiScale(100); }

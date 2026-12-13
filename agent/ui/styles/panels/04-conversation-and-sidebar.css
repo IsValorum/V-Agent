@@ -289,11 +289,13 @@ body.sidebar-collapsed #composerControls{max-width:calc(100vw - 24px);}
 .val-confirm-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
 .model-option-wrap{position:relative;}
 .model-option-wrap .model-option{padding-inline-end:44px;}
+.model-option-wrap[data-unavailable="1"] .model-option{padding-inline-end:74px;}
 /* 32 px: a target as big as the other icon buttons, centred on the row. */
-.model-fav{position:absolute;top:50%;inset-inline-end:4px;transform:translateY(-50%);width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:17px;line-height:1;cursor:pointer;}
-.model-fav:hover,.model-fav:focus-visible{color:var(--text);}
+.model-fav,.model-remove{position:absolute;top:50%;inset-inline-end:4px;transform:translateY(-50%);width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:17px;line-height:1;cursor:pointer;}
+.model-remove{inset-inline-end:36px;font-size:15px;}
+.model-fav:hover,.model-fav:focus-visible,.model-remove:hover,.model-remove:focus-visible{color:var(--text);}
 .model-fav[data-on="true"]{color:var(--accent);}
-.model-fav:hover{background:color-mix(in srgb,var(--text) 8%,transparent);}
+.model-fav:hover,.model-remove:hover{background:color-mix(in srgb,var(--text) 8%,transparent);}
 .model-fit{display:inline-block;margin-inline-start:6px;padding:0 6px;border-radius:999px;font-size:9px;line-height:15px;vertical-align:1px;background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted);}
 .model-fit[hidden]{display:none;}
 .model-fit[data-level="gpu"]{background:color-mix(in srgb,#4caf7a 18%,transparent);color:#6cc391;}

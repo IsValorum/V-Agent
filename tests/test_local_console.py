@@ -58,5 +58,74 @@ class ConsoleTests(unittest.TestCase):
     def test_invalid_requests(self):
         for command,shell in [('', 'powershell'),('x','bash'),('x'*16001,'powershell'),(None,'powershell')]:
             with self.assertRaises(ValueError):self.console.start(command,shell,self.tmp.name)
+    def test_tracks_live_cwd_and_duration_and_interactive_stdin(self):
+        sub=Path(self.tmp.name)/'sub'
+        sub.mkdir()
+        final=self.run_command('cd sub')
+        self.assertEqual(final['exit_code'],0)
+        self.assertIsInstance(final['duration_ms'],int)
+        self.assertTrue(str(final['cwd']).lower().endswith('sub'))
+        # Interactive stdin forwarding during a running Python command
+        self.console.start(f'& "{sys.executable}" -c "x=input(); print(\'ECHO:\'+x)"', 'powershell', self.tmp.name)
+        time.sleep(0.4)
+        self.console.send_input('hola_stdin')
+        done=self.wait(lambda s: not s['running'], 15)
+        self.assertIn('ECHO:hola_stdin', done['run_text'])
+    def test_console_hub_multi_tab_lifecycle(self):
+        from local_console import ConsoleHub
+        hub=ConsoleHub()
+        try:
+            snap=hub.snapshot()
+            self.assertEqual(snap['active_tab'],'t1')
+            self.assertEqual(len(snap['tabs']),1)
+            t2=hub.new_tab('cmd',self.tmp.name,'Build')
+            self.assertEqual(t2['active_tab'],'t2')
+            self.assertEqual(len(t2['tabs']),2)
+            ren=hub.rename_tab('t2','Compilacion')
+            self.assertEqual(ren['title'],'Compilacion')
+            sel=hub.select_tab('t1')
+            self.assertEqual(sel['active_tab'],'t1')
+            after=hub.close_tab('t2')
+            self.assertEqual(len(after['tabs']),1)
+            with self.assertRaises(ValueError):
+                hub.close_tab('t1')
+        finally:
+            hub.close()
+
+    def test_cls_clears_output_and_tab_complete_finds_entries(self):
+        Path(self.tmp.name,'notas_prueba.txt').write_text('ok',encoding='utf-8')
+        Path(self.tmp.name,'carpeta_demo').mkdir(exist_ok=True)
+        done=self.run_command('echo hola','cmd')
+        self.assertIn('hola',done['text'])
+        cleared=self.console.start('cls','cmd',self.tmp.name)
+        self.assertEqual(cleared['text'],'')
+        comp=self.console.complete('type not',self.tmp.name)
+        self.assertEqual(comp['prefix'],'type ')
+        self.assertEqual(comp['matches'],['notas_prueba.txt'])
+        comp_dir=self.console.complete('cd car',self.tmp.name)
+        self.assertEqual(comp_dir['matches'],['carpeta_demo\\'])
+
+    def test_agent_output_is_clean_and_isolated_from_user_tab_switches(self):
+        from local_console import ConsoleHub
+        hub=ConsoleHub()
+        try:
+            hub.start("Write-Output 'RESULTADO_9B'",'powershell',self.tmp.name)
+            end=time.monotonic()+25
+            while time.monotonic()<end:
+                st=hub.snapshot()
+                if not st['running']:
+                    break
+                time.sleep(0.05)
+            # User opens and switches to a second tab in the UI
+            hub.new_tab('cmd',self.tmp.name,'Mi terminal')
+            self.assertEqual(hub.snapshot(ui=True)['tab_id'],'t2')
+            # Agent polling without tab_id still sees its own tab's clean output (no prompt echo in run_text)
+            agent_snap=hub.snapshot()
+            self.assertEqual(agent_snap['tab_id'],'t1')
+            self.assertEqual(agent_snap['exit_code'],0)
+            self.assertIn('RESULTADO_9B',agent_snap['run_text'])
+            self.assertNotIn('PS ',agent_snap['run_text'])
+        finally:
+            hub.close()
 
 if __name__=='__main__':unittest.main()

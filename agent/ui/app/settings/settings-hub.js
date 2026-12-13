@@ -108,7 +108,8 @@ function setupSettingsHub(){
     catch(error){await loadMemory();throw error;}
   }
   async function loadMemory(){
-    try{paintMemory(await requestJSON('/api/harness/memory'));}catch{}
+    try{paintMemory(await requestJSON('/api/harness/memory'));}
+    catch(error){memoryList.replaceChildren();const p=document.createElement('p');p.className='mini';p.textContent=uiText(error?.message||'No se pudo cargar la memoria.');memoryList.append(p);}
   }
   window.loadMemory=loadMemory;
   general.querySelector('#addMemory')?.addEventListener('click',async()=>{
@@ -123,7 +124,7 @@ function setupSettingsHub(){
     try{await memoryAction({action:'delete_all'});memoryDeleteState.textContent=uiText('Borrado.');}
     catch(error){memoryDeleteState.textContent=uiText(error?.message||'Error');}
   }));
-  const guideLink=document.getElementById('userGuide');if(guideLink)guideLink.onclick=event=>{const invoke=window.__TAURI__?.core?.invoke;if(!invoke)return;event.preventDefault();invoke('open_guide').catch(()=>window.open('/guide.html','_blank','noopener'));};
+  const guideLink=general.querySelector('#userGuide');if(guideLink)guideLink.onclick=event=>{const invoke=window.__TAURI__?.core?.invoke;if(!invoke)return;event.preventDefault();invoke('open_guide').catch(()=>window.open('/guide.html','_blank','noopener'));};
   const uninstall=document.createElement('div');uninstall.className='settings-data';uninstall.innerHTML='<h4>Desinstalar V-Agent</h4><p class="mini">Se abrirá el desinstalador y se cerrará V-Agent. Puedes elegir si conservar tus datos.</p><button id="openUninstaller" type="button">Abrir desinstalador</button>';general.append(uninstall);
   uninstall.querySelector('button').onclick=async()=>{try{if(busy||engineBusy||preparationState?.active){note('Detén la operación actual antes de desinstalar.');return;}const invoke=window.__TAURI__?.core?.invoke;if(!invoke){note('Disponible en la aplicación de escritorio.');return;}await flushSessionSaves();await invoke('open_uninstaller');await window.__TAURI__.window.getCurrentWindow().close();}catch(error){note(String(error));}};
   const chat=document.createElement('section');chat.id='settings-chat';chat.className='settings-page';chat.innerHTML='<h3>Cuadro de mensaje</h3>';chat.append(layout);
@@ -174,7 +175,7 @@ function setupSettingsHub(){
         });
         actions.append(view,remove);item.append(head,actions,body);skillsList.append(item);
       }
-    }catch{}
+    }catch(error){skillsList.replaceChildren();const p=document.createElement('p');p.className='mini';p.textContent=uiText(error?.message||'Error');skillsList.append(p);}
   }
   window.loadSkills=loadSkills;
   skillsBox.querySelector('#openSkillsFolder').onclick=async()=>{
@@ -237,7 +238,7 @@ function setupSettingsHub(){
       const run=document.createElement('button');run.type='button';run.textContent=uiText('Ejecutar ahora');run.disabled=!!task.running;
       run.onclick=()=>{postScheduled({action:'run',id:task.id});setTimeout(loadScheduled,4000);setTimeout(loadScheduled,12000);};
       const remove=document.createElement('button');remove.type='button';remove.className='soft-btn danger';remove.textContent=uiText('Quitar');
-      remove.onclick=()=>armDelete(remove,()=>postScheduled({action:'delete',id:task.id}));
+      remove.onclick=()=>armDelete(remove,async()=>{await postScheduled({action:'delete',id:task.id});if(editingTaskId===task.id)resetTaskForm();});
       actions.append(edit,run,remove);entry.append(head,when,actions);taskList.append(entry);
     }
   };
@@ -246,7 +247,8 @@ function setupSettingsHub(){
     catch(error){note(error.message);await loadScheduled();}
   }
   async function loadScheduled(){
-    try{const data=await requestJSON('/api/harness/scheduled');renderTasks(data);}catch{}
+    try{const data=await requestJSON('/api/harness/scheduled');renderTasks(data);}
+    catch(error){taskList.replaceChildren();const p=document.createElement('p');p.className='mini';p.textContent=uiText(error?.message||'Error');taskList.append(p);}
   }
   window.loadScheduled=loadScheduled;
   // Finished tasks are announced once, wherever you are in the app (system notification when hidden).
@@ -276,6 +278,8 @@ function setupSettingsHub(){
   pollScheduledNotices();
   setInterval(pollScheduledNotices,20000);
   tasksPage.querySelector('#saveTask').onclick=async()=>{
+    const saveBtn=tasksPage.querySelector('#saveTask');
+    if(saveBtn.disabled)return;
     const name=tasksPage.querySelector('#taskName').value.trim(),prompt=tasksPage.querySelector('#taskPrompt').value.trim();
     const state=tasksPage.querySelector('#taskSaveState');
     if(!name||!prompt){state.textContent=uiText('Pon un nombre y las instrucciones de la tarea.');return;}
@@ -283,11 +287,12 @@ function setupSettingsHub(){
     const body={action:'save',name,prompt,every_minutes:daily?null:Number(taskEvery.value),
                 daily_at:daily?tasksPage.querySelector('#taskTime').value:'',enabled:editingTaskId?editingTaskEnabled:true};
     if(editingTaskId)body.id=editingTaskId;
-    state.textContent=uiText('Guardando…');
+    saveBtn.disabled=true;state.textContent=uiText('Guardando…');
     try{
       const data=await requestJSON('/api/harness/scheduled',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       renderTasks(data);resetTaskForm();state.textContent=uiText('Guardado en este equipo');
     }catch(error){state.textContent=uiText(error?.message||'Error');}
+    finally{saveBtn.disabled=false;}
   };
   tasksPage.querySelector('#cancelTaskEdit').onclick=resetTaskForm;
   setInterval(()=>{if(!document.getElementById('drawer')?.hidden&&!tasksPage.hidden)loadScheduled();},15000);

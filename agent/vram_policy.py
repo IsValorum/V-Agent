@@ -35,11 +35,14 @@ FLOOR_MIB = 256
 _MANUAL_MIB = None
 
 
-def set_manual(reserve_mib):
-    """Keep `reserve_mib` while this model stays loaded (None: back to the floor).  Without it the next turn and
-    the idle release would take a hand-set reserve straight back down to the floor."""
+def set_manual(reserve_mib, clamp=True):
+    """Keep `reserve_mib` while this model stays loaded (None: back to auto). Set clamp=False to honor exact UI choice."""
     global _MANUAL_MIB
-    _MANUAL_MIB = None if reserve_mib is None else max(FLOOR_MIB, int(reserve_mib))
+    if reserve_mib is None:
+        _MANUAL_MIB = None
+    else:
+        val = int(reserve_mib)
+        _MANUAL_MIB = max(FLOOR_MIB, val) if clamp else max(0, val)
 
 
 def wanted_mib() -> int:
@@ -88,21 +91,20 @@ def set_reserve(args: list, reserve: int) -> list:
 
 
 def plan(max_context: int, kv: str = "q8_0", current_reserve: int | None = None) -> dict:
-    """Los argumentos que la politica quiere para ese contexto, y por que.
-
-    `current_reserve` (la reserva que ya tenia el config) ya no manda: Strata usa toda la VRAM que puede, y una
-    reserva mayor solo se sostiene mientras el motor esta en marcha (`POST /api/vram`); la siguiente carga la
-    vuelve al suelo.
-    """
-    reserve = reserve_for(max_context, kv)
+    """Keep `current_reserve` if explicitly set, or None so the engine chooses its own default."""
+    reserve = int(current_reserve) if current_reserve is not None else None
+    note = (
+        f"Reserva VRAM fijada en {reserve} MiB."
+        if reserve is not None
+        else "Reserva VRAM en Auto: el motor decide."
+    )
     return {
         "max_context": max_context,
         "kv": kv,
         "vram_reserve_mib": reserve,
         "kv_total_mib": round(kv_mib(max_context, kv), 1),
         "drop": list(DROP_ARGS),
-        "note": ("Strata usa toda la VRAM que puede: la reserva queda en el suelo del motor (%d MiB) y el "
-                 "staging vuelve a su default (128 MiB fijos + 2048 MiB prestados mientras se lee)" % reserve),
+        "note": note,
     }
 
 
@@ -118,7 +120,9 @@ def apply_to_args(args: list, p: dict) -> list:
             skip = True                                   # su valor va detras
             continue
         out.append(a)
-    out += ["--max-context", str(p["max_context"]), "--vram-reserve-mib", str(p["vram_reserve_mib"])]
+    out += ["--max-context", str(p["max_context"])]
+    if p.get("vram_reserve_mib") is not None:
+        out += ["--vram-reserve-mib", str(p["vram_reserve_mib"])]
     return out
 
 

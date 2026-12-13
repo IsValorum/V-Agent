@@ -14,9 +14,11 @@ import psutil
 
 _lock = threading.Lock()
 _disk = None
+_disk_prev = None
 _gpu = {}
 _gpu_at = 0.0
 _gpu_running = False
+_nvml_supported = None
 
 
 def _number(value):
@@ -53,11 +55,13 @@ def _nvidia_command():
 
 
 def _sample_gpu():
-    global _gpu, _gpu_at, _gpu_running
+    global _gpu, _gpu_at, _gpu_running, _nvml_supported
     result = {}
+    nvml_ok = False
     try:
         import nvml
         result = nvml.sample()  # microseconds, no process; None when NVML is unavailable
+        nvml_ok = result is not None
     except Exception:
         result = None
     try:
@@ -71,11 +75,12 @@ def _sample_gpu():
         pass
     finally:
         with _lock:
+            _nvml_supported = nvml_ok
             _gpu, _gpu_at, _gpu_running = result, time.monotonic(), False
 
 
 def snapshot():
-    global _disk, _gpu_running
+    global _disk, _disk_prev, _gpu, _gpu_at, _gpu_running, _nvml_supported
     result = {}
     try:
         vm = psutil.virtual_memory()
@@ -85,16 +90,37 @@ def snapshot():
     try:
         counters, now = psutil.disk_io_counters(), time.monotonic()
         with _lock:
-            prior = _disk
             if counters:
-                _disk = (now, counters.read_bytes, counters.write_bytes)
-                if prior and now > prior[0] and counters.read_bytes >= prior[1] and counters.write_bytes >= prior[2]:
-                    result['disk'] = {'read_mbs': round((counters.read_bytes-prior[1])/(now-prior[0])/2**20, 1), 'write_mbs': round((counters.write_bytes-prior[2])/(now-prior[0])/2**20, 1)}
+                ref = _disk_prev or _disk
+                if ref and now > ref[0] and counters.read_bytes >= ref[1] and counters.write_bytes >= ref[2]:
+                    dt = now - ref[0]
+                    result['disk'] = {'read_mbs': round((counters.read_bytes-ref[1])/dt/2**20, 1), 'write_mbs': round((counters.write_bytes-ref[2])/dt/2**20, 1)}
+                if _disk is None:
+                    _disk = (now, counters.read_bytes, counters.write_bytes)
+                elif counters.read_bytes < _disk[1] or counters.write_bytes < _disk[2]:
+                    _disk_prev = None
+                    _disk = (now, counters.read_bytes, counters.write_bytes)
+                elif now - _disk[0] >= 0.5:
+                    _disk_prev = _disk
+                    _disk = (now, counters.read_bytes, counters.write_bytes)
     except (OSError, ValueError, AttributeError):
         pass
     with _lock:
+        nvml_mode = _nvml_supported
+    if nvml_mode is True:
+        # In-process NVML takes <1 ms directly from the NVIDIA driver: always read live with zero artificial throttle.
+        try:
+            import nvml
+            sample = nvml.sample()
+            if sample is not None:
+                with _lock:
+                    _gpu, _gpu_at = sample, time.monotonic()
+        except Exception:
+            pass
+    with _lock:
         result['gpu'] = dict(_gpu)
-        if not _gpu_running and time.monotonic()-_gpu_at >= 5:
+        interval = 0.0 if _nvml_supported is None else 2.0
+        if nvml_mode is not True and not _gpu_running and (_gpu_at == 0.0 or time.monotonic() - _gpu_at >= interval):
             _gpu_running = True
             threading.Thread(target=_sample_gpu, name='val-hardware-gpu', daemon=True).start()
     return result

@@ -197,30 +197,115 @@ def _content_text(content):
     return str(content or '')
 
 
+def clean_compaction_summary(text, reasoning=''):
+    """Remove <think> blocks, orphaned </think> headers, or incomplete trailing thinking from summaries."""
+    raw = str(text or '').strip()
+    if '</think>' in raw and '<think>' not in raw:
+        raw = raw.rsplit('</think>', 1)[1].strip()
+    cleaned = re.sub(r'<think>.*?</think>', '', raw, flags=re.S).strip()
+    if '<think>' in cleaned:
+        cleaned = cleaned.split('<think>', 1)[0].strip()
+    return cleaned
+
+
+def _format_compact_message(item):
+    if not isinstance(item, dict):
+        return ''
+    role = item.get('role') or 'user'
+    text = _content_text(item.get('content')).strip()
+    if role == 'assistant' and item.get('tool_calls'):
+        calls = []
+        for call in item.get('tool_calls') or []:
+            fn = (call.get('function') or {})
+            calls.append(f"{fn.get('name', 'tool')}({str(fn.get('arguments') or '')[:1200]})")
+        block = '[Assistant tool calls]\n' + '\n'.join(calls)
+        if text:
+            block = f'[Assistant]\n{text}\n' + block
+        return block
+    if role == 'tool':
+        return f"[Tool output ({item.get('tool_call_id', '')})]\n{text[:4000]}"
+    if text:
+        return f'[{role.capitalize()}]\n{text}'
+    return ''
+
+
 def compact_transcript(messages, max_chars=240000):
-    lines = []
-    for item in messages or []:
-        if not isinstance(item, dict):
-            continue
-        role = item.get('role') or 'user'
-        text = _content_text(item.get('content')).strip()
-        if role == 'assistant' and item.get('tool_calls'):
-            calls = []
-            for call in item.get('tool_calls') or []:
-                fn = (call.get('function') or {})
-                calls.append(f"{fn.get('name', 'tool')}({str(fn.get('arguments') or '')[:1200]})")
-            block = '[Assistant tool calls]\n' + '\n'.join(calls)
-            if text:
-                block = f'[Assistant]\n{text}\n' + block
-            lines.append(block)
-        elif role == 'tool':
-            lines.append(f"[Tool output ({item.get('tool_call_id', '')})]\n{text[:4000]}")
-        elif text:
-            lines.append(f'[{role.capitalize()}]\n{text}')
+    lines = [block for block in (_format_compact_message(item) for item in (messages or [])) if block]
     joined = '\n\n'.join(lines)
-    if len(joined) > max_chars:
+    if max_chars and len(joined) > max_chars:
         joined = joined[-max_chars:]
     return joined
+
+
+def compact_chunks(messages, window_tokens=None, token_counter=None, instructions=None, max_chars=240000):
+    """Split formatted conversation history into message-boundary chunks that fit the model's context window.
+
+    When everything fits in a single pass, returns [transcript] untouched. When a conversation is near the
+    end of a local model's context (so transcript + prompt + output budget would exceed `window_tokens`),
+    splits cleanly on message boundaries for rolling multi-pass summarization instead of crashing or
+    blindly truncating the beginning of the conversation.
+    """
+    blocks = [b for b in (_format_compact_message(item) for item in (messages or [])) if b]
+    if not blocks:
+        return []
+    prompt_text = instructions or COMPACT_INSTRUCTIONS
+    win = int(window_tokens) if isinstance(window_tokens, (int, float)) and window_tokens > 0 else 0
+    if win > 0:
+        output_reserve = min(4096, max(512, win // 6))
+        # Leave generous room for instructions, wrapper header, and chat template tokens (~380 tokens)
+        input_token_budget = max(768, win - output_reserve - 380)
+        # Keep each compaction pass comfortably under 85% of input_token_budget (min ~2400 chars)
+        chunk_char_budget = max(2400, int(input_token_budget * 3.0))
+        if max_chars:
+            chunk_char_budget = min(chunk_char_budget, max(max_chars, win * 3))
+    else:
+        input_token_budget = 0
+        chunk_char_budget = max_chars or 240000
+
+    def _fits_tokens(text):
+        if not token_counter or not input_token_budget:
+            return len(text) <= chunk_char_budget
+        try:
+            probe = [{'role': 'system', 'content': prompt_text},
+                     {'role': 'user', 'content': 'Conversation history to compress:\n\n' + text}]
+            counted = token_counter(probe, None)
+            if isinstance(counted, int) and counted > 0:
+                return counted <= input_token_budget
+        except Exception:
+            pass
+        return len(text) <= chunk_char_budget
+
+    full = '\n\n'.join(blocks)
+    if len(full) <= chunk_char_budget and _fits_tokens(full):
+        return [full]
+
+    # If a single giant message block exceeds chunk_char_budget, preserve head + tail cleanly
+    safe_blocks = []
+    single_cap = max(1200, int(chunk_char_budget * 0.85))
+    for blk in blocks:
+        if len(blk) > single_cap:
+            head = max(400, int(single_cap * 0.6))
+            tail = max(300, single_cap - head - 80)
+            safe_blocks.append(blk[:head] + f"\n[... {len(blk) - head - tail} characters omitted ...]\n" + blk[-tail:])
+        else:
+            safe_blocks.append(blk)
+
+    chunks = []
+    cur = []
+    cur_len = 0
+    for blk in safe_blocks:
+        sep = 2 if cur else 0
+        cand_len = cur_len + sep + len(blk)
+        if cur and (cand_len > chunk_char_budget or (token_counter and not _fits_tokens('\n\n'.join(cur + [blk])))):
+            chunks.append('\n\n'.join(cur))
+            cur = [blk]
+            cur_len = len(blk)
+        else:
+            cur.append(blk)
+            cur_len = cand_len
+    if cur:
+        chunks.append('\n\n'.join(cur))
+    return chunks
 
 
 def openai_responses_compact_payload(model_id, messages, instructions=None):

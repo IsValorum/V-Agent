@@ -497,7 +497,7 @@ function setupMarket() {
     try {
       manifest = JSON.parse(document.getElementById('customMCPJson').value || '{}');
     } catch {
-      status(uiText('El JSON de configuración MCP no es válido.'), true);
+      status(uiText('El JSON de configuración MCP no es válido.'), true, true);
       return;
     }
     btn.disabled = true;
@@ -508,7 +508,7 @@ function setupMarket() {
       status(uiText('Añadido y desactivado. Actívalo cuando lo necesites.'));
       await load();
     } catch (error) {
-      status(error.message, true);
+      status(error.message, true, true);
     } finally {
       btn.disabled = false;
     }
@@ -550,5 +550,5 @@ function setupMarket() {
   quick.onclick = () => { setDrawer(true); selectSettingsCategory('market'); };
   document.getElementById('controls-tools')?.prepend(quick);
   load();
-  setInterval(() => { if (!document.hidden && settingsCategory === 'market') load(false); }, 60000);
+  setInterval(() => { if (!document.hidden && !document.getElementById('drawer')?.hidden && settingsCategory === 'market') load(false); }, 60000);
 }

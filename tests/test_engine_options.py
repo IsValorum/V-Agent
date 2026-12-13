@@ -40,7 +40,7 @@ class CatalogTests(unittest.TestCase):
         managed = {'llama': {'--ctx-size', '--parallel', '--n-gpu-layers', '--cache-type-k', '--batch-size', '--ubatch-size', '--fit',
                              '--n-cpu-moe', '--ctx-checkpoints', '--mmproj', '--chat-template-file', '--model', '--api-key',
                              '--host', '--port', '--jinja', '--alias', '--fit-target', '--cache-type-v'},
-                   'strata': {'--max-context', '--kv', '--prompt-cache', '--vram-reserve-mib', '--expert-profile', '--model',
+                   'strata': {'--max-context', '--kv', '--prompt-cache', '--expert-profile', '--model',
                               '--no-draft', '--draft-model'},
                    'rust': {'--model', '--addr', '--gpu', '--ctx', '--kv', '--api-key'}}
         for kind, options in E.CATALOG.items():
@@ -107,6 +107,53 @@ class ArgumentTests(unittest.TestCase):
         args, applied = E.apply('strata', args, {}, strata_help, applied)
         self.assertEqual(args, ['--model', 'm.gguf', '--max-context', '8192', '--lookup', '4'])
         self.assertEqual(applied, [])
+
+    def test_poly14_strata_options_and_managed_disk_cache_dirs(self):
+        strata_help = (
+            '  --vram-reserve-mib N\n'
+            '  --kv-block-cache [N]\n'
+            '  --kv-block-stage-above N\n'
+            '  --shared-prefix-mib N\n'
+            '  --shared-prefix-dir DIR\n'
+            '  --conversation-cache-dir DIR\n'
+            '  --conversation-cache-disk-mib N\n'
+            '  --vram-physical\n'
+            '  --vram-elastic\n'
+        )
+        keys = {o['key'] for o in E.catalog('strata', strata_help)['options']}
+        self.assertTrue({
+            'vram_reserve_mib', 'kv_block_cache', 'kv_block_stage_above',
+            'shared_prefix_mib', 'shared_prefix_persist',
+            'conversation_cache_persist', 'conversation_cache_disk_mib',
+            'vram_physical', 'vram_elastic',
+        } <= keys)
+        base = ['--model', 'm.gguf']
+        # Guard flags are omitted until their parent switch is enabled
+        args_guarded, _ = E.apply('strata', base, {'conversation_cache_disk_mib': 4096, 'kv_block_stage_above': 2048}, strata_help)
+        self.assertNotIn('--conversation-cache-disk-mib', args_guarded)
+        self.assertNotIn('--kv-block-stage-above', args_guarded)
+        # Enabling disk persistence and block cache emits managed paths cleanly and clears both flag + dir when reset
+        args_on, applied = E.apply('strata', base, {
+            'vram_reserve_mib': 384,
+            'kv_block_cache': True,
+            'kv_block_stage_above': 2048,
+            'conversation_cache_persist': True,
+            'conversation_cache_disk_mib': 4096,
+            'vram_physical': True,
+            'vram_elastic': True,
+        }, strata_help)
+        self.assertIn('--vram-reserve-mib', args_on)
+        self.assertIn('384', args_on)
+        self.assertIn('--kv-block-cache', args_on)
+        self.assertIn('--kv-block-stage-above', args_on)
+        self.assertIn('--conversation-cache-dir', args_on)
+        self.assertIn('--conversation-cache-disk-mib', args_on)
+        self.assertIn('--vram-physical', args_on)
+        self.assertNotIn('--vram-elastic', args_on)
+        self.assertIn('vram_elastic', applied)
+        args_off, applied_off = E.apply('strata', args_on, {}, strata_help, applied)
+        self.assertEqual(args_off, ['--model', 'm.gguf'])
+        self.assertEqual(applied_off, [])
 
 
 if __name__ == '__main__':

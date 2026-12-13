@@ -26,10 +26,10 @@ window.VALPalette=(()=>{
   // shadow, corners) for day and night, which the user can then fine-tune. Before, the style changed almost
   // nothing because those controls kept their values and overrode it.
   const STYLE_PRESETS={
-    liquid:{blur:12,alpha:40,composerAlpha:40,drawerAlpha:60,radius:20,border:18,shadow:36,messageRadius:14,composerRadius:22},
-    soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:0,shadow:24,messageRadius:12,composerRadius:16},
-    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:3,border:30,shadow:0,messageRadius:12,composerRadius:12},
-    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:6,border:18,shadow:0,messageRadius:4,composerRadius:6,font:'mono',lineHeight:160}};
+    liquid:{blur:12,alpha:40,composerAlpha:40,drawerAlpha:60,radius:20,border:18,messageRadius:14,composerRadius:22},
+    soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:0,messageRadius:12,composerRadius:16},
+    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:3,border:30,messageRadius:12,composerRadius:12},
+    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:6,border:18,messageRadius:4,composerRadius:6,font:'mono',lineHeight:160}};
   const CLI_TONES={
     night:{accent:'#8b8cf8',bg:'#000000',panel:'#090a0f',text:'#e6e8f0',codeBg:'#0c0e16',userBg:'#0b0c12',g1:'#8b8cf8',g2:'#1a1b2e',g3:'#000000',gradient:'none',strength:0},
     day:{accent:'#5b5ce6',bg:'#fafafa',panel:'#ffffff',text:'#181a24',codeBg:'#f0f1f6',userBg:'#f3f4fa',g1:'#5b5ce6',g2:'#e5e7f5',g3:'#fafafa',gradient:'none',strength:0}};
@@ -44,15 +44,23 @@ window.VALPalette=(()=>{
     if(typeof applyTheme==='function')applyTheme();
     if(typeof syncThemeControls==='function')syncThemeControls();
     const status=document.getElementById('decoIconStatus');
-    if(status)status.textContent=uiText('Estilo aplicado. Puedes afinar la transparencia, el desenfoque, los bordes, la sombra y la redondez en Colores y en Distribución y formas.');
+    if(status)status.textContent=uiText('Estilo aplicado. Puedes afinar la transparencia, el desenfoque, los bordes y la redondez en Colores y en Distribución y formas.');
   }
   function normalize(value={}){const d={...defaults,...value};delete d.background;delete d.liquidLevel;d.style='none';d.palette=[...keys,'custom'].includes(d.palette)?d.palette:'gold';d.logo=keys.includes(d.logo)?d.logo:'gold';d.appIcon=['follow',...keys].includes(d.appIcon)?d.appIcon:'follow';d.amoled=d.amoled===true;d.showGreeting=d.showGreeting!==false;d.logoSize=Math.round(Math.max(64,Math.min(360,Number(d.logoSize)||216)));d.uiStyle=['liquid','soft','deco','cli'].includes(d.uiStyle)?d.uiStyle:'liquid';d.buttonStyle=d.buttonStyle==='outline'?'outline':'tint';return d;}
   function tone(id,mode){const [accent,bg,panel,text,codeBg,userBg]=palettes[id][mode];return {accent,bg,panel,text,codeBg,userBg,g1:accent,g2:panel,g3:bg,gradient:'none',strength:0};}
   const toneFields=['accent','bg','panel','text','codeBg','userBg','g1','g2','g3','gradient','strength'];
   function rememberPalette(){
     if(!palettes[current.palette])return;
-    const modes={};for(const mode of ['night','day'])modes[mode]=Object.fromEntries(toneFields.map(key=>[key,TH[mode][key]]));
-    current={...current,paletteThemes:{...(current.paletteThemes||{}),[current.palette]:modes}};
+    const saved={...(current.paletteThemes||{})};
+    const modes={};let customized=false;
+    for(const mode of ['night','day']){
+      const base=tone(current.palette,mode);
+      const entry=Object.fromEntries(toneFields.map(key=>[key,TH[mode][key]]));
+      if(toneFields.some(key=>entry[key]!==base[key]))customized=true;
+      modes[mode]=entry;
+    }
+    if(customized)saved[current.palette]=modes;else delete saved[current.palette];
+    current={...current,paletteThemes:saved};
   }
   function syncVisibleGroup(){
     const activeSurface=TH.mode==='day'?'light':'dark';

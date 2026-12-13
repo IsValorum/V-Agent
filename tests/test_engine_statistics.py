@@ -35,7 +35,7 @@ class StrataRust(unittest.TestCase):
         self.assertIsNone(result['live']['prompt_tokens'])          # counted by the engine only at the end
         self.assertEqual(result['engine']['max_context'], 32768)
         self.assertEqual(result['requests'], [{'prompt_tokens': 3000, 'output_tokens': 401}])
-        self.assertEqual(result['last'], {'decode': 50.0, 'prefill': 2000.0})   # (401-1)/8 s, 1000/0.5 s
+        self.assertEqual(result['last'], {'decode': 50.0, 'prefill': 2000.0, 'prompt_ms': 500.0, 'prompt_read': 1000})   # (401-1)/8 s, 1000/0.5 s
 
     def test_reading_before_the_first_token(self):
         m = manager('rust', live=True)
@@ -60,7 +60,7 @@ class ProjectMaya(unittest.TestCase):
         with patch.object(EngineManager, '_engine_json', return_value=data):
             result = m.metrics()
         self.assertEqual((result['live']['prompt_tokens'], result['live']['tok_s'], result['live']['prefill']), (5000, 21.5, 900.0))
-        self.assertEqual(result['last'], {'decode': 22.0, 'prefill': 850.0})
+        self.assertEqual(result['last'], {'decode': 22.0, 'prefill': 850.0, 'prompt_ms': None, 'prompt_read': 4000})
 
 
 class ProviderApi(unittest.TestCase):

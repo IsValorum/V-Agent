@@ -31,14 +31,33 @@
 .fw#projectDialog,.fw#addModelDialog{padding:0;max-height:none;overflow:hidden;width:auto;}
 #projectDialog .fw-body{padding:10px 12px;}
 #addModelDialog .dlg-body{flex:1 1 auto;min-height:0;overflow:auto;display:grid;align-content:start;grid-auto-rows:max-content;gap:10px;padding:12px;}
-.console-body{display:flex;flex-direction:column;gap:8px;overflow:hidden;}
+.console-body{display:flex;flex-direction:column;gap:6px;overflow:hidden;}
+.console-head-tools{display:inline-flex;align-items:center;gap:2px;margin-inline-start:auto;}
+.console-head-tools .icon-btn{font-size:11.5px;min-width:26px;height:26px;padding:0 5px;}
+.console-head-tools .icon-btn[aria-pressed="true"]{color:var(--accent);}
+.console-tabs-bar{display:flex;align-items:center;gap:4px;min-height:28px;border-bottom:1px solid var(--soft-line,var(--border));padding-bottom:4px;}
+.console-tabs{display:flex;align-items:center;gap:4px;overflow-x:auto;flex:1 1 auto;min-width:0;}
+.console-tab{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;min-height:24px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font-size:11.5px;cursor:pointer;white-space:nowrap;flex:0 0 auto;}
+.console-tab:hover{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text);}
+.console-tab[aria-selected="true"]{background:color-mix(in srgb,var(--accent) 16%,transparent);border-color:color-mix(in srgb,var(--accent) 36%,transparent);color:var(--text);font-weight:600;}
+.console-tab-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none;}
+.console-tab-close{margin-inline-start:2px;padding:0 3px;border:0;background:transparent;color:inherit;opacity:.65;cursor:pointer;font-size:12px;line-height:1;min-height:18px;}
+.console-tab-close:hover{opacity:1;}
+.console-new-tab{width:24px;height:24px;flex:none;}
+.console-find-bar{display:flex;align-items:center;gap:4px;padding:4px 6px;border:1px solid var(--soft-line,var(--border));border-radius:6px;background:var(--soft-fill,color-mix(in srgb,var(--text) 4%,transparent));}
+.console-find-bar[hidden]{display:none;}
+.console-find-bar input{flex:1 1 120px;min-width:80px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:3px 7px;font-size:11.5px;}
 .console-bar,.console-foot{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
-.console-bar input{flex:1 1 160px;min-width:80px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;}
+.console-bar input,.console-bar textarea{flex:1 1 160px;min-width:80px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;line-height:1.4;font-family:Consolas,"Cascadia Mono",monospace;resize:none;max-height:86px;overflow-y:auto;}
 .console-bar button{flex:none;}
 .console-bar select{flex:none;max-width:130px;}
-
-.console-output{flex:1 1 auto;min-height:90px;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,"Cascadia Mono",monospace;background:color-mix(in srgb,var(--bg) 60%,var(--panel));border:1px solid var(--border);border-radius:8px;padding:8px 10px;}
+.console-output{flex:1 1 auto;min-height:90px;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--console-font-size,12px)/1.5 Consolas,"Cascadia Mono",monospace;background:color-mix(in srgb,var(--bg) 60%,var(--panel));border:1px solid var(--border);border-radius:8px;padding:8px 10px;user-select:text;}
+.console-output.no-wrap{white-space:pre;overflow-wrap:normal;}
+.console-output a{color:var(--accent);text-decoration:underline;}
+.console-output mark.console-hit{background:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit;border-radius:2px;padding:0 1px;}
+.console-output mark.console-hit.active{background:var(--accent);color:var(--accent-ink,#101216);}
 .console-foot{justify-content:space-between;}
+.console-foot-actions{display:inline-flex;align-items:center;gap:6px;flex:none;}
 .console-foot .text-btn{flex:none;}
 
 @media(max-width:760px){#floatLayer .fw{max-width:calc(100vw - 16px);}}

@@ -88,14 +88,16 @@ def profile():
         return result or None
 
 
-_energy = {}       # handle value -> (monotonic seconds, total energy in mJ) of the previous sample
+_energy = {}       # handle value -> (monotonic seconds, total energy in mJ) of the energy window start
+_power_cache = {}  # handle value -> latest computed watts over >= 0.4 s window
 
 
 def _power(lib, handle):
-    """Watts drawn since the previous sample, from the energy counter. Laptop GPUs that drop into a
+    """Watts drawn since the previous window start, from the energy counter. Laptop GPUs that drop into a
     low-power state answer nvmlDeviceGetPowerUsage with nonsense (590 W on an idle RTX 4050) while
-    reporting success; the energy counter stays right. The instant reading is only the fallback for
-    cards without that counter, and is dropped when it is beyond what any single GPU draws."""
+    reporting success; the energy counter stays right. Keep the rolling energy anchor across sub-second
+    real-time reads so power never flickers to None. The instant reading is only the fallback for cards
+    without that counter, and is dropped when it is beyond what any single GPU draws."""
     energy, now = ctypes.c_ulonglong(), time.monotonic()
     try:
         ok = lib.nvmlDeviceGetTotalEnergyConsumption(handle, ctypes.byref(energy)) == 0
@@ -103,10 +105,18 @@ def _power(lib, handle):
         ok = False  # older driver
     if ok:
         prior = _energy.get(handle.value)
-        _energy[handle.value] = (now, energy.value)
-        if prior and now - prior[0] >= 0.5 and energy.value >= prior[1]:
-            return round((energy.value - prior[1]) / (now - prior[0]) / 1000, 2)
-        return None  # first sample: no interval yet
+        if prior is None:
+            _energy[handle.value] = (now, energy.value)
+            return _power_cache.get(handle.value)
+        dt = now - prior[0]
+        if dt >= 0.4 and energy.value >= prior[1]:
+            watts = round((energy.value - prior[1]) / dt / 1000, 2)
+            _energy[handle.value] = (now, energy.value)
+            _power_cache[handle.value] = watts
+            return watts
+        if energy.value < prior[1]:
+            _energy[handle.value] = (now, energy.value)
+        return _power_cache.get(handle.value)
     power = ctypes.c_uint()
     if lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) != 0 or power.value > 1_500_000:
         return None

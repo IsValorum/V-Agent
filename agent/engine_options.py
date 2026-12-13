@@ -158,6 +158,12 @@ STRATA = [
      'label': 'Expertos en RAM en formato LUT', 'help': 'Reempaqueta al cargar los expertos que se quedan en RAM para que la CPU los calcule más rápido.'},
     {'key': 'cold_q2_lut', 'flag': '--cold-q2-lut', 'kind': 'bool', 'group': 'memory',
      'label': 'Expertos en RAM comprimidos a 2 bits', 'help': 'Como el anterior, pero los comprime a 2 bits: la mitad de RAM y más velocidad, con respuestas algo distintas.'},
+    {'key': 'vram_reserve_mib', 'flag': '--vram-reserve-mib', 'kind': 'int', 'min': 0, 'max': 1048576, 'group': 'memory',
+     'label': 'Reserva VRAM libre (MiB)', 'help': 'VRAM que el motor deja libre para Windows y otros programas. En Auto decide el motor.'},
+    {'key': 'kv_block_cache', 'flag': '--kv-block-cache', 'kind': 'bool', 'group': 'memory', 'archs': ['qwen4exp'],
+     'label': 'Caché KV en bloques (RAM)', 'help': 'Qwen4: mantiene la caché de atención en RAM y deja en VRAM solo una ventana y los bloques activos, sin pérdida.'},
+    {'key': 'kv_block_stage_above', 'flag': '--kv-block-stage-above', 'kind': 'int', 'min': 0, 'max': 4194304, 'group': 'memory', 'archs': ['qwen4exp'],
+     'label': 'Pasar KV a bloques desde (tokens)', 'help': 'Con caché KV en bloques: mueve filas a RAM cuando el prompt termina con al menos N tokens (por defecto 1024).'},
     {'key': 'vram_pool', 'flag': '--vram-pool', 'kind': 'bool', 'group': 'memory',
      'label': 'Reservar la VRAM al cargar', 'help': 'Toma de una vez la VRAM libre (menos la reserva) para la caché de expertos.'},
     {'key': 'kv_whole', 'flag': '--kv-whole', 'kind': 'bool', 'group': 'memory',
@@ -190,6 +196,18 @@ STRATA = [
      'group': 'memory', 'label': 'Aparcar desde (tokens)', 'help': 'Una conversación más corta no se guarda.'},
     {'key': 'conversation_cache_min_free_mib', 'flag': '--conversation-cache-min-free-mib', 'kind': 'int', 'min': 0, 'max': 4194304,
      'group': 'memory', 'label': 'RAM libre mínima para aparcar (MiB)', 'help': 'Solo guarda conversaciones mientras quede esta RAM física libre.'},
+    {'key': 'conversation_cache_persist', 'flag': '--conversation-cache-dir', 'kind': 'bool', 'group': 'memory', 'managed_dir': 'conversations',
+     'label': 'Persistir conversaciones en disco', 'help': 'Guarda en SSD las conversaciones aparcadas para retomarlas tras reiniciar el motor.'},
+    {'key': 'conversation_cache_disk_mib', 'flag': '--conversation-cache-disk-mib', 'kind': 'int', 'min': 1, 'max': 4194304, 'group': 'memory',
+     'label': 'Límite en disco de conversaciones (MiB)', 'help': 'Presupuesto máximo en SSD cuando se persisten conversaciones aparcadas (por defecto 2048).'},
+    {'key': 'shared_prefix_mib', 'flag': '--shared-prefix-mib', 'kind': 'int', 'min': 0, 'max': 4194304, 'group': 'memory',
+     'label': 'RAM para prefijos compartidos (MiB)', 'help': 'Presupuesto en RAM para guardar y reutilizar el prefijo común entre conversaciones.'},
+    {'key': 'shared_prefix_persist', 'flag': '--shared-prefix-dir', 'kind': 'bool', 'group': 'memory', 'managed_dir': 'shared-prefix',
+     'label': 'Persistir prefijos en disco', 'help': 'Guarda en SSD los prefijos compartidos para no releerlos al reiniciar el motor.'},
+    {'key': 'vram_physical', 'flag': '--vram-physical', 'kind': 'bool', 'group': 'gpu',
+     'label': 'Medir VRAM física (NVML)', 'help': 'Windows NVIDIA: lee la VRAM libre del controlador en lugar del presupuesto DXGI. Úsalo solo si la GPU no da pantalla.'},
+    {'key': 'vram_elastic', 'flag': None, 'config_only': True, 'kind': 'bool', 'group': 'vision',
+     'label': 'Visión elástica en GPU', 'help': 'Carga el codificador de visión en GPU solo al enviar imágenes y devuelve su VRAM al terminar.'},
     {'key': 'layer_split', 'flag': '--layer-split', 'kind': 'text', 'pattern': r'[0-9.,: ]{1,120}', 'group': 'gpu',
      'label': 'Reparto de capas entre GPU', 'help': 'Capas del modelo repartidas entre las GPU CUDA que ve el proceso.'},
     {'key': 'expert_gpu', 'flag': '--expert-gpu', 'kind': 'int', 'min': 0, 'max': 63, 'group': 'gpu', 'archs': ['inkling2_loop', 'inkling2'],
@@ -255,12 +273,14 @@ IMPORTANCE = {
               'rope_scaling', 'rope_freq_scale', 'rope_freq_base', 'yarn_orig_ctx', 'yarn_ext_factor', 'yarn_attn_factor'],
     'strata': ['threads', 'prompt_batch', 'batch', 'lookup', 'window', 'batch_mtp', 'draft_vocab', 'loop_bf16',
                'prompt_int8', 'no_graphs',
-               'ple_note', 'basinkv', 'basinkv_resident', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap',
+               'ple_note', 'vram_reserve_mib', 'kv_block_cache', 'kv_block_stage_above', 'basinkv', 'basinkv_resident', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap',
                'vram_pool', 'ram_experts_mib', 'lock_experts', 'cold_lut', 'cold_q2_lut', 'conversation_cache_mib',
+               'conversation_cache_persist', 'conversation_cache_disk_mib', 'shared_prefix_mib', 'shared_prefix_persist',
                'kv_resident', 'kv_whole', 'expert_swaps', 'attn_requant', 'prompt_cache_every',
                'conversation_cache_slots', 'conversation_cache_min_tokens', 'conversation_cache_min_free_mib',
                'stage_mib', 'stage_ahead', 'stage_read_mib', 'cpu_share',
-               'no_gpu_experts', 'layer_split', 'expert_gpu', 'expert_gpu_reserve_mib', 'any_node',
+               'vram_physical', 'no_gpu_experts', 'layer_split', 'expert_gpu', 'expert_gpu_reserve_mib', 'any_node',
+               'vram_elastic',
                'tail_skip', 'defer_rank', 'skip_weight', 'route_top', 'cache_bias'],
     'rust': ['mtp', 'threads', 'chunk', 'parallel', 'cache_ram', 'vram_margin', 'device', 'backend', 'lora',
              'llama_numerics', 'fixed_experts'],
@@ -286,7 +306,7 @@ _RESERVED_FLAGS = frozenset({
     '--n-gpu-layers', '--gpu-layers', '--fit', '--fit-target', '--fit-ctx', '--ctx-checkpoints',
     '--batch-size', '--ubatch-size', '--n-cpu-moe', '--parallel', '--slots', '--mmproj', '--no-mmproj',
     '--chat-template', '--chat-template-file', '--chat-template-kwargs', '--jinja', '--no-jinja',
-    '--webui', '--no-webui', '--alias', '--vram-reserve-mib', '--prompt-cache', '--draft-model', '--no-draft',
+    '--webui', '--no-webui', '--alias', '--prompt-cache', '--draft-model', '--no-draft',
     '--gpu', '--tokens', '--max-new', '--follow', '--top-probs', '--dump-layers', '--check-batch',
     '--check-stagger', '--eos-ids', '--temperature', '--temp', '--top-k', '--top-p', '--min-p', '--seed',
     '--images', '--image-pad', '--metrics', '--verbose', '--log-disable', '--log-file', '--log-colors',
@@ -438,8 +458,8 @@ def help_text(kind, exe):
 
 def supported(option, text):
     """The flag is listed as an option (not just mentioned in another option's description)."""
-    if option['kind'] == 'note':
-        # Information only (how the engine handles something it offers no option for): shown with the engine's list.
+    if option['kind'] == 'note' or option.get('config_only'):
+        # Information or config-only switch handled at serve/config layer: shown whenever the binary is present.
         return bool(text)
     return bool(re.search(r'(^|[\s,])' + re.escape(option['flag']) + r'(?=[\s,=\[<]|$)', text, re.M))
 
@@ -537,7 +557,7 @@ def arguments(kind, values, text, arch=None):
     args = []
     for option in CATALOG.get(kind, []) + discover_extra_options(kind, text):
         value = (values or {}).get(option['key'])
-        if value is None or option['kind'] == 'note' or not supported(option, text) or not _arch_ok(option, arch):
+        if value is None or option['kind'] == 'note' or option.get('config_only') or not supported(option, text) or not _arch_ok(option, arch):
             continue
         # The n-gram table's place is --lazy-mode too: when it is chosen, it is the one passed.
         if option['key'] == 'lazy_mode' and (values or {}).get('ple_placement') is not None:
@@ -555,9 +575,17 @@ def arguments(kind, values, text, arch=None):
             continue
         if value is None:
             continue
+        if option['key'] == 'conversation_cache_disk_mib' and not (values or {}).get('conversation_cache_persist'):
+            continue
+        if option['key'] == 'kv_block_stage_above' and not (values or {}).get('kv_block_cache'):
+            continue
         if option['kind'] == 'bool':
             if value:
-                args.append(option['flag'])
+                if option.get('managed_dir'):
+                    from runtime_paths import DATA_ROOT
+                    args += [option['flag'], str(DATA_ROOT / 'strata-cache' / option['managed_dir'])]
+                else:
+                    args.append(option['flag'])
         elif option['kind'] == 'switch':
             args.append(option['flag'] if value else option['off'])
         else:
@@ -568,9 +596,9 @@ def arguments(kind, values, text, arch=None):
 def without(kind, args, keys):
     """`args` without the flags (and their values) of these catalog keys."""
     key_set = set(keys)
-    options = [o for o in CATALOG.get(kind, []) if o['key'] in key_set]
+    options = [o for o in CATALOG.get(kind, []) if o['key'] in key_set and o.get('flag')]
     flags = {o['flag'] for o in options} | {o['off'] for o in options if o.get('off')}
-    valueless = {o['flag'] for o in options if o['kind'] in ('bool', 'switch')} | {o['off'] for o in options if o.get('off')}
+    valueless = {o['flag'] for o in options if o['kind'] in ('bool', 'switch') and not o.get('managed_dir')} | {o['off'] for o in options if o.get('off')}
     for k in key_set:
         if _EXTRA_KEY_RE.fullmatch(str(k)):
             flags.add('--' + k[6:].replace('_', '-'))

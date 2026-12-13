@@ -43,7 +43,9 @@ const VAL_TOUR=(()=>{
   }
   function keys(event){
     if(!layer)return;
-    if(event.key==='Escape'){event.preventDefault();close();}
+    const tag=event.target?.tagName;
+    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}
+    else if(tag==='SELECT'||tag==='INPUT'||tag==='TEXTAREA')return;
     else if(event.key==='ArrowRight'||event.key==='Enter'&&event.target===card.querySelector('.tour-next')){event.preventDefault();go(1);}
     else if(event.key==='ArrowLeft'){event.preventDefault();go(-1);}
   }
@@ -282,8 +284,8 @@ const VAL_TOUR=(()=>{
   async function boot(){
     // Settings → General is built later during start-up; attach the updates box once it exists.
     let tries=0;const wait=setInterval(()=>{if(document.getElementById('settings-general')||++tries>60){clearInterval(wait);setupUpdates();}},250);
-    let prefs={};try{prefs=await requestJSON('/api/harness/preferences');}catch{}
-    if(!prefs.tour_done)setTimeout(start,900);
+    let prefs=null;try{prefs=await requestJSON('/api/harness/preferences');}catch{}
+    if(prefs&&!prefs.tour_done)setTimeout(start,900);
   }
   return {start,boot,steps:[...ESSENTIAL,...MORE]};
 })();

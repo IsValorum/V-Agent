@@ -48,17 +48,44 @@ class MCPOptionsTests(unittest.TestCase):
             second=json.loads(web.web_visit('https://example.com',offset=data['next_offset'],page_id=data['page_id']))
             self.assertEqual(second['offset'],len(data['content']))
             self.assertEqual(data['content']+second['content'],('quoted "text"\n'*1000)[:second['next_offset']])
-    def test_search_defaults_and_explicit_overrides(self):
+    def test_search_uses_user_settings_only_and_never_exposes_overrides_to_model(self):
+        import inspect
         import buscador_mcp as web
-        settings={**defaults()['search'],'count':3,'region':'de-de','timelimit':'w','language':'en'}
+        params = set(inspect.signature(web.web_search).parameters)
+        self.assertNotIn('region', params)
+        self.assertNotIn('timelimit', params)
+        self.assertNotIn('count', params)
+        self.assertNotIn('language', params)
+        self.assertNotIn('provider', params)
+        settings={**defaults()['search'],'count':7,'region':'de-de','timelimit':'w','language':'en','provider':'yandex'}
         with patch.object(web,'options',return_value=settings),patch.object(web,'search',return_value=[]) as search:
             web.web_search('docs')
-            self.assertEqual(search.call_args.kwargs['count'],3)
+            self.assertEqual(search.call_args.kwargs['count'],7)
             self.assertEqual(search.call_args.kwargs['region'],'us-en')
             self.assertEqual(search.call_args.kwargs['timelimit'],'w')
-            web.web_search('docs',region='mx-es',timelimit='d')
-            self.assertEqual(search.call_args.kwargs['region'],'mx-es')
-            self.assertEqual(search.call_args.kwargs['timelimit'],'d')
+            self.assertEqual(search.call_args.kwargs['provider'],'yandex')
+    def test_search_tops_up_to_requested_count_and_ignores_unsupported_timelimit(self):
+        import busqueda_local as local
+        calls = []
+        class Client:
+            def __init__(self,**kwargs):pass
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def text(self, query, **kwargs):
+                calls.append((kwargs.get('backend'), kwargs.get('timelimit')))
+                b = kwargs.get('backend')
+                if b == 'yahoo':
+                    return [{'title':'R1','href':'https://a.example/1','body':'one'}]
+                return [
+                    {'title':'R1','href':'https://a.example/1','body':'dup'},
+                    {'title':'R2','href':'https://b.example/2','body':'two'},
+                    {'title':'R3','href':'https://c.example/3','body':'three'},
+                    {'title':'R4','href':'https://d.example/4','body':'four'},
+                ]
+        with patch('ddgs.DDGS', Client):
+            out = local.search('test', count=4, timelimit='m')
+            self.assertEqual(len(out), 4)
+            self.assertEqual([r['link'] for r in out], ['https://a.example/1','https://b.example/2','https://c.example/3','https://d.example/4'])
     def test_search_filters_marked_ads(self):
         import busqueda_local as local
         results=[{'title':'Ad','href':'https://ads.example','sponsored':True},{'title':'Docs','href':'https://docs.python.org','body':'Python'}]

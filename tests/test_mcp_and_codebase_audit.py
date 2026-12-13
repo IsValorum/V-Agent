@@ -716,6 +716,11 @@ class ServeAndAgentAuditTests(unittest.TestCase):
         self.assertIn("function attachLoadSettingsToPanel()", mp)
         self.assertIn("attachLoadSettingsToPanel()", ls)
 
+    def test_reasoning_loop_recovery_wrap_accepted_in_server_config(self):
+        srv_src = (ROOT / "serve" / "server.py").read_text(encoding="utf-8")
+        self.assertIn('("stop", "recover", "wrap")', srv_src)
+        self.assertIn('self.reasoning_loop_recovery == "wrap"', srv_src)
+
 
 if __name__ == "__main__":
     unittest.main()

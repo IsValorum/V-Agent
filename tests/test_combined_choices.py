@@ -81,6 +81,51 @@ class CombinedModelsNoScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cm.remember_choice('first', str(link_file))
 
+    def test_delete_missing_combination_and_prune_missing_models_remove_ghosts(self):
+        import json
+        import model_import
+        fake_root = self.data_root / 'strata'
+        fake_assets = fake_root / 'agent' / 'model-assets'
+        fake_profiles = fake_root / 'agent' / 'model-profiles.json'
+        fake_root.mkdir(parents=True)
+        fake_assets.mkdir(parents=True)
+        fake_profiles.write_text(json.dumps({'models': {'combo-1': {}, 'orphan-combo': {}, 'missing-gguf': {}, 'present-gguf': {}}, 'ignored_models': []}), encoding='utf-8')
+        missing_link = self.models_dir / self.cm.LINK_FOLDER / 'combo-1' / 'combo-1-00001-of-00002.gguf'
+        (fake_root / 'strata-combo-1.json').write_text(json.dumps({
+            'model_name': 'combo-1', '_val_combination': True, '_val_managed_engine': True,
+            'args': ['--model', str(missing_link)],
+        }), encoding='utf-8')
+        (fake_assets / 'combo-1').mkdir()
+        (fake_root / 'strata-orphan.json').write_text(json.dumps({
+            'model_name': 'orphan-combo', '_val_combination': True, '_val_managed_engine': True,
+            'args': ['--model', str(self.models_dir / 'deleted-link.gguf')],
+        }), encoding='utf-8')
+        (fake_root / 'strata-missing.json').write_text(json.dumps({
+            'model_name': 'missing-gguf', '_val_managed_engine': True,
+            'args': ['--model', str(self.models_dir / 'does-not-exist.gguf')],
+        }), encoding='utf-8')
+        (fake_root / 'strata-present.json').write_text(json.dumps({
+            'model_name': 'present-gguf', '_val_managed_engine': True,
+            'args': ['--model', str(self.main_file)],
+        }), encoding='utf-8')
+        self.cm._write([{'id': 'c1', 'name': 'Combo', 'parts': [str(self.main_file), str(self.second_file)],
+                         'link': str(missing_link), 'model': 'combo-1'}])
+        with mock.patch.object(model_import, 'ROOT', fake_root), \
+             mock.patch.object(model_import, 'ASSETS', fake_assets), \
+             mock.patch.object(model_import, 'PROFILES', fake_profiles):
+            # Deleting from combined_models removes registration even when link file is already gone on disk
+            self.cm.delete('c1')
+            self.assertFalse((fake_root / 'strata-combo-1.json').exists())
+            self.assertFalse((fake_assets / 'combo-1').exists())
+            # Orphan combination config and deleted GGUF managed config are both pruned; existing GGUF stays
+            orphans = self.cm.cleanup_orphans()
+            self.assertEqual(orphans, ['orphan-combo'])
+            self.assertFalse((fake_root / 'strata-orphan.json').exists())
+            pruned = model_import.prune_missing_models()
+            self.assertEqual(pruned, ['missing-gguf'])
+            self.assertFalse((fake_root / 'strata-missing.json').exists())
+            self.assertTrue((fake_root / 'strata-present.json').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

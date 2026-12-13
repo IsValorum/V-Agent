@@ -111,7 +111,7 @@ function setupEngineControls(){
     $('#mayaClonePull').disabled=blocked;
     $('#mayaUninstall').disabled=blocked||!p.root;
     $('#mayaQuickSetup').disabled=busy||engineBusy||!!loadedModel;
-    $('#mayaCancelSetup').disabled=!!engineBusy||!!lastMayaStatus?.build?.cancelled;
+    $('#mayaCancelSetup').disabled=busy||engineBusy||!!lastMayaStatus?.build?.cancelled;
   };
   window.syncMayaActionButtons=syncMayaActionButtons;
   const paintMayaStatus=info=>{
@@ -153,7 +153,7 @@ function setupEngineControls(){
         if(!build.building){await refreshMayaPrereqs(true);await loadModels();}
       }catch(error){if(st)st.textContent=uiText(error.message);}
     },2000);
-    window.VALI18n?.observe(host);if(window.VALWindows?.isOpen('engineOptions'))window.VALWindows.arrange();
+    window.VALI18n?.observe(host);if(window.VALWindows?.isOpen('engineConfig'))window.VALWindows.arrange();
   };
   async function refreshMayaPrereqs(fullStatus=false){
     try{
@@ -331,26 +331,31 @@ function setupEngineControls(){
   for(const [id,folder] of [['openBundledEngines','bundled'],['openEngineUpdates','updates']])$('#'+id).onclick=async()=>{try{if(!window.__TAURI__?.core?.invoke){note(uiText('Disponible en la aplicación de escritorio.'));return;}await window.__TAURI__.core.invoke('open_engine_folder',{folder});}catch(error){note(String(error));}};
   async function apply(connect=false){
     if(busy||engineBusy)return;setEngineBusy(true);
+    const selectedKind=$('#engineKind').value;
     try{
-      const extraHeaders=parseExtraHeadersInput($('#apiExtraHeaders').value);
+      const extraHeaders=selectedKind==='api'?parseExtraHeadersInput($('#apiExtraHeaders').value):{};
       const sessionMode=$('#apiSessionMode').value;
       const uaPreset=$('#apiUserAgentPreset').value;
-      const selectedKind=$('#engineKind').value;
       const body={engine:selectedKind,variant:selectedKind==='strata'?$('#strataVariant').value:selectedKind==='rust'?$('#rustVariant').value:$('#llamaVariant').value,executable:selectedKind==='strata'?$('#strataExecutable').value:selectedKind==='rust'?$('#rustExecutable').value:$('#llamaExecutable').value,gpu_layers:$('#llamaLayers').value,maya_root:$('#mayaRoot').value.trim(),maya_executable:$('#mayaExecutable')?.value.trim()||'',maya_backend:$('#mayaBackend').value,connection_id:$('#apiConnection').value,new_connection:!$('#apiConnection').value,name:$('#apiName').value,provider_preset:apiBackendPreset(),protocol:$('#apiProtocol').value,base_url:$('#apiBase').value,api_key:$('#apiKey').value,auth_mode:$('#apiAuthMode').value,user_agent:uaPreset==='default'?'':$('#apiUserAgent').value,send_session_id:sessionMode==='auto'?null:(sessionMode==='always'),organization:$('#apiOrganization').value,project:$('#apiProject').value,api_version:$('#apiVersion').value,anthropic_beta:$('#apiAnthropicBeta').value,azure_api_version:$('#apiAzureVersion').value,http_referer:$('#apiHttpReferer').value,x_title:$('#apiXTitle').value,extra_headers:extraHeaders,timeout:Number($('#apiTimeout').value)||180,vision:$('#apiVision').checked,include_usage:$('#apiUsage').checked,send_sampling:$('#apiSampling').checked,prompt_cache:$('#apiPromptCache').checked};
       engineSnapshot=await requestJSON('/api/harness/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});activeEngine=engineSnapshot.active;
       // A failed connection still leaves the UI aligned with the engine state actually saved.
       let failure=null;try{if(connect)engineSnapshot=await requestJSON('/api/harness/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(120000)});}catch(error){failure=error;}
       $('#apiKey').value='';syncApiConnections();modelStateRevision++;loadedModel=null;$('#model').replaceChildren();modelCatalog=[];if($('#modelFilter'))$('#modelFilter').value='';Object.keys(modelPreferences).forEach(key=>delete modelPreferences[key]);await loadModels();syncEngineCapabilities();form();
       if(activeEngine==='maya')refreshMayaPrereqs(true);
-      if(failure)throw failure;$('#engineHint').textContent=connect?'Conectado · '+engineSnapshot.models.length+' modelos disponibles':'';
+      if(failure)throw failure;
+      const okMsg=connect?uiText('Conectado')+' · '+engineSnapshot.models.length+' '+uiText('modelos disponibles'):'';
+      $('#engineHint').textContent=okMsg;
+      if(connect&&$('#apiConnectionHelp'))$('#apiConnectionHelp').textContent=okMsg;
     }catch(error){
       // Refused (e.g. a model is loaded): the selector goes back to the engine that is really active.
       if(!connect&&$('#engineKind').value!==activeEngine){$('#engineKind').value=activeEngine;$('#engineKind').onchange?.();}
-      $('#engineHint').textContent=error.message;
+      const errMsg=uiText(error.message);
+      $('#engineHint').textContent=errMsg;
+      if(selectedKind==='api'||connect){if($('#apiConnectionHelp'))$('#apiConnectionHelp').textContent=errMsg;note(errMsg);}
     }finally{setEngineBusy(false);pollStats();}
     // The result line sits under the buttons, just past the bottom of the window when they are in view: the
     // answer to the button just pressed is brought into view.
-    if($('#engineHint').textContent)$('#engineHint').scrollIntoView({block:'nearest',behavior:'smooth'});
+    if(selectedKind!=='api'&&$('#engineHint').textContent)$('#engineHint').scrollIntoView({block:'nearest',behavior:'smooth'});
   }
   $('#applyEngine').onclick=()=>apply();$('#connectApi').onclick=()=>apply(true);
   const remote=document.createElement('section');remote.id='remoteModelInfo';remote.hidden=true;remote.innerHTML='<div class="remote-context-stats"><span>Contexto permitido</span><strong id="remoteContextValue">No informado</strong><small id="remoteContextOrigin"></small></div><details><summary>Configurar límite de contexto</summary><p class="mini">Solo informa al agente del límite. No amplía el contexto del proveedor.</p><label>Tokens<input id="remoteContextInput" type="number" min="1" max="100000000" placeholder="No informado"></label><button type="button" id="saveRemoteContext">Guardar límite</button><button type="button" id="resetRemoteContext">Usar dato de la API</button></details>';
@@ -549,11 +554,12 @@ function syncEngineCapabilities(){
   if($('#p_temp'))$('#p_temp').closest('details').hidden=hideSampling;
   if(remote){$('#load').textContent=uiText('Usar modelo');$('#unload').textContent=uiText('Dejar de usar');$('#engineToggle').textContent=uiText(engineOnline?'Desconectar API':'Conectar API');}
   else if(!engineBusy){$('#load').textContent=uiText('Cargar modelo');$('#unload').textContent=uiText('Expulsar modelo');}
-  $('#engineSettings').querySelectorAll('input,select,button').forEach(el=>el.disabled=busy||engineBusy);$('#modelSourceTabs').querySelectorAll('button').forEach(el=>el.disabled=busy||engineBusy);
+  $('#engineSettings').querySelectorAll('input,select,button').forEach(el=>el.disabled=busy||engineBusy);$('#apiOptions')?.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=busy||engineBusy);$('#modelSourceTabs').querySelectorAll('button').forEach(el=>el.disabled=busy||engineBusy);
   window.syncMayaActionButtons?.();
   $('#applyEngine').disabled=busy||engineBusy||!engineFormDirty();if(engineFormDirty())$('#load').disabled=true;
   if(activeEngine==='llama'&&$('#visionEncoder')){$('#visionEncoder').value=uiText('Integrado en llama.cpp');$('#browseEncoder').hidden=true;}else if($('#browseEncoder'))$('#browseEncoder').hidden=false;
   const add=$('#addModel');if(add){add.hidden=remote;add.textContent=uiText(maya?'Preparar modelo con Maya':'+ Añadir');if(maya)add.disabled=busy||engineBusy||!!loadedModel;}
+  const combineBtn=$('#combineModel');if(combineBtn){combineBtn.hidden=remote||maya;combineBtn.disabled=busy||engineBusy;}
   if($('#modelResults'))$('#modelResults').setAttribute('aria-label',uiText(remote?'Modelos de la API':'Modelos instalados'));
   if($('#remoteModelInfo')){$('#remoteModelInfo').hidden=!remote;const usage=$('#contextUsage');if(usage){if(remote){$('#remoteModelInfo .remote-context-stats')?.after(usage);}else{$('#controls-context')?.prepend(usage);}}}
   if($('#contextCompactBox')){if(remote&&$('#remoteModelInfo'))$('#remoteModelInfo').after($('#contextCompactBox'));else{const context=$('#contextBlock'),anchor=['visionSettings','draftSection','contextBlock'].map(id=>$('#'+id)).find(node=>node&&context&&node.parentElement===context.parentElement);if(anchor)anchor.after($('#contextCompactBox'));}$('#contextCompactBox').hidden=false;}

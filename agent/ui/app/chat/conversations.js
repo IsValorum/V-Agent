@@ -226,12 +226,14 @@ async function renameConversation(chat){
   if(chat.id===currentId)$('#chatTitle').textContent=name;
 }
 function pinConversation(chat){
-  if(!chat||busy)return;
+  if(!chat)return;
+  if(busy){note(uiText('Espera a que termine la respuesta en curso o detenla.'));return;}
   chat.pinned=!chat.pinned;saveConversation(chat);renderConvs();
   note(uiText(chat.pinned?'Chat fijado.':'Chat desfijado.'));
 }
 function archiveConversation(chat){
-  if(!chat||busy)return;
+  if(!chat)return;
+  if(busy){note(uiText('Espera a que termine la respuesta en curso o detenla.'));return;}
   chat.archived=!chat.archived;saveConversation(chat);renderConvs();
   note(uiText(chat.archived?'Chat archivado.':'Chat restaurado.'));
 }
@@ -271,8 +273,8 @@ function syncChatTrail(){
 async function navigateChat(step){
   const next=chatTrailCursor+step;
   if(next<0||next>=chatTrail.length)return;
-  chatTrailCursor=next;
-  await openConv(chatTrail[next],false);
+  const opened=await openConv(chatTrail[next],false);
+  if(opened)chatTrailCursor=next;
   syncChatTrail();
 }
 function showConvMenu(anchor,chat){
@@ -291,15 +293,16 @@ function showProjectMenu(anchor,project){
   projectMenuProject=project;const menu=document.getElementById('projectMenu');if(!menu)return;if(menu.matches(':popover-open'))window.VALMotion.hidePopover(menu);showAgentMenu(menu,anchor);
 }
 async function openConv(id,remember=true) {
-  if (busy) { note(uiText("Espera a que termine la respuesta para cambiar de conversación.")); return; }
-  if (!await confirmLeaveTemporary()) return;
+  if (busy) { note(uiText("Espera a que termine la respuesta para cambiar de conversación.")); return false; }
+  if (!await confirmLeaveTemporary()) return false;
+  if(conflictedSessions.has(id)){try{const data=await requestJSON('/api/v1/sessions');const saved=data.sessions.find(c=>c.id===id);if(!saved)throw new Error('El chat ya no está disponible.');const idx=convs.findIndex(c=>c.id===id);if(idx>=0)convs[idx]=saved;else convs.unshift(saved);savedSessionBodies.set(id,JSON.stringify(sessionBody(saved)));conflictedSessions.delete(id);}catch(error){note(error.message);return false;}}
+  const c = convs.find((x) => x.id === id); if (!c) return false;
   leaveTemporary();
-  if(conflictedSessions.has(id)){try{const data=await requestJSON('/api/v1/sessions');const saved=data.sessions.find(c=>c.id===id);if(!saved)throw new Error('El chat ya no está disponible.');const idx=convs.findIndex(c=>c.id===id);if(idx>=0)convs[idx]=saved;else convs.unshift(saved);savedSessionBodies.set(id,JSON.stringify(sessionBody(saved)));conflictedSessions.delete(id);}catch(error){note(error.message);return;}}
   setSidebar(false); attachments = []; renderAttachments();
-  const c = convs.find((x) => x.id === id); if (!c) return;
   if(remember&&chatTrail[chatTrailCursor]!==id){chatTrail=chatTrail.slice(0,chatTrailCursor+1);chatTrail.push(id);chatTrailCursor=chatTrail.length-1;syncChatTrail();}
   currentId = id; messages = JSON.parse(JSON.stringify(c.messages || []));
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
+  return true;
 }
 async function delConv(id) {
   if (busy) { note(uiText("Espera a que termine la respuesta para borrar una conversación.")); return; }

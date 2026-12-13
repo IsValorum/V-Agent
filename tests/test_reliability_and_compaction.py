@@ -322,6 +322,70 @@ class ContextCompactionTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_compaction_chunks_full_context_and_reports_post_usage_across_engines(self):
+        import agent as agent_mod
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(n))
+                calls.append(payload)
+                user_text = payload["messages"][-1]["content"]
+                # Refuse if a single compaction prompt ever exceeds small 4096-token budget (~14k chars).
+                if len(user_text) > 13000:
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"exceeds the available context size"}}')
+                    return
+                body = json.dumps({
+                    "choices": [{"message": {"content": "borrador</think>\nResumen compacto del bloque " + str(len(calls))}}],
+                    "usage": {"prompt_tokens": 3100, "completion_tokens": 35},
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = self._run_server(Handler)
+        try:
+            huge_history = [
+                {"role": "user", "content": f"Paso {i}: " + ("detalle técnico importante " * 120)}
+                for i in range(1, 10)
+            ]
+            # 1) Strata near end of a 4096-token window: must chunk cleanly instead of overflowing.
+            res_strata = agent_mod.compact_local_context(
+                "qwen-local", huge_history, engine_port=srv.server_port, context_limit=4096,
+                kept_messages=[{"role": "user", "content": "última duda"}]
+            )
+            self.assertGreaterEqual(len(calls), 2)
+            self.assertNotIn("</think>", res_strata["summary"])
+            self.assertIn("Resumen compacto del bloque", res_strata["summary"])
+            # post_usage reflects compressed history + kept turn, NOT the 3100 pre-compaction prompt tokens.
+            self.assertLess(res_strata["post_usage"]["prompt_tokens"], 500)
+            self.assertEqual(res_strata["post_usage"]["completion_tokens"], 0)
+
+            # 2) llama.cpp / Strata Rust / Maya via EngineManager.compact_context on 4096 window.
+            calls.clear()
+            for kind in ("llama", "rust", "maya"):
+                self.manager.kind = kind
+                self.manager.online = True
+                self.manager.loaded = "model-small-ctx"
+                with patch.object(self.manager, "base", return_value=f"http://127.0.0.1:{srv.server_port}/v1"):
+                    res_eng = self.manager.compact_context(
+                        "model-small-ctx", huge_history, context_limit=4096,
+                        kept_messages=[{"role": "user", "content": "última duda"}]
+                    )
+                self.assertIn("Resumen compacto del bloque", res_eng["summary"])
+                self.assertNotIn("</think>", res_eng["summary"])
+                self.assertLess(res_eng["post_usage"]["prompt_tokens"], 500)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_ui_wires_compact_button_and_fixes_interrupted_params_label(self):
         chat_js = (ROOT / "agent/ui/app/chat/chat.js").read_text(encoding="utf-8")
         panel_js = (ROOT / "agent/ui/app/models/model-panel.js").read_text(encoding="utf-8")
@@ -329,6 +393,8 @@ class ContextCompactionTests(unittest.TestCase):
         self.assertIn("hasParsedArgs", chat_js)
         self.assertIn("id=\"ctxCompact\"", panel_js)
         self.assertIn("/api/harness/context/compact", composer_js)
+        self.assertIn("result.post_usage||result.usage", composer_js)
+        self.assertIn("kept_messages:keptForModel", composer_js)
         main_rs = (ROOT / "desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
         self.assertIn('value["product"]=="V-Agent"', main_rs)
         self.assertIn("autobrowser__fill", main_rs)

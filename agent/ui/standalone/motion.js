@@ -30,7 +30,7 @@
     const finish=()=>{delete el.dataset.motionClosing;if(el.matches(':popover-open'))el.hidePopover();finished();};
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
-    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-6px,0)':'translate3d(0,8px,0)'}],timing);visibility.set(el,motion);settle(el,motion);
+    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-6px,0)':'translate3d(0,8px,0)'}],{...timing,fill:'forwards'});visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};

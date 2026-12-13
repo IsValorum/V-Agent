@@ -103,8 +103,9 @@
     if((m=text.match(/^([\d.]+) GB recomendados$/)))return Intl.NumberFormat(localeMap[language]).format(Number(m[1]))+' '+t('GB recomendados');
     for(const [pattern,key] of templates){
       const found=text.match(pattern);if(!found)continue;
+      const tpl=catalog[key]?.[language];if(!tpl)continue;
       const values=found.slice(1);let index=0;
-      return raw.replace(raw.trim(),catalog[key][language].replace(/\{\}/g,()=>{const value=values[index++]??'';return value.length<80?t(value):value;}));
+      return raw.replace(raw.trim(),tpl.replace(/\{\}/g,()=>{const value=values[index++]??'';return value.length<80?t(value):value;}));
     }
     if(text.includes(' · '))return text.split(' · ').map(part=>t(part)).join(' · ');
     if((m=text.match(/^([^:\n]{3,120}?):\s+([\s\S]+)$/))&&(catalog[m[1]+':']?.[language]||catalog[m[1]]?.[language]))

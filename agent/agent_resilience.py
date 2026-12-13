@@ -105,10 +105,31 @@ def chars(messages, tools=None):
     return len(json.dumps(messages, ensure_ascii=False)) + (len(json.dumps(tools, ensure_ascii=False)) if tools else 0)
 
 
-# Characters per token used to turn a window in tokens into a size the prompt may reach. Low on
-# purpose (real text is ~3.5-4 for English, code and JSON are denser): better archive a little early
-# than send a request the engine refuses.
-CHARS_PER_TOKEN = 3.0
+# Characters per token used to turn a window in tokens into a size the prompt may reach. Proactive
+# trimming waits until the prompt nears the end of the context window (PROACTIVE_RATIO = 0.90), and
+# prefers real token counting (`token_counter`) when available so tool history is preserved as long as
+# there is free context.
+CHARS_PER_TOKEN = 3.5
+PROACTIVE_RATIO = 0.90
+
+
+def needs_trim(messages, window_tokens, *, tools=None, token_counter=None, threshold=PROACTIVE_RATIO):
+    """True when the prompt is actually near `threshold` of `window_tokens` (checking real tokens if possible)."""
+    if not window_tokens or window_tokens <= 0:
+        return False
+    before = chars(messages, tools)
+    budget = int(window_tokens * CHARS_PER_TOKEN)
+    # Fast lower bound: never waste HTTP tokenize calls while well below the threshold.
+    if before <= budget * min(0.72, threshold):
+        return False
+    if token_counter is not None:
+        try:
+            counted = token_counter(messages, tools)
+            if isinstance(counted, int) and counted > 0:
+                return counted >= int(window_tokens * threshold)
+        except Exception:
+            pass
+    return before > budget * threshold
 
 
 def _shorten_old(messages, keep_last, calls_everywhere=False, tools=None):
@@ -163,17 +184,18 @@ def _shorten_old(messages, keep_last, calls_everywhere=False, tools=None):
     return out, removed
 
 
-def fit(messages, window_tokens, *, tools=None, archive=None, force=False):
+def fit(messages, window_tokens, *, tools=None, archive=None, force=False, token_counter=None):
     """Make the prompt fit the window. Returns (messages, report or None).
 
     `archive(messages, keep_batches)` moves old tool batches out of the prompt (to the conversation
     folder) and returns (messages, info); it is None when there is no folder to write to.
-    Nothing changes while the prompt is under 60 % of the window (the engine's prompt cache keeps
-    working); `force` (the engine just refused the prompt as too long) always makes it smaller.
+    Nothing changes until the prompt nears the end of the context window (>= 90%, measured with
+    `token_counter` when available so full history stays intact); `force` (the engine just refused
+    the prompt as too long) always makes it smaller.
     """
     budget = int(window_tokens * CHARS_PER_TOKEN) if window_tokens else 0
     before = chars(messages, tools)
-    if not force and (not budget or before <= budget * 0.6):
+    if not force and not needs_trim(messages, window_tokens, tools=tools, token_counter=token_counter):
         return messages, None
     current, archived = messages, 0
     if archive is not None:
@@ -184,7 +206,8 @@ def fit(messages, window_tokens, *, tools=None, archive=None, force=False):
             current = messages
     removed = 0
     # Refused by the engine: the declared window was not the real limit, so aim at half of what was sent.
-    target = min(budget * 0.75, before * 0.5) if force and budget else before * 0.5 if force else budget * 0.75
+    # Otherwise aim at ~85% of the window (and always reduce by >=15% if dense tokens triggered needs_trim).
+    target = min(budget * 0.80, before * 0.5) if force and budget else before * 0.5 if force else min(budget * 0.85, before * 0.85)
     if force or not budget or chars(current, tools) > target:
         # Shorten everything but the latest steps; if that is not enough, keep only the last call/result.
         shortened = current

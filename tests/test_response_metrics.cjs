@@ -32,4 +32,10 @@ const cached={};context.updateResponsePerformance(cached,{prompt_per_second:85},
 context.updateResponsePerformance(cached,{prompt_n:2,cache_n:5000,predicted_n:20,predicted_per_second:40});
 assert.equal(cached.performance.prefill,undefined);
 assert.equal(cached.performance.prefillCached,true);
+// Multi-round tool turns aggregate weighted decode/prefill on the bottom bar so it matches Detail & Rendimiento.
+const multi={};
+context.updateResponsePerformance(multi,{prompt_n:1000,prompt_ms:5000,predicted_n:300,predicted_ms:10000,predicted_per_second:30,prompt_per_second:200});
+context.updateResponsePerformance(multi,{prompt_n:500,prompt_ms:5000,predicted_n:100,predicted_ms:2000,predicted_per_second:50,prompt_per_second:100});
+assert.equal(multi.performance.decode,33.3);
+assert.equal(multi.performance.prefill,150);
 console.log('Response speeds render, persist per version, and ignore invalid values.');

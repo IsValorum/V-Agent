@@ -204,29 +204,25 @@ def read_public_page(url, find_in_page=None):
 
 @mcp.tool(annotations=read_only)
 def web_search(query: str | None = None, url: str | None = None,
-               region: str | None = None, timelimit: str | None = None,
                find_in_page: str | None = None, offset: int = 0,
                page_id: str | None = None) -> str:
-    """Search titles, links and snippets. Defaults are user-configured. region: wt-wt (global), us-en, es-es...
-    timelimit: d/w/m/y. Use search__web_visit (if enabled) to read URLs.
-    """
+    """Search titles, links and snippets using the user's configured search settings. Use search__web_visit (if enabled) to read URLs."""
     if url:
         return web_visit(url, find_in_page, offset, page_id)
     if not isinstance(query, str) or not query.strip():
         raise ValueError('query must contain a search string.')
-    if timelimit not in (None, '', 'd', 'w', 'm', 'y'):
-        raise ValueError('timelimit must be d, w, m, y, or omitted.')
     settings=options('search')
-    target_region=region or settings['region']
+    target_region=settings['region']
     # DDGS uses a combined country-language locale. A chosen language selects
     # its supported locale when the selected country has another language.
     language=settings['language']
-    if not region and language!='auto' and target_region.rsplit('-',1)[-1]!=language:
+    if language!='auto' and target_region.rsplit('-',1)[-1]!=language:
         target_region={'en':'us-en','es':'es-es','pt':'br-pt','fr':'fr-fr','de':'de-de','ja':'jp-jp'}.get(language, target_region)
     results = search(query, count=settings['count'], region=target_region,
-                     timelimit=timelimit if timelimit is not None else settings['timelimit'],
+                     timelimit=settings['timelimit'],
                      strict_errors=True,safesearch=settings['safesearch'],
-                     timeout=settings['timeout'],filter_ads=settings['filter_ads'])
+                     timeout=settings['timeout'],filter_ads=settings['filter_ads'],
+                     provider=settings.get('provider', 'exa'))
     # Never turn an error/no results into a fictitious search hit.
     results = [r for r in results if r.get('title') and urlparse(r.get('link', '')).scheme in ('http', 'https')
                and urlparse(r.get('link', '')).hostname]

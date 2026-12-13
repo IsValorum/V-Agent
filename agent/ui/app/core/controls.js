@@ -70,6 +70,7 @@ function setDrawer(open) {
   else{window.VALWindows?.close('settings');document.body.classList.remove('appearance-open');drawerFocus?.isConnected&&drawerFocus.focus({preventScroll:true});}
   $('#gear').setAttribute('aria-expanded',String(open));
 }
+window.setDrawer=setDrawer;
 $('#gear').onclick=()=>setDrawer(!window.VALWindows?.isOpen('settings'));
 $('#closeDrawer').onclick=()=>setDrawer(false);
 

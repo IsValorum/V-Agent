@@ -2,12 +2,12 @@
 function escHTML(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
 function inlineMD(s) {
-  const codes = [];
+  const codes = [], links = [];
   let text = escHTML(s).replace(/`([^`]+)`/g, (_, code) => "\u0000" + (codes.push(code)-1) + "\u0000");
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => '<a target="_blank" rel="noopener noreferrer" href="' + url.replace(/"/g, "&quot;").replace(/'/g, "&#39;") + '">' + label + '</a>')
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => "\u0001" + (links.push('<a target="_blank" rel="noopener noreferrer" href="' + url.replace(/"/g, "&quot;").replace(/'/g, "&#39;") + '">' + label + '</a>')-1) + "\u0001")
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  return text.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
+  return text.replace(/\u0001(\d+)\u0001/g, (_, i) => links[+i]).replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
 }
 function mdHTML(text) {
   const lines = text.split(/\r?\n/); let html = "", list = "", quoteLines = [], lastWasBlock = true, pendingBreak = false;
@@ -200,8 +200,8 @@ function codeBlock(lang,code,partial=false){
       try{
         const r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({path:inp.value.trim(),content:wrap._codeSource.code,conversation_id:activeChatId()})});
-        const d=await r.json();
-        if(!r.ok||d.error){salida.dataset.bad='1';salida.textContent=uiText('No se guardó:')+' '+(d.error||r.status);return;}
+        let d={};try{d=await r.json();}catch{}
+        if(!r.ok||d.error){salida.dataset.bad='1';salida.textContent=uiText('No se guardó:')+' '+(d.error||('HTTP '+r.status));return;}
         const v=d.verificacion||{};const ej=v.ejecucion||{};
         if(v.ok===null||v.checked===false){salida.textContent=uiText('Guardado en')+' '+d.path+'. '+uiText('Sin comprobar:')+' '+(v.avisos?.length?v.avisos:v.errores||[]).join(' · ');return;}
         if(v.ok){salida.textContent=uiText('Guardado en')+' '+d.path+' ('+d.bytes+' bytes): '+uiText('sintaxis sin errores')
@@ -210,15 +210,17 @@ function codeBlock(lang,code,partial=false){
         salida.textContent=uiText('Guardado en')+' '+d.path+'. '+uiText('Errores de comprobación:')+' '+(v.errores||[]).join(' · ');
         const fix=document.createElement('button');fix.type='button';fix.className='save-fix-btn';fix.textContent=uiText('Que lo corrija');
         fix.onclick=()=>{
+          if(refuseWhileBusy())return;
           $('#input').value='El archivo '+d.path+' presenta estos errores de comprobación: '+
             (v.errores||[]).join(' · ')+((v.avisos||[]).length?' Avisos: '+v.avisos.join(' · '):'')+
             '. Corrige el archivo existente, conserva el resto y verifica el cambio. Si faltan herramientas, muestra el cambio necesario.';
           saveRow.hidden=true;sendMsg();
         };
         saveRow.append(fix);
-      }catch(e){salida.dataset.bad='1';salida.textContent=uiText('Fallo al guardar:')+' '+e;}
+      }catch(e){salida.dataset.bad='1';salida.textContent=uiText('Fallo al guardar:')+' '+(e?.message||e);}
       finally{go.disabled=false;}
     };
+    inp.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();go.click();}else if(ev.key==='Escape'){ev.preventDefault();saveRow.hidden=true;}};
     saveRow.append(inp,go,salida);inp.focus();inp.select();
   };
   wrap._setCode(lang,code,partial);return wrap;

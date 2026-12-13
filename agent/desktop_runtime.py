@@ -293,7 +293,34 @@ def install(a):
         from runtime_paths import strata_vision_executable
         sync_managed_configs(CONFIG_ROOT,manager.executable(),lambda:strata_vision_executable())
 
+    def _prune_deleted_models():
+        loaded_id=loaded_model_id() if manager.kind in ('llama','rust','strata') else None
+        loaded=set()
+        if loaded_id:
+            loaded.add(loaded_id)
+            if '--' in loaded_id:loaded.add(loaded_id.split('--',1)[1])
+        try:
+            import combined_models,model_import
+            combined_models.cleanup_orphans(loaded_ids=loaded)
+            model_import.prune_missing_models(loaded_ids=loaded)
+        except Exception:
+            pass
+        record=DATA_ROOT/'llama-added.json'
+        if record.exists():
+            entries=_read_json(record,[])
+            kept=[]
+            for entry in entries:
+                raw=str((entry or {}).get('path') or '')
+                p=Path(raw) if raw else None
+                if p and p.suffix.lower()=='.gguf' and not p.is_file() and (not p.anchor or Path(p.anchor).exists()) and entry.get('id') not in loaded:
+                    continue
+                kept.append(entry)
+            if len(kept)!=len(entries):
+                from ui_preferences import atomic_json
+                atomic_json(record,kept)
+
     def models():
+        if manager.kind in ('llama','rust','strata'):_prune_deleted_models()
         if manager.kind=='strata':
             if not updates.installing and manager.executable().is_file():sync_strata_configs()
             return original['installed_models']()
@@ -476,22 +503,58 @@ def install(a):
         # time is taken out first, so going back to the engine default really removes the flag.
         options=(a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {}
         previous=cfg.get('_val_engine_options') or []
+        applied=list(previous)
         if options or previous:
             text=engine_options.help_text('strata',manager.executable())
             arch=a.kv_settings.describe(file).get('architecture')
             next_args,applied=engine_options.apply('strata',cfg.get('args',[]),options,text,previous,arch=arch)
             if next_args!=cfg.get('args') or applied!=previous:
                 cfg['args']=next_args;cfg['_val_engine_options']=applied;dirty=True
-        # Strata keeps back only the engine's own floor: a larger reserve written by an older version
-        # (or by a context that has since changed) comes down when the model is loaded, so the expert
-        # cache has the VRAM.  Nothing else in the config is touched.
-        vram_policy.set_manual(None)          # a reserve set by hand was for the model loaded before
+        # Keep VRAM reserve under the user's or engine's own policy: never force it down to 256 MiB.
+        # If the user configured vram_reserve_mib in Engine Options, preserve it across idle/turns via set_manual;
+        # otherwise let Strata decide its own default (and strip legacy hardcoded reserves on managed configs).
+        manual_reserve=options.get('vram_reserve_mib')
+        if manual_reserve is not None:
+            vram_policy.set_manual(int(manual_reserve),clamp=False)
+        else:
+            vram_policy.set_manual(None)
+            if cfg.get('_val_managed_engine') and '--vram-reserve-mib' in (cfg.get('args') or ()):
+                stripped=engine_options.without('strata',cfg.get('args',[]),('vram_reserve_mib',))
+                if stripped!=cfg.get('args'):
+                    cfg['args']=stripped;dirty=True
+        elastic_choice=options.get('vram_elastic') if 'vram_elastic' in applied else None
+        if elastic_choice is True:
+            if cfg.get('vram_elastic') is not True:
+                cfg['vram_elastic']=True;dirty=True
+            if isinstance(cfg.get('vision'),dict) and cfg['vision'].get('elastic') is not True:
+                cfg['vision']['elastic']=True;dirty=True
+        elif 'vram_elastic' in applied:
+            if cfg.get('vram_elastic') is not False:
+                cfg['vram_elastic']=False;dirty=True
+            if isinstance(cfg.get('vision'),dict) and cfg['vision'].get('elastic') is not False:
+                cfg['vision']['elastic']=False;dirty=True
+        elif 'vram_elastic' in previous:
+            if cfg.pop('vram_elastic',None) is not None:dirty=True
+            if isinstance(cfg.get('vision'),dict) and cfg['vision'].pop('elastic',None) is not None:dirty=True
         args=cfg.get('args') or []
-        current=vram_policy.argument_value(args,'--vram-reserve-mib')
-        try:current=int(current)
-        except (TypeError,ValueError):current=None          # a hand-edited config must not stop the load
-        if current is not None and current!=vram_policy.FLOOR_MIB:
-            cfg['args']=vram_policy.set_reserve(args,vram_policy.FLOOR_MIB);dirty=True
+        for dir_flag,budget_flag,fallback_budget,opt_key,budget_key in (
+            ('--conversation-cache-dir','--conversation-cache-mib','auto','conversation_cache_persist','conversation_cache_mib'),
+            ('--shared-prefix-dir','--shared-prefix-mib','512','shared_prefix_persist','shared_prefix_mib'),
+        ):
+            if dir_flag in args:
+                idx=args.index(dir_flag)
+                if idx+1<len(args):
+                    try:Path(args[idx+1]).mkdir(parents=True,exist_ok=True)
+                    except OSError:pass
+                if budget_flag not in args:
+                    args=list(args)+[budget_flag,fallback_budget]
+                    cfg['args']=args;dirty=True
+            elif opt_key in previous and opt_key not in applied and opt_key not in options and options.get(budget_key) is None:
+                if budget_flag in args:
+                    i=args.index(budget_flag)
+                    if i+1<len(args) and str(args[i+1])==fallback_budget:
+                        args=args[:i]+args[i+2:]
+                        cfg['args']=args;dirty=True
         if dirty:atomic_json(file,cfg)
 
     def load(name,context=None):
@@ -579,9 +642,9 @@ def install(a):
         metrics=manager.metrics();usage=a.context_usage(metrics,bool(manager.loaded))
         # Each engine's own figures (EngineManager.metrics): nothing here is computed from text sizes.
         last=metrics.get('last') or {}
-        return system_metrics({'engine_online':manager.online or manager.kind in ('llama','rust','maya'),'loaded':bool(manager.loaded),'model':manager.loaded,'preparation':a.PREPARATION.snapshot(),
-                'live':metrics['live'],'last':{'decode':last.get('decode'),'prefill':last.get('prefill')},'context_usage':usage,
-                **a.hardware_stats.snapshot()})
+        return a.apply_turn_last_metrics(system_metrics({'engine_online':manager.online or manager.kind in ('llama','rust','maya'),'loaded':bool(manager.loaded),'model':manager.loaded,'preparation':a.PREPARATION.snapshot(),
+                'live':metrics['live'],'last':{'decode':last.get('decode'),'prefill':last.get('prefill'),'prompt_ms':last.get('prompt_ms'),'prompt_read':last.get('prompt_read')},'context_usage':usage,
+                **a.hardware_stats.snapshot()}))
 
     import psutil
     logical_cpus=psutil.cpu_count()
@@ -600,7 +663,8 @@ def install(a):
             # The model's own maximum context (its GGUF, or what the provider reports), on every engine.
             model['max_context']=context_limits.native(model)
         return result
-    a.PROMPT_TOKEN_COUNTER=lambda messages,tools:None if manager.kind=='strata' else manager.count_prompt_tokens(messages,tools)
+    a.PROMPT_TOKEN_COUNTER=lambda messages,tools:(a.count_local_prompt_tokens(messages,tools) if manager.kind=='strata' else manager.count_prompt_tokens(messages,tools))
+    manager.on_live=getattr(a,'notify_stats',None)
     a.REMOTE_ENGINE=lambda:manager.kind=='api';a.installed_models=annotated_models;a.selected_model=selected;a.engine_health=health;a.load_agent_model=load;a.require_loaded_model=require;a.change_context=context;a.engine_chat_stream=stream;a.stats=stats
     a.current_model=lambda:original['current_model']() if manager.kind=='strata' else (manager.loaded,selected(manager.loaded).get('config') if manager.loaded else None)
     def _unload():
@@ -624,9 +688,9 @@ def install(a):
     a.kv_settings.FORMATS['bf16']=('BF16','Formato BF16 de llama.cpp.')
     # No check of its own here: a format this build or model does not take is refused by the engine at load, with
     # its own message.  The lists the interface offers come from the installed executables.
-    from local_console import Console
+    from local_console import ConsoleHub
     from browser_bridge import BrowserBridge
-    console=Console()
+    console=ConsoleHub()
     browser=BrowserBridge()
     import atexit
     atexit.register(console.close)
@@ -788,7 +852,39 @@ def install(a):
     old_handler=a.Handler
     class Handler(old_handler):
         def do_GET(self):
-            if self.path=='/api/harness/console':self._json(200,console.snapshot());return
+            if self.path.split('?',1)[0]=='/api/harness/console':
+                from urllib.parse import parse_qs,urlsplit
+                qs=parse_qs(urlsplit(self.path).query)
+                tab=(qs.get('tab') or [''])[0] or None
+                ui=(qs.get('ui') or [''])[0]=='1'
+                self._json(200,console.snapshot(tab,ui=ui));return
+            if self.path.split('?',1)[0]=='/api/harness/console/stream':
+                import time
+                from urllib.parse import parse_qs,urlsplit
+                tab=(parse_qs(urlsplit(self.path).query).get('tab') or [''])[0] or None
+                self.send_response(200)
+                self.send_header('Content-Type','text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control','no-cache')
+                self.send_header('Connection','close')
+                self.end_headers()
+                last_seq=-1
+                last_ping=time.monotonic()
+                try:
+                    while not getattr(self.server,'_BaseServer__shutdown_request',False):
+                        snap=console.snapshot(tab,ui=True)
+                        if snap['hub_seq']!=last_seq:
+                            self.wfile.write(('data: '+json.dumps(snap,ensure_ascii=False)+'\n\n').encode('utf-8'))
+                            self.wfile.flush()
+                            last_seq=snap['hub_seq']
+                            last_ping=time.monotonic()
+                        elif time.monotonic()-last_ping>=5.0:
+                            self.wfile.write(b': \n\n');self.wfile.flush()
+                            last_ping=time.monotonic()
+                        console.wait_change(last_seq,timeout=0.5)
+                except (OSError,ValueError,BrokenPipeError):
+                    pass
+                self.close_connection=True
+                return
             if self.path=='/api/harness/browser/pending':self._json(200,{'items':browser.take()});return
             if self.path=='/api/harness/market':self._json(200,{'catalog':catalog.refresh(),'installed':extensions.public(),'health':(a.HUB.wait(None) or a.HUB.status()) if a.HUB else {}});return
             if self.path=='/api/harness/plugins':self._json(200,{'plugins':plugins.public(),'root':str(plugins.ROOT)});return
@@ -893,6 +989,14 @@ def install(a):
                 except Exception as error:self._json(400,{'error':str(error)[:300]})
                 return
             if self.path=='/api/harness/state':self._json(200,manager.snapshot());return
+            if self.path.split('?',1)[0]=='/api/harness/engine-profiles':
+                import engine_profiles
+                from urllib.parse import parse_qs,urlsplit
+                try:
+                    eng=(parse_qs(urlsplit(self.path).query).get('engine') or [''])[0].strip()
+                    self._json(200,{'profiles':engine_profiles.list_profiles(eng or None)})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path.split('?',1)[0]=='/api/harness/engine-options':
                 # The active engine's own options, as its installed executable lists them.
                 import engine_options
@@ -975,7 +1079,16 @@ def install(a):
                     msgs=body.get('messages')
                     if not isinstance(msgs,list) or not msgs:raise ValueError('No hay mensajes suficientes para comprimir.')
                     instructions=body.get('instructions')
-                    result=a.compact_local_context(model_id,msgs,instructions) if manager.kind=='strata' else manager.compact_context(model_id,msgs,instructions,conversation_id=body.get('conversation_id'))
+                    kept_messages=body.get('kept_messages') if isinstance(body.get('kept_messages'),list) else None
+                    ctx_limit=body.get('context_limit')
+                    thinking_info=thinking_policy.capability(selected(model_id),manager.kind) if manager.kind in ('llama','rust','maya') else None
+                    if manager.kind=='strata':
+                        result=a.compact_local_context(model_id,msgs,instructions,context_limit=ctx_limit,kept_messages=kept_messages)
+                        if not result.get('post_usage'):
+                            post_tokens=a._estimate_compacted_tokens(result.get('summary') or '',result.get('method_label') or 'Resumen con modelo local',kept_messages,token_counter=a.PROMPT_TOKEN_COUNTER)
+                            result['post_usage']={'prompt_tokens':post_tokens,'completion_tokens':0}
+                    else:
+                        result=manager.compact_context(model_id,msgs,instructions,conversation_id=body.get('conversation_id'),context_limit=ctx_limit,kept_messages=kept_messages,thinking_info=thinking_info)
                     self._json(200,result)
                 except a.ModelStateError as error:self._json(error.status,{'error':str(error)})
                 except (ValueError,OSError,KeyError,TypeError) as error:self._json(400,{'error':str(error)})
@@ -1032,17 +1145,37 @@ def install(a):
             if self.path=='/api/harness/console':
                 try:
                     body=self._read_json_dict(20000,'Invalid console request.')
-                    if body.get('action')=='stop':result=console.stop()
-                    elif body.get('action')=='clear':result=console.clear()
-                    elif body.get('action') in ('run','warm'):
-                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
+                    action=body.get('action')
+                    tab_id=body.get('tab_id')
+                    def _resolve_cwd():
                         if body.get('cwd'):
-                            cwd=Path(str(body['cwd'])).expanduser().resolve()
-                            if not cwd.is_dir():raise ValueError('La carpeta de la consola no existe.')
-                        elif body.get('conversation_id'):
-                            cwd=a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
-                        else:cwd=DATA_ROOT
-                        result=console.warm(body.get('shell','powershell'),cwd) if body.get('action')=='warm' else console.start(body.get('command'),body.get('shell','powershell'),cwd)
+                            p=Path(str(body['cwd'])).expanduser().resolve()
+                            if not p.is_dir():raise ValueError('La carpeta de la consola no existe.')
+                            return p
+                        if body.get('conversation_id'):
+                            return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
+                        return DATA_ROOT
+                    if action=='stop':result=console.stop(tab_id)
+                    elif action=='clear':result=console.clear(tab_id)
+                    elif action=='complete':
+                        cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else DATA_ROOT
+                        result=console.complete(body.get('text',''),cwd,tab_id)
+                    elif action=='input':result=console.send_input(body.get('text',''),tab_id)
+                    elif action=='new_tab':
+                        cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else None
+                        result=console.new_tab(body.get('shell','powershell'),cwd,body.get('title'))
+                    elif action=='select_tab':result=console.select_tab(tab_id)
+                    elif action=='rename_tab':result=console.rename_tab(tab_id,body.get('title'))
+                    elif action=='close_tab':result=console.close_tab(tab_id)
+                    elif action=='cwd':
+                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
+                        result=console.set_cwd(_resolve_cwd(),tab_id)
+                    elif action in ('run','warm','restart'):
+                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
+                        cwd=_resolve_cwd()
+                        if action=='warm':result=console.warm(body.get('shell','powershell'),cwd,tab_id)
+                        elif action=='restart':result=console.restart(body.get('shell','powershell'),cwd,tab_id)
+                        else:result=console.start(body.get('command'),body.get('shell','powershell'),cwd,tab_id)
                     else:raise ValueError('Unknown console action.')
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
@@ -1126,6 +1259,25 @@ def install(a):
                         finally:a.ENGINE_LOCK.release()
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
+            if self.path=='/api/harness/engine-profiles':
+                import engine_profiles
+                try:
+                    body=self._read_json_dict(65536)
+                    action=body.get('action')
+                    eng=body.get('engine') or manager.kind
+                    if action=='save':
+                        saved,items=engine_profiles.save_profile(eng,body.get('name'),body.get('load'),body.get('engine_options'),body.get('id'))
+                        self._json(200,{'profile':saved,'profiles':items})
+                    elif action=='rename':
+                        renamed,items=engine_profiles.rename_profile(eng,body.get('id'),body.get('name'))
+                        self._json(200,{'profile':renamed,'profiles':items})
+                    elif action=='delete':
+                        items=engine_profiles.delete_profile(eng,body.get('id'))
+                        self._json(200,{'deleted':body.get('id'),'profiles':items})
+                    else:
+                        raise ValueError('Acción desconocida.')
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path in ('/api/harness/preferences','/api/harness/mcp-options'):
@@ -1250,7 +1402,7 @@ def install(a):
             if self.path.startswith('/api/harness/hub/') or self.path.startswith('/api/harness/external/'):
                 try:
                     body=self._read_json_dict(4*2**20)
-                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'),body.get('swaps') or [],body.get('skip') or [],body.get('local') or {})
+                    if self.path=='/api/harness/hub/download':result=hub_downloads.start(body.get('repo'),body.get('file'),body.get('swaps') or [],body.get('skip') or [],body.get('local') or {},single=bool(body.get('single')))
                     elif self.path=='/api/harness/hub/cancel':result=hub_downloads.cancel(body.get('id'))
                     elif self.path=='/api/harness/hub/folder':result=hub_downloads.set_folder(body.get('path'))
                     elif self.path=='/api/harness/hub/open-folder':
@@ -1306,18 +1458,19 @@ def install(a):
                         if not ident:raise ValueError('Elige un modelo.')
                         if manager.kind not in ('llama','rust','strata'):raise ValueError('Este modelo no se puede quitar desde aquí.')
                         if loaded_model_id()==ident:raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
-                        import combined_models
-                        item=next((entry for entry in combined_models.listing() if ident in combined_ids(entry)),None)
-                        if item:combined_models.delete(item['id'])
-                        else:
-                            original=ident.split('--',1)[1] if manager.kind in ('llama','rust') and '--' in ident else ident
-                            record=DATA_ROOT/'llama-added.json';entries=_read_json(record,[])
-                            if any(entry.get('id')==original for entry in entries):
-                                from ui_preferences import atomic_json
-                                atomic_json(record,[entry for entry in entries if entry.get('id')!=original])
-                            else:
-                                import model_import
-                                model_import.forget_model(original)
+                        import combined_models,model_import
+                        original=ident.split('--',1)[1] if manager.kind in ('llama','rust') and '--' in ident else ident
+                        item=next((entry for entry in combined_models.listing() if ident in combined_ids(entry) or entry.get('model')==original),None)
+                        handled=False
+                        if item:
+                            combined_models.delete(item['id']);handled=True
+                        record=DATA_ROOT/'llama-added.json';entries=_read_json(record,[])
+                        if any(entry.get('id')==original for entry in entries):
+                            from ui_preferences import atomic_json
+                            atomic_json(record,[entry for entry in entries if entry.get('id')!=original])
+                            handled=True
+                        model_import.forget_model(original,ignore_unmanaged=not handled)
+                        combined_models.cleanup_orphans(loaded_ids={loaded_model_id()} if loaded_model_id() else ())
                         result={'forgotten':ident}
                     elif self.path=='/api/harness/external/move-cancel':
                         result=model_moves.cancel()

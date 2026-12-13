@@ -104,6 +104,9 @@ class ConfigSurvivesUpdateTests(unittest.TestCase):
         self.assertNotIn('--prompt-cache', back_to_auto)
         model_import_src = (ROOT / 'agent' / 'model_import.py').read_text(encoding='utf-8')
         self.assertNotIn("'--prompt-cache'", model_import_src)
+        self.assertNotIn("'--vram-reserve-mib'", model_import_src)
+        dr_src = (ROOT / 'agent' / 'desktop_runtime.py').read_text(encoding='utf-8')
+        self.assertNotIn('vram_policy.set_reserve(args,vram_policy.FLOOR_MIB)', dr_src)
 
 
 if __name__ == '__main__':

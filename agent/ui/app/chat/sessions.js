@@ -21,14 +21,14 @@ async function flushSessionSaves(){
       try{
         const result=await requestJSON('/api/v1/sessions/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:body,revision:local.revision??0})});
         local.revision=result.session.revision;savedSessionBodies.set(id,JSON.stringify(body));
-      }catch(error){if(error.status===409){conflictedSessions.add(id);note(error.message);continue;}pendingSessionSaves.set(id,body);throw error;}
+      }catch(error){if(error.status===409){conflictedSessions.add(id);note(error.message);continue;}if(!pendingSessionSaves.has(id))pendingSessionSaves.set(id,body);throw error;}
     }
   })();
   try{await sessionFlush;}finally{sessionFlush=null;}
 }
 $('#exportSessions').onclick=async()=>{try{await flushSessionSaves();const data=await requestJSON('/api/v1/sessions');await downloadToolDraft('strata-historial.json',JSON.stringify({version:1,sessions:data.sessions},null,2),'application/json');}catch(error){note(error?.message||String(error));}};
 $('#importSessions').onclick=()=>$('#sessionsFile').click();
-$('#sessionsFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{const value=JSON.parse(await file.text());const sessions=Array.isArray(value)?value:value.sessions||[value.conversation||value];const result=await requestJSON('/api/v1/sessions/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessions})});convs=result.sessions;savedSessionBodies.clear();for(const chat of convs)savedSessionBodies.set(chat.id,JSON.stringify(sessionBody(chat)));renderConvs();note(result.errors?.length?'Importación parcial; la copia original se conserva en disco.':'Historial importado sin sobrescribir conversaciones existentes.');}catch(error){note(error.message);}finally{event.target.value='';}};
+$('#sessionsFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;if(busy){note(uiText('Espera a que termine la respuesta en curso o detenla.'));event.target.value='';return;}try{await flushSessionSaves();const value=JSON.parse(await file.text());if(!value||typeof value!=='object')throw new Error(uiText('El archivo no tiene conversaciones válidas.'));const sessions=Array.isArray(value)?value:value.sessions||[value.conversation||value];const result=await requestJSON('/api/v1/sessions/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessions})});convs=result.sessions;savedSessionBodies.clear();for(const chat of convs)savedSessionBodies.set(chat.id,JSON.stringify(sessionBody(chat)));saveConvsLS();renderConvs();note(result.errors?.length?'Importación parcial; la copia original se conserva en disco.':'Historial importado sin sobrescribir conversaciones existentes.');}catch(error){note(error.message);}finally{event.target.value='';}};
 
 async function restoreLocalSessions(){
   try{

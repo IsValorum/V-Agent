@@ -11,7 +11,7 @@
   --control-radius:clamp(2px,calc(var(--radius) * .8),20px);
   --panel-radius:max(2px,var(--radius));
   --soft-line:color-mix(in srgb,var(--text) var(--border-strength,9%),transparent);
-  --soft-shadow:var(--panel-shadow,0 18px 48px rgb(0 0 0 / .20));
+  --soft-shadow:none;
 }
 
 /* Glass: translucent layers whose opacity, blur and edge come from the controls. */
@@ -50,8 +50,14 @@
   box-shadow:none!important;
 }
 :root[data-ui-style=liquid] .compose-surface{
-  border:1px solid var(--glass-edge)!important;
+  border:1px solid color-mix(in srgb,var(--text) 24%,transparent)!important;
+  outline:1px solid color-mix(in srgb,var(--text) 24%,transparent)!important;
+  outline-offset:5px!important;
   box-shadow:none!important;
+}
+:root[data-ui-style=liquid] .compose-surface:focus-within{
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--text))!important;
+  outline-color:color-mix(in srgb,var(--accent) 48%,var(--text))!important;
 }
 /* Live blur only on small, short-lived layers. Windows are large and their content keeps changing, and a
    live blur over them is recomputed on every change and flickers on hybrid-GPU laptops (the reason the
@@ -121,38 +127,38 @@
    fall back to dark ink on a dark background. */
 :root[data-button-style] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])){
   transition:background-color .15s ease,border-color .15s ease,color .15s ease;
 }
 :root[data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])){
   background:color-mix(in srgb,var(--text) 11%,var(--panel))!important;
   color:var(--text)!important;
   border:1px solid color-mix(in srgb,var(--text) 16%,transparent)!important;
 }
 :root[data-ui-style=liquid][data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])){
   background:color-mix(in srgb,var(--text) 13%,transparent)!important;
   border-color:color-mix(in srgb,var(--text) 22%,transparent)!important;
 }
 :root[data-button-style=tint] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])):hover:not(:disabled){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])):hover:not(:disabled){
   background:color-mix(in srgb,var(--text) 18%,var(--panel))!important;
   border-color:color-mix(in srgb,var(--accent) 55%,var(--text))!important;
 }
 :root[data-button-style=outline] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])){
   background:color-mix(in srgb,var(--text) 4%,transparent)!important;
   color:var(--text)!important;
   border:1px solid color-mix(in srgb,var(--text) 34%,transparent)!important;
 }
 :root[data-button-style=outline] :is(#drawer,#composerControls,.fw,.val-confirm,.tool-approval,#toolsWindow,#consoleWindow) button:not(:is(
   .icon-btn,.primary,[data-primary=true],.danger,.engine-advanced-btn,#engineQuickSettings,#ctxApply,#ctxCompact,#transferImport,#connectApi,#saveGlobalInstructions,#applyEngine,#saveRemoteContext,.update-install,[data-online=false],[role=tab],[role=switch],[role=menuitem],[role=menuitemradio],
-  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.text-btn,[data-mode])):hover:not(:disabled){
+  [role=option],[aria-pressed],[aria-selected],.seg-pill button,.conv-more,.file-chip,.hub-item,.hub-crumb,.text-btn,[data-mode])):hover:not(:disabled){
   border-color:var(--accent)!important;
   background:color-mix(in srgb,var(--accent) 14%,transparent)!important;
 }
@@ -548,7 +554,8 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
 :root[data-ui-style=cli] .compose-surface{
-  outline:none!important;
+  outline:1px solid var(--cli-line)!important;
+  outline-offset:5px!important;
   background:var(--panel)!important;
   border:1px solid var(--cli-line)!important;
   border-radius:6px!important;
@@ -556,6 +563,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 }
 :root[data-ui-style=cli] .compose-surface:focus-within{
   border-color:var(--accent)!important;
+  outline-color:var(--accent)!important;
   box-shadow:none!important;
 }
 :root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#send,#followBtn){

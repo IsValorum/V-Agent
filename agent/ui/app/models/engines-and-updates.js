@@ -84,7 +84,7 @@ function setupAgentProfilesAndUpdates(){
           actions.append(updateBtn);
         }
         const manage=document.createElement('button');manage.type='button';manage.textContent=uiText('Gestionar en Motor');
-        manage.onclick=()=>{setDrawer(false);setChatControls('model');window.openEngineConfigWindow?.(false);};
+        manage.onclick=()=>{setDrawer(false);setChatControls('model');const kind=$('#engineKind');if(kind){kind.value='maya';kind.onchange?.();}window.openEngineConfigWindow?.(false);};
         actions.append(manage);
         if(installedHere){
           const remove=document.createElement('button');remove.type='button';remove.className='soft-btn danger';remove.textContent=uiText('Eliminar');remove.disabled=!!state.busy||busy||localModelLoaded();
@@ -154,7 +154,7 @@ function setupAgentProfilesAndUpdates(){
       const mayaInstalled=key==='maya'&&Boolean(release.current||mayaDiskInstalled);
       const installedHere=Boolean(release.current||managedInstalled||mayaInstalled);
       const row=document.createElement('div');row.className='engine-update-row';const name=document.createElement('strong');name.textContent=names[key]||key;const details=document.createElement('small');
-      let detailText=release.error||(release.message?uiText(release.message):'')||'';
+      let detailText=(release.error?uiText(release.error):'')||(release.message?uiText(release.message):'')||'';
       // What the releases do carry, next to the sentence: a renamed asset is then visible instead of a bare refusal.
       if(release.assets?.length)detailText+=' '+release.assets.join(', ');
       if(!detailText){
@@ -170,17 +170,18 @@ function setupAgentProfilesAndUpdates(){
         if(installedHere&&release.available){
           const updateBtn=document.createElement('button');updateBtn.textContent=uiText('Actualizar');updateBtn.disabled=state.busy||busy||localModelLoaded();
           updateBtn.onclick=async()=>{
+            updateBtn.disabled=true;
             try{
               const res=await requestJSON('/api/harness/maya/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',tag:release.tag||''})});
               if(res.snapshot){engineSnapshot=res.snapshot;syncEngineVersions();syncSettingsSummary();}
               note(uiText('Copia de Project Maya actualizada. Compila si hubo cambios en C++.'));
               action('check',{force:true});
-            }catch(error){note(uiText(error.message));}
+            }catch(error){note(uiText(error.message));updateBtn.disabled=false;}
           };
           actions.append(updateBtn);
         }
         const openBtn=document.createElement('button');openBtn.textContent=uiText('Gestionar en Motor');
-        openBtn.onclick=()=>{setDrawer(false);setChatControls('model');window.openEngineConfigWindow?.(false);};
+        openBtn.onclick=()=>{setDrawer(false);setChatControls('model');const kind=$('#engineKind');if(kind){kind.value='maya';kind.onchange?.();}window.openEngineConfigWindow?.(false);};
         actions.append(openBtn);
         if(installedHere){
           const remove=document.createElement('button');remove.className='soft-btn danger';remove.textContent=uiText('Eliminar');remove.disabled=state.busy||busy||localModelLoaded();

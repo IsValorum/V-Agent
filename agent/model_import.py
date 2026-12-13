@@ -250,7 +250,7 @@ def register_local_model(value, name=None, template_path=None, combination=False
             engine = active_engine_executable('strata', RUNTIME_ROOT/'strata/strata-poly.exe')
             asset = ASSETS/model_id
             config = {'exe':str(engine),'_val_managed_engine':True,
-                      'args':['--model',str(path),'--kv',kv,'--vram-reserve-mib','512','--max-context',str(context)],
+                      'args':['--model',str(path),'--kv',kv,'--max-context',str(context)],
                       'cwd':str(ROOT),'tokenizer':str(asset/'tokenizer'),'model_name':model_id,'display_name':display,
                       'log':str(LOG_ROOT/f'strata-{model_id}.log'),'lib_dirs':[str(engine.parent/'lib'),str(engine.parent)],
                       'host':'127.0.0.1','port':19382,'gpu':0,'gpus_asked':True,'fit_max_tokens':True,
@@ -277,29 +277,68 @@ def register_local_model(value, name=None, template_path=None, combination=False
 
 
 
-def forget_model(model_id):
+def forget_model(model_id, ignore_unmanaged=True):
     """Take a model of the shared registry off the list.  Its weights are never touched: one V-Agent registered loses
-    its registration (config, prepared tokenizer, profiles); any other is only hidden, and adding its file shows it again."""
+    its registration (config, prepared tokenizer, profiles); any other is only hidden unless ignore_unmanaged is False."""
     model_id = str(model_id or '')
     config_path = None
+    matched_cfg = {}
     for candidate in ROOT.glob('strata-*.json'):
+        try:
+            cand_cfg = json.loads(candidate.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(cand_cfg, dict) and (cand_cfg.get('model_name') == model_id or candidate.stem.removeprefix('strata-') == model_id):
+            config_path = candidate
+            matched_cfg = cand_cfg
+            break
+    try:
+        profiles = json.loads(PROFILES.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        profiles = {'models': {}, 'ignored_models': []}
+    if config_path is not None and (matched_cfg.get('_val_managed_engine') or matched_cfg.get('_val_combination')):
+        config_path.unlink(missing_ok=True)
+        for aid in {model_id, str(matched_cfg.get('model_name') or '')}:
+            if not aid:
+                continue
+            asset = ASSETS / aid
+            if asset.is_dir() and asset.resolve().is_relative_to(ASSETS.resolve()):
+                shutil.rmtree(asset, ignore_errors=True)
+            (profiles.get('models') or {}).pop(aid, None)
+    elif ignore_unmanaged and model_id and model_id not in profiles.setdefault('ignored_models', []):
+        profiles['ignored_models'].append(model_id)
+    _atomic_json(PROFILES, profiles)
+
+
+def prune_missing_models(loaded_ids=()):
+    """Remove V-Agent-managed registrations whose GGUF file was deleted from disk on a mounted drive."""
+    loaded = {str(x) for x in (loaded_ids or ()) if x}
+    removed = []
+    for candidate in list(ROOT.glob('strata-*.json')):
         try:
             cfg = json.loads(candidate.read_text(encoding='utf-8-sig'))
         except (OSError, ValueError):
             continue
-        if isinstance(cfg, dict) and cfg.get('model_name') == model_id:
-            config_path = candidate
-            break
-    profiles = json.loads(PROFILES.read_text(encoding='utf-8'))
-    if config_path is not None and cfg.get('_val_managed_engine'):
-        config_path.unlink(missing_ok=True)
-        asset = ASSETS / model_id
-        if model_id and asset.is_dir() and asset.resolve().is_relative_to(ASSETS.resolve()):
-            shutil.rmtree(asset, ignore_errors=True)
-        (profiles.get('models') or {}).pop(model_id, None)
-    elif model_id not in profiles.setdefault('ignored_models', []):
-        profiles['ignored_models'].append(model_id)
-    _atomic_json(PROFILES, profiles)
+        if not isinstance(cfg, dict) or not (cfg.get('_val_managed_engine') or cfg.get('_val_combination')):
+            continue
+        mid = str(cfg.get('model_name') or candidate.stem.removeprefix('strata-'))
+        if mid in loaded:
+            continue
+        args = cfg.get('args') or []
+        if '--model' not in args[:-1]:
+            continue
+        raw = str(args[args.index('--model') + 1] or '')
+        if not raw.lower().endswith('.gguf'):
+            continue
+        path = Path(cfg.get('cwd') or ROOT) / raw if not Path(raw).is_absolute() else Path(raw)
+        if path.is_file():
+            continue
+        # Leave entries on disconnected external/network drives alone; only prune when the drive/root exists.
+        if path.anchor and not Path(path.anchor).exists():
+            continue
+        forget_model(mid)
+        removed.append(mid)
+    return removed
 
 
 def prepare_local_model(config_path):

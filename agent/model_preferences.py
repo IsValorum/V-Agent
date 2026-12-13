@@ -179,7 +179,7 @@ class ModelPreferences:
 
     def save(self, model, settings):
         if not isinstance(settings,dict):raise ValueError('Ajustes no válidos.')
-        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine','table','profiles','profile'}
+        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine','engine_profile','table','profiles','profile'}
         if set(settings)-allowed:raise ValueError('Ajuste desconocido.')
         with self.lock:
             entry = copy.deepcopy(self.records.get(model, {}))
@@ -191,6 +191,9 @@ class ModelPreferences:
                     # Every other option of the engine (Flash Attention, threads, RoPE, LoRA…), see engine_options.
                     from engine_options import validate
                     entry[key]=validate(value,entry.get(key))
+                elif key=='engine_profile':
+                    if not isinstance(value,str) or len(value)>64:raise ValueError('Perfil de motor no válido.')
+                    entry[key]=value
                 elif key=='draft':
                     from draft_models import validate
                     entry[key]=validate(value,entry.get(key))

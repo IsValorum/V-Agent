@@ -9,6 +9,7 @@ from ui_preferences import atomic_json
 # (default, minimum, maximum) or (default, allowed values).
 SCHEMA = {
     'search': {
+        'provider': ('exa', ('exa','auto','yahoo','yandex','brave','duckduckgo','bing','google','startpage','mojeek')),
         'region': ('wt-wt', ('wt-wt','sv-es','us-en','uk-en','es-es','mx-es','ar-es','de-de','fr-fr','br-pt','pt-pt','jp-jp')),
         'language': ('auto', ('auto','en','es','pt','fr','de','ja')),
         'timelimit': ('', ('','d','w','m','y')),

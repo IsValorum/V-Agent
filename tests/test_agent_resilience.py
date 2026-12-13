@@ -83,6 +83,22 @@ class FitTests(unittest.TestCase):
         self.assertIs(out, messages)
         self.assertIsNone(report)
 
+    def test_respects_context_until_near_the_end(self):
+        # ~75% of window: must stay untouched until >= 90%, whether estimated or counted.
+        window = 10000
+        messages = transcript(5, 2200)  # ~25k JSON chars (~71% of 35k char budget)
+        out, report = r.fit(messages, window)
+        self.assertIs(out, messages)
+        self.assertIsNone(report)
+        # Even at high char size, if exact tokenizer says 85% (< 90%), wait until end of context.
+        out2, report2 = r.fit(transcript(10, 2200), window, token_counter=lambda m, t=None: 8500)
+        self.assertIs(out2, out2)
+        self.assertIsNone(report2)
+        # Once tokenizer reports >= 90%, fit acts cleanly.
+        out3, report3 = r.fit(transcript(10, 2200), window, token_counter=lambda m, t=None: 9200)
+        self.assertIsNotNone(report3)
+        self.assertLess(r.chars(out3), r.chars(transcript(10, 2200)))
+
     def test_unknown_window_changes_nothing_unless_forced(self):
         messages = transcript(20)
         self.assertIsNone(r.fit(messages, 0)[1])

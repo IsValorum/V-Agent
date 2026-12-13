@@ -14,7 +14,7 @@ import urllib.parse
 import uuid
 from remote_protocols import (
     model_info,positive_int,claude_payload,ClaudeStream,openai_payload,normalize_orphan_tool_messages,
-    COMPACT_INSTRUCTIONS,compact_transcript,openai_responses_compact_payload,extract_responses_compact_summary,
+    COMPACT_INSTRUCTIONS,clean_compaction_summary,compact_chunks,compact_transcript,openai_responses_compact_payload,extract_responses_compact_summary,
     DEFAULT_ANTHROPIC_VERSION,PROVIDER_PRESETS,AUTH_MODES,default_user_agent,infer_provider_preset,opencode_inference_url,
     parse_extra_headers,append_api_version_query,build_provider_headers,
     extract_azure_deployment,decode_http_body,iter_http_lines,
@@ -154,7 +154,8 @@ class EngineManager:
         except (OSError, ValueError):
             self.settings={'active':'llama','llama':{'variant':self.recommended_variant(),'gpu_layers':'auto'},'api':{}}
         self.kind=self.settings.get('active','strata');self.process=None;self.loaded=None;self.online=False
-        self.last_usage={};self.live=False;self.last_timing={};self.lock=threading.RLock();self.remote_models=[]
+        self.last_usage={};self.live=False;self.last_timing={};self.lock=threading.RLock();self.remote_models=[];self.completed_requests=0
+        self.on_live=None
         self.last_gpu={};self.gpu_at=0;self.gpu_pending=False
         # Preserve the original connection and encrypted key without migrating any secret to JSON.
         if not self.settings.get('connections') and self.settings.get('api',{}).get('base_url'):
@@ -562,7 +563,7 @@ class EngineManager:
             found['maya']=False
         return found
     def stop(self):
-        process=self.process;self.process=None;self.loaded=None;self.live=False;self.online=False;self.last_usage={}
+        process=self.process;self.process=None;self.loaded=None;self.loaded_context=None;self._slot_ctx=None;self.live=False;self.online=False;self.last_usage={}
         if process and getattr(process, 'stdin', None) and not process.stdin.closed:
             process.stdin.close()
         if process and process.poll() is None:
@@ -859,7 +860,12 @@ class EngineManager:
         # What the engine itself reports during this request (never a guess): llama-server's per-chunk
         # timings and prompt progress, a provider's usage when it sends it before the end (Claude's
         # message_start, providers that stream usage), and Strata Rust's own /v1/messages/count_tokens + /api/stats.
-        self.live_usage={};self.live_timing={};self.live_progress=None;self.live_reading=True;self.live_prompt_tokens=None
+        self.live_usage={};self.live_timing={};self.live_progress=None;self.live_reading=True;self.live_prompt_tokens=None;self._live_first=None;self._live_sent=time.monotonic()
+        self._emit_live()
+        maya_before=None
+        if self.kind=='maya' and self.loaded and getattr(self,'process',None) is not None:
+            try:maya_before=((self._engine_json('/metrics',timeout=0.5) or {}).get('requests') or [None])[0]
+            except Exception:maya_before=None
         self._live_chars=len(json.dumps(body.get('messages') or [],ensure_ascii=False))+len(json.dumps(body.get('tools') or [],ensure_ascii=False))
         if self.kind=='rust' and self.loaded:
             req_msgs=body.get('messages') or [];req_tools=body.get('tools') or None
@@ -867,7 +873,7 @@ class EngineManager:
                 try:
                     counted=self.count_prompt_tokens(msgs,tls)
                     if isinstance(counted,int) and counted>=0 and getattr(self,'_req_seq',0)==seq and self.live:
-                        self.live_prompt_tokens=counted
+                        self.live_prompt_tokens=counted;self._emit_live()
                 except Exception:pass
             threading.Thread(target=_count_live_prompt,daemon=True,name='engine-live-count').start()
         try:
@@ -897,7 +903,7 @@ class EngineManager:
                     return
                 raise ProviderHTTPError(provider_error(response.status,text,key),response.status,
                                         retry_after_ms({k.lower():v for k,v in response.getheaders()}))
-            sent=time.monotonic();first=None;ended=False;held=None;timing_sent=False
+            sent=time.monotonic();self._live_sent=sent;first=None;ended=False;held=None;timing_sent=False
             splitter=None
             if self.kind=='rust':
                 from think_split import ThinkSplit
@@ -906,9 +912,11 @@ class EngineManager:
             for line in iter_http_lines(response):
                 if control.cancelled.is_set():return
                 if first is None and self.kind!='llama' and line.startswith(b'data: {') and b'"delta"' in line:
-                    first=time.monotonic();self.live_reading=False
+                    first=time.monotonic();self._live_first=first;self.live_reading=False;self._emit_live()
                 if held is not None and line.startswith(b'data: [DONE]'):
-                    yield self._with_engine_timings(held);held=None
+                    if self.kind=='maya':yield self._with_maya_timings(held,maya_before,sent,first)
+                    else:yield self._with_engine_timings(held)
+                    held=None;timing_sent=True
                 if decoder:
                     if not line.startswith(b'data:'):continue
                     raw_data=line[5:].strip()
@@ -918,7 +926,7 @@ class EngineManager:
                         key=self.key();raise ValueError(str(error).replace(key,'[oculta]') if key else str(error)) from None
                     self.last_usage=dict(decoder.usage)
                     # message_start carries the exact input count; the output count only comes at the end.
-                    if self.last_usage.get('prompt_tokens'):self.live_usage={'prompt_tokens':self.last_usage['prompt_tokens']}
+                    if self.last_usage.get('prompt_tokens'):self.live_usage={'prompt_tokens':self.last_usage['prompt_tokens']};self._emit_live()
                     if packet:
                         ended=ended or stream_finished(packet)
                         usage=self.last_usage
@@ -932,6 +940,7 @@ class EngineManager:
                             else:
                                 data=json.loads(packet[6:]);data['timings']=timing
                                 packet=('data: '+json.dumps(data,ensure_ascii=False)+'\n\n').encode()
+                        self._emit_live()
                         yield packet
                     continue
                 if splitter and line.startswith(b'data: {') and b'"delta"' in line:line=splitter.line(line)
@@ -940,34 +949,58 @@ class EngineManager:
                         packet=json.loads(line[6:]);usage=packet.get('usage');timing=packet.get('timings')
                         final=any(isinstance(choice,dict) and choice.get('finish_reason') for choice in packet.get('choices') or [])
                         if not usage and not final and (timing or packet.get('prompt_progress')) and self.kind=='llama':
-                            # A live figure, not the reply's result: kept for the meters, not passed on. The chunk
-                            # that ends the reply keeps its timings (a build without the usage chunk has no other).
+                            # A live figure, not the reply's result: kept for live meters (never counted as a finished
+                            # round). The chunk that ends the reply keeps its full `timings`.
                             self.live_timing=timing or self.live_timing
                             self.live_progress=packet.pop('prompt_progress',None) or self.live_progress
                             if (self.live_timing.get('predicted_n') or 0)>0:self.live_reading=False
-                            packet.pop('timings',None);line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
-                            timing=None
+                            packet.pop('timings',None)
+                            lt=self.live_timing or {};lp=self.live_progress or {}
+                            live_pkt={'state':'reading' if (self.live_reading or (lp.get('total') and lp.get('processed') is not None and lp['processed']<lp['total'] and not lt.get('predicted_n'))) else 'decoding'}
+                            if isinstance(lt.get('predicted_per_second'),(int,float)) and (lt.get('predicted_n') or 0)>0:live_pkt['tok_s']=round(lt['predicted_per_second'],1)
+                            if isinstance(lt.get('prompt_per_second'),(int,float)) and lt['prompt_per_second']>0:live_pkt['prefill']=round(lt['prompt_per_second'],1)
+                            if lp.get('processed') is not None and lp.get('total'):live_pkt['prompt_read']=lp['processed'];live_pkt['prompt_total']=lp['total']
+                            packet['live_telemetry']=live_pkt
+                            line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
+                            timing=None;self._emit_live()
                         if usage:
                             self.last_usage=usage;self.live_usage=dict(usage)
                             if isinstance(usage.get('prompt_tokens'),int) and usage['prompt_tokens']>0:
                                 self._calibration=(self._live_chars,usage['prompt_tokens'],self.loaded)
+                            self._emit_live()
                         if usage and not timing and self.kind=='rust':
                             # Strata Rust's exact clocks are in its /api/stats once the request is recorded:
                             # this line waits for [DONE] and then carries them.
                             held=packet;continue
-                        if usage and not timing and self.kind=='api' and first:
+                        if usage and not timing and self.kind=='maya':
+                            held=packet;continue
+                        if usage and not timing and self.kind=='api' and first and (usage.get('completion_tokens') or 0)>0:
                             timing=measured_timings(usage,sent,first,time.monotonic())
-                            packet['timings']=timing;line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
+                            packet['timings']=timing;timing_sent=True;line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
                         if timing:
-                            self.last_timing=timing
+                            self.last_timing=timing;timing_sent=True
                             if not usage and self.kind=='llama':
                                 self.last_usage={'prompt_tokens':timing.get('prompt_n',0)+timing.get('cache_n',0),'completion_tokens':timing.get('predicted_n',0)}
                                 packet['usage']=self.last_usage
                                 line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
+                            self._emit_live()
                     except ValueError:pass
+                elif line.startswith(b'data: {') and b'"delta"' in line:
+                    self._emit_live()
                 ended=ended or stream_finished(line)
+                if ended and self.kind=='maya' and not timing_sent and held is None:
+                    maya_packet=self._with_maya_timings({},maya_before,sent,first)
+                    if b'"timings"' in maya_packet:
+                        yield maya_packet;timing_sent=True
                 yield line
-            if held is not None:yield self._with_engine_timings(held)
+            if held is not None:
+                yield self._with_maya_timings(held,maya_before,sent,first) if self.kind=='maya' else self._with_engine_timings(held)
+                timing_sent=True
+            if ended and self.kind=='maya' and not timing_sent:
+                maya_packet=self._with_maya_timings({},maya_before,sent,first)
+                if b'"timings"' in maya_packet:yield maya_packet
+            if ended and not control.cancelled.is_set():
+                self.completed_requests=getattr(self,'completed_requests',0)+1
             if self.kind in ('api','maya') and not ended and not control.cancelled.is_set():
                 # The provider closed the connection without its end-of-reply mark: what arrived is a
                 # fragment, not an answer, and must not be shown as complete.
@@ -980,7 +1013,12 @@ class EngineManager:
                 self.stop()
                 raise ValueError('El motor se cerró a mitad de la respuesta y el modelo ya no está cargado. '
                                  'Vuelve a cargarlo; si se repite, revisa el diagnóstico de carga.')
-        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;control.detach(connection);connection.close()
+        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;self._live_first=None;self._emit_live();control.detach(connection);connection.close()
+    def _emit_live(self):
+        cb=getattr(self,'on_live',None)
+        if cb:
+            try:cb()
+            except Exception:pass
     def _engine_json(self,path,body=None,timeout=1.5):
         """A local engine's own JSON endpoint (port 19383, its private key), or None."""
         try:
@@ -997,10 +1035,40 @@ class EngineManager:
             last=recent[-1] if recent and isinstance(recent[-1],dict) else None
             if last and last.get('prompt_tokens')==usage.get('prompt_tokens') and last.get('completion_tokens')==usage.get('completion_tokens'):
                 entry=last;break
+            if last and isinstance(last.get('completion_tokens'),int) and last.get('completion_tokens')==usage.get('completion_tokens') and last.get('decode_ms'):
+                entry=last
             time.sleep(.05)
         timing=strata_rust_timings(entry) if entry else {}
         if timing:packet['timings']=timing;self.last_timing=timing
         return ('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
+
+    def _with_maya_timings(self,packet,before,sent,first):
+        """Project Maya's real /metrics request timings attached at stream end so footer and Rendimiento match."""
+        newest=None
+        if getattr(self,'process',None) is not None:
+            for _ in range(10):
+                requests=(self._engine_json('/metrics',timeout=0.5) or {}).get('requests') or []
+                cand=requests[0] if requests and isinstance(requests[0],dict) else None
+                if cand and cand!=before and (cand.get('decode_tok_s') or cand.get('prefill_tok_s')):
+                    newest=cand;break
+                time.sleep(.04)
+        timing={}
+        if newest:
+            prompt_n=newest.get('prompt_tokens');prompt_ms=newest.get('prompt_ms')
+            comp_n=newest.get('output_tokens') or newest.get('generated');decode_ms=newest.get('decode_ms')
+            timing={
+                **({'prompt_n':int(prompt_n)} if isinstance(prompt_n,(int,float)) else {}),
+                **({'prompt_ms':round(float(prompt_ms),1)} if isinstance(prompt_ms,(int,float)) else {}),
+                **({'prompt_per_second':round(float(newest['prefill_tok_s']),1)} if isinstance(newest.get('prefill_tok_s'),(int,float)) and newest['prefill_tok_s']>0 else {}),
+                **({'predicted_n':int(comp_n)} if isinstance(comp_n,(int,float)) else {}),
+                **({'predicted_ms':round(float(decode_ms),1)} if isinstance(decode_ms,(int,float)) else {}),
+                **({'predicted_per_second':round(float(newest['decode_tok_s']),1)} if isinstance(newest.get('decode_tok_s'),(int,float)) and newest['decode_tok_s']>0 else {}),
+            }
+        elif packet.get('usage') and first:
+            timing=measured_timings(packet['usage'],sent,first,time.monotonic())
+        if timing:
+            packet['timings']=timing;self.last_timing=timing
+        return ('data: '+json.dumps(packet,ensure_ascii=False)+'\n\n').encode()
     def estimate_prompt(self,chars):
         """Prompt tokens of a request, from its size: the last exact count for this model plus the
         new characters at that model's measured characters-per-token (3.5 before any measure)."""
@@ -1019,16 +1087,17 @@ class EngineManager:
         (Claude also at the start), and the output speed as received."""
         number=lambda value:value if isinstance(value,(int,float)) and not isinstance(value,bool) and value>=0 else None
         if self.kind=='maya' and self.loaded:
-            data=self._engine_json('/metrics',timeout=2) or {}
+            data=self._engine_json('/metrics',timeout=0.5) or {}
             if data:
                 engine=dict(data.get('engine') or {});engine.setdefault('max_context',getattr(self,'loaded_context',None))
                 live=dict(data.get('live') or {});live['prefill']=live.get('prefill_tok_s_mean')
                 requests=[dict(row) for row in (data.get('requests') or []) if isinstance(row,dict)]
                 newest=requests[0] if requests else {}
                 return {'engine':engine,'live':live,'requests':requests,
-                        'last':{'decode':newest.get('decode_tok_s'),'prefill':newest.get('prefill_tok_s')}}
+                        'last':{'decode':newest.get('decode_tok_s'),'prefill':newest.get('prefill_tok_s'),
+                                'prompt_ms':newest.get('prompt_ms'),'prompt_read':newest.get('prompt_tokens')}}
         if self.kind=='rust' and self.loaded:
-            data=self._engine_json('/api/stats') or {}
+            data=self._engine_json('/api/stats',timeout=0.5) or {}
             recent=[row for row in (data.get('recent') or []) if isinstance(row,dict)]
             newest=recent[-1] if recent else None
             busy=bool(data.get('busy'));generated=number(data.get('live_tokens')) if busy else None
@@ -1040,28 +1109,33 @@ class EngineManager:
             if live_prompt is not None and generated is None and busy:
                 generated=0
             return {'engine':{'max_context':number(data.get('ctx')) or getattr(self,'loaded_context',None)},
-                    'live':{'state':state,'prompt_tokens':int(live_prompt) if live_prompt is not None else None,'generated':generated,'tok_s':tok_s},
-                    'requests':requests,'last':{'decode':timing.get('predicted_per_second'),'prefill':timing.get('prompt_per_second')}}
-        limit=(self.selected_remote() or {}).get('context') if self.kind=='api' else getattr(self,'loaded_context',None) if self.kind in ('rust','maya') and self.loaded else None
+                    'live':{'state':state,'prompt_tokens':int(live_prompt) if live_prompt is not None else None,'generated':generated,'tok_s':tok_s,
+                            'prefill':number(data.get('prefill_tok_s')) if busy else None},
+                    'requests':requests,'last':{'decode':timing.get('predicted_per_second'),'prefill':timing.get('prompt_per_second'),
+                                               'prompt_ms':timing.get('prompt_ms'),'prompt_read':timing.get('prompt_n')}}
+        limit=(self.selected_remote() or {}).get('context') if self.kind=='api' else getattr(self,'loaded_context',None) or getattr(self,'_slot_ctx',None) if self.kind in ('llama','rust','maya') and self.loaded else None
         prompt=self.last_usage.get('prompt_tokens');generated=self.last_usage.get('completion_tokens')
         last=[{'prompt_tokens':prompt,'output_tokens':generated}] if number(prompt) is not None and number(generated) is not None else []
         tok_s=prefill=prompt_read=prompt_total=None;live_prompt=live_generated=None
         if self.kind=='llama' and self.loaded:
             slot={}
-            try:
-                with urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:19383/slots',headers={'Authorization':'Bearer '+self.llama_key}),timeout=1) as response:slots=json.load(response)
-                slots=slots.get('slots') if isinstance(slots,dict) else slots
-                slot=slots[0] if isinstance(slots,list) and slots and isinstance(slots[0],dict) else {}
-            except (OSError,ValueError,TypeError,AttributeError,KeyError):pass
-            limit=slot.get('n_ctx') or limit
+            timing=getattr(self,'live_timing',{}) or {};progress=getattr(self,'live_progress',None) or {}
+            has_stream_prompt=((timing.get('prompt_n') or 0)+(timing.get('cache_n') or 0))>0 or (number(progress.get('total')) or 0)>0
+            if not limit or (self.live and not has_stream_prompt):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:19383/slots',headers={'Authorization':'Bearer '+self.llama_key}),timeout=0.35) as response:slots=json.load(response)
+                    slots=slots.get('slots') if isinstance(slots,dict) else slots
+                    slot=slots[0] if isinstance(slots,list) and slots and isinstance(slots[0],dict) else {}
+                except (OSError,ValueError,TypeError,AttributeError,KeyError):pass
+                if slot.get('n_ctx'):self._slot_ctx=slot.get('n_ctx')
+                limit=slot.get('n_ctx') or limit
             if self.live:
-                timing=getattr(self,'live_timing',{}) or {};progress=getattr(self,'live_progress',None) or {}
                 if timing:
                     t_prompt=(timing.get('prompt_n') or 0)+(timing.get('cache_n') or 0)
                     if t_prompt>0:live_prompt=t_prompt
                     live_generated=timing.get('predicted_n') or 0
                     if live_generated>0:tok_s=number(timing.get('predicted_per_second'))
-                    elif number(timing.get('prompt_per_second')):prefill=round(timing['prompt_per_second'],1)
+                    if number(timing.get('prompt_per_second')):prefill=round(timing['prompt_per_second'],1)
                 if progress:
                     prompt_total=number(progress.get('total'));prompt_read=number(progress.get('processed'))
                     if prompt_total is not None and prompt_total>0 and (live_prompt is None or not live_generated):live_prompt=prompt_total
@@ -1076,6 +1150,10 @@ class EngineManager:
         elif self.kind=='api' and self.live:
             live_prompt=(getattr(self,'live_usage',{}) or {}).get('prompt_tokens')
             live_generated=(getattr(self,'live_usage',{}) or {}).get('completion_tokens')
+            live_first=getattr(self,'_live_first',None)
+            if isinstance(live_generated,(int,float)) and live_generated>1 and live_first:
+                writing=time.monotonic()-live_first
+                if writing>=0.04:tok_s=round((live_generated-1)/writing,1)
         if self.live:prompt,generated=live_prompt,live_generated
         reading=self.live and (getattr(self,'live_reading',False) or (prompt_total is not None and prompt_read is not None and prompt_read<prompt_total and not generated))
         state='reading' if reading else 'decoding' if self.live else 'idle'
@@ -1119,12 +1197,21 @@ class EngineManager:
         return None
 
     def _counter_rate(self,count):
-        """Tokens per second from an engine's own live counter (Strata Rust's live_tokens) over the time between
-        two readings of it: the engine's count, this clock. None until two readings half a second apart."""
-        now=time.monotonic();mark=getattr(self,'_decode_mark',None)
-        if count is None:self._decode_mark=None;return None
-        if mark is None or count<mark[1]:self._decode_mark=(now,count);return None
-        return round((count-mark[1])/(now-mark[0]),1) if count>mark[1] and now-mark[0]>=0.5 else None
+        """Tokens per second from an engine's own live counter (Strata Rust's live_tokens)."""
+        now=time.monotonic();samples=getattr(self,'_rate_samples',None)
+        if count is None:self._rate_samples=[];return None
+        if samples is None or (samples and count<samples[-1][1]):samples=[]
+        if not samples or count>samples[-1][1]:samples.append((now,count))
+        cutoff=now-2.0
+        while len(samples)>2 and samples[1][0]<cutoff:samples.pop(0)
+        self._rate_samples=samples
+        for t0,c0 in samples:
+            if count>c0 and now-t0>=0.04:
+                return round((count-c0)/(now-t0),1)
+        first=getattr(self,'_live_first',None)
+        if count>1 and first and now-first>=0.04:
+            return round((count-1)/(now-first),1)
+        return None
 
     def _post_json(self,path,payload,extra_headers=None,timeout=120,session_id=None):
         target=urllib.parse.urlsplit(self.url(path))
@@ -1143,7 +1230,28 @@ class EngineManager:
         finally:
             connection.close()
 
-    def compact_context(self,model_id,messages,instructions=None,conversation_id=None):
+    def _post_compact_usage(self,summary,method_label,kept_messages=None,model_id=None,fallback_tokens=None):
+        compacted=[
+            {'role':'user','content':f'Compressed prior context ({method_label}):\n\n{summary}'},
+            {'role':'assistant','content':'Understood. I will continue using this compressed context.'},
+        ]
+        if isinstance(kept_messages,list) and kept_messages:
+            compacted.extend(kept_messages)
+        counted=None
+        if self.kind in ('llama','rust','maya') and self.loaded and getattr(self,'process',None) is not None:
+            try:
+                counted=self.count_prompt_tokens(compacted,None)
+            except Exception:
+                counted=None
+        if not isinstance(counted,int) or counted<=0:
+            try:chars=len(json.dumps(compacted,ensure_ascii=False))
+            except Exception:chars=len(str(summary or ''))
+            counted=self.estimate_prompt(chars) if hasattr(self,'estimate_prompt') else max(1,int(chars/3.5))
+            if isinstance(fallback_tokens,int) and fallback_tokens>0 and not kept_messages:
+                counted=min(counted,fallback_tokens)
+        return {'prompt_tokens':max(1,int(counted)),'completion_tokens':0}
+
+    def compact_context(self,model_id,messages,instructions=None,conversation_id=None,context_limit=None,kept_messages=None,thinking_info=None):
         transcript=compact_transcript(messages)
         if not transcript.strip():
             raise ValueError('No hay historial suficiente para comprimir.')
@@ -1167,6 +1275,13 @@ class EngineManager:
             raw_model=str(model_id or self.loaded or '')
         if not raw_model:
             raise ValueError('Selecciona y carga un modelo antes de comprimir el contexto.')
+        window=int(context_limit) if isinstance(context_limit,(int,float)) and context_limit>0 else (
+            int((self.selected_remote() or {}).get('context') or 0) if self.kind=='api'
+            else int(getattr(self,'loaded_context',None) or 0)
+        )
+        if not window and self.kind in ('llama','rust','maya') and self.loaded and getattr(self,'process',None) is not None:
+            try:window=int((self.metrics().get('engine') or {}).get('max_context') or 0)
+            except Exception:window=0
         timeout=min(int(cfg.get('timeout',180) or 180),180) if self.kind=='api' else 600
         key=self.key() if self.kind=='api' else ''
         session_id=self.session_uuid(conversation_id) if (self.kind=='api' and conversation_id) else None
@@ -1194,7 +1309,9 @@ class EngineManager:
             raw_usage=data.get('usage') if isinstance(data.get('usage'),dict) else {}
             usage={'prompt_tokens':sum(raw_usage.get(k,0) or 0 for k in ('input_tokens','cache_creation_input_tokens','cache_read_input_tokens')),
                    'completion_tokens':raw_usage.get('output_tokens',0)}
-            return {'ok':True,'method':'anthropic_messages','method_label':'API nativa (Anthropic /messages)','summary':summary,'usage':usage}
+            label='API nativa (Anthropic /messages)'
+            return {'ok':True,'method':'anthropic_messages','method_label':label,'summary':summary,'usage':usage,
+                    'post_usage':self._post_compact_usage(summary,label,kept_messages,fallback_tokens=raw_usage.get('output_tokens'))}
 
         if self.kind=='api' and protocol!='anthropic':
             resp_payload=openai_responses_compact_payload(raw_model,messages,prompt)
@@ -1207,40 +1324,63 @@ class EngineManager:
                     data=json.loads(raw)
                     summary,comp_item,usage=extract_responses_compact_summary(data)
                     if summary or comp_item:
-                        return {'ok':True,'method':'openai_responses_compact','method_label':'API nativa (/responses/compact)',
-                                'summary':summary or 'Conversation state natively compacted by the API.',
+                        text=summary or 'Conversation state natively compacted by the API.'
+                        label='API nativa (/responses/compact)'
+                        post_usage=self._post_compact_usage(text,label,kept_messages,fallback_tokens=(usage or {}).get('completion_tokens'))
+                        return {'ok':True,'method':'openai_responses_compact','method_label':label,
+                                'summary':text,
                                 **({'compacted_item':comp_item} if comp_item else {}),
-                                **({'usage':usage} if usage else {})}
+                                **({'usage':usage} if usage else {}),
+                                'post_usage':post_usage}
                 except ValueError:
                     pass
             elif status not in (400,404,405,422,501):
                 raise ValueError(provider_error(status,raw[:2048],key))
 
-        chat_body={'model':raw_model,'stream':False,'messages':[{'role':'system','content':prompt},{'role':'user','content':'Conversation history to compress:\n\n'+transcript}]}
-        if self.kind in ('llama','rust','maya'):
-            chat_body['chat_template_kwargs']={'no_date':True,'enable_thinking':False}
-        if self.kind=='api':
-            chat_body=openai_payload(chat_body,self.base(),False)
-            if 'thinking' in chat_body and 'reasoning_effort' not in chat_body:
-                chat_body['thinking']={'type':'disabled'}
-        status,raw=self._post_json('/chat/completions',chat_body,timeout=timeout,**session_kw)
-        if status!=200:
-            raise ValueError(provider_error(status,raw[:2048],key))
-        try:data=json.loads(raw)
-        except ValueError:raise ValueError('El servidor no devolvió una respuesta JSON válida al comprimir.') from None
-        choice=(data.get('choices') or [None])[0] or {}
-        summary=str(((choice.get('message') or {}).get('content')) or '').strip()
-        summary=re.sub(r'<think>.*?</think>','',summary,flags=re.S).strip() or summary
-        # Templates that open the think block themselves (Strata Rust passes it through in the text) leave only
-        # the closing tag: the reasoning before it is not part of the summary.
-        if '</think>' in summary and '<think>' not in summary:
-            summary=summary.rsplit('</think>',1)[1].strip() or summary
-        if not summary:
-            raise ValueError('El modelo no devolvió texto al comprimir el contexto.')
-        raw_usage=data.get('usage') if isinstance(data.get('usage'),dict) else None
+        # Use token-counter chunking only when approaching/exceeding a known live local window.
+        local_counter=(self.count_prompt_tokens if (self.kind in ('llama','rust','maya') and self.loaded and getattr(self,'process',None) is not None and window>0 and len(transcript)>window*2.5) else None)
+        chunks=compact_chunks(messages,window_tokens=window,token_counter=local_counter,instructions=prompt)
+        if not chunks:
+            chunks=[transcript]
+        max_tokens=min(4096,max(768,window//6)) if window>0 else 2048
+
+        def _post_chunk(user_text):
+            chat_body={'model':raw_model,'stream':False,'max_tokens':max_tokens,'temperature':0.2,
+                       'messages':[{'role':'system','content':prompt},{'role':'user','content':user_text}]}
+            if self.kind in ('llama','rust','maya'):
+                chat_body['chat_template_kwargs']={'no_date':True,'enable_thinking':False}
+                if isinstance(thinking_info,dict) and thinking_info.get('mode')!='fixed':
+                    try:
+                        import thinking_policy
+                        thinking_policy.apply(chat_body,'none',thinking_info)
+                        chat_body.setdefault('chat_template_kwargs',{})['no_date']=True
+                    except Exception:
+                        pass
+            if self.kind=='api':
+                chat_body=openai_payload(chat_body,self.base(),False)
+                if 'thinking' in chat_body and 'reasoning_effort' not in chat_body:
+                    chat_body['thinking']={'type':'disabled'}
+            status,raw=self._post_json('/chat/completions',chat_body,timeout=timeout,**session_kw)
+            if status!=200:
+                raise ValueError(provider_error(status,raw[:2048],key))
+            try:data=json.loads(raw)
+            except ValueError:raise ValueError('El servidor no devolvió una respuesta JSON válida al comprimir.') from None
+            choice=(data.get('choices') or [None])[0] or {}
+            msg=choice.get('message') or {}
+            text=clean_compaction_summary(msg.get('content') or '',msg.get('reasoning_content') or '')
+            return text,data.get('usage')
+
+        running='';last_raw_usage=None
+        for chunk in chunks:
+            prefix=f'Previous summary so far:\n{running}\n\nAdditional conversation history to merge and compress:\n\n' if running else 'Conversation history to compress:\n\n'
+            summary,last_raw_usage=_post_chunk(prefix+chunk)
+            if not summary:
+                raise ValueError('El modelo no devolvió texto al comprimir el contexto.')
+            running=summary
         usage=None
-        if raw_usage and isinstance(raw_usage.get('prompt_tokens'),int):
-            usage={'prompt_tokens':raw_usage['prompt_tokens'],'completion_tokens':int(raw_usage.get('completion_tokens') or 0)}
+        if isinstance(last_raw_usage,dict) and isinstance(last_raw_usage.get('prompt_tokens'),int):
+            usage={'prompt_tokens':last_raw_usage['prompt_tokens'],'completion_tokens':int(last_raw_usage.get('completion_tokens') or 0)}
         method='api_chat_completions' if self.kind=='api' else 'local_chat_completions'
         label='API nativa (/chat/completions)' if self.kind=='api' else 'Resumen con modelo local'
-        return {'ok':True,'method':method,'method_label':label,'summary':summary,**({'usage':usage} if usage else {})}
+        post_usage=self._post_compact_usage(running,label,kept_messages,fallback_tokens=(usage or {}).get('completion_tokens'))
+        return {'ok':True,'method':method,'method_label':label,'summary':running,**({'usage':usage} if usage else {}),'post_usage':post_usage}

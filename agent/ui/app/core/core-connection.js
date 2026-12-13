@@ -78,7 +78,7 @@ function setNotesDrawer(card,button,{id='',load=()=>'',open,translate=text=>text
   const body=drawer.querySelector('.release-notes-content');
   if(drawer.dataset.notes===undefined)body.textContent=translate('Cargando notas…');
   // Next frame, so the closed state is painted first and the opening slides.
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{drawer.dataset.open='true';}));
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!drawer.hidden)drawer.dataset.open='true';}));
   Promise.resolve().then(load).then(notes=>{
     notes=String(notes||'').trim();
     if(drawer.dataset.notes===notes)return;
@@ -244,7 +244,7 @@ async function watchNotices({requestJSON,uiText,note}){
       card.append(title,body);
       if(item.url){
         const link=document.createElement('button');link.type='button';link.className='update-notes-btn';link.textContent=uiText('Más información');
-        link.onclick=async()=>{link.disabled=true;try{await requestJSON('/api/harness/notices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open',id:item.id})});}catch(error){note(uiText(error?.message||String(error)));link.disabled=false;}};
+        link.onclick=async()=>{link.disabled=true;try{await requestJSON('/api/harness/notices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open',id:item.id})});}catch(error){note(uiText(error?.message||String(error)));}finally{link.disabled=false;}};
         card.append(link);
       }
       card.append(close);stack.append(card);cards.set(item.id,card);

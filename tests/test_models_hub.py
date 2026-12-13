@@ -116,6 +116,38 @@ class HubTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 model_hub._repo(bad)
 
+    def test_strata_mtp_is_draft_and_repo_tree_exposes_subfolders_and_single_shards(self):
+        info = {'id': 'IsValorum/Qwen4-35B-A3B-Test-GGUF', 'siblings': [
+            {'rfilename': 'Strata_mtp-Qwen4-35B-A3B-Q4_0.gguf', 'size': 497741184, 'lfs': {'sha256': '1' * 64, 'size': 497741184}},
+            {'rfilename': 'Qwen4-35B-A3B-00001-of-00002.gguf', 'size': 15453945056, 'lfs': {'sha256': '2' * 64, 'size': 15453945056}},
+            {'rfilename': 'Qwen4-35B-A3B-00002-of-00002.gguf', 'size': 11520258240, 'lfs': {'sha256': '3' * 64, 'size': 11520258240}},
+            {'rfilename': 'ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file', 'size': 21760487616, 'lfs': {'sha256': '4' * 64, 'size': 21760487616}},
+            {'rfilename': 'mmproj-Qwen4-35B-A3B-Q8_0.gguf', 'size': 614194080, 'lfs': {'sha256': '5' * 64, 'size': 614194080}},
+            {'rfilename': '.gitattributes', 'size': 100},
+        ]}
+        with mock.patch.object(model_hub, '_request', return_value=json.dumps(info).encode()):
+            data = model_hub.details('IsValorum/Qwen4-35B-A3B-Test-GGUF')
+        by_name = {f['name']: f for f in data['files']}
+        self.assertTrue(by_name['Strata_mtp-Qwen4-35B-A3B-Q4_0.gguf']['draft'])
+        self.assertTrue(by_name['Strata_mtp-Qwen4-35B-A3B-Q4_0.gguf']['auxiliary'])
+        self.assertFalse(by_name['Qwen4-35B-A3B-00001-of-00002.gguf']['auxiliary'])
+        by_path = {e['path']: e for e in data['tree']}
+        self.assertNotIn('.gitattributes', by_path)
+        self.assertEqual(by_path['Strata_mtp-Qwen4-35B-A3B-Q4_0.gguf']['kind'], 'draft')
+        self.assertEqual(by_path['ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file']['folder'], 'ngram')
+        self.assertEqual(by_path['ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file']['kind'], 'ngram')
+        self.assertTrue(by_path['ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file']['downloadable'])
+        with tempfile.TemporaryDirectory() as tmp:
+            dl = model_hub.Downloads()
+            dl.folder = lambda: Path(tmp) / 'models'
+            with mock.patch.object(model_hub, 'details', return_value=data), mock.patch.object(dl, '_run'):
+                snap = dl.start('IsValorum/Qwen4-35B-A3B-Test-GGUF', 'ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file', single=True)
+            job = snap['jobs'][0]
+            self.assertEqual(job['name'], 'ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file')
+            self.assertTrue(job['auxiliary'])
+            with self.assertRaises(ValueError):
+                dl.start('IsValorum/Qwen4-35B-A3B-Test-GGUF', 'malware.exe', single=True)
+
     def test_token_is_not_forwarded_to_other_hosts(self):
         handler = model_hub._NoAuthRedirect()
         request = urllib.request.Request('https://huggingface.co/a/b/resolve/main/x.gguf', headers={'Authorization': 'Bearer secret'})

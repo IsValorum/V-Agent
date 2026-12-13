@@ -156,7 +156,7 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertNotIn("compactBox.hidden=true;", model_panel)
         self.assertIn("$('#contextCompactBox').hidden=false;", engine)
         self.assertIn("if(compactBox)compactBox.hidden=false;", composer)
-        self.assertIn("a.compact_local_context(model_id,msgs,instructions)", runtime)
+        self.assertIn("a.compact_local_context(model_id,msgs,instructions", runtime)
 
     def test_api_connection_errors_are_plain_words(self):
         self.assertIn("'No se pudo conectar con '", Path('agent/desktop_runtime.py').read_text(encoding='utf-8'))

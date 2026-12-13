@@ -52,8 +52,13 @@ class IdleReleaseTests(unittest.TestCase):
         self.assertEqual(vram_policy.auto_reserve([], 131072), 768)
         vram_policy.set_manual(None)              # the next load: back to the floor
         self.assertEqual(vram_policy.auto_reserve([], 131072), vram_policy.FLOOR_MIB)
-        vram_policy.set_manual(10)                # never below the engine's floor
+        vram_policy.set_manual(10)                # default clamp keeps FLOOR_MIB for automatic idle rules
         self.assertEqual(vram_policy.wanted_mib(), vram_policy.FLOOR_MIB)
+        vram_policy.set_manual(128, clamp=False)  # explicit Engine Options setting is honored verbatim
+        self.assertEqual(vram_policy.wanted_mib(), 128)
+        self.assertIsNone(vram_policy.plan(32768, 'q8_0', None)['vram_reserve_mib'])
+        self.assertNotIn('--vram-reserve-mib', vram_policy.apply_to_args(['--model', 'm.gguf', '--vram-reserve-mib', '512'], vram_policy.plan(32768, 'q8_0', None)))
+        self.assertEqual(vram_policy.plan(32768, 'q8_0', 128)['vram_reserve_mib'], 128)
 
     def test_an_engine_that_cannot_be_reached_is_left_alone(self):
         with mock.patch.object(vram_policy, 'current', side_effect=OSError('down')):
