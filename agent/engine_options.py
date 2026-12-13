@@ -168,7 +168,7 @@ STRATA = [
      'label': 'Caché KV en bloques (RAM)', 'help': 'Qwen4: mantiene la caché de atención en RAM y deja en VRAM solo una ventana y los bloques activos, sin pérdida.'},
     {'key': 'kv_block_stage_above', 'flag': '--kv-block-stage-above', 'kind': 'int', 'min': 0, 'max': 4194304, 'group': 'memory', 'archs': ['qwen4exp'],
      'label': 'Pasar KV a bloques desde (tokens)', 'help': 'Con caché KV en bloques: mueve filas a RAM cuando el prompt termina con al menos N tokens (por defecto 1024).'},
-    {'key': 'vram_pool', 'flag': '--vram-pool', 'kind': 'bool', 'group': 'memory',
+    {'key': 'vram_pool', 'flag': '--vram-pool', 'off': None, 'kind': 'switch', 'group': 'memory',
      'label': 'Reservar la VRAM al cargar', 'help': 'Toma de una vez la VRAM libre (menos la reserva) para la caché de expertos.'},
     {'key': 'kv_whole', 'flag': '--kv-whole', 'kind': 'bool', 'group': 'memory',
      'label': 'Caché KV completa al cargar', 'help': 'Reserva la VRAM de todo el contexto al cargar en vez de según se use.'},

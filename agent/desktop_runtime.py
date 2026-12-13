@@ -504,14 +504,16 @@ def install(a):
         options=dict((a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {})
         previous=cfg.get('_val_engine_options') or []
         applied=list(previous)
-        # On hybrid-GPU / dedicated-compute PCs where the NVIDIA card drives no display (desktop on iGPU),
-        # Windows DXGI holds back ~1 GiB of VRAM (e.g. 4.9 GiB usable on a 6 GiB card). Auto-enable
-        # --vram-physical (and keep reserve at the 256 MiB floor) unless the user explicitly opted out.
+        # On hybrid-GPU / dedicated-compute PCs (NVIDIA, AMD, or Intel) where the primary GPU drives no display
+        # (desktop runs on iGPU), auto-enable --vram-physical (when supported), --vram-pool, and the 256 MiB reserve
+        # floor unless the user explicitly opted out.
         import hardware_stats
         headless_gpu=(hardware_stats.gpu_drives_display() is False)
         effective_options=dict(options)
         if headless_gpu and effective_options.get('vram_physical') is None:
             effective_options['vram_physical']=True
+        if headless_gpu and effective_options.get('vram_pool') is None and not effective_options.get('kv_whole'):
+            effective_options['vram_pool']=True
         if effective_options or previous:
             text=engine_options.help_text('strata',manager.executable())
             arch=a.kv_settings.describe(file).get('architecture')
@@ -520,8 +522,8 @@ def install(a):
                 cfg['args']=next_args;cfg['_val_engine_options']=applied;dirty=True
         # Keep VRAM reserve under the user's or engine's own policy: never force it down to 256 MiB on a display GPU.
         # If the user configured vram_reserve_mib in Engine Options, preserve it across idle/turns via set_manual;
-        # on a headless NVIDIA GPU (--vram-physical active) pin the 256 MiB floor so Strata uses all physical VRAM
-        # instead of jumping to 512 MiB on large models; otherwise let Strata decide its own default.
+        # on any headless GPU (NVIDIA, AMD, or Intel), pin the 256 MiB floor unless the user opted out of physical
+        # VRAM mode; otherwise let Strata decide its own default.
         manual_reserve=options.get('vram_reserve_mib')
         if manual_reserve is not None:
             vram_policy.set_manual(int(manual_reserve),clamp=False)
@@ -529,7 +531,7 @@ def install(a):
                 dirty=True
         else:
             vram_policy.set_manual(None)
-            if headless_gpu and effective_options.get('vram_physical') is True and '--vram-physical' in (cfg.get('args') or ()):
+            if headless_gpu and effective_options.get('vram_physical') is not False:
                 pinned=vram_policy.set_reserve(cfg.get('args',[]),vram_policy.FLOOR_MIB)
                 if pinned!=cfg.get('args') or not cfg.get('_val_auto_reserve'):
                     cfg['args']=pinned;cfg['_val_auto_reserve']=True;dirty=True

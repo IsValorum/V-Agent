@@ -231,11 +231,61 @@ def _dxgi_adapters():
 _display_cache=(0.0,None)
 
 
-def gpu_drives_display(max_age=60.0):
-    """True when an NVIDIA card has a display attached and active, False when none does, None when unknown.
+def _dxgi_primary_drives_display():
+    """True when the largest-VRAM hardware GPU drives a display, False when none is attached, None when unknown.
 
-    A laptop GPU behind the integrated one (Optimus) or a second card draws no desktop, so an engine can leave
-    it a smaller free margin."""
+    Works identically across NVIDIA, AMD, and Intel on Windows via IDXGIAdapter1::EnumOutputs(0)."""
+    if os.name!='nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+    class LUID(ctypes.Structure):
+        _fields_=[('LowPart',wintypes.DWORD),('HighPart',wintypes.LONG)]
+    class DESC1(ctypes.Structure):
+        _fields_=[('Description',wintypes.WCHAR*128),('VendorId',wintypes.UINT),('DeviceId',wintypes.UINT),
+                  ('SubSysId',wintypes.UINT),('Revision',wintypes.UINT),('DedicatedVideoMemory',ctypes.c_size_t),
+                  ('DedicatedSystemMemory',ctypes.c_size_t),('SharedSystemMemory',ctypes.c_size_t),
+                  ('AdapterLuid',LUID),('Flags',wintypes.UINT)]
+    class GUID(ctypes.Structure):
+        _fields_=[('Data1',wintypes.DWORD),('Data2',wintypes.WORD),('Data3',wintypes.WORD),('Data4',ctypes.c_ubyte*8)]
+    def method(pointer,index,*argtypes):
+        vtable=ctypes.cast(pointer,ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long,ctypes.c_void_p,*argtypes)(vtable[index])
+    candidates=[]
+    try:
+        iid=GUID(0x770aae78,0xf26f,0x4dba,(ctypes.c_ubyte*8)(0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87))
+        factory=ctypes.c_void_p()
+        if ctypes.WinDLL('dxgi').CreateDXGIFactory1(ctypes.byref(iid),ctypes.byref(factory))!=0 or not factory.value:
+            return None
+        try:
+            for index in range(16):
+                adapter=ctypes.c_void_p()
+                hr=method(factory,12,wintypes.UINT,ctypes.POINTER(ctypes.c_void_p))(factory,index,ctypes.byref(adapter))
+                if hr!=0 or not adapter.value:break
+                try:
+                    desc=DESC1()
+                    if method(adapter,10,ctypes.POINTER(DESC1))(adapter,ctypes.byref(desc))!=0:continue
+                    if desc.Flags & 2 or not desc.DedicatedVideoMemory:continue
+                    output=ctypes.c_void_p()
+                    ohr=method(adapter,7,wintypes.UINT,ctypes.POINTER(ctypes.c_void_p))(adapter,0,ctypes.byref(output))
+                    has_display=(ohr==0 and bool(output.value))
+                    if output.value:method(output,2)(output)
+                    candidates.append((int(desc.DedicatedVideoMemory),has_display))
+                finally:method(adapter,2)(adapter)
+        finally:method(factory,2)(factory)
+    except (OSError,AttributeError,ValueError):
+        return None
+    if not candidates:
+        return None
+    return max(candidates,key=lambda item:item[0])[1]
+
+
+def gpu_drives_display(max_age=60.0):
+    """True when the primary discrete GPU has a display attached and active, False when none does, None when unknown.
+
+    Works across NVIDIA (via nvidia-smi, with DXGI fallback), AMD, and Intel (via DXGI). A laptop GPU behind the
+    integrated one (Optimus / SmartShift / Deep Link) or a second compute card draws no desktop, so an engine can
+    leave it a smaller free margin."""
     global _display_cache
     if time.monotonic()-_display_cache[0]<max_age:
         return _display_cache[1]
@@ -251,6 +301,8 @@ def gpu_drives_display(max_age=60.0):
                 answer=any(row[0]=='enabled' or row[1]=='yes' for row in rows)
         except (OSError,subprocess.SubprocessError,ValueError):
             answer=None
+    if answer is None:
+        answer=_dxgi_primary_drives_display()
     _display_cache=(time.monotonic(),answer)
     return answer
 
@@ -287,7 +339,7 @@ def gpu_budget_bytes(max_age=30.0):
     def method(pointer,index,*argtypes):
         vtable=ctypes.cast(pointer,ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
         return ctypes.WINFUNCTYPE(ctypes.HRESULT,ctypes.c_void_p,*argtypes)(vtable[index])
-    best=None
+    best_vram,best=0,None
     try:
         iid_factory=GUID(0x770aae78,0xf26f,0x4dba,(ctypes.c_ubyte*8)(0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87))
         # IID_IDXGIAdapter3 {645967a4-1392-4310-a798-8053ce3e93fd}
@@ -304,7 +356,7 @@ def gpu_budget_bytes(max_age=30.0):
                 try:
                     desc=DESC1()
                     method(adapter,10,ctypes.POINTER(DESC1))(adapter,ctypes.byref(desc))
-                    if desc.VendorId!=0x10DE or desc.Flags & 2:continue
+                    if desc.Flags & 2 or not desc.DedicatedVideoMemory:continue
                     third=ctypes.c_void_p()
                     try:method(adapter,0,ctypes.POINTER(GUID),ctypes.POINTER(ctypes.c_void_p))(adapter,ctypes.byref(iid_adapter3),ctypes.byref(third))
                     except OSError:continue
@@ -312,7 +364,8 @@ def gpu_budget_bytes(max_age=30.0):
                     try:
                         info=MEMINFO()
                         method(third,14,wintypes.UINT,ctypes.c_int,ctypes.POINTER(MEMINFO))(third,0,0,ctypes.byref(info))  # QueryVideoMemoryInfo, LOCAL
-                        if info.Budget:best=max(best or 0,int(info.Budget))
+                        if info.Budget and int(desc.DedicatedVideoMemory)>best_vram:
+                            best_vram,best=int(desc.DedicatedVideoMemory),int(info.Budget)
                     finally:method(third,2)(third)
                 finally:method(adapter,2)(adapter)
         finally:method(factory,2)(factory)

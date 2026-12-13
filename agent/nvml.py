@@ -90,14 +90,43 @@ def profile():
 
 _energy = {}       # handle value -> (monotonic seconds, total energy in mJ) of the energy window start
 _power_cache = {}  # handle value -> latest computed watts over >= 0.4 s window
+_power_limit = {}  # handle value -> max plausible watts (1.35 * enforced/management limit, or 800 W)
+
+
+def _max_watts(lib, handle):
+    cached = _power_limit.get(handle.value)
+    if cached is not None:
+        return cached
+    max_mw = 0
+    lo_mw, hi_mw = ctypes.c_uint(), ctypes.c_uint()
+    fn_constraints = getattr(lib, 'nvmlDeviceGetPowerManagementLimitConstraints', None)
+    if fn_constraints and fn_constraints(handle, ctypes.byref(lo_mw), ctypes.byref(hi_mw)) == 0:
+        if 5_000 <= hi_mw.value <= 1_500_000:
+            max_mw = max(max_mw, hi_mw.value)
+    limit_mw = ctypes.c_uint()
+    for fn_name in ('nvmlDeviceGetEnforcedPowerLimit', 'nvmlDeviceGetPowerManagementLimit', 'nvmlDeviceGetPowerManagementDefaultLimit'):
+        fn = getattr(lib, fn_name, None)
+        if fn and fn(handle, ctypes.byref(limit_mw)) == 0 and 5_000 <= limit_mw.value <= 1_500_000:
+            max_mw = max(max_mw, limit_mw.value)
+    result = (max_mw / 1000.0) * 1.35 if max_mw else 800.0
+    _power_limit[handle.value] = result
+    return result
 
 
 def _power(lib, handle):
-    """Watts drawn since the previous window start, from the energy counter. Laptop GPUs that drop into a
-    low-power state answer nvmlDeviceGetPowerUsage with nonsense (590 W on an idle RTX 4050) while
-    reporting success; the energy counter stays right. Keep the rolling energy anchor across sub-second
-    real-time reads so power never flickers to None. The instant reading is only the fallback for cards
-    without that counter, and is dropped when it is beyond what any single GPU draws."""
+    """GPU power draw in watts, guarded against both idle instant-power spikes (590 W on some laptop GPUs)
+    and broken total-energy counters (330–420 W at 0% on RTX 4050 Laptop drivers). Any reading above
+    1.35x the GPU's own enforced power limit is discarded."""
+    ceiling = _max_watts(lib, handle)
+    power = ctypes.c_uint()
+    try:
+        if lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) == 0:
+            instant = round(power.value / 1000.0, 2)
+            if 0.0 <= instant <= ceiling:
+                _power_cache[handle.value] = instant
+                return instant
+    except AttributeError:
+        pass
     energy, now = ctypes.c_ulonglong(), time.monotonic()
     try:
         ok = lib.nvmlDeviceGetTotalEnergyConsumption(handle, ctypes.byref(energy)) == 0
@@ -112,15 +141,14 @@ def _power(lib, handle):
         if dt >= 0.4 and energy.value >= prior[1]:
             watts = round((energy.value - prior[1]) / dt / 1000, 2)
             _energy[handle.value] = (now, energy.value)
-            _power_cache[handle.value] = watts
-            return watts
+            if 0.0 <= watts <= ceiling:
+                _power_cache[handle.value] = watts
+                return watts
+            return None
         if energy.value < prior[1]:
             _energy[handle.value] = (now, energy.value)
         return _power_cache.get(handle.value)
-    power = ctypes.c_uint()
-    if lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) != 0 or power.value > 1_500_000:
-        return None
-    return round(power.value / 1000, 2)
+    return None
 
 
 def sample():
