@@ -77,8 +77,8 @@ function renderEngineProfileBar(){
   const upd=document.getElementById('engineProfileUpdate');
   const ren=document.getElementById('engineProfileRename');
   const del=document.getElementById('engineProfileDelete');
-  if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Guardar perfil');}
-  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Actualizar');}
+  if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Añadir nuevo');}
+  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Guardar');}
   if(ren){ren.hidden=!prof;ren.disabled=busy||engineBusy||!prof;ren.textContent=uiText('Renombrar');}
   if(del){del.hidden=!prof;del.disabled=busy||engineBusy||!prof;del.textContent=uiText('Eliminar');}
   const title=bar.querySelector('h4');
@@ -331,7 +331,7 @@ function setupEngineOptions(){
   const host=document.getElementById('engineOptions')||win.querySelector('.fw-body');
   if(host&&!document.getElementById('engineProfileBar')){
     const bar=document.createElement('section');bar.id='engineProfileBar';bar.className='sec engine-profile-bar';
-    bar.innerHTML='<h4>Perfil de configuración</h4><div class="engine-profile-row"><select id="engineProfileSelect" aria-label="Perfil de configuración"></select></div><div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Guardar perfil</button><button type="button" id="engineProfileUpdate" hidden>Actualizar</button><button type="button" id="engineProfileRename" hidden>Renombrar</button><button type="button" id="engineProfileDelete" class="soft-btn danger" hidden>Eliminar</button></div><p id="engineProfileStatus" class="mini" role="status"></p>';
+    bar.innerHTML='<h4>Perfil de configuración</h4><div class="engine-profile-row"><select id="engineProfileSelect" aria-label="Perfil de configuración"></select></div><div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Añadir nuevo</button><button type="button" id="engineProfileUpdate" hidden>Guardar</button><button type="button" id="engineProfileRename" hidden>Renombrar</button><button type="button" id="engineProfileDelete" class="soft-btn danger" hidden>Eliminar</button></div><p id="engineProfileStatus" class="mini" role="status"></p>';
     host.prepend(bar);
     const status=bar.querySelector('#engineProfileStatus');
     bar.querySelector('#engineProfileSelect').onchange=ev=>{
@@ -340,7 +340,7 @@ function setupEngineOptions(){
     };
     bar.querySelector('#engineProfileSaveAs').onclick=async()=>{
       if(busy||engineBusy||isEngineAutoMode())return;
-      const name=await valConfirm({title:'Guardar perfil del motor',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
+      const name=await valConfirm({title:'Añadir nuevo perfil',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
       if(!name)return;
       try{
         const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine:activeEngine,name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});

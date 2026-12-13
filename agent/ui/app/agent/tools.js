@@ -7,7 +7,7 @@
 
   const consoleWindow=document.getElementById('consoleWindow');
   const openConsole=document.getElementById('openConsole');
-  if(openConsole)openConsole.onclick=()=>window.VALWindows?.open('console');
+  if(openConsole)openConsole.onclick=()=>window.VALWindows?.toggle('console');
   if(consoleWindow){
     const output=document.getElementById('consoleOutput');
     const tabsBox=document.getElementById('consoleTabs');

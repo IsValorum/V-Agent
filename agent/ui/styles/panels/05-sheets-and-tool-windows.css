@@ -33,8 +33,13 @@
 .chat-find-bar button:disabled{opacity:.35;cursor:default;}
 #chat .msg.msg-find-hit{outline:1px dashed color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;border-radius:12px;}
 #chat .msg.msg-find-active{outline:2px solid var(--accent);outline-offset:3px;border-radius:12px;}
-/* Prompt Library — non-modal top-right sheet */
-.val-prompts-sheet{top:54px;inset-inline-end:14px;width:min(380px,calc(100vw - 24px));max-height:min(74vh,540px);display:flex;flex-direction:column;}
+/* Prompt Library & System Prompts — non-modal top-right sheet */
+.val-prompts-sheet{top:54px;inset-inline-end:14px;width:min(400px,calc(100vw - 24px));max-height:min(76vh,560px);display:flex;flex-direction:column;}
+.prompt-tabs{display:flex;gap:4px;padding:6px 12px 0;border-bottom:1px solid var(--border);}
+.prompt-tab{flex:1 1 0;padding:7px 8px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:600 12px/1.2 var(--ui-font);cursor:pointer;transition:color .14s ease,border-color .14s ease;}
+.prompt-tab:hover,.prompt-tab:focus-visible{color:var(--text);}
+.prompt-tab[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent);}
+.prompt-tab-hint{margin:0;line-height:1.4;}
 .prompt-lib-body{padding:11px 12px;display:flex;flex-direction:column;gap:10px;overflow:auto;}
 .prompt-lib-bar{display:flex;gap:7px;align-items:center;}
 .prompt-lib-bar input{flex:1 1 auto;min-width:0;padding:7px 9px;border:1px solid var(--border);border-radius:var(--control-radius,8px);background:var(--surface,var(--bg));color:var(--text);font:12px/1.3 var(--ui-font);}
@@ -43,14 +48,18 @@
 .prompt-lib-form input,.prompt-lib-form textarea{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:var(--control-radius,7px);background:var(--surface,var(--bg));color:var(--text);font:12px/1.4 var(--ui-font);}
 .prompt-form-actions{display:flex;justify-content:flex-end;gap:8px;}
 .prompt-lib-list{display:flex;flex-direction:column;gap:4px;}
-.prompt-row{display:flex;align-items:stretch;gap:4px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);padding-bottom:4px;}
+.prompt-row{display:flex;align-items:stretch;gap:4px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);padding-bottom:4px;border-radius:var(--control-radius,8px);}
+.prompt-row.active{background:color-mix(in srgb,var(--accent) 12%,transparent);border-bottom-color:transparent;padding:2px 4px;}
+.prompt-row.active .prompt-use strong{color:var(--accent);}
 .prompt-row:last-child{border-bottom:0;padding-bottom:0;}
 .prompt-use{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;padding:7px 8px;border:0;border-radius:var(--control-radius,8px);background:transparent;color:var(--text);text-align:start;cursor:pointer;}
 .prompt-use:hover,.prompt-use:focus-visible{background:color-mix(in srgb,var(--accent) 12%,transparent);}
 .prompt-use strong{font-size:12.5px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .prompt-use small{color:var(--muted);font-size:11px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.prompt-del{width:26px;min-height:26px;align-self:center;flex:0 0 auto;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:15px;line-height:1;cursor:pointer;}
-.prompt-del:hover,.prompt-del:focus-visible{color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent);}
+.prompt-edit,.prompt-del{width:26px;min-height:26px;align-self:center;flex:0 0 auto;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:14px;line-height:1;cursor:pointer;}
+.prompt-edit:hover,.prompt-edit:focus-visible,.prompt-del:hover,.prompt-del:focus-visible{color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent);}
+#openPromptLibrary{position:relative;}
+#openPromptLibrary[data-has-system=true]::after{content:"";position:absolute;top:5px;inset-inline-end:5px;width:6px;height:6px;border-radius:50%;background:var(--accent);}
 /* Local usage telemetry strip (matches V-Agent's instrument aesthetic) */
 .usage-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin:12px 0 18px;}
 .usage-card{display:flex;flex-direction:column;gap:3px;padding:12px 10px;border-inline-end:1px solid color-mix(in srgb,var(--border) 60%,transparent);}

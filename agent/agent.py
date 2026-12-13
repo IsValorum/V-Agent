@@ -2126,8 +2126,9 @@ def _run_chat_stream(body, control=None):
     # Chat mode has no working folder: a project's AGENTS.md is not its business (the global one still applies).
     if body.get("agent_profile") == "text":
         project_root = None
+    custom_system = str(body.get("system_prompt") or "").strip()[:32000]
     plugin_instructions = "\n\n".join(
-        x for x in (language_rule(messages), prompt_block(), instructions.prompt_section(project_root),
+        x for x in (custom_system, language_rule(messages), prompt_block(), instructions.prompt_section(project_root),
                     system_tail(body.get('functions') or {})) if x
     )
     if plugin_instructions:
@@ -2336,7 +2337,9 @@ def _run_chat_stream(body, control=None):
                 draft.setdefault("parts", []).append(piece)
                 if draft["name"] == "mcp__draft":
                     draft["prefix"] = (draft.get("prefix", "") + piece)[:256]
-                    match = re.match(r'<function=\s*"([^"\n]+)"\s*,\s*"arguments"\s*:', draft["prefix"])
+                    match = (re.match(r'<function=\s*"([^"\n]+)"\s*,\s*"arguments"\s*:', draft["prefix"])
+                             or re.search(r'<function=([A-Za-z0-9_.-]+)\s*>', draft["prefix"])
+                             or re.search(r'"name"\s*:\s*"([^"\n]+)"', draft["prefix"]))
                     if match:
                         candidate = resolve_tool(match[1], routes, aliases)
                         if candidate in allowed:

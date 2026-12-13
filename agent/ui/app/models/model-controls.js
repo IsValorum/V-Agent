@@ -414,7 +414,7 @@ async function pollLiveContext(generation){
     if(!generation.runId&&data.run_id&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model)generation.runId=data.run_id;
     if(activeGeneration===generation&&!generation.contextDone&&data.run_id===generation.runId&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model&&usage&&Number.isFinite(usage.used)){
       if(usage.source==='live')generation.contextSeen=true;
-      if(generation.contextSeen)raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
+      if(generation.contextSeen&&!(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil))raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
     }
   }catch{}
   finally{if(activeGeneration===generation&&!generation.stopped&&!generation.contextDone)generation.contextTimer=setTimeout(()=>pollLiveContext(generation),350);}
@@ -512,8 +512,18 @@ function applyStatsOffline(){
   $("#connection").classList.remove("online"); $("#connectionText").textContent = "Sin conexión";
   renderHardwareStats(null); updateContextMeter(null);
 }
+let statsScrollTimer=0;
 function flushStatsFrame(){
   statsRaf=0;
+  if(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil){
+    if(!statsScrollTimer){
+      statsScrollTimer=setTimeout(()=>{
+        statsScrollTimer=0;
+        if(pendingStatsSnap&&!statsRaf)statsRaf=requestAnimationFrame(flushStatsFrame);
+      },Math.max(24,Math.ceil(userScrollingUntil-performance.now())+16));
+    }
+    return;
+  }
   const s=pendingStatsSnap;pendingStatsSnap=null;
   if(s)applyStatsSnapshot(s,{hardwareOnly:engineBusy});
 }

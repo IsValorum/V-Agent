@@ -302,6 +302,7 @@ async function openConv(id,remember=true) {
   if(remember&&chatTrail[chatTrailCursor]!==id){chatTrail=chatTrail.slice(0,chatTrailCursor+1);chatTrail.push(id);chatTrailCursor=chatTrail.length-1;syncChatTrail();}
   currentId = id; messages = JSON.parse(JSON.stringify(c.messages || []));
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
+  window.VALSystemPrompts?.syncForConversation?.(c);
   return true;
 }
 async function delConv(id) {
@@ -312,7 +313,7 @@ async function delConv(id) {
   convs = convs.filter((c) => c.id !== id);delete projectAssignments[id];
   if(currentId===id){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
   else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}
-  if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); }
+  if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); window.VALSystemPrompts?.syncForConversation?.(null); }
   saveConvsLS(); renderConvs(); renderChat();
 }
 async function newConv(skipConfirm=false) {
@@ -324,6 +325,7 @@ async function newConv(skipConfirm=false) {
   const project=$('#projectBtn');if(project){project.querySelector('span').textContent=uiText('Sin proyecto');project.dataset.selected='false';project.title=uiText('Carpeta independiente de esta conversación');}
   if(pcAccess.mode==='sandbox')$('#accessStatus').textContent=uiText('Archivos limitados a la carpeta de este chat. Comandos bloqueados.');
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
+  window.VALSystemPrompts?.syncForConversation?.(null);
   $("#input").value = ""; resizeInput(); setSidebar(false); $("#input").focus();
 }
 async function newTempConv() {
@@ -338,6 +340,7 @@ async function newTempConv() {
   chatTrail=[];chatTrailCursor=-1;syncChatTrail();
   const project=$('#projectBtn');if(project){project.querySelector('span').textContent=uiText('Sin proyecto');project.dataset.selected='false';project.title=uiText('Carpeta independiente de esta conversación');}
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
+  window.VALSystemPrompts?.syncForConversation?.(null);
   $("#input").value = ""; resizeInput(); setSidebar(false); $("#input").focus();
   // The banner above the composer says it (a toast repeated it and then went away).
 }
@@ -377,7 +380,14 @@ function persistConv() {
   // A new chat, or a temporary one being saved under its own identifier: either way it is not listed yet.
   if (!convs.some((x) => x.id === currentId)) convs.push({ id: currentId, title, ts: Date.now(), messages: [] });
   const c = convs.find((x) => x.id === currentId);
-  if (c) { if(c.title==='Nuevo chat')c.title=title; c.messages = JSON.parse(JSON.stringify(messages)); c.ts = Date.now();if(messages.at(-1)?.run_id)c.last_run=messages.at(-1).run_id; }
+  if (c) {
+    if(c.title==='Nuevo chat')c.title=title;
+    c.messages = JSON.parse(JSON.stringify(messages));
+    c.ts = Date.now();
+    if(messages.at(-1)?.run_id)c.last_run=messages.at(-1).run_id;
+    const spId=window.VALSystemPrompts?.activeId?.()||'';
+    if(spId)c.system_prompt_id=spId; else delete c.system_prompt_id;
+  }
   saveConvsLS(); renderConvs();
 }
 // The banner, the toggle's name and the chat title are written here, and #chatwrap is not one of the

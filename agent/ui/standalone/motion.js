@@ -18,7 +18,7 @@
     if(reduce.matches||!el.animate)return;
     const offset=el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)';
     const from=visible?{opacity:current.opacity,transform:current.transform}:{opacity:0,transform:offset};
-    const motion=el.animate([from,{opacity:1,transform:'translate3d(0,0,0) scale(1)'}],{...timing,fill:'backwards'});visibility.set(el,motion);
+    const motion=el.animate([from,{opacity:1,transform:'translate3d(0,0,0) scale(1)'}],{...snappy(200),fill:'backwards'});visibility.set(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)===motion)visibility.delete(el);};
     settle(el,motion);
   }
@@ -30,7 +30,7 @@
     const finish=()=>{delete el.dataset.motionClosing;if(el.matches(':popover-open'))el.hidePopover();finished();};
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
-    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)'}],{...timing,fill:'forwards'});visibility.set(el,motion);settle(el,motion);
+    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)'}],{...snappy(180),fill:'forwards'});visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};

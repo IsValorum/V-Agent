@@ -12,6 +12,7 @@ async function restoreClientPreferences(){
   syncFunctionControls();if(typeof syncAccessControls==='function')syncAccessControls();
   if(typeof pollMCP==='function')pollMCP();
   applyDecoration(uiPreferences.decoration);
+  window.VALSystemPrompts?.syncFromPreferences?.(uiPreferences);
   const duration=uiPreferences.animation_ms??620;window.VALMotion?.setDuration(duration);$('#animationSpeed').value=duration;$('#animationSpeedValue').textContent=duration+' ms';
   if(!window.VALI18n){$('#uiLanguage').disabled=true;return;}
   try{await window.VALI18n.init(uiPreferences.language);}catch{uiPreferences.language='es';window.VALI18n.setLanguage('es');$('#uiLanguage').disabled=true;$('#languageSaveState').textContent='No se pudieron cargar las traducciones.';}uiPreferences.language=window.VALI18n.language;$('#uiLanguage').value=uiPreferences.language;

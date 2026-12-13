@@ -11,7 +11,7 @@ import time
 import uuid
 
 COLORS = ('accent','bg','panel','text','g1','g2','g3','codeBg','userBg')
-RANGES = {'messageRadius':(0,36),'composerRadius':(0,40),'lineHeight':(130,210),'blur':(0,48),'alpha':(40,100),'composerAlpha':(40,100),'drawerAlpha':(60,100),'radius':(0,28),'strength':(0,100),'angle':(0,360),'backgroundBlur':(0,100),'outsideOpacity':(0,100),'textShadow':(0,100),'responseOpacity':(0,100),'responseBlur':(0,32),'responseRadius':(0,36),'grain':(0,30),'border':(0,35),'shadow':(0,100),'sidebarWidth':(200,340),'chatWidth':(560,1800),'fontSize':(11,24),'uiScale':(75,130)}
+RANGES = {'messageRadius':(0,36),'composerRadius':(0,40),'lineHeight':(130,210),'blur':(0,48),'alpha':(40,100),'composerAlpha':(40,100),'drawerAlpha':(60,100),'radius':(0,28),'strength':(0,100),'angle':(0,360),'backgroundBlur':(0,100),'outsideOpacity':(0,100),'textShadow':(0,100),'responseOpacity':(0,100),'responseBlur':(0,32),'responseRadius':(0,36),'grain':(0,30),'border':(0,35),'sidebarWidth':(200,340),'chatWidth':(560,1800),'fontSize':(11,24),'uiScale':(75,130)}
 ENUMS = {'gradient':('none','linear','radial','mesh'),'font':('system','rounded','mono'),'density':('compact','normal','airy')}
 FIELDS = (*COLORS,*RANGES,*ENUMS,'showMark')
 # Same list and order as COMPOSER_IDS in ui/app/core/startup.js. 1.2.0 added searchToggle to the interface but

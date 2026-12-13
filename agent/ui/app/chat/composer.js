@@ -206,6 +206,7 @@ function renderActivity(){
   const chip=$('#activityChip');if(!chip)return;
   const generation=activeGeneration;
   if(!generation){chip.hidden=true;clearInterval(activityTimer);activityTimer=0;return;}
+  if(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil)return;
   const phase=activityPhase(generation);chip.hidden=false;
   if($('#activityText').textContent!==phase.text)$('#activityText').textContent=phase.text;
   $('#activityTime').textContent=Math.max(0,Math.round((Date.now()-(phase.since||generation.startWall))/1000))+' s';
@@ -482,18 +483,25 @@ async function generateResponse(replaceIndex=null) {
         if(view&&view._kind!==kind){for(const old of traceViews.splice(index))old.remove();view=null;}
         if(!view){
           const holder=document.createElement('div');
-          if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace);
+          if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace,revealed);
           else if(kind==='think'){view=thinkBlock('');view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
           else{view=document.createElement('div');view.className='bubble tool-update';}
           view._kind=kind;bubble.before(view);traceViews[index]=view;
-        }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length))updateToolTrace(view,segment.calls,toolTrace);
-        if(kind==='text'&&view._text!==segment.text){view._text=segment.text;renderRich(view,segment.text.trim(),{streaming:!streamComplete});}
+        }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed);
+        if(kind==='text'){
+          const liveText=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
+          const shownText=liveText?revealed('text-'+index,segment.text):segment.text;
+          if(view._text!==shownText){view._text=shownText;renderRich(view,shownText.trim(),{streaming:!streamComplete});}
+        }
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
           const live=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
           view.dataset.streaming=String(live);
           const label=view.querySelector('summary');if(label)label.textContent=uiText(live?'Pensando…':'Pensamiento');
-          if((view.open||streamComplete)&&view._think!==segment.think){renderRich(view.querySelector('.think-body'),segment.think,{streaming:!streamComplete});view._think=segment.think;}
+          if(view.open||streamComplete){
+            const shownThink=live?revealed('think-'+index,segment.think):segment.think;
+            if(view._think!==shownThink){renderRich(view.querySelector('.think-body'),shownThink,{streaming:!streamComplete});view._think=shownThink;}
+          }
         }
       });
       for(const old of traceViews.splice(timeline.length))old.remove();
@@ -527,7 +535,7 @@ async function generateResponse(replaceIndex=null) {
     revealCost = revealCost*0.8 + paintCost*0.2;
     const following = typeof followStream === 'undefined' || followStream;
     const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
-    if (revealOn && revealCost > 10) { revealOn = false; queuePaint(); }
+    if (revealOn && revealCost > 24) { revealOn = false; queuePaint(); }
     else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) {
       if (following && !scrolling) paintFrame = requestAnimationFrame(paintStream);
       else queuePaint();
@@ -576,14 +584,17 @@ async function generateResponse(replaceIndex=null) {
   function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
-    // Pace paints calmly when scrolled away or actively scrolling so wheel/trackpad frames never contend with DOM updates.
+    // Never run heavy markdown/DOM paints during active scroll frames: wait until scroll settles.
+    const now = performance.now();
     const following = typeof followStream === 'undefined' || followStream;
-    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
-    const minInterval = scrolling || !following ? 140 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48);
+    const scrollWait = typeof userScrollingUntil === 'number' && now < userScrollingUntil ? Math.ceil(userScrollingUntil - now) + 16 : 0;
+    const minInterval = !following ? 320 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48);
+    const delay = Math.max(scrollWait, minInterval - (now - lastPaint));
     paintTimer = setTimeout(() => {
       paintTimer = 0;
+      if (typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil) { queuePaint(); return; }
       paintFrame = requestAnimationFrame(paintStream);
-    }, Math.max(0, minInterval - (performance.now() - lastPaint)));
+    }, Math.max(0, delay));
   }
   think.addEventListener('toggle', () => { if (think.open && activeGeneration===generation) queuePaint(); });
   try {
@@ -594,7 +605,8 @@ async function generateResponse(replaceIndex=null) {
     const resumeDraftId=autoResumeDraftId(history,functions);
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
+    const activeSystemPrompt=window.VALSystemPrompts?.activeText?.()||'';
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
     if(!response.ok){let data;try{data=await response.json();}catch{}throw new Error(data?.error||'Error HTTP '+response.status);}
     if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('El servidor no devolvió una respuesta de chat válida.');
     generation.runId=response.headers.get('X-Strata-Run-Id');
@@ -602,8 +614,12 @@ async function generateResponse(replaceIndex=null) {
     pollLiveContext(generation);
     generation.modelConfirmed=true;
     reader=response.body.getReader();const decoder=new TextDecoder();let buffer='';
+    let lastTelemetryPaint = 0;
     function applyStreamTelemetry(tel){
       if(!tel||typeof tel!=='object')return;
+      const now = performance.now();
+      if ((typeof userScrollingUntil === 'number' && now < userScrollingUntil) || now - lastTelemetryPaint < 250) return;
+      lastTelemetryPaint = now;
       const num=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
       const liveRates={};
       if(num(tel.tok_s)>0)liveRates.predicted_per_second=tel.tok_s;

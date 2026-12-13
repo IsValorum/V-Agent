@@ -29,20 +29,54 @@ class AppPreferences:
             data,_=self._read()
             language=data.get('language') if isinstance(data,dict) else None
             duration=data.get('animation_ms') if isinstance(data,dict) else None
+            raw_prompts=data.get('system_prompts') if isinstance(data,dict) else None
+            prompts=[]
+            if isinstance(raw_prompts,list):
+                for item in raw_prompts[:64]:
+                    if isinstance(item,dict):
+                        pid=str(item.get('id') or '').strip()[:64]
+                        name=str(item.get('name') or '').strip()[:80]
+                        content=str(item.get('content') or '').strip()[:32000]
+                        if pid and name and content:
+                            prompts.append({'id':pid,'name':name,'content':content})
+            active_sp=str(data.get('active_system_prompt') or '').strip() if isinstance(data,dict) else ''
+            if active_sp and not any(p['id']==active_sp for p in prompts):
+                active_sp=''
             return {'language':language if language in LANGUAGES else 'es',
                     'agent_profile':data.get('agent_profile','balanced') if isinstance(data,dict) and data.get('agent_profile','balanced') in ('text','light','balanced','advanced') else 'balanced',
                     'windows':data.get('windows',{}) if isinstance(data,dict) else {},
                     'decoration':data.get('decoration',{}) if isinstance(data,dict) else {},
                     'animation_ms':duration if type(duration) is int and 100<=duration<=1600 else 620,
-                    'tour_done':data.get('tour_done') is True if isinstance(data,dict) else False}
+                    'tour_done':data.get('tour_done') is True if isinstance(data,dict) else False,
+                    'system_prompts':prompts,
+                    'active_system_prompt':active_sp}
     def save(self,body):
-        if not isinstance(body,dict) or not body or set(body)-{'language','animation_ms','agent_profile','decoration','windows','tour_done'}:
+        if not isinstance(body,dict) or not body or set(body)-{'language','animation_ms','agent_profile','decoration','windows','tour_done','system_prompts','active_system_prompt'}:
             raise ValueError('Preferencia no admitida.')
         if 'language' in body and body['language'] not in LANGUAGES:raise ValueError('Idioma no admitido.')
         if 'tour_done' in body and type(body['tour_done']) is not bool:raise ValueError('Invalid tutorial state.')
         if 'animation_ms' in body and (type(body['animation_ms']) is not int or not 100<=body['animation_ms']<=1600):
             raise ValueError('Duración no admitida.')
         if 'agent_profile' in body and body['agent_profile'] not in ('text','light','balanced','advanced'):raise ValueError('Perfil no admitido.')
+        if 'system_prompts' in body:
+            sp_list=body['system_prompts']
+            if not isinstance(sp_list,list) or len(sp_list)>64:raise ValueError('Lista de prompts del sistema no válida.')
+            clean_sp=[]
+            seen_ids=set()
+            for item in sp_list:
+                if not isinstance(item,dict):raise ValueError('Prompt del sistema no válido.')
+                pid=str(item.get('id') or '').strip()
+                name=str(item.get('name') or '').strip()
+                content=str(item.get('content') or '').strip()
+                if not pid or len(pid)>64 or pid in seen_ids:raise ValueError('ID de prompt del sistema no válido.')
+                if not name or len(name)>80:raise ValueError('El nombre debe tener entre 1 y 80 caracteres.')
+                if not content or len(content)>32000:raise ValueError('El contenido del prompt del sistema no es válido.')
+                seen_ids.add(pid)
+                clean_sp.append({'id':pid,'name':name,'content':content})
+            body={**body,'system_prompts':clean_sp}
+        if 'active_system_prompt' in body:
+            if not isinstance(body['active_system_prompt'],str) or len(body['active_system_prompt'])>64:
+                raise ValueError('Prompt del sistema activo no válido.')
         if 'windows' in body:
             windows=body['windows']
             if not isinstance(windows,dict) or len(windows)>16:raise ValueError('Invalid window settings.')

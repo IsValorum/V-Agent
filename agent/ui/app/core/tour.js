@@ -258,7 +258,7 @@ const VAL_TOUR=(()=>{
     box.querySelector('#appUpdateCheck').onclick=async()=>{const btn=box.querySelector('#appUpdateCheck');btn.disabled=true;status.textContent=uiText('Comprobando…');try{const appState=await post('check');paint(appState);document.dispatchEvent(new CustomEvent('v-agent-app-state',{detail:appState}));paintComponents(await cPost('check'));}catch(e){status.textContent=e.message;}finally{btn.disabled=false;}};
     go.onclick=async()=>{
       try{
-        if(go.dataset.action==='launch'){go.disabled=true;const r=await post('launch');if(r.launched){const ver=r.available?.version||'';status.textContent=uiText('Cerrando V-Agent para instalar la actualización…');showUpdateOverlay(ver);setTimeout(()=>window.__TAURI__?.window?.getCurrentWindow?.().close(),700);}else go.disabled=false;return;}
+        if(go.dataset.action==='launch'){go.disabled=true;try{if(typeof flushThemeSave==='function')await flushThemeSave();}catch{}const r=await post('launch');if(r.launched){const ver=r.available?.version||'';status.textContent=uiText('Cerrando V-Agent para instalar la actualización…');showUpdateOverlay(ver);setTimeout(()=>window.__TAURI__?.window?.getCurrentWindow?.().close(),700);}else go.disabled=false;return;}
         go.disabled=true;
         const started=await post('download');
         paint(started);document.dispatchEvent(new CustomEvent('v-agent-app-state',{detail:started}));

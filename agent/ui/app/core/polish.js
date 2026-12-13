@@ -15,7 +15,7 @@ function setupPolishUI() {
     try { if (el.matches(':popover-open')) el.hidePopover(); } catch { el.hidden = true; }
   };
   const isSheetOpen = el => {
-    try { return el.matches(':popover-open'); } catch { return !el.hidden; }
+    try { return el.matches(':popover-open') && el.dataset.motionClosing !== 'true'; } catch { return !el.hidden; }
   };
 
   // 1. V-Agent Quick Switcher (non-modal popover anchored below the topbar, with category tabs)
@@ -258,8 +258,10 @@ function setupPolishUI() {
   findBar.querySelector('#chatFindNext').onclick = () => { findCursor++; syncChatFindCursor(); };
   findBar.querySelector('#chatFindClose').onclick = closeChatFind;
 
-  // 3. Prompt Library — non-modal V-Agent side sheet anchored to the top-right (can save current composer draft)
+  // 3. System Prompts & Prompt Library — clean 2-tab non-modal sheet anchored to top-right
   const PROMPT_KEY = 'valPromptLibraryV1';
+  const SYSTEM_PROMPT_KEY = 'valSystemPromptsV1';
+  const ACTIVE_SYSTEM_KEY = 'valActiveSystemPromptV1';
   const DEFAULT_PROMPTS = [
     { id: 'summary', title: 'Resumir puntos clave', text: 'Resume lo siguiente en 5 puntos claros y accionables:' },
     { id: 'review', title: 'Revisar y mejorar texto', text: 'Revisa este texto para mejorar claridad, tono y precisión sin cambiar su significado:' },
@@ -274,25 +276,204 @@ function setupPolishUI() {
       if (!raw) return DEFAULT_PROMPTS.map(localizedDefault);
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed.map(p => { const builtin = DEFAULT_PROMPTS.find(d => d.id === p?.id); return builtin ? localizedDefault(builtin) : p; });
+      return parsed.map(p => { const builtin = DEFAULT_PROMPTS.find(d => d.id === p?.id); return builtin && !p?.custom ? localizedDefault(builtin) : p; });
     } catch { return []; }
   }
   function savePrompts(list) { try { localStorage.setItem(PROMPT_KEY, JSON.stringify(list)); } catch {} }
 
+  let systemPrompts = [];
+  let activeSystemId = '';
+  try {
+    const rawSp = JSON.parse(localStorage.getItem(SYSTEM_PROMPT_KEY) || '[]');
+    if (Array.isArray(rawSp)) systemPrompts = rawSp.filter(p => p && p.id && p.name && p.content);
+  } catch {}
+  try { localStorage.removeItem(ACTIVE_SYSTEM_KEY); } catch {}
+  function syncPromptButtonBadge() {
+    const btn = $('#openPromptLibrary');
+    if (!btn) return;
+    const active = systemPrompts.find(p => p.id === activeSystemId);
+    btn.dataset.hasSystem = String(Boolean(active));
+    btn.title = active ? uiText('Prompts del sistema') + ': ' + active.name : uiText('Prompts del sistema y plantillas');
+  }
+  let systemSaveQueue = Promise.resolve();
+  function saveSystemPrompts(list) {
+    systemPrompts = list;
+    if (activeSystemId && !list.some(p => p.id === activeSystemId)) setConversationSystemPrompt('');
+    try { localStorage.setItem(SYSTEM_PROMPT_KEY, JSON.stringify(systemPrompts)); } catch {}
+    syncPromptButtonBadge();
+    const payload = { system_prompts: systemPrompts };
+    systemSaveQueue = systemSaveQueue.catch(() => {}).then(async () => {
+      try {
+        await requestJSON('/api/harness/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch {}
+    });
+  }
+  function setConversationSystemPrompt(id) {
+    const next = id && systemPrompts.some(p => p.id === id) ? id : '';
+    activeSystemId = next;
+    const chat = typeof selectedConversation === 'function' ? selectedConversation() : null;
+    if (chat) {
+      if (next) chat.system_prompt_id = next;
+      else delete chat.system_prompt_id;
+      if (typeof saveConvsLS === 'function') saveConvsLS();
+    }
+    syncPromptButtonBadge();
+  }
+  function syncConversationSystemPrompt(chat) {
+    const id = chat && typeof chat.system_prompt_id === 'string' ? chat.system_prompt_id : '';
+    activeSystemId = id && systemPrompts.some(p => p.id === id) ? id : '';
+    syncPromptButtonBadge();
+    if (isSheetOpen(promptDlg) && promptTab === 'system') renderPromptLibrary();
+  }
+  window.VALSystemPrompts = {
+    activeId() { return activeSystemId && systemPrompts.some(p => p.id === activeSystemId) ? activeSystemId : ''; },
+    activeText() {
+      const found = systemPrompts.find(p => p.id === activeSystemId);
+      return found ? found.content : '';
+    },
+    syncForConversation: syncConversationSystemPrompt,
+    syncFromPreferences(prefs) {
+      if (!prefs || typeof prefs !== 'object') return;
+      if (Array.isArray(prefs.system_prompts)) {
+        if (prefs.system_prompts.length || !systemPrompts.length) {
+          systemPrompts = prefs.system_prompts.filter(p => p && p.id && p.name && p.content);
+          try { localStorage.setItem(SYSTEM_PROMPT_KEY, JSON.stringify(systemPrompts)); } catch {}
+        } else if (systemPrompts.length) {
+          saveSystemPrompts(systemPrompts);
+        }
+      }
+      const chat = typeof selectedConversation === 'function' ? selectedConversation() : null;
+      syncConversationSystemPrompt(chat);
+    }
+  };
+  syncPromptButtonBadge();
+
+  let promptTab = 'system';
+  let editingPromptId = null;
   const promptDlg = document.createElement('div');
   promptDlg.id = 'promptLibraryDialog';
   promptDlg.className = 'val-sheet val-prompts-sheet';
   promptDlg.setAttribute('popover', 'manual');
   promptDlg.setAttribute('role', 'dialog');
-  promptDlg.innerHTML = '<div class="fw-head"><h2 id="promptLibTitle"></h2><button id="promptLibClose" class="icon-btn" type="button">×</button></div><div class="prompt-lib-body"><div class="prompt-lib-bar"><input id="promptLibSearch" type="search" autocomplete="off"><button id="promptLibNew" type="button" class="soft-btn primary"></button></div><form id="promptLibForm" class="prompt-lib-form" hidden><input id="promptFormTitle" type="text" maxlength="80" required><textarea id="promptFormText" rows="4" required></textarea><div class="prompt-form-actions"><button id="promptFormCancel" type="button" class="soft-btn"></button><button type="submit" class="soft-btn primary" id="promptFormSave"></button></div></form><div id="promptLibList" class="prompt-lib-list"></div></div>';
+  promptDlg.innerHTML = '<div class="fw-head"><h2 id="promptLibTitle"></h2><button id="promptLibClose" class="icon-btn" type="button">×</button></div><div class="prompt-tabs" role="tablist"><button id="promptTabSystem" class="prompt-tab" type="button" role="tab" aria-selected="true"></button><button id="promptTabTemplates" class="prompt-tab" type="button" role="tab" aria-selected="false"></button></div><div class="prompt-lib-body"><p id="promptTabHint" class="mini prompt-tab-hint"></p><div class="prompt-lib-bar"><input id="promptLibSearch" type="search" autocomplete="off"><button id="promptLibNew" type="button" class="soft-btn primary"></button></div><form id="promptLibForm" class="prompt-lib-form" hidden><input id="promptFormTitle" type="text" maxlength="80" required><textarea id="promptFormText" rows="5" required></textarea><div class="prompt-form-actions"><button id="promptFormCancel" type="button" class="soft-btn"></button><button type="submit" class="soft-btn primary" id="promptFormSave"></button></div></form><div id="promptLibList" class="prompt-lib-list"></div></div>';
   document.body.append(promptDlg);
   const promptSearch = promptDlg.querySelector('#promptLibSearch'), promptList = promptDlg.querySelector('#promptLibList'), promptForm = promptDlg.querySelector('#promptLibForm');
+  const tabSystemBtn = promptDlg.querySelector('#promptTabSystem'), tabTemplatesBtn = promptDlg.querySelector('#promptTabTemplates'), promptTabHint = promptDlg.querySelector('#promptTabHint');
+
+  function syncPromptTabChrome() {
+    const isSystem = promptTab === 'system';
+    tabSystemBtn.textContent = uiText('Prompts del sistema');
+    tabTemplatesBtn.textContent = uiText('Plantillas');
+    tabSystemBtn.setAttribute('aria-selected', String(isSystem));
+    tabTemplatesBtn.setAttribute('aria-selected', String(!isSystem));
+    promptTabHint.textContent = uiText(isSystem
+      ? 'Elige un prompt del sistema activo para guiar cómo responde el modelo en tus chats.'
+      : 'Plantillas rápidas para insertar texto en el cuadro de mensaje.');
+    promptSearch.placeholder = uiText(isSystem ? 'Buscar prompts del sistema…' : 'Buscar plantillas…');
+    promptSearch.setAttribute('aria-label', promptSearch.placeholder);
+    const draft = $('#input')?.value.trim() || '';
+    promptDlg.querySelector('#promptLibNew').textContent = uiText(isSystem ? '+ Nuevo' : (draft ? 'Guardar texto actual' : '+ Nueva plantilla'));
+    promptDlg.querySelector('#promptFormTitle').placeholder = uiText(isSystem ? 'Nombre del prompt del sistema' : 'Nombre de la plantilla');
+    promptDlg.querySelector('#promptFormText').placeholder = uiText(isSystem ? 'Instrucciones para el modelo…' : 'Texto del prompt…');
+    promptDlg.querySelector('#promptFormCancel').textContent = uiText('Cancelar');
+    promptDlg.querySelector('#promptFormSave').textContent = uiText('Guardar');
+  }
+
+  function openPromptForm(item = null) {
+    editingPromptId = item ? item.id : null;
+    promptForm.hidden = false;
+    promptDlg.querySelector('#promptFormTitle').value = item ? (item.name || item.title || '') : '';
+    promptDlg.querySelector('#promptFormText').value = item ? (item.content || item.text || '') : (promptTab === 'templates' ? ($('#input')?.value.trim() || '') : '');
+    promptDlg.querySelector('#promptFormTitle').focus();
+  }
 
   function renderPromptLibrary() {
+    syncPromptTabChrome();
     const fold = s => String(s || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase();
     const q = fold(promptSearch.value.trim());
-    const items = loadPrompts().filter(p => !q || fold(p.title + ' ' + p.text).includes(q));
     promptList.replaceChildren();
+
+    if (promptTab === 'system') {
+      if (!q) {
+        const defRow = document.createElement('div');
+        defRow.className = 'prompt-row' + (!activeSystemId ? ' active' : '');
+        const defBtn = document.createElement('button');
+        defBtn.type = 'button';
+        defBtn.className = 'prompt-use';
+        const defTitle = document.createElement('strong');
+        defTitle.textContent = uiText('Predeterminado (ninguno)');
+        const defSub = document.createElement('small');
+        defSub.textContent = uiText('Usa el comportamiento normal de V-Agent sin instrucciones extra.');
+        defBtn.append(defTitle, defSub);
+        defBtn.onclick = () => {
+          setConversationSystemPrompt('');
+          renderPromptLibrary();
+          note(uiText('Prompt del sistema desactivado.'));
+        };
+        defRow.append(defBtn);
+        promptList.append(defRow);
+      }
+      const items = systemPrompts.filter(p => !q || fold(p.name + ' ' + p.content).includes(q));
+      if (!items.length) {
+        const empty = document.createElement('p');
+        empty.className = 'mini';
+        empty.textContent = uiText(q ? 'No hay prompts del sistema que coincidan.' : 'Todavía no tienes prompts del sistema. Pulsa «+ Nuevo» para crear uno.');
+        promptList.append(empty);
+        return;
+      }
+      for (const item of items) {
+        const isActive = item.id === activeSystemId;
+        const row = document.createElement('div');
+        row.className = 'prompt-row' + (isActive ? ' active' : '');
+        const main = document.createElement('button');
+        main.type = 'button';
+        main.className = 'prompt-use';
+        const title = document.createElement('strong');
+        title.textContent = (isActive ? '✓ ' : '') + item.name;
+        const preview = document.createElement('small');
+        preview.textContent = item.content.replace(/\s+/g, ' ').trim();
+        main.append(title, preview);
+        main.onclick = () => {
+          setConversationSystemPrompt(isActive ? '' : item.id);
+          renderPromptLibrary();
+          note(isActive ? uiText('Prompt del sistema desactivado.') : uiText('Prompt del sistema activo') + ': ' + item.name);
+        };
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'prompt-edit';
+        edit.textContent = '✎';
+        edit.setAttribute('aria-label', uiText('Editar') + ': ' + item.name);
+        edit.title = uiText('Editar') + ': ' + item.name;
+        edit.onclick = event => {
+          event.stopPropagation();
+          openPromptForm(item);
+        };
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'prompt-del';
+        del.textContent = '×';
+        del.setAttribute('aria-label', uiText('Borrar') + ': ' + item.name);
+        del.title = uiText('Borrar') + ': ' + item.name;
+        del.onclick = async event => {
+          event.stopPropagation();
+          if (!await valConfirm({ title: '¿Borrar este prompt del sistema?', message: 'Se eliminará de este equipo y no se puede deshacer.', confirm: 'Borrar', danger: true })) return;
+          const next = systemPrompts.filter(p => p.id !== item.id);
+          if (activeSystemId === item.id) setConversationSystemPrompt('');
+          saveSystemPrompts(next);
+          if (editingPromptId === item.id) { editingPromptId = null; promptForm.hidden = true; }
+          renderPromptLibrary();
+        };
+        row.append(main, edit, del);
+        promptList.append(row);
+      }
+      return;
+    }
+
+    const items = loadPrompts().filter(p => !q || fold(p.title + ' ' + p.text).includes(q));
     if (!items.length) {
       const empty = document.createElement('p');
       empty.className = 'mini';
@@ -321,36 +502,39 @@ function setupPolishUI() {
           input.focus();
         }
       };
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'prompt-edit';
+      edit.textContent = '✎';
+      edit.setAttribute('aria-label', uiText('Editar') + ': ' + item.title);
+      edit.title = uiText('Editar') + ': ' + item.title;
+      edit.onclick = event => {
+        event.stopPropagation();
+        openPromptForm(item);
+      };
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'prompt-del';
       del.textContent = '×';
-      // The template's name too: four buttons all called "Delete" could not be told apart by a screen reader.
       del.setAttribute('aria-label', uiText('Borrar') + ': ' + item.title);
       del.title = uiText('Borrar') + ': ' + item.title;
       del.onclick = async event => {
         event.stopPropagation();
-        // One stray click used to delete a template for good: ask first, like deleting a conversation.
-        if (!await valConfirm({title: '¿Borrar esta plantilla?', message: 'Se eliminará de este equipo y no se puede deshacer.', confirm: 'Borrar', danger: true})) return;
+        if (!await valConfirm({ title: '¿Borrar esta plantilla?', message: 'Se eliminará de este equipo y no se puede deshacer.', confirm: 'Borrar', danger: true })) return;
         savePrompts(loadPrompts().filter(p => p.id !== item.id));
+        if (editingPromptId === item.id) { editingPromptId = null; promptForm.hidden = true; }
         renderPromptLibrary();
       };
-      row.append(main, del);
+      row.append(main, edit, del);
       promptList.append(row);
     }
   }
-  function openPromptLibrary() {
-    promptDlg.querySelector('#promptLibTitle').textContent = uiText('Biblioteca de prompts');
-    promptDlg.setAttribute('aria-label', uiText('Biblioteca de prompts'));
+  function openPromptLibrary(tab = null) {
+    if (tab === 'system' || tab === 'templates') promptTab = tab;
+    promptDlg.querySelector('#promptLibTitle').textContent = uiText('Prompts');
+    promptDlg.setAttribute('aria-label', uiText('Prompts'));
     promptDlg.querySelector('#promptLibClose').setAttribute('aria-label', uiText('Cerrar'));
-    promptSearch.placeholder = uiText('Buscar plantillas…');
-    promptSearch.setAttribute('aria-label', uiText('Buscar plantillas…'));
-    const draft = $('#input')?.value.trim() || '';
-    promptDlg.querySelector('#promptLibNew').textContent = uiText(draft ? 'Guardar texto actual' : '+ Nueva plantilla');
-    promptDlg.querySelector('#promptFormTitle').placeholder = uiText('Nombre de la plantilla');
-    promptDlg.querySelector('#promptFormText').placeholder = uiText('Texto del prompt…');
-    promptDlg.querySelector('#promptFormCancel').textContent = uiText('Cancelar');
-    promptDlg.querySelector('#promptFormSave').textContent = uiText('Guardar');
+    editingPromptId = null;
     promptForm.hidden = true;
     promptSearch.value = '';
     renderPromptLibrary();
@@ -358,25 +542,43 @@ function setupPolishUI() {
     promptSearch.focus();
   }
   window.openPromptLibrary = openPromptLibrary;
+  tabSystemBtn.onclick = () => { promptTab = 'system'; editingPromptId = null; promptForm.hidden = true; promptSearch.value = ''; renderPromptLibrary(); };
+  tabTemplatesBtn.onclick = () => { promptTab = 'templates'; editingPromptId = null; promptForm.hidden = true; promptSearch.value = ''; renderPromptLibrary(); };
   promptDlg.querySelector('#promptLibClose').onclick = () => hideSheet(promptDlg);
   promptSearch.addEventListener('input', renderPromptLibrary);
   promptDlg.querySelector('#promptLibNew').onclick = () => {
-    promptForm.hidden = !promptForm.hidden;
-    if (!promptForm.hidden) {
-      promptDlg.querySelector('#promptFormTitle').value = '';
-      promptDlg.querySelector('#promptFormText').value = $('#input')?.value.trim() || '';
-      promptDlg.querySelector('#promptFormTitle').focus();
-    }
+    if (!promptForm.hidden && !editingPromptId) { promptForm.hidden = true; return; }
+    openPromptForm(null);
   };
-  promptDlg.querySelector('#promptFormCancel').onclick = () => { promptForm.hidden = true; };
+  promptDlg.querySelector('#promptFormCancel').onclick = () => { editingPromptId = null; promptForm.hidden = true; };
   promptForm.onsubmit = event => {
     event.preventDefault();
     const title = promptDlg.querySelector('#promptFormTitle').value.trim();
     const text = promptDlg.querySelector('#promptFormText').value.trim();
     if (!title || !text) return;
-    const list = loadPrompts();
-    list.unshift({ id: 'p-' + Date.now().toString(36), title, text });
-    savePrompts(list);
+    if (promptTab === 'system') {
+      const next = systemPrompts.slice();
+      if (editingPromptId) {
+        const idx = next.findIndex(p => p.id === editingPromptId);
+        if (idx >= 0) next[idx] = { ...next[idx], name: title, content: text };
+        saveSystemPrompts(next);
+      } else {
+        const id = 'sp-' + Date.now().toString(36);
+        next.unshift({ id, name: title, content: text });
+        saveSystemPrompts(next);
+        setConversationSystemPrompt(id);
+      }
+    } else {
+      const list = loadPrompts();
+      if (editingPromptId) {
+        const idx = list.findIndex(p => p.id === editingPromptId);
+        if (idx >= 0) list[idx] = { ...list[idx], title, text, custom: true };
+      } else {
+        list.unshift({ id: 'p-' + Date.now().toString(36), title, text, custom: true });
+      }
+      savePrompts(list);
+    }
+    editingPromptId = null;
     promptForm.hidden = true;
     renderPromptLibrary();
   };

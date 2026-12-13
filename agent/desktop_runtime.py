@@ -1386,12 +1386,14 @@ def install(a):
                         result=app_update.start_download()
                     elif action=='launch':
                         if local_model_loaded():raise ValueError('Expulsa el modelo antes de instalar la actualización.')
-                        lang=body.get('language') or body.get('lang') or preferences.get().get('language') or 'en'
+                        prefs=preferences.get() or {}
+                        lang=body.get('language') or body.get('lang') or prefs.get('language') or 'en'
                         # The window that shows the installation is a separate process: it is given the chosen
-                        # language and theme here (the theme the core keeps, night or day).
+                        # language and theme here (the theme the core keeps, night or day, plus AMOLED state).
                         appearance=getattr(a,'APPEARANCE',None)
                         theme=(appearance.get() or {}).get('theme') if appearance is not None else None
-                        result={**app_update.snapshot(),**app_update.launch(language=lang,theme=theme)}
+                        amoled=bool((prefs.get('decoration') or {}).get('amoled'))
+                        result={**app_update.snapshot(),**app_update.launch(language=lang,theme=theme,amoled=amoled)}
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})

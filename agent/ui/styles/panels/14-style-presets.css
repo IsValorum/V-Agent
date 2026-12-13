@@ -92,12 +92,28 @@
   border-radius:var(--panel-radius,12px)!important;
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
 }
-:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer){
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer){
   background:var(--liquid-window)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
   border-radius:clamp(18px,var(--radius,22px),28px)!important;
 }
+:root[data-ui-style=liquid] :is(#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,.val-sheet){
+  background:color-mix(in srgb,var(--panel) 74%,transparent)!important;
+  -webkit-backdrop-filter:saturate(180%) blur(22px)!important;
+  backdrop-filter:saturate(180%) blur(22px)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:clamp(18px,var(--radius,22px),28px)!important;
+  box-shadow:var(--liquid-rim)!important;
+}
+:root[data-ui-style=liquid] body[data-theme-mode=day] :is(#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,.val-sheet){
+  background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
+}
+body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30,.22);}
+#releaseNotesDialog header{gap:12px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);}
+#releaseNotesDialog .release-notes-url{margin:12px 0 0;opacity:.85;}
+#releaseNotesDialog .release-notes-url a{color:var(--accent);text-decoration:none;word-break:break-all;}
+#releaseNotesDialog .release-notes-url a:hover{text-decoration:underline;}
 :root[data-ui-style=liquid] #sidebar{
   background:var(--glass-fill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;

@@ -317,12 +317,17 @@ function setupAgentProfilesAndUpdates(){
 async function showReleaseNotes(release){
   if(!release.notes&&release.key){try{release={...release,notes:(await requestJSON('/api/harness/updates/notes?engine='+encodeURIComponent(release.key))).notes};}catch{}}
   let dialog=document.getElementById('releaseNotesDialog');
-  if(!dialog){dialog=document.createElement('dialog');dialog.id='releaseNotesDialog';dialog.innerHTML='<header><strong></strong><button type="button" aria-label="Cerrar">×</button></header><div class="release-notes-content"></div><p></p>';document.body.append(dialog);dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});window.VALI18n?.observe(dialog);}
+  if(!dialog){dialog=document.createElement('dialog');dialog.id='releaseNotesDialog';dialog.innerHTML='<header><strong></strong><button type="button" class="icon-btn" aria-label="Cerrar">×</button></header><div class="release-notes-content"></div><p class="release-notes-url"></p>';document.body.append(dialog);dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});window.VALI18n?.observe(dialog);}
   dialog.querySelector('button').setAttribute('aria-label',uiText('Cerrar'));
   dialog.querySelector('strong').textContent=uiText('Notas de versión')+' · '+release.tag;
   const notes=release.notes||uiText('Las notas de esta versión todavía no están en la caché. Pulsa «Comprobar actualizaciones» para obtenerlas.');
   dialog.querySelector('.release-notes-content').innerHTML=releaseNotesHTML(notes);
-  dialog.querySelector('p').textContent=release.url||'';
+  const urlBox=dialog.querySelector('p');
+  urlBox.replaceChildren();
+  if(release.url&&/^https?:\/\//i.test(release.url)){
+    const a=document.createElement('a');a.href=release.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=release.url;
+    urlBox.append(a);
+  }
   if(!dialog.open)dialog.showModal();
 }
 document.addEventListener('v-agent-show-notes',event=>{if(event.detail)showReleaseNotes(event.detail);});

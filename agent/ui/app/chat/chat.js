@@ -3,8 +3,8 @@
 const chatView = $("#chat");
 let followStream = true, programScrollTop = null, selectingChat = false;
 let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0;
-function markUserScrolling(ms=160){userScrollingUntil=performance.now()+ms;}
-function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(180);if(direction<0)setFollow(false);}
+function markUserScrolling(ms=240){userScrollingUntil=Math.max(userScrollingUntil,performance.now()+ms);}
+function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(240);if(direction<0)setFollow(false);}
 chatView.dataset.follow = "true";
 function chatHasSelection(root=chatView) {
   const selection = window.getSelection();
@@ -37,24 +37,28 @@ function scrollDown(force=false) {
   programScrollTop = chatView.scrollTop;
 }
 function scheduleTurnNav() {
-  if (turnNavTimer) return;
-  turnNavTimer = setTimeout(() => { turnNavTimer = 0; syncTurnNav(); }, busy ? 140 : 60);
+  clearTimeout(turnNavTimer);
+  turnNavTimer = setTimeout(() => {
+    turnNavTimer = 0;
+    if (performance.now() < userScrollingUntil) { scheduleTurnNav(); return; }
+    syncTurnNav();
+  }, busy ? 220 : 80);
 }
 let scrollUiFrame = 0;
 chatView.addEventListener("scroll", () => {
   const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 1;
   programScrollTop = null;
   if (snapped) return;
-  markUserScrolling(160);
+  markUserScrolling(240);
   if (chatHasSelection() || selectingChat) setFollow(false);
-  else {
-    const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
-    if (scrollIntent>0 && performance.now()<scrollIntentUntil && dist<40) setFollow(true);
-    else if (dist > 120) setFollow(false);
-  }
   if (!scrollUiFrame) {
     scrollUiFrame = requestAnimationFrame(() => {
       scrollUiFrame = 0;
+      if (!(chatHasSelection() || selectingChat)) {
+        const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+        if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true);
+        else if (dist > 120) setFollow(false);
+      }
       syncFollowButton();
     });
   }
@@ -136,17 +140,39 @@ function messageActions(row,message,index) {
   row.append(actions);
 }
 function toolName(call) {return String(call.name||'').split('__').at(-1);}
-// While a file is being written the model streams JSON ("<p>\n  <div class=\"x\">..."). Show the
-// text as it will land in the file. Incremental: only the newly received tail is decoded, and an
-// escape cut between two chunks waits for the next one.
+// While a file is being written/edited the model streams JSON or XML parameters. Extract the live target
+// (path/query/url/command) for headers and decode the main body incrementally as readable text.
 const draftViews=new WeakMap();
+function draftHint(call) {
+  const raw=call&&typeof call.draftText==='string'?call.draftText:'';
+  if(!raw)return '';
+  const head=raw.slice(0,1024);
+  const jsonMatch=/"(?:path|file|filename|destination|destino|url|query|command|cmd)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(head);
+  if(jsonMatch){try{return JSON.parse('"'+jsonMatch[1]+'"');}catch{return jsonMatch[1];}}
+  const xmlMatch=/<parameter=(?:path|file|filename|destination|destino|url|query|command|cmd)>\s*([^\n<]{1,240})/.exec(head);
+  if(xmlMatch)return xmlMatch[1].trim();
+  return '';
+}
 function readableDraft(call) {
   const raw=call.draftText||'';
   let state=draftViews.get(call);
   // Not stored on the call: tool traces are saved with the conversation.
-  if(!state||state.raw.length>raw.length||!raw.startsWith(state.raw.slice(0,64))){state={start:-1,pos:0,out:'',raw:''};draftViews.set(call,state);}
+  if(!state||state.raw.length>raw.length||!raw.startsWith(state.raw.slice(0,64))){state={start:-1,pos:0,out:'',raw:'',mode:'json'};draftViews.set(call,state);}
   state.raw=raw;
-  if(state.start<0){const match=/"(?:content|text)"\s*:\s*"/.exec(raw);if(!match)return raw;state.start=state.pos=match.index+match[0].length;}
+  if(state.start<0){
+    const match=/"(?:content|text|new_text|replacement|code|body)"\s*:\s*"/.exec(raw);
+    if(match){state.start=state.pos=match.index+match[0].length;state.mode='json';}
+    else{
+      const xml=/<parameter=(?:content|text|new_text|replacement|code|body)>\r?\n?/.exec(raw);
+      if(!xml)return raw;
+      state.start=state.pos=xml.index+xml[0].length;state.mode='xml';
+    }
+  }
+  if(state.mode==='xml'){
+    const tail=raw.slice(state.start);
+    const end=tail.indexOf('</parameter>');
+    return end>=0?tail.slice(0,end):tail;
+  }
   if(state.done)return state.out;
   const escapes={n:'\n',t:'\t',r:'\r','"':'"','\\':'\\','/':'/',b:'\b',f:'\f'};let i=state.pos,out='';
   while(i<raw.length){
@@ -548,18 +574,19 @@ async function openFileHistory(path){
   }catch(error){note(error.message);dialog.close();}
 }
 
-function renderToolTrace(row,trace,full=trace) {
+function renderToolTrace(row,trace,full=trace,revealFn=null) {
   if(!trace?.length)return null;
   const section=document.createElement('section');section.className='tool-trace';section.setAttribute('aria-label',uiText('Actividad de herramientas'));row.append(section);
-  updateToolTrace(section,trace,full);return section;
+  updateToolTrace(section,trace,full,revealFn);return section;
 }
 // trace: the calls this group shows; full: every call of the reply (a file a later group wrote again is no
 // pending draft here).
-function updateToolTrace(section,trace,full=section._full||trace) {
+function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) {
   section._trace=trace;section._full=full;
   let group=section.querySelector(':scope > details.tool-trace-group');
   if(!group){
     group=document.createElement('details');group.className='tool-trace-group';group.open=false;
+    group.addEventListener('toggle',()=>{if(group.open&&section._trace)updateToolTrace(section,section._trace,section._full);});
     const overview=document.createElement('summary');overview.className='tool-overview';overview.title=uiText('Expandir o retraer el historial de herramientas');
     const chevron=document.createElement('span');chevron.className='tool-overview-chevron';chevron.setAttribute('aria-hidden','true');chevron.textContent='▸';
     const label=document.createElement('span');label.className='tool-overview-label';
@@ -579,8 +606,9 @@ function updateToolTrace(section,trace,full=section._full||trace) {
   labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
   if(running&&activeCall){
     const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
-    const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'');
-    detailEl.textContent=toolTitle(activeCall)+(activeHint?' · '+activeHint:'');
+    const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'')||draftHint(activeCall);
+    const activeChars=activeCall.status==='drafting'&&activeCall.draftChars?' · '+formatTokens(activeCall.draftChars)+' '+uiText('caracteres'):'';
+    detailEl.textContent=toolTitle(activeCall)+(activeHint?' · '+activeHint:'')+activeChars;
   }else{
     const counts=new Map();
     for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
@@ -595,12 +623,13 @@ function updateToolTrace(section,trace,full=section._full||trace) {
     let card=[...list.querySelectorAll(':scope > .tool')].find(element=>element.dataset.traceId===id);
     if(!card){
       card=document.createElement('details');card.className='tool';card.dataset.traceId=id;card.open=false;
+      card.addEventListener('toggle',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full);});
       const summary=document.createElement('summary'),name=document.createElement('strong'),hint=document.createElement('span'),state=document.createElement('span');name.className='tool-name';hint.className='tool-hint';state.className='tool-status';summary.append(name,hint,state);
       const body=document.createElement('div');body.className='tool-body';card.append(summary,body);list.append(card);
     }
     card.dataset.status=call.status||'legacy';card.querySelector('.tool-name').dataset.uiLabel=toolTitle(call);card.querySelector('.tool-name').textContent=uiText(toolTitle(call));
     const args=call.args&&typeof call.args==='object'?call.args:{};
-    card.querySelector('.tool-hint').textContent=String(args.url||args.query||args.path||args.command||'');
+    card.querySelector('.tool-hint').textContent=String(args.url||args.query||args.path||args.command||'')||draftHint(call);
     const progress = call.status === 'drafting' && call.draftChars ? ' · ' + formatTokens(call.draftChars) + ' caracteres' : '';
     const failedState=['error','blocked','interrupted','missing'].includes(call.status);
     const duration=Number.isFinite(call.elapsed_ms)?(call.elapsed_ms<1000?call.elapsed_ms+' ms':uiDecimal(call.elapsed_ms/1000,1)+' s'):'';
@@ -624,11 +653,14 @@ function updateToolTrace(section,trace,full=section._full||trace) {
         preview.addEventListener('pointerdown',()=>{direction=0;preview._followDraft=false;});
         preview.addEventListener('touchstart',event=>{touchY=event.touches[0]?.clientY??null;},{passive:true});
         preview.addEventListener('touchmove',event=>{const y=event.touches[0]?.clientY;if(touchY!==null&&y!==undefined&&Math.abs(y-touchY)>1)intent(Math.sign(touchY-y));touchY=y??null;},{passive:true});
-        preview.addEventListener('scroll',()=>{const bottom=preview.scrollHeight-preview.scrollTop-preview.clientHeight<22;if(direction>0&&performance.now()<intentUntil&&bottom)preview._followDraft=true;else if(!bottom)preview._followDraft=false;});
+        preview.addEventListener('scroll',()=>{const bottom=preview.scrollHeight-preview.scrollTop-preview.clientHeight<22;if(direction>0&&performance.now()<intentUntil&&bottom)preview._followDraft=true;else if(!bottom)preview._followDraft=false;},{passive:true});
         body.replaceChildren(label, preview);
       }
+      if (!group.open || !card.open) return;
+      const rawDraft = readableDraft(call);
+      const shownDraft = revealFn ? revealFn('tool-' + id, rawDraft) : rawDraft;
       const follow = preview._followDraft && !chatHasSelection(preview) && !selectingChat;
-      setLiveText(preview, readableDraft(call) || 'Esperando argumentos…');
+      setLiveText(preview, shownDraft || 'Esperando argumentos…');
       if (follow) preview.scrollTop = preview.scrollHeight;
       return;
     }
@@ -738,7 +770,7 @@ function updateToolTrace(section,trace,full=section._full||trace) {
     banner.append(info,buttons);section.append(banner);
   }
 }
-if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
+if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy||performance.now()<userScrollingUntil)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
 // The reply as it happened: text the model wrote, then the tools it ran, then more text... Each call keeps
 // where the text stood when it began (textAt), so updates written between tool rounds show between their
 // groups instead of all tools on top and all text below. Calls with no text between them form one group.

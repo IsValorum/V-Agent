@@ -222,7 +222,7 @@ const SUN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy
 const MOON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>';
 const THEME_PENDING_KEY='strataThemePendingV1';
 const themeClientId=crypto.randomUUID();
-let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSaveTimer,themeRendered=null,themeSaveError=false;
+let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSavePromise=null,themeSaveTimer,themeRendered=null,themeSaveError=false;
 const THEME_PATHS=['mode','name','composerLayout',...['night','day'].flatMap(mode=>[...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS),'showMark'].map(field=>mode+'.'+field))];
 const themePathValue=(theme,path)=>path.includes('.')?theme[path.split('.')[0]][path.split('.')[1]]:theme[path];
 function setThemePath(theme,path,value){if(path.includes('.')){const [mode,field]=path.split('.');theme[mode][field]=value;}else theme[path]=value;}
@@ -245,19 +245,27 @@ function mergeServerTheme(data){
   TH=latest;applyTheme(false);syncThemeControls();
 }
 async function flushThemeSave(){
-  clearTimeout(themeSaveTimer);if(themeSaving||(!themePending.size&&!themeSeed))return;
+  clearTimeout(themeSaveTimer);
+  if(themeSavePromise){try{await themeSavePromise;}catch{}if(!themePending.size&&!themeSeed)return;}
+  if(themeSaving||(!themePending.size&&!themeSeed))return;
   themeSaving=true;themeSaveError=false;const paths=[...themePending];themePending.clear();themeInFlight=paths;
   const seed=themeSeed&&!paths.length;themeSequence++;updateThemePendingStorage();
-  try{
-    const response=await fetch('/api/ui/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:TH,changed:paths,seed,client_id:themeClientId,sequence:themeSequence}),keepalive:true,signal:AbortSignal.timeout(5000)});
-    const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||'No se pudo guardar.');
-    themeSeed=false;themeInFlight=[];mergeServerTheme(data);setThemeSaveState(themePending.size?'Guardando…':'Guardado en este equipo');
-  }catch{
-    for(const path of paths)themePending.add(path);themeInFlight=[];themeSaveError=true;setThemeSaveState('Pendiente de guardar',true);
-  }finally{
-    themeSaving=false;updateThemePendingStorage();if(!themeSaveError&&(themePending.size||themeSeed))themeSaveTimer=setTimeout(flushThemeSave,40);
-  }
+  const run=(async()=>{
+    try{
+      const response=await fetch('/api/ui/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:TH,changed:paths,seed,client_id:themeClientId,sequence:themeSequence}),keepalive:true,signal:AbortSignal.timeout(5000)});
+      const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||'No se pudo guardar.');
+      themeSeed=false;themeInFlight=[];mergeServerTheme(data);setThemeSaveState(themePending.size?'Guardando…':'Guardado en este equipo');
+    }catch{
+      for(const path of paths)themePending.add(path);themeInFlight=[];themeSaveError=true;setThemeSaveState('Pendiente de guardar',true);
+    }finally{
+      themeSaving=false;themeSavePromise=null;updateThemePendingStorage();if(!themeSaveError&&(themePending.size||themeSeed))themeSaveTimer=setTimeout(flushThemeSave,40);
+    }
+  })();
+  themeSavePromise=run;
+  await run;
+  if(!themeSaveError&&(themePending.size||themeSeed))await flushThemeSave();
 }
+window.flushThemeSave=flushThemeSave;
 async function restorePersistentTheme(){
   const localPending=readStorage(THEME_PENDING_KEY,null);
   let data=window.strataSavedAppearance;

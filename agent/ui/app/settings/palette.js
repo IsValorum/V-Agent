@@ -75,6 +75,7 @@ window.VALPalette=(()=>{
   }
   async function restartNow(){
     try{await queue;}catch{}
+    try{if(typeof flushThemeSave==='function')await flushThemeSave();}catch{}
     try{if(typeof flushSessionSaves==='function')await flushSessionSaves();}catch{}
     if(window.__TAURI__?.core?.invoke){
       try{await window.__TAURI__.core.invoke('restart_app');return;}catch(error){console.warn('Restart:',error);}
