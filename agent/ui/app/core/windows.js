@@ -91,7 +91,7 @@
     // while it opened and redraw it sharp at the end, which looked like a flicker every time settings opened.
     // fill:backwards holds the first frame (invisible) until the animation really starts.
     const animation=el.animate([{opacity:0,transform:'translate3d(0,8px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
-      {duration:motionPart(240),easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'});
+      {duration:motionPart(240),easing:'cubic-bezier(.22,1,.36,1)',fill:'backwards'});
     animationsMap.set(el,animation);
     animation.onfinish=()=>{if(animationsMap.get(el)===animation)animationsMap.delete(el);};
     track(el,animation);
@@ -100,7 +100,7 @@
     if(!animateWindows||reduce.matches||!el.animate){finished();return;}
     cancelAnim(el);
     const animation=el.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:'translate3d(0,8px,0)'}],
-      {duration:motionPart(180),easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'});
+      {duration:motionPart(180),easing:'cubic-bezier(.32,0,.67,0)',fill:'forwards'});
     animationsMap.set(el,animation);
     // Held invisible until hidden, then dropped (a held animation would keep a reopened window transparent).
     animation.onfinish=()=>{if(animationsMap.get(el)!==animation)return;animationsMap.delete(el);finished();try{animation.cancel();}catch{}};
@@ -124,7 +124,7 @@
     const animation=el.animate([
       {transform:`translate3d(${dx}px,${dy}px,0)`},
       {transform:'translate3d(0,0,0)'}
-    ],{duration,easing:'cubic-bezier(.2,.8,.2,1)'});
+    ],{duration,easing:'cubic-bezier(.22,1,.36,1)'});
     layoutAnims.set(el,animation);
     const clear=()=>{if(layoutAnims.get(el)===animation){layoutAnims.delete(el);el.style.transformOrigin='';}};
     animation.onfinish=clear;

@@ -32,43 +32,53 @@
   -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);
 }
 
-/* Liquid Glass: maximum transparency, clean specular rim, fast compositor-safe blur (no brightness filter,
-   no live blur on #sidebar or moving windows to avoid WebView2 tile artifacts and frame drops). */
+/* Liquid Glass: crystal-clear near-transparent glass with real backdrop blur and clean hairline edges
+   (zero artificial white gradient fog, zero heavy tint). */
 :root[data-ui-style=liquid]{
-  --glass-fill:color-mix(in srgb,var(--panel) 8%,transparent);
-  --glass-fill-strong:color-mix(in srgb,var(--panel) 12%,transparent);
-  --glass-filter:saturate(140%) blur(12px);
-  --glass-edge:color-mix(in srgb,var(--text) 18%,transparent);
+  --glass-fill:rgba(255,255,255,.015);
+  --glass-fill-strong:rgba(255,255,255,.025);
+  --liquid-window:rgba(16,19,26,.04);
+  --glass-filter:blur(10px) saturate(165%);
+  --glass-edge:rgba(255,255,255,.16);
+  --liquid-rim:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(255,255,255,.05);
+  --liquid-sheen:none;
+  --liquid-pill:rgba(255,255,255,.04);
+  --liquid-pill-active:rgba(255,255,255,.12);
+  --liquid-well:rgba(255,255,255,.03);
+  --liquid-well-edge:rgba(255,255,255,.13);
 }
 :root[data-ui-style=liquid] body[data-theme-mode=day]{
-  --glass-fill:color-mix(in srgb,var(--panel) 20%,transparent);
-  --glass-fill-strong:color-mix(in srgb,var(--panel) 28%,transparent);
-  --glass-edge:color-mix(in srgb,var(--text) 16%,transparent);
+  --glass-fill:rgba(255,255,255,.04);
+  --glass-fill-strong:rgba(255,255,255,.06);
+  --liquid-window:rgba(255,255,255,.05);
+  --glass-filter:blur(10px) saturate(165%);
+  --glass-edge:rgba(15,23,42,.13);
+  --liquid-rim:inset 0 1px 0 rgba(255,255,255,.72),inset 0 -1px 0 rgba(15,23,42,.06);
+  --liquid-sheen:none;
+  --liquid-pill:rgba(255,255,255,.10);
+  --liquid-pill-active:rgba(255,255,255,.38);
+  --liquid-well:rgba(255,255,255,.09);
+  --liquid-well-edge:rgba(15,23,42,.12);
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
   border:1px solid var(--glass-edge)!important;
-  box-shadow:none!important;
 }
 :root[data-ui-style=liquid] .compose-surface{
-  border:1px solid color-mix(in srgb,var(--text) 24%,transparent)!important;
-  outline:1px solid color-mix(in srgb,var(--text) 24%,transparent)!important;
+  border:1px solid var(--glass-edge)!important;
+  outline:1px solid color-mix(in srgb,var(--text) 20%,transparent)!important;
   outline-offset:5px!important;
-  box-shadow:none!important;
-}
-/* Live blur only on small, short-lived layers. Windows are large and their content keeps changing, and a
-   live blur over them is recomputed on every change and flickers on hybrid-GPU laptops (the reason the
-   other styles never blur windows, see 07-glass-switches-and-fields.css). Liquid had put windows back in
-   the blurred list; they now get a nearly opaque fill with the same rim and shine, so there is nothing to
-   recompute or flash, also while they open, close, move or retile. */
-:root[data-ui-style=liquid] :is(.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast,.compose-surface){
+  border-radius:clamp(18px,var(--composer-radius,22px),32px)!important;
   background:var(--glass-fill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
 }
-/* Notification cards carry text and buttons, and they share one column with the V-Agent update notice and
-   the maintainer's notices, which keep the base opaque fill. Left translucent, the engine card was the only
-   one you could see the page through (20 % of the panel in Liquid: 1-3 RGB units from the day background),
-   so it read as a grey smudge. They keep the base fill and no live blur; menus and dialogs stay glass. */
+:root[data-ui-style=liquid] :is(.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast){
+  background:var(--liquid-window)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+  border-radius:18px!important;
+}
+/* Notification cards keep the opaque base fill so the column stays visually uniform. */
 :root[data-ui-style=glass] :is(#updateStack .update-card,.update-more-row),
 :root[data-ui-style=liquid] :is(#updateStack .update-card,.update-more-row){
   background:color-mix(in srgb,var(--panel) 98%,transparent)!important;
@@ -83,31 +93,44 @@
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer){
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
-  background:linear-gradient(180deg,color-mix(in srgb,#fff 4%,transparent),transparent 120px),color-mix(in srgb,var(--panel) 90%,var(--bg))!important;
-}
-:root[data-ui-style=liquid] #chatwrap[data-generating=true] :is(.compose-surface,.topbar,#projectBtn,#agentModeSegments){
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
+  background:var(--liquid-window)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+  border-radius:clamp(18px,var(--radius,22px),28px)!important;
 }
 :root[data-ui-style=liquid] #sidebar{
-  background:color-mix(in srgb,var(--panel) 10%,transparent)!important;
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
+  background:var(--glass-fill)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
   border-inline-end:1px solid var(--glass-edge)!important;
 }
 :root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block){
   background:var(--glass-fill-strong)!important;
-  border-color:color-mix(in srgb,var(--text) 14%,transparent)!important;
+  border-color:var(--liquid-well-edge)!important;
+  border-radius:16px!important;
+  box-shadow:none!important;
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,dialog) :is(select:not(.model-native-hidden),input[type=text],input[type=search],input[type=number],input[type=url],input[type=password],textarea){
-  background:color-mix(in srgb,var(--panel) 32%,transparent)!important;
-  border-color:color-mix(in srgb,var(--text) 18%,transparent)!important;
+  background:var(--liquid-well)!important;
+  border-color:var(--liquid-well-edge)!important;
+  border-radius:12px!important;
+  box-shadow:none!important;
+}
+:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn){
+  background:var(--liquid-pill)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:999px!important;
+}
+:root[data-ui-style=liquid] :is(#agentModeSegments button[aria-pressed=true],.seg-pill button[aria-selected=true],.settings-navigation button[aria-current=page],.settings-navigation button[aria-selected=true],.settings-navigation button.active){
+  background:var(--liquid-pill-active)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:999px!important;
 }
 :root[data-ui-style=liquid] .fw-head,:root[data-ui-style=liquid] .controls-head,:root[data-ui-style=liquid] .drawer-head{
   background:transparent!important;
-  border-bottom-color:color-mix(in srgb,var(--text) 12%,transparent)!important;
+  border-bottom-color:color-mix(in srgb,var(--glass-edge) 55%,transparent)!important;
 }
 
 /* Soft: opaque surfaces separated by fills and shadow rather than lines (the border control at 0). */
@@ -733,10 +756,35 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 :root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:6px!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-pressed=true]{border-color:var(--accent)!important;}
 /* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
-:root:not(#_) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
-:root:not([data-ui-style=deco]) :is(.compose-surface,.compose-surface:focus-within){
+:root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
+:root:not([data-ui-style=deco]):not([data-ui-style=liquid]) :is(.compose-surface,.compose-surface:focus-within){
   box-shadow:none!important;
 }
 @supports (appearance: base-select){
   :root:not(#_) select:not(.model-native-hidden)::picker(select){box-shadow:none!important;}
+}
+/* iOS 26 Liquid Glass specular inner rim highlights (placed after the outer drop-shadow reset so
+   windows, menus, pills and the composer keep their crisp optical glass rim without dark halos). */
+:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn){
+  box-shadow:var(--liquid-rim)!important;
+}
+:root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.settings-navigation button,.agent-small-menu button,.topbar .icon-btn,#projectBtn){
+  transition:transform .18s cubic-bezier(.22,1,.36,1),background-color .2s ease,border-color .2s ease,color .2s ease!important;
+}
+:root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.topbar .icon-btn,#projectBtn):active{
+  transform:scale(.96);
+}
+/* Smooth transitions when switching settings pages, tabs and menu items across all styles. */
+@keyframes valPaneIn{
+  from{opacity:0;transform:translate3d(0,6px,0);}
+  to{opacity:1;transform:translate3d(0,0,0);}
+}
+.settings-page:not([hidden]),.add-pane:not([hidden]),.controls-pane:not([hidden]){
+  animation:valPaneIn 190ms cubic-bezier(.22,1,.36,1);
+}
+.settings-navigation button,.agent-small-menu button,.conv-item{
+  transition:background-color .16s ease,color .16s ease,border-color .16s ease,transform .16s cubic-bezier(.22,1,.36,1);
+}
+@media(prefers-reduced-motion:reduce){
+  .settings-page:not([hidden]),.add-pane:not([hidden]),.controls-pane:not([hidden]){animation:none!important;}
 }

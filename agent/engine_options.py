@@ -143,17 +143,21 @@ STRATA = [
     {'key': 'ple_note', 'flag': None, 'kind': 'note', 'group': 'memory', 'archs': ['qwen4exp'],
      'label': 'Tabla n-gram de Qwen4: SSD o RAM',
      'help': 'Strata la lee siempre del SSD bajo demanda y nunca la sube a la VRAM; si queda RAM libre de sobra (la tabla más 4 GiB) la va pasando a la RAM por su cuenta. Este motor no permite fijarla; para elegir, usa llama.cpp.'},
-    {'key': 'basinkv', 'flag': '--basinkv', 'kind': 'bool', 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+    {'key': 'basinkv', 'flag': '--basinkv', 'kind': 'bool', 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
      'label': 'BasinKV: contexto largo con poca VRAM',
      'help': 'Deja en VRAM solo una parte fija de la caché de atención y guarda el resto en la RAM. Permite contextos muy largos (hasta 256K) en tarjetas de 6–8 GB.'},
-    {'key': 'basinkv_resident', 'flag': '--basinkv-resident', 'kind': 'int', 'min': 256, 'max': 1048576, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+    {'key': 'basinkv_resident', 'flag': '--basinkv-resident', 'kind': 'int', 'min': 256, 'max': 1048576, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
      'label': 'BasinKV: tokens en VRAM por capa', 'help': 'Parte de la caché que se queda en VRAM, múltiplo de 256 (por defecto 2048).'},
-    {'key': 'basinkv_kv_quant', 'flag': '--basinkv-kv-quant', 'kind': 'choice', 'choices': ['int8', 'wht_int4'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+    {'key': 'basinkv_hot_quant', 'flag': '--basinkv-hot-quant', 'kind': 'choice', 'choices': ['fp16', 'q8_0'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
+     'label': 'BasinKV: formato en VRAM', 'help': 'Formato de la parte activa en VRAM: fp16 (por defecto) o q8_0 (~47 % menos VRAM).'},
+    {'key': 'basinkv_kv_quant', 'flag': '--basinkv-kv-quant', 'kind': 'choice', 'choices': ['int8', 'wht_int4'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
      'label': 'BasinKV: formato en RAM', 'help': 'int8 (por defecto) o wht_int4, que ocupa la mitad de RAM.'},
-    {'key': 'basinkv_index', 'flag': '--basinkv-index', 'kind': 'choice', 'choices': ['quest', 'sphere'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+    {'key': 'basinkv_index', 'flag': '--basinkv-index', 'kind': 'choice', 'choices': ['quest', 'sphere'], 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
      'label': 'BasinKV: índice en GPU', 'help': 'quest (INT8, por defecto) o sphere (INT4), que usa menos VRAM.'},
-    {'key': 'basinkv_cap', 'flag': '--basinkv-cap', 'kind': 'int', 'min': 1, 'max': 64, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp'],
+    {'key': 'basinkv_cap', 'flag': '--basinkv-cap', 'kind': 'int', 'min': 1, 'max': 64, 'group': 'memory', 'archs': ['qwen35moe', 'clover_moe', 'qwen4exp', 'inkling2', 'inkling2_loop'],
      'label': 'BasinKV: bloques traídos por paso', 'help': 'Bloques de la RAM que puede usar cada cabeza en cada paso (1–64, por defecto 8).'},
+    {'key': 'basinkv_qsa', 'flag': '--basinkv-qsa', 'kind': 'bool', 'group': 'memory', 'archs': ['qwen4exp'],
+     'label': 'BasinKV: usar indexador QSA (Qwen4)', 'help': 'Qwen4: elige los bloques de BasinKV con el indexador QSA propio del modelo en vez de quest/sphere.'},
     {'key': 'cold_lut', 'flag': '--cold-lut', 'kind': 'bool', 'group': 'memory',
      'label': 'Expertos en RAM en formato LUT', 'help': 'Reempaqueta al cargar los expertos que se quedan en RAM para que la CPU los calcule más rápido.'},
     {'key': 'cold_q2_lut', 'flag': '--cold-q2-lut', 'kind': 'bool', 'group': 'memory',
@@ -204,8 +208,8 @@ STRATA = [
      'label': 'RAM para prefijos compartidos (MiB)', 'help': 'Presupuesto en RAM para guardar y reutilizar el prefijo común entre conversaciones.'},
     {'key': 'shared_prefix_persist', 'flag': '--shared-prefix-dir', 'kind': 'bool', 'group': 'memory', 'managed_dir': 'shared-prefix',
      'label': 'Persistir prefijos en disco', 'help': 'Guarda en SSD los prefijos compartidos para no releerlos al reiniciar el motor.'},
-    {'key': 'vram_physical', 'flag': '--vram-physical', 'kind': 'bool', 'group': 'gpu',
-     'label': 'Medir VRAM física (NVML)', 'help': 'Windows NVIDIA: lee la VRAM libre del controlador en lugar del presupuesto DXGI. Úsalo solo si la GPU no da pantalla.'},
+    {'key': 'vram_physical', 'flag': '--vram-physical', 'off': None, 'kind': 'switch', 'group': 'memory',
+     'label': 'Usar toda la VRAM física (NVML)', 'help': 'Windows NVIDIA: usa la VRAM física libre real en lugar del presupuesto recortado de Windows DXGI (~1 GB más en tarjetas de 6–8 GB). En Auto se activa sola si la GPU no da pantalla.'},
     {'key': 'vram_elastic', 'flag': None, 'config_only': True, 'kind': 'bool', 'group': 'vision',
      'label': 'Visión elástica en GPU', 'help': 'Carga el codificador de visión en GPU solo al enviar imágenes y devuelve su VRAM al terminar.'},
     {'key': 'layer_split', 'flag': '--layer-split', 'kind': 'text', 'pattern': r'[0-9.,: ]{1,120}', 'group': 'gpu',
@@ -273,13 +277,13 @@ IMPORTANCE = {
               'rope_scaling', 'rope_freq_scale', 'rope_freq_base', 'yarn_orig_ctx', 'yarn_ext_factor', 'yarn_attn_factor'],
     'strata': ['threads', 'prompt_batch', 'batch', 'lookup', 'window', 'batch_mtp', 'draft_vocab', 'loop_bf16',
                'prompt_int8', 'no_graphs',
-               'ple_note', 'vram_reserve_mib', 'kv_block_cache', 'kv_block_stage_above', 'basinkv', 'basinkv_resident', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap',
+               'ple_note', 'vram_physical', 'vram_reserve_mib', 'kv_block_cache', 'kv_block_stage_above', 'basinkv', 'basinkv_resident', 'basinkv_hot_quant', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap', 'basinkv_qsa',
                'vram_pool', 'ram_experts_mib', 'lock_experts', 'cold_lut', 'cold_q2_lut', 'conversation_cache_mib',
                'conversation_cache_persist', 'conversation_cache_disk_mib', 'shared_prefix_mib', 'shared_prefix_persist',
                'kv_resident', 'kv_whole', 'expert_swaps', 'attn_requant', 'prompt_cache_every',
                'conversation_cache_slots', 'conversation_cache_min_tokens', 'conversation_cache_min_free_mib',
                'stage_mib', 'stage_ahead', 'stage_read_mib', 'cpu_share',
-               'vram_physical', 'no_gpu_experts', 'layer_split', 'expert_gpu', 'expert_gpu_reserve_mib', 'any_node',
+               'no_gpu_experts', 'layer_split', 'expert_gpu', 'expert_gpu_reserve_mib', 'any_node',
                'vram_elastic',
                'tail_skip', 'defer_rank', 'skip_weight', 'route_top', 'cache_bias'],
     'rust': ['mtp', 'threads', 'chunk', 'parallel', 'cache_ram', 'vram_margin', 'device', 'backend', 'lora',
@@ -587,7 +591,9 @@ def arguments(kind, values, text, arch=None):
                 else:
                     args.append(option['flag'])
         elif option['kind'] == 'switch':
-            args.append(option['flag'] if value else option['off'])
+            flag = option['flag'] if value else option.get('off')
+            if flag:
+                args.append(flag)
         else:
             args += [option['flag'], str(value)]
     return args

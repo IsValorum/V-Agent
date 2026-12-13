@@ -155,6 +155,26 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(args_off, ['--model', 'm.gguf'])
         self.assertEqual(applied_off, [])
 
+    def test_vram_physical_switch_and_basinkv_poly14_options(self):
+        strata_help = (
+            '  --vram-physical\n'
+            '  --basinkv\n'
+            '  --basinkv-hot-quant Q\n'
+            '  --basinkv-qsa\n'
+        )
+        base = ['--model', 'm.gguf']
+        # vram_physical is a 3-state switch (Auto / True / False) with no --no-vram-physical flag
+        args_on, applied = E.apply('strata', base, {'vram_physical': True}, strata_help)
+        self.assertIn('--vram-physical', args_on)
+        args_false, applied_false = E.apply('strata', args_on, {'vram_physical': False}, strata_help, applied)
+        self.assertNotIn('--vram-physical', args_false)
+        self.assertIn('vram_physical', applied_false)
+        # BasinKV hot-quant and QSA (qwen4exp only for QSA, inkling2 supported for basinkv + hot-quant)
+        q4_args, _ = E.apply('strata', base, {'basinkv': True, 'basinkv_hot_quant': 'q8_0', 'basinkv_qsa': True}, strata_help, arch='qwen4exp')
+        self.assertEqual(q4_args, ['--model', 'm.gguf', '--basinkv', '--basinkv-hot-quant', 'q8_0', '--basinkv-qsa'])
+        ink_args, _ = E.apply('strata', base, {'basinkv': True, 'basinkv_hot_quant': 'q8_0', 'basinkv_qsa': True}, strata_help, arch='inkling2')
+        self.assertEqual(ink_args, ['--model', 'm.gguf', '--basinkv', '--basinkv-hot-quant', 'q8_0'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -501,24 +501,39 @@ def install(a):
             cfg['args']=cleaned;dirty=True
         # The engine's other options (threads, expert placement, caches…): what V-Agent applied last
         # time is taken out first, so going back to the engine default really removes the flag.
-        options=(a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {}
+        options=dict((a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {})
         previous=cfg.get('_val_engine_options') or []
         applied=list(previous)
-        if options or previous:
+        # On hybrid-GPU / dedicated-compute PCs where the NVIDIA card drives no display (desktop on iGPU),
+        # Windows DXGI holds back ~1 GiB of VRAM (e.g. 4.9 GiB usable on a 6 GiB card). Auto-enable
+        # --vram-physical (and keep reserve at the 256 MiB floor) unless the user explicitly opted out.
+        import hardware_stats
+        headless_gpu=(hardware_stats.gpu_drives_display() is False)
+        effective_options=dict(options)
+        if headless_gpu and effective_options.get('vram_physical') is None:
+            effective_options['vram_physical']=True
+        if effective_options or previous:
             text=engine_options.help_text('strata',manager.executable())
             arch=a.kv_settings.describe(file).get('architecture')
-            next_args,applied=engine_options.apply('strata',cfg.get('args',[]),options,text,previous,arch=arch)
+            next_args,applied=engine_options.apply('strata',cfg.get('args',[]),effective_options,text,previous,arch=arch)
             if next_args!=cfg.get('args') or applied!=previous:
                 cfg['args']=next_args;cfg['_val_engine_options']=applied;dirty=True
-        # Keep VRAM reserve under the user's or engine's own policy: never force it down to 256 MiB.
+        # Keep VRAM reserve under the user's or engine's own policy: never force it down to 256 MiB on a display GPU.
         # If the user configured vram_reserve_mib in Engine Options, preserve it across idle/turns via set_manual;
-        # otherwise let Strata decide its own default (and strip legacy hardcoded reserves on managed configs).
+        # on a headless NVIDIA GPU (--vram-physical active) pin the 256 MiB floor so Strata uses all physical VRAM
+        # instead of jumping to 512 MiB on large models; otherwise let Strata decide its own default.
         manual_reserve=options.get('vram_reserve_mib')
         if manual_reserve is not None:
             vram_policy.set_manual(int(manual_reserve),clamp=False)
+            if cfg.pop('_val_auto_reserve',None) is not None:
+                dirty=True
         else:
             vram_policy.set_manual(None)
-            if cfg.get('_val_managed_engine') and '--vram-reserve-mib' in (cfg.get('args') or ()):
+            if headless_gpu and effective_options.get('vram_physical') is True and '--vram-physical' in (cfg.get('args') or ()):
+                pinned=vram_policy.set_reserve(cfg.get('args',[]),vram_policy.FLOOR_MIB)
+                if pinned!=cfg.get('args') or not cfg.get('_val_auto_reserve'):
+                    cfg['args']=pinned;cfg['_val_auto_reserve']=True;dirty=True
+            elif (cfg.pop('_val_auto_reserve',False) or cfg.get('_val_managed_engine')) and '--vram-reserve-mib' in (cfg.get('args') or ()):
                 stripped=engine_options.without('strata',cfg.get('args',[]),('vram_reserve_mib',))
                 if stripped!=cfg.get('args'):
                     cfg['args']=stripped;dirty=True
@@ -577,7 +592,7 @@ def install(a):
                 from model_import import prepare_local_model
                 prepare_local_model(selected(name)['config'])
         if manager.kind=='strata':
-            _prepare_strata_config(name)
+            _prepare_strata_config(name,force=True)
             try:return original['load_agent_model'](name,context)
             finally:_clear_hw_cache()
         model=selected(name);notice=None

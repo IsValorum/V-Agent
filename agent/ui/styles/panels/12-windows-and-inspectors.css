@@ -1,6 +1,6 @@
 
 /* 5. Floating windows, Settings Drawer, & Comfort Typography (12.5px system) */
-:root:not([data-ui-style=glass]):not([data-ui-style=deco]) :is(#drawer,#composerControls,#toolsWindow,#modelsWindow,#consoleWindow,section.fw,.val-confirm,.tool-approval){
+:root:not([data-ui-style=glass]):not([data-ui-style=deco]):not([data-ui-style=liquid]) :is(#drawer,#composerControls,#toolsWindow,#modelsWindow,#consoleWindow,section.fw,.val-confirm,.tool-approval){
   background:color-mix(in srgb,var(--panel) 97%,transparent)!important;
   backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
 }
