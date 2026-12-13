@@ -774,6 +774,15 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 :root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.topbar .icon-btn,#projectBtn):active{
   transform:scale(.96);
 }
+/* GPU layer isolation for scrollable panes and moving windows so native compositor scrolling and
+   window drags run at locked 60–120 FPS even inside blurred Liquid Glass surfaces. */
+.fw-body,.drawer-body,.controls-body,.settings-navigation,.conv-list,.dlg-body{
+  transform:translateZ(0);
+  contain:layout style paint;
+}
+.fw[data-motion],.fw.fw-dragging{
+  will-change:transform,opacity;
+}
 /* Smooth transitions when switching settings pages, tabs and menu items across all styles. */
 @keyframes valPaneIn{
   from{opacity:0;transform:translate3d(0,6px,0);}

@@ -213,15 +213,21 @@
     const z=cssZoom(),rect=vrect(item.el),startX=event.clientX/z,startY=event.clientY/z;
     freezeLayout(item);
     const limits=area();
+    let dx=0,dy=0,dragRaf=0;
+    const paint=()=>{dragRaf=0;item.el.style.transform=`translate3d(${dx}px,${dy}px,0)`;};
     const move=moveEvent=>{
       const x=clamp(rect.left+moveEvent.clientX/z-startX,limits.left-80,limits.right-80);
       const y=clamp(rect.top+moveEvent.clientY/z-startY,0,vh()-56);
-      item.el.style.left=x+'px';item.el.style.top=y+'px';
+      dx=x-rect.left;dy=y-rect.top;
+      if(!dragRaf)dragRaf=requestAnimationFrame(paint);
     };
     const finish=()=>{
+      if(dragRaf){cancelAnimationFrame(dragRaf);dragRaf=0;}
       handle.removeEventListener('pointermove',move);
       handle.removeEventListener('pointerup',finish);
       handle.removeEventListener('pointercancel',finish);
+      item.el.style.transform='';
+      item.el.style.left=(rect.left+dx)+'px';item.el.style.top=(rect.top+dy)+'px';
       item.el.classList.remove('fw-dragging');
       try{handle.releasePointerCapture(event.pointerId);}catch{}
     };
@@ -238,12 +244,15 @@
     const z=cssZoom(),rect=vrect(item.el),startX=event.clientX/z,startY=event.clientY/z,limits=area();
     freezeLayout(item);
     item.userSized=true;
+    let nextW=rect.width,nextH=rect.height,resizeRaf=0;
+    const paint=()=>{resizeRaf=0;item.el.style.width=nextW+'px';item.el.style.height=nextH+'px';};
     const move=moveEvent=>{
-      const width=clamp(rect.width+moveEvent.clientX/z-startX,MIN_WIDTH,Math.max(MIN_WIDTH,limits.right-rect.left-EDGE));
-      const height=clamp(rect.height+moveEvent.clientY/z-startY,MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-rect.top-EDGE));
-      item.el.style.width=width+'px';item.el.style.height=height+'px';
+      nextW=clamp(rect.width+moveEvent.clientX/z-startX,MIN_WIDTH,Math.max(MIN_WIDTH,limits.right-rect.left-EDGE));
+      nextH=clamp(rect.height+moveEvent.clientY/z-startY,MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-rect.top-EDGE));
+      if(!resizeRaf)resizeRaf=requestAnimationFrame(paint);
     };
     const finish=()=>{
+      if(resizeRaf){cancelAnimationFrame(resizeRaf);resizeRaf=0;paint();}
       handle.removeEventListener('pointermove',move);
       handle.removeEventListener('pointerup',finish);
       handle.removeEventListener('pointercancel',finish);

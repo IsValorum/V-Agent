@@ -131,7 +131,7 @@ function setupAgentModeSeat(){
   };
   document.addEventListener('pointerover',event=>{const found=tipTarget(event.target);if(!found)return;showTargetTip(found);if(activeLeaveEl&&activeLeaveEl!==found.el)activeLeaveEl.removeEventListener('pointerleave',dismissTip);activeLeaveEl=found.el;activeLeaveEl.addEventListener('pointerleave',dismissTip,{once:true});});
   document.addEventListener('focusin',event=>{const found=tipTarget(event.target);if(found&&found.el.matches(':focus-visible')){showTargetTip(found);if(activeBlurEl&&activeBlurEl!==found.el)activeBlurEl.removeEventListener('blur',dismissTip);activeBlurEl=found.el;activeBlurEl.addEventListener('blur',dismissTip,{once:true});}});
-  addEventListener('resize',dismissTip);document.addEventListener('scroll',dismissTip,true);document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#searchToggle,#agentModeSegments button'))dismissTip();});document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissTip();});
+  addEventListener('resize',dismissTip);document.addEventListener('scroll',dismissTip,{capture:true,passive:true});document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#searchToggle,#agentModeSegments button'))dismissTip();});document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissTip();});
 
   const menu=document.createElement('div');menu.id='agentModeMenu';menu.className='agent-small-menu agent-mode-menu';menu.setAttribute('popover','manual');menu.setAttribute('role','menu');menu.setAttribute('aria-label',uiText('Modo del agente'));
   for(const key of AGENT_MODE_ORDER){

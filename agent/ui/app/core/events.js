@@ -67,7 +67,7 @@ document.querySelectorAll('.help-trigger').forEach(button=>{
 $('#helpCard').addEventListener('pointerenter',()=>clearTimeout(helpTimer));$('#helpCard').addEventListener('pointerleave',()=>{if(!helpPinned)hideHelp();});
 document.addEventListener('pointerdown',event=>{if(helpAnchor&&!event.target.closest('.help-trigger')&&!$('#helpCard').contains(event.target))hideHelp();});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&helpAnchor){event.preventDefault();event.stopImmediatePropagation();hideHelp();}},true);
-window.addEventListener('resize',hideHelp);document.addEventListener('scroll',event=>{if(helpAnchor&&!$('#helpCard').contains(event.target))hideHelp();},true);
+window.addEventListener('resize',hideHelp);document.addEventListener('scroll',event=>{if(helpAnchor&&!$('#helpCard').contains(event.target))hideHelp();},{capture:true,passive:true});
 
 
 let importBusy=false,importInfo=null,importVersion=0;
