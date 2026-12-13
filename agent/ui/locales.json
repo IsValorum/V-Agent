@@ -44548,5 +44548,50 @@
     "th": "เพิ่มโปรไฟล์ใหม่",
     "tr": "Yeni profil ekle",
     "ar": "إضافة ملف تعريف جديد"
+  },
+  "Hay cambios sin aplicar. Recarga el modelo para aplicarlos.": {
+    "en": "There are unapplied changes. Reload the model to apply them.",
+    "pt": "Há alterações não aplicadas. Recarregue o modelo para aplicá-las.",
+    "fr": "Des modifications ne sont pas appliquées. Rechargez le modèle pour les appliquer.",
+    "de": "Es gibt nicht angewendete Änderungen. Lade das Modell neu, um sie anzuwenden.",
+    "ja": "未適用の変更があります。適用するにはモデルを再読み込みしてください。",
+    "zh": "有未应用的更改。请重新加载模型以应用它们。",
+    "ko": "적용되지 않은 변경 사항이 있습니다. 적용하려면 모델을 다시 불러오세요.",
+    "hi": "कुछ बदलाव लागू नहीं हुए हैं। उन्हें लागू करने के लिए मॉडल को फिर से लोड करें।",
+    "id": "Ada perubahan yang belum diterapkan. Muat ulang model untuk menerapkannya.",
+    "vi": "Có thay đổi chưa được áp dụng. Hãy tải lại mô hình để áp dụng.",
+    "th": "มีการเปลี่ยนแปลงที่ยังไม่ได้นำไปใช้ โหลดโมเดลซ้ำเพื่อใช้งาน",
+    "tr": "Uygulanmamış değişiklikler var. Uygulamak için modeli yeniden yükleyin.",
+    "ar": "توجد تغييرات غير مطبّقة. أعد تحميل النموذج لتطبيقها."
+  },
+  "Ajustes guardados para la próxima carga.": {
+    "en": "Settings saved for the next load.",
+    "pt": "Ajustes salvos para o próximo carregamento.",
+    "fr": "Paramètres enregistrés pour le prochain chargement.",
+    "de": "Einstellungen für das nächste Laden gespeichert.",
+    "ja": "次回の読み込み用に設定を保存しました。",
+    "zh": "设置已保存，将在下次加载时生效。",
+    "ko": "다음 로드 시 적용되도록 설정이 저장되었습니다.",
+    "hi": "अगले लोड के लिए सेटिंग्स सहेजी गईं।",
+    "id": "Pengaturan disimpan untuk pemuatan berikutnya.",
+    "vi": "Đã lưu cài đặt cho lần tải tiếp theo.",
+    "th": "บันทึกการตั้งค่าสำหรับการโหลดครั้งถัดไปแล้ว",
+    "tr": "Ayarlar bir sonraki yükleme için kaydedildi.",
+    "ar": "تم حفظ الإعدادات للتحميل القادم."
+  },
+  "Guardando ajustes…": {
+    "en": "Saving settings…",
+    "pt": "Salvando ajustes…",
+    "fr": "Enregistrement des paramètres…",
+    "de": "Einstellungen werden gespeichert…",
+    "ja": "設定を保存しています…",
+    "zh": "正在保存设置…",
+    "ko": "설정 저장 중…",
+    "hi": "सेटिंग्स सहेजी जा रही हैं…",
+    "id": "Menyimpan pengaturan…",
+    "vi": "Đang lưu cài đặt…",
+    "th": "กำลังบันทึกการตั้งค่า…",
+    "tr": "Ayarlar kaydediliyor…",
+    "ar": "جارٍ حفظ الإعدادات…"
   }
 }

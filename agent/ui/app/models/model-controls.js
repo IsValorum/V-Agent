@@ -197,7 +197,7 @@ async function unloadModel() {
     if(busy){stopGeneration();const deadline=Date.now()+9000;while(busy&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));if(busy)throw new Error(uiText('La respuesta todavía se está deteniendo. Inténtalo de nuevo.'));}
     button.textContent=uiText('Expulsando…');
     const result=await requestJSON('/api/unload',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(130000)});
-    setLoadedModel(null);if(typeof result.engine_online==='boolean')setEngineState(result.engine_online);
+    setLoadedModel(null);clearModelReloadNeeded();if(typeof result.engine_online==='boolean')setEngineState(result.engine_online);
     await loadModels();
     const msg=activeEngine==='api'?'Modelo desconectado. Selecciona otro y pulsa Usar modelo.':'Modelo expulsado. Selecciona otro y pulsa Cargar modelo.';
     $('#modelStatus').textContent=uiText(msg);note(uiText(activeEngine==='api'?'Modelo desconectado.':'Modelo expulsado.'));
@@ -226,6 +226,7 @@ async function loadModel() {
     const actual=result.loaded_model||result.model?.id;
     if(actual!==selected)throw new Error(uiText('El motor no confirmó el modelo seleccionado.'));
     pendingModelContexts.delete(selected);
+    clearModelReloadNeeded(selected);
     updatePreparation(result.preparation);setEngineState(true);setLoadedModel(actual,true,result.context??null);await loadModels();$('#modelStatus').textContent=result.preparation?.mode==='on_demand'?uiText(result.preparation.message):uiText('Modelo listo.');note(result.preparation?.mode==='on_demand'?'Modelo cargado con lectura bajo demanda.':'Modelo listo.');
     pintarPlantilla(result.template);
     if(result.notice)note(uiText(result.notice));
@@ -309,10 +310,11 @@ async function saveDraftSettings(reload=false) {
 }
 $('#draftSource').onchange=()=>{
   $('#draftTokens').value=$('#draftSource').value?($('#draftTokens').value==='0'?'2':$('#draftTokens').value):'0';
+  markModelReloadNeeded();
   saveDraftSettings();
 };
-$('#draftTokens').onchange=()=>saveDraftSettings();
-$('#draftReload').onclick=()=>saveDraftSettings(true);
+$('#draftTokens').onchange=()=>{markModelReloadNeeded();saveDraftSettings();};
+$('#draftReload').onclick=()=>applyAndReloadModel();
 $('#draftBrowse').onclick=async()=>{
   if(busy||engineBusy||draftSaving)return;
   const model=$('#model').value;
@@ -322,6 +324,7 @@ $('#draftBrowse').onclick=async()=>{
     const select=$('#draftSource');
     if(![...select.options].some(option=>option.value===result.path))select.add(new Option(result.path.split(/[\\/]/).pop(),result.path));
     select.value=result.path;$('#draftTokens').value='2';
+    markModelReloadNeeded();
     await saveDraftSettings();
   }catch(error){$('#draftStatus').textContent=error.message;}
 };
@@ -354,40 +357,143 @@ function syncContextSelection() {
   $('#ctxTarget').textContent = model ? modelNames[model] || model : uiText('Selecciona un modelo.');
   $('#ctxStatus').textContent = pendingModelContexts.has(model) && loadedModel!==model?'Se aplicará al cargar este modelo.':'';
   updateContextSlider();
+  syncModelReloadBanners();
 }
+const pendingModelReload = new Set();
+function ensureReloadBanner(id, host) {
+  let banner = document.getElementById(id);
+  if (!banner && host) {
+    banner = document.createElement('div');
+    banner.id = id;
+    banner.className = 'model-reload-banner';
+    banner.setAttribute('role', 'alert');
+    banner.hidden = true;
+    banner.innerHTML = '<span class="model-reload-text"></span><button type="button" class="model-reload-btn"></button>';
+    banner.querySelector('.model-reload-btn').onclick = () => applyAndReloadModel();
+    host.prepend(banner);
+  }
+  return banner;
+}
+function modelHasPendingReload(model = $('#model')?.value) {
+  if (!model || loadedModel !== model || activeEngine === 'api') return false;
+  return Boolean(
+    pendingModelReload.has(model)
+    || pendingModelContexts.has(model)
+    || modelDrafts[model]?.pending
+    || (typeof visionDirty === 'boolean' && visionDirty)
+  );
+}
+function syncModelReloadBanners() {
+  const model = $('#model')?.value;
+  const show = modelHasPendingReload(model);
+  const disabled = Boolean(busy || engineBusy || draftSaving || !model);
+  const text = uiText('Hay cambios sin aplicar. Recarga el modelo para aplicarlos.');
+  const btnLabel = uiText('Aplicar y recargar');
+  const pairs = [
+    ['modelReloadBanner', document.getElementById('controls-model')],
+    ['engineOptionsReloadBanner', document.getElementById('engineOptions')],
+  ];
+  for (const [id, host] of pairs) {
+    const banner = ensureReloadBanner(id, host);
+    if (!banner) continue;
+    banner.hidden = !show;
+    banner.querySelector('.model-reload-text').textContent = text;
+    const btn = banner.querySelector('.model-reload-btn');
+    btn.textContent = btnLabel;
+    btn.disabled = disabled;
+  }
+}
+function markModelReloadNeeded(model = $('#model')?.value) {
+  if (model && loadedModel === model && activeEngine !== 'api') pendingModelReload.add(model);
+  syncModelReloadBanners();
+}
+function clearModelReloadNeeded(model = null) {
+  if (model) pendingModelReload.delete(model);
+  else pendingModelReload.clear();
+  syncModelReloadBanners();
+}
+window.markModelReloadNeeded = markModelReloadNeeded;
+window.syncModelReloadBanners = syncModelReloadBanners;
+window.applyAndReloadModel = applyAndReloadModel;
+
+async function applyAndReloadModel() {
+  const model = $('#model').value;
+  if (busy || engineBusy || draftSaving || !model) return;
+  const isLoaded = loadedModel === model;
+  const status = $('#ctxStatus');
+  if (status) status.textContent = isLoaded ? uiText('Aplicando y recargando el modelo…') : uiText('Guardando ajustes…');
+  try {
+    // 1. Flush all model preferences (context, KV cache, load settings, engine options, profiles, llama/rust draft)
+    queueModelPreferences();
+    await flushModelPreferences();
+    // 2. Save pending Vision / mmproj edits if modified
+    if (typeof visionDirty === 'boolean' && visionDirty && $('#visionSettings')) {
+      const vRes = await requestJSON('/api/models/vision', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model, enabled: $('#visionEnabled').checked, mmproj: $('#visionPath').value, encoder: $('#visionEncoder').value})
+      });
+      modelVision[model] = vRes.vision;
+      visionDirty = false;
+      syncVisionSettings();
+    }
+    // 3. Save Strata MTP / draft selection (without separate partial reload)
+    const draftBox = document.getElementById('draftSettings');
+    if (draftBox && !draftBox.hidden && $('#draftSource') && $('#draftTokens')) {
+      const dRes = await requestJSON('/api/models/draft', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model, source: $('#draftSource').value, tokens: Number($('#draftTokens').value), reload: false}),
+        signal: AbortSignal.timeout(15000)
+      });
+      modelDrafts[model] = {...dRes.draft, pending: dRes.pending};
+    }
+    // 4. Persist context explicitly to backend config (even if not loaded yet)
+    const tokens = $('#ctxInput')?.valueAsNumber;
+    if (!isLoaded) {
+      if (Number.isFinite(tokens) && tokens > 0) {
+        await requestJSON('/api/context', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({tokens, model})
+        });
+      }
+      pendingModelContexts.delete(model);
+      clearModelReloadNeeded(model);
+      await loadModels();
+      if (status) status.textContent = uiText('Ajustes guardados para la próxima carga.');
+      note(uiText('Ajustes guardados para la próxima carga.'));
+      return;
+    }
+    // 5. Full clean unload + load so EVERY changed parameter (context, KV, MTP, mmproj, engine options) applies together
+    modelStateRevision++;
+    setEngineBusy(true);
+    try {
+      await requestJSON('/api/unload', {method: 'POST'});
+      setLoadedModel(null);
+    } finally {
+      modelStateRevision++;
+      setEngineBusy(false);
+    }
+    await loadModel();
+    pendingModelContexts.delete(model);
+    clearModelReloadNeeded(model);
+    if (status) status.textContent = uiText('Contexto aplicado.');
+  } catch (error) {
+    if (status) status.textContent = uiText('Error: ') + error.message;
+    note(uiText('Error: ') + error.message);
+    await loadModels();
+  } finally {
+    syncModelReloadBanners();
+    pollStats();
+  }
+}
+
 $('#ctxInput').addEventListener('input', () => {
   const model=$('#model').value;
-  if(model){pendingModelContexts.set(model,$('#ctxInput').valueAsNumber);queueModelPreferences();}
+  if(model){pendingModelContexts.set(model,$('#ctxInput').valueAsNumber);queueModelPreferences();markModelReloadNeeded(model);}
   if(model&&loadedModel!==model)$('#ctxStatus').textContent='Se aplicará al cargar este modelo.';
   updateContextSlider();
   if(model&&loadedModel===model)$('#ctxStatus').textContent=uiText('Pulsa Aplicar y recargar para usarlo ahora.');updateControls();
 });
-$('#ctxApply').onclick = async () => {
-  const model = $('#model').value;
-  if (busy || engineBusy || !model) return;
-  const tokens = $('#ctxInput').valueAsNumber;
-  const status = $('#ctxStatus');
-  modelStateRevision++;
-  setEngineBusy(true);
-  status.textContent = loadedModel === model ? uiText('Aplicando y recargando el modelo…') : uiText('Guardando contexto…');
-  try {
-    queueModelPreferences();await flushModelPreferences();
-    const result = await requestJSON('/api/context', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({tokens, model})
-    });
-    pendingModelContexts.delete(model);
-    if(result.reloaded)contextCapacity=result.context;
-    await loadModels();
-    status.textContent = result.reloaded ? uiText('Contexto aplicado.') : uiText('Guardado para la próxima carga.');
-  } catch (error) {
-    status.textContent = uiText('Error: ') + error.message;
-  } finally {
-    modelStateRevision++;
-    setEngineBusy(false);
-    pollStats();
-  }
-};
+$('#ctxApply').onclick = () => applyAndReloadModel();
 
 /* ---------- estadísticas ---------- */
 let contextCapacity=null;

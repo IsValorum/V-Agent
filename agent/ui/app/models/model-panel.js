@@ -59,7 +59,7 @@ function setupModelWindow(){
   for(const pane of [context,response]){pane.hidden=false;delete pane.dataset.controlsPane;}
   const cache=$('#kvSettings');
   load.append(context,$('#draftSettings'));generation.append(response);
-  cache.querySelector('#kvCache').onchange=()=>{queueModelPreferences();syncKVSettings();};
+  cache.querySelector('#kvCache').onchange=()=>{queueModelPreferences();syncKVSettings();window.markModelReloadNeeded?.();};
   // Sampling is for those who want it: the profile above already sets it, so it starts folded.
   const samplingGroup=response.querySelector('details');samplingGroup.open=false;
   const notice=document.createElement('div');notice.id='creatorNotice';notice.setAttribute('role','status');
@@ -225,6 +225,7 @@ window.refreshModelPanelTranslations=()=>{
   if(memory&&headline){const text=(headline.textContent||'').trim();memory.textContent=text?uiText('Memoria')+' '+text:'';}
   syncKVSettings();
   updateCreatorNotice();
+  window.syncModelReloadBanners?.();
 };
 function queueModelPreferences(){
   const id=$('#model').value;if(!id)return;

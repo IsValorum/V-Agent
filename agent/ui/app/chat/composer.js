@@ -545,13 +545,13 @@ async function generateResponse(replaceIndex=null) {
   // Smooth text: what one batch brings is drawn over the next frames instead of all at once. Never slower than
   // the engine: every frame draws at least the speed text is arriving at (measured), plus dt/REVEAL_LAG of what
   // is still hidden, so the text stays under REVEAL_LAG ms behind and a pause or the end is caught up at once.
-  const REVEAL_LAG = 50, reveals = new Map();
+  const REVEAL_LAG = 110, reveals = new Map();
   let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   try { revealOn = revealOn && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
   function revealed(key, text){
     const following = typeof followStream === 'undefined' || followStream;
     const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
-    if (!revealOn || streamComplete || !following || scrolling) { reveals.delete(key); return text; }
+    if (!revealOn || streamComplete || (!following && !key.startsWith('think')) || scrolling) { reveals.delete(key); return text; }
     const now = performance.now();
     let r = reveals.get(key);
     // A block opened late (reasoning shown after it was written) appears whole; only new text is revealed.
@@ -588,7 +588,7 @@ async function generateResponse(replaceIndex=null) {
     const now = performance.now();
     const following = typeof followStream === 'undefined' || followStream;
     const scrollWait = typeof userScrollingUntil === 'number' && now < userScrollingUntil ? Math.ceil(userScrollingUntil - now) + 16 : 0;
-    const minInterval = !following ? 320 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : 48);
+    const minInterval = !following ? 320 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : (revealOn ? 16 : 48));
     const delay = Math.max(scrollWait, minInterval - (now - lastPaint));
     paintTimer = setTimeout(() => {
       paintTimer = 0;

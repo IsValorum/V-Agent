@@ -25,6 +25,10 @@ def available_shells():
     return shells
 
 
+def default_shell():
+    return available_shells()[0]
+
+
 class Console:
     def __init__(self, tab_id='t1', title=None):
         self.tab_id = tab_id
@@ -78,7 +82,7 @@ class Console:
                 'exit_code': self.exit_code,
                 'duration_ms': self.duration_ms,
                 'run_text': self.run_output[-200000:],
-                'shell': self.shell or 'powershell',
+                'shell': self.shell or default_shell(),
                 'cwd': self.workspace,
                 'session': self.session_id,
                 'seq': self.seq,
@@ -266,7 +270,8 @@ class Console:
         self._bump()
         return process, reader
 
-    def warm(self, shell, cwd):
+    def warm(self, shell=None, cwd=None):
+        shell = shell or default_shell()
         """Pre-start the interactive shell session when the Console window opens so the first command is instant."""
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
@@ -286,7 +291,8 @@ class Console:
                 self._start_session(shell, cwd)
             return self.snapshot()
 
-    def restart(self, shell, cwd):
+    def restart(self, shell=None, cwd=None):
+        shell = shell or default_shell()
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
         with self.lock:
@@ -334,6 +340,7 @@ class Console:
     def start(self, command, shell, cwd):
         if not isinstance(command, str) or not command.strip() or len(command) > 16000:
             raise ValueError('Enter a command (maximum 16000 characters).')
+        shell = shell or default_shell()
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
         if command.strip().lower() in ('cls', 'clear'):
@@ -374,24 +381,21 @@ class Console:
                 if shell in ('powershell', 'pwsh'):
                     tail = ('Write-Output (' + _ps_quote(self.sentinel)
                             + " + '|' + [string]$__val_ok + '|' + [string]$__val_code + '|' + (Get-Location).Path)")
-                    # Windows PowerShell 5.1 buffers stdin in OEM codepage on -Command -;
-                    # base64-encoding non-ASCII commands guarantees exact UTF-8 (ñ, accents, etc.) in the same scope.
-                    if not command.isascii():
-                        b64 = base64.b64encode(command.encode('utf-8')).decode('ascii')
-                        run_expr = f"Invoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"
-                        script = '$global:LASTEXITCODE=$null; ' + run_expr + '; $__val_ok=$?; $__val_code=$LASTEXITCODE; ' + tail + '\n'
-                    elif single_line:
-                        # Single line leaves stdin empty while the command runs so interactive programs can read send_input().
-                        script = '$global:LASTEXITCODE=$null; ' + command + '; $__val_ok=$?; $__val_code=$LASTEXITCODE; ' + tail + '\n'
-                    else:
-                        script = ('$global:LASTEXITCODE=$null\n' + command + '\n'
-                                  '$__val_ok=$?\n$__val_code=$LASTEXITCODE\n' + tail + '\n')
+                    # Base64 + Invoke-Expression keeps exact UTF-8 on PowerShell 5.1, leaves stdin free for
+                    # interactive programs (single line), runs in the same scope (cd/vars persist), and catches
+                    # ParserError (e.g. '&&' in PS 5.1) so the sentinel ALWAYS prints immediately instead of timing out.
+                    b64 = base64.b64encode(command.encode('utf-8')).decode('ascii')
+                    script = (
+                        "$global:LASTEXITCODE=$null; $__val_ok=$true; "
+                        f"try {{ Invoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}'))); $__val_ok=$? }} "
+                        "catch { Write-Output ($_.ToString()); $__val_ok=$false }; "
+                        "$__val_code=$LASTEXITCODE; " + tail + '\n'
+                    )
                     self.proc.stdin.write(script.encode('utf8'))
                 else:
-                    if single_line:
-                        script = command + ' & echo ' + self.sentinel + '^|!errorlevel!^|!CD!\n'
-                    else:
-                        script = (command + '\n' + 'echo ' + self.sentinel + '^|!errorlevel!^|!CD!\n')
+                    # Keep the CMD sentinel on its own line so parenthesized blocks like `if (...) else (...)`
+                    # never swallow or break the `& echo` suffix.
+                    script = command + '\necho ' + self.sentinel + '^|!errorlevel!^|!CD!\n'
                     self.proc.stdin.write(script.encode('utf8'))
                 self.proc.stdin.flush()
             except OSError:
@@ -544,7 +548,8 @@ class ConsoleHub:
             data['hub_seq'] = self.seq
         return data
 
-    def new_tab(self, shell='powershell', cwd=None, title=None):
+    def new_tab(self, shell=None, cwd=None, title=None):
+        shell = shell or default_shell()
         with self.lock:
             if len(self.order) >= MAX_TABS:
                 raise ValueError(f'Máximo {MAX_TABS} pestañas de consola.')

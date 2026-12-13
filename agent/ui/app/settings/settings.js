@@ -461,15 +461,15 @@ function setupVisionSettings(container){
   container.append(section);
   HELP.visionConfig=['Visión y mmproj','El mmproj convierte imágenes para el modelo y debe ser compatible con él. Se guarda por modelo. Activarlo se aplica en la próxima carga manual; elegir un archivo no carga nada. El codificador trabaja en CPU cuando adjuntas una imagen.'];
   const help=helpButton('visionConfig');section.querySelector('summary').append(help);help.onclick=event=>{event.preventDefault();event.stopPropagation();if(helpPinned&&helpAnchor===help)hideHelp();else showHelp(help,true);};
-  for(const id of ['visionEnabled','visionPath','visionEncoder'])$('#'+id).addEventListener('input',()=>visionDirty=true);
+  for(const id of ['visionEnabled','visionPath','visionEncoder'])$('#'+id).addEventListener('input',()=>{visionDirty=true;window.markModelReloadNeeded?.();});
   for(const [button,kind,input] of [['browseVision','mmproj','visionPath'],['browseEncoder','encoder','visionEncoder']])$('#'+button).onclick=async()=>{
     const model=$('#model').value;$('#'+button).disabled=true;
-    try{const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});if(result.path&&model===$('#model').value){$('#'+input).value=result.path;visionDirty=true;}}
+    try{const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});if(result.path&&model===$('#model').value){$('#'+input).value=result.path;visionDirty=true;window.markModelReloadNeeded?.();}}
     catch(error){$('#visionStatus').textContent=error.message;}finally{$('#'+button).disabled=false;}
   };
   $('#saveVision').onclick=async()=>{
     if(busy||engineBusy)return;const model=$('#model').value;$('#saveVision').disabled=true;
-    try{const result=await requestJSON('/api/models/vision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value})});modelVision[model]=result.vision;visionDirty=false;syncVisionSettings();$('#visionStatus').textContent='Guardado por modelo. Se aplicará en la próxima carga manual.';}
+    try{const result=await requestJSON('/api/models/vision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value})});modelVision[model]=result.vision;visionDirty=false;window.markModelReloadNeeded?.(model);syncVisionSettings();$('#visionStatus').textContent='Guardado por modelo. Se aplicará en la próxima carga manual.';}
     catch(error){$('#visionStatus').textContent=error.message;}finally{$('#saveVision').disabled=false;}
   };
 }

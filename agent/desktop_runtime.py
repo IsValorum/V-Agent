@@ -1180,7 +1180,7 @@ def install(a):
                     elif action=='input':result=console.send_input(body.get('text',''),tab_id)
                     elif action=='new_tab':
                         cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else None
-                        result=console.new_tab(body.get('shell','powershell'),cwd,body.get('title'))
+                        result=console.new_tab(body.get('shell') or None,cwd,body.get('title'))
                     elif action=='select_tab':result=console.select_tab(tab_id)
                     elif action=='rename_tab':result=console.rename_tab(tab_id,body.get('title'))
                     elif action=='close_tab':result=console.close_tab(tab_id)
@@ -1190,9 +1190,10 @@ def install(a):
                     elif action in ('run','warm','restart'):
                         if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
                         cwd=_resolve_cwd()
-                        if action=='warm':result=console.warm(body.get('shell','powershell'),cwd,tab_id)
-                        elif action=='restart':result=console.restart(body.get('shell','powershell'),cwd,tab_id)
-                        else:result=console.start(body.get('command'),body.get('shell','powershell'),cwd,tab_id)
+                        shell=body.get('shell') or None
+                        if action=='warm':result=console.warm(shell,cwd,tab_id)
+                        elif action=='restart':result=console.restart(shell,cwd,tab_id)
+                        else:result=console.start(body.get('command'),shell,cwd,tab_id)
                     else:raise ValueError('Unknown console action.')
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})

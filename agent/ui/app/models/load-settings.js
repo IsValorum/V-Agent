@@ -39,6 +39,7 @@ function applyEngineProfileMode(mode){
     modelPreferences[prevModel]={...modelPreferences[prevModel],load:structuredClone(loadCurrent),engine:structuredClone(engineCurrent),engine_profile:engineProfileMode};
   }
   queueModelPreferences();
+  window.markModelReloadNeeded?.();
   syncLoadSettings();
 }
 async function loadEngineProfiles(force=false){
@@ -100,7 +101,7 @@ function setupLoadSettings(){
       const all=key==='gpu_layers'&&['todas','all',uiText('Todas').toLowerCase()].includes(text);
       const value=all?999:automatic?((key==='checkpoints'||key==='gpu_layers')?-1:0):Number(text);const valid=Number.isSafeInteger(value);
       input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent=uiText('Escribe Auto o un número válido.');return;}
-      loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();syncLoadSettings();};
+      loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();window.markModelReloadNeeded?.();syncLoadSettings();};
     input.onblur=()=>{if(input.getAttribute('aria-invalid')!=='true')syncLoadSettings(false);};
   }
   const draft=document.createElement('div');draft.id='modelDraftSettings';draft.className='draft-speculative';
@@ -117,7 +118,7 @@ function setupLoadSettings(){
   const saveDraftPreference=()=>{
     const id=document.getElementById('model')?.value;
     if(id)modelPreferences[id]={...modelPreferences[id],draft:structuredClone(draftCurrent)};
-    queueModelPreferences();syncLoadSettings();requestMemoryEstimate(true);
+    queueModelPreferences();window.markModelReloadNeeded?.();syncLoadSettings();requestMemoryEstimate(true);
   };
   const draftChanged=()=>{
     const type=String(document.getElementById('llamaDraftType').value||'').trim().toLowerCase()||'auto';
@@ -446,6 +447,7 @@ function engineOptionSet(option,value){
   box.dataset.signature=JSON.stringify([activeEngine,model,engineProfileMode,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
   queueModelPreferences();
   syncEngineOptionsButton();
+  window.markModelReloadNeeded?.();
   document.getElementById('engineOptionsStatus').textContent=uiText('Se aplicará en la próxima carga del modelo.');
 }
 function renderEngineOptions(){

@@ -302,7 +302,7 @@ def _falla(info, mensaje, texto=None):
 
 def _powershell(texto, info):
     """El analizador de PowerShell viene con Windows: se usa sin ejecutar nada del script."""
-    exe = shutil.which('powershell') or shutil.which('pwsh')
+    exe = shutil.which('pwsh') or shutil.which('powershell')
     if not exe:
         return {'ok':None,'checked':False,'errores':[],'avisos':['PowerShell is not available.'],'info':info}
     with tempfile.TemporaryDirectory(prefix='val-ps-') as folder:

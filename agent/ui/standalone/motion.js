@@ -75,6 +75,7 @@
   document.addEventListener('toggle',event=>{
     const details=event.target;
     if(!(details instanceof HTMLDetailsElement)||!details.open||!pressed)return;
+    if(details.matches('details.think[data-streaming="true"]')){pressed=null;return;}
     if(pressed.summary.parentElement!==details||performance.now()-pressed.at>1500)return;
     pressed=null;
     const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
