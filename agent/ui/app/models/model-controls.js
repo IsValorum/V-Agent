@@ -523,7 +523,7 @@ async function pollLiveContext(generation){
       if(generation.contextSeen&&!(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil))raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
     }
   }catch{}
-  finally{if(activeGeneration===generation&&!generation.stopped&&!generation.contextDone)generation.contextTimer=setTimeout(()=>pollLiveContext(generation),350);}
+  finally{if(activeGeneration===generation&&!generation.stopped&&!generation.contextDone)generation.contextTimer=setTimeout(()=>pollLiveContext(generation),900);}
 }
 function formatTokens(value) {return Math.round(value).toLocaleString(window.VALI18n?.locale||'es-ES');}
 function syncContextMeter() {
@@ -564,7 +564,7 @@ function updateContextMeter(usage) {
 }
 
 function renderHardwareStats(s) {
-  lastHardwareState=s;renderSystemMetrics(s);
+  lastHardwareState=s;if(!$('#drawer')?.classList.contains('closed'))renderSystemMetrics(s);
   const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
   const g=s?.gpu||{}, ram=s?.ram||{}, live=s?.live||{}, last=s?.last||{}, ex=s?.expert||{}, disk=s?.disk||{};
   const active=!!s?.loaded&&['reading','generating','decoding'].includes(live.state);
@@ -599,7 +599,8 @@ function renderHardwareStats(s) {
   $('#st-hit').textContent=number(last.hit)===null?uiText('No disponible'):Math.round(Math.min(1,last.hit)*100)+'%';
   // Expert cache rows only mean something on engines that report them (Strata): hide them otherwise.
   for(const id of ['st-cache','st-hit']){const row=$('#'+id).closest('div');if(row)row.hidden=$('#'+id).textContent===uiText('No disponible');}
-  document.title=(active&&dec!==null?Math.round(dec)+' t/s · ':'')+'V-Agent';
+  const nextTitle=(active&&dec!==null?Math.round(dec)+' t/s · ':'')+'V-Agent';
+  if(document.title!==nextTitle)document.title=nextTitle;
 }
 
 let statsPending = false, statsStream = null, statsStreamOk = false, statsRaf = 0, pendingStatsSnap = null;

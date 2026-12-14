@@ -588,7 +588,7 @@ async function generateResponse(replaceIndex=null) {
     const now = performance.now();
     const following = typeof followStream === 'undefined' || followStream;
     const scrollWait = typeof userScrollingUntil === 'number' && now < userScrollingUntil ? Math.ceil(userScrollingUntil - now) + 16 : 0;
-    const minInterval = !following ? 320 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : (revealOn ? 16 : 48));
+    const minInterval = !following ? 900 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : (revealOn ? 16 : 48));
     const delay = Math.max(scrollWait, minInterval - (now - lastPaint));
     paintTimer = setTimeout(() => {
       paintTimer = 0;
@@ -596,6 +596,7 @@ async function generateResponse(replaceIndex=null) {
       paintFrame = requestAnimationFrame(paintStream);
     }, Math.max(0, delay));
   }
+  onFollowResumed = () => { if (activeGeneration === generation) queuePaint(); };
   think.addEventListener('toggle', () => { if (think.open && activeGeneration===generation) queuePaint(); });
   try {
     await flushSessionSaves();
@@ -618,7 +619,7 @@ async function generateResponse(replaceIndex=null) {
     function applyStreamTelemetry(tel){
       if(!tel||typeof tel!=='object')return;
       const now = performance.now();
-      if ((typeof userScrollingUntil === 'number' && now < userScrollingUntil) || now - lastTelemetryPaint < 250) return;
+      if ((typeof userScrollingUntil === 'number' && now < userScrollingUntil) || now - lastTelemetryPaint < 500) return;
       lastTelemetryPaint = now;
       const num=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
       const liveRates={};

@@ -101,9 +101,8 @@
 /* Qoder-like clean conversation: the text owns a solid canvas, not a glass card. */
 #chatwrap{background:var(--bg)!important;background-image:none!important;}
 #chatwrap .topbar{background:var(--bg)!important;border-bottom:3px double var(--double-line)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
-#chat{contain:layout paint;overflow-x:clip;padding-top:20px;}
+#chat{contain:layout paint;overflow-x:clip;padding-top:20px;will-change:scroll-position;}
 #chat .msg{margin:0 0 22px;gap:6px;contain:layout style;}
-#chat>.msg:not(:last-child):not([data-generating=true]){content-visibility:auto;contain-intrinsic-size:auto 120px;}
 #chat .msg::before{display:none!important;}
 #chat .msg.assistant>[hidden],#chat .msg.assistant>.bubble:empty{display:none!important;}
 #chat .msg.assistant>.bubble.stream-status{font-size:12px;line-height:1.5;color:var(--muted);padding:2px 0;}

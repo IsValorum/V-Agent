@@ -117,7 +117,7 @@
 .transfer-row.is-registered input[type=checkbox]{cursor:not-allowed;}
 .transfer-move-btn{flex:0 0 auto;padding:4px 9px;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--border));border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--text);font:11px/1.3 var(--ui-font);font-weight:600;cursor:pointer;}
 .transfer-move-btn:hover,.transfer-move-btn:focus-visible{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 24%,var(--panel));}
-#apiConnectionEditor>.api-form-grid,.api-extra>.api-extra-grid,#remoteModelInfo>details>:not(summary),.maya-disclosure>:not(summary),.maya-env-box>:not(summary){padding:10px 11px;}
+#apiConnectionEditor>.api-form-grid,.api-extra>.api-extra-grid,#remoteModelInfo>details>:not(summary),#modelEngineOptions>:not(summary),.maya-disclosure>:not(summary),.maya-env-box>:not(summary){padding:10px 11px;}
 #apiConnectionEditor>.api-extra{margin:0 11px 11px;}
 .api-extra>p.mini{padding:0 11px 10px;margin:0;}
 #remoteModelInfo>details>button{margin:0 6px 10px 11px;}

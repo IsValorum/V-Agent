@@ -89,7 +89,6 @@
 #drawer #controls-tools #mcpConnections>summary {font-size:11px;padding:7px 0;}
 #drawer #mcpTokens {margin:4px 0!important;}
 #drawer .mode-toggle {margin-top:0;}
-#drawer #settings-layout>.settings-group:first-child {border-top:0;}
 #drawer .theme-actions {gap:5px;}
 #drawer .theme-actions button {font-size:10px;padding:5px 7px;}
 #composerAddMenu {position:fixed;inset:auto;margin:0;width:222px;padding:5px;max-height:calc(100dvh - 24px);overflow-y:auto;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:11px;}

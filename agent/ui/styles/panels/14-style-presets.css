@@ -139,6 +139,11 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
 }
+:root[data-ui-style=liquid] #chatwrap[data-generating="true"] :is(.compose-surface,#projectBtn,#agentModeSegments,.topbar .icon-btn){
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
+}
 :root[data-ui-style=liquid] .seg-pill{
   background:var(--liquid-pill-active)!important;
   -webkit-backdrop-filter:none!important;

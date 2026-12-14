@@ -49,9 +49,16 @@
 #drawer .settings-data{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
 #drawer #userGuide{display:inline-flex;align-items:center;min-height:32px;padding:6px 12px;font-size:12.5px;border-radius:var(--control-radius,9px);}
 #drawer .setting-row{min-height:36px;padding:7px 0;gap:12px;}
-#drawer .settings-group{margin:10px 0;border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));padding:0 12px;background:var(--redesign-card-bg);}
-#drawer .settings-group>summary{padding:11px 0;font-weight:600;}
-#drawer .group-body{padding:2px 0 12px;}
+.settings-group:not(.maya-disclosure){margin:10px 0;border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));padding:0 14px;background:var(--redesign-card-bg);box-sizing:border-box;min-width:0;}
+.settings-group:not(.maya-disclosure)>summary{padding:10px 0;font-weight:600;min-width:0;}
+.settings-group:not(.maya-disclosure)>.group-body{padding:2px 0 12px;min-width:0;}
+.settings-group:not(.maya-disclosure)[open]:not(:has(>.group-body)){padding-bottom:12px;}
+.settings-group.load-section{padding:12px 14px;}
+#drawer .settings-group>summary{padding:11px 0;}
+#composerControls .settings-group:not(.maya-disclosure)>summary{padding:10px 0;font-size:12.5px;}
+#composerControls .row,#drawer .row,.settings-group .row,.setting-row{min-width:0;max-width:100%;box-sizing:border-box;}
+#composerControls .model-grid .row>.field-label,#composerControls .model-grid .row>label{min-width:0;overflow-wrap:break-word;}
+#composerControls .model-grid .row>input[type=range]{min-width:60px;flex:1 1 80px;}
 
 /* Composer Inspector (#composerControls: Model, Response, Context) */
 #composerControls,#composerControls[data-pane="tools"]{
@@ -74,13 +81,13 @@
 #composerControls .context-block .context-setting #ctxValue{font-size:16px;font-weight:600;}
 #composerControls .context-ticks{font-size:10.5px;margin-top:4px;}
 #composerControls .context-block #kvSettings{margin-top:10px;padding-top:10px;border-top:1px solid var(--soft-line,var(--border));}
-#composerControls .context-block #modelMemoryEstimate{margin:10px 0 0;padding-top:2px;border-top:1px solid var(--soft-line,var(--border));}
-#composerControls .context-block #modelMemoryEstimate>summary{padding:8px 0 4px;font-size:12px;font-weight:500;color:var(--muted);}
+#composerControls .context-block #modelMemoryEstimate{margin:10px 0 0;padding:0 14px;border:1px solid var(--soft-line,var(--border));border-radius:var(--control-radius,12px);box-sizing:border-box;}
+#composerControls .context-block #modelMemoryEstimate>summary{padding:9px 0;font-size:12px;font-weight:500;color:var(--muted);gap:8px;}
 #composerControls .context-block #modelMemoryEstimate>summary:hover,
 #composerControls .context-block #modelMemoryEstimate[open]>summary{color:var(--text);}
 #composerControls .context-block #modelMemoryEstimate #memoryHeadline{margin-inline-start:auto;color:var(--muted);}
 #composerControls .context-block #modelMemoryEstimate>summary::after{margin-inline-start:4px;}
-#composerControls .context-block #modelMemoryEstimate .memory-estimate-body{padding:6px 0 4px;font-size:11.5px;}
+#composerControls .context-block #modelMemoryEstimate .memory-estimate-body{padding:4px 0 10px;font-size:11.5px;}
 #composerControls .context-block #modelMemoryEstimate .memory-total{margin-bottom:8px;}
 #composerControls .context-block #modelMemoryEstimate .memory-detail{font-size:11.5px;margin:4px 0;color:var(--text);opacity:.86;}
 #composerControls .context-block #modelMemoryEstimate .memory-estimate-body details summary{font-size:11px;color:var(--muted);cursor:pointer;}
@@ -100,10 +107,12 @@
 
 /* Tools & MCP Window (#toolsWindow) & Models Hub (#modelsWindow) & Console */
 #toolsWindow .fw-body{padding:12px 16px 16px;gap:10px;}
-#toolsWindow .tool-group{
+#toolsWindow .tool-group,
+#drawer #controls-tools .tool-group,
+#composerControls .tool-group{
   padding:12px 14px;margin:8px 0;border-radius:var(--panel-radius,14px);
   border:1px solid var(--soft-line,var(--border));background:var(--redesign-card-bg);
-  gap:8px 12px;
+  gap:8px 12px;box-sizing:border-box;min-width:0;
 }
 #toolsWindow .tool-group .group-title,#toolsWindow .tool-group>h3{font-size:13px;font-weight:600;margin-bottom:2px;}
 #toolsWindow .tool-group>p{font-size:11.5px;line-height:1.5;}

@@ -2,9 +2,9 @@
 
 const chatView = $("#chat");
 let followStream = true, programScrollTop = null, selectingChat = false;
-let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0;
-function markUserScrolling(ms=240){userScrollingUntil=Math.max(userScrollingUntil,performance.now()+ms);}
-function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(240);if(direction<0)setFollow(false);}
+let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0,onFollowResumed=null;
+function markUserScrolling(ms=420){userScrollingUntil=Math.max(userScrollingUntil,performance.now()+ms);}
+function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(420);if(direction<0)setFollow(false);}
 chatView.dataset.follow = "true";
 function chatHasSelection(root=chatView) {
   const selection = window.getSelection();
@@ -12,29 +12,30 @@ function chatHasSelection(root=chatView) {
     (root.contains(selection.anchorNode) || root.contains(selection.focusNode)));
 }
 function nearBottom(chat) { return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40; }
-function syncFollowButton() {
+function syncFollowButton(knownDist=null) {
   const btn = $("#followBtn");
   if (!btn) return;
-  const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+  const dist = knownDist === null ? (chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight) : knownDist;
   const show = messages.length > 0 && (busy ? (!followStream && dist >= 40) : dist > 140);
   if (followBtnShown !== show) { followBtnShown = show; btn.classList.toggle("show", show); }
 }
-function setFollow(value) {
+function setFollow(value, knownDist=null) {
   const next = Boolean(value);
   if (followStream === next) return;
   followStream = next;
   chatView.dataset.follow = String(next);
-  syncFollowButton();
+  syncFollowButton(knownDist);
+  if (next && typeof onFollowResumed === 'function') onFollowResumed();
 }
 function scrollDown(force=false) {
   if (!force) {
     if (followStream && chatHasSelection()) setFollow(false);
-    if (selectingChat || !followStream) return;
+    if (selectingChat || !followStream || performance.now() < userScrollingUntil) return;
   }
   const target = chatView.scrollHeight - chatView.clientHeight;
   if (target <= 0 || Math.abs(chatView.scrollTop - target) < 1) return;
   chatView.scrollTop = target;
-  programScrollTop = chatView.scrollTop;
+  programScrollTop = target;
 }
 function scheduleTurnNav() {
   clearTimeout(turnNavTimer);
@@ -42,24 +43,26 @@ function scheduleTurnNav() {
     turnNavTimer = 0;
     if (performance.now() < userScrollingUntil) { scheduleTurnNav(); return; }
     syncTurnNav();
-  }, busy ? 220 : 80);
+  }, busy ? 280 : 80);
 }
 let scrollUiFrame = 0;
 chatView.addEventListener("scroll", () => {
-  const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 1;
+  const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 2;
   programScrollTop = null;
   if (snapped) return;
-  markUserScrolling(240);
-  if (chatHasSelection() || selectingChat) setFollow(false);
+  markUserScrolling(420);
+  if (selectingChat) setFollow(false);
   if (!scrollUiFrame) {
     scrollUiFrame = requestAnimationFrame(() => {
       scrollUiFrame = 0;
+      const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
       if (!(chatHasSelection() || selectingChat)) {
-        const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
-        if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true);
-        else if (dist > 120) setFollow(false);
+        if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true, dist);
+        else if (dist > 120) setFollow(false, dist);
+      } else {
+        setFollow(false, dist);
       }
-      syncFollowButton();
+      syncFollowButton(dist);
     });
   }
   scheduleTurnNav();

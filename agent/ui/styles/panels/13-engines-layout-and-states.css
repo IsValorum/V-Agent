@@ -3,7 +3,7 @@
 .maya-options,.maya-model-settings{display:grid;gap:8px;margin-top:8px;}
 .maya-options p,.maya-model-settings p{margin:0;}
 .maya-options p:empty,.maya-setup-size:empty{display:none;}
-.maya-disclosure-body{display:grid;gap:8px;padding:7px 0;}
+.maya-disclosure-body{display:grid;gap:8px;padding:10px 12px;}
 .maya-setup-grid,.maya-model-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;}
 .maya-setup-grid{grid-template-columns:1fr;}
 .maya-setup-grid label,.maya-field{display:grid;gap:4px;font-size:11px;color:var(--muted);min-width:0;}

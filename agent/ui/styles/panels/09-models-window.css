@@ -119,6 +119,7 @@
 .hub-job span{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .hub-job b{font-weight:500;color:var(--text);}
 .models-pane[data-pane=transfer]{flex-direction:column;overflow-y:auto;padding:14px 18px;gap:14px;}
+.transfer-block{padding:14px 16px;border:1px solid var(--soft-line,var(--border));border-radius:var(--panel-radius,14px);background:var(--redesign-card-bg);box-sizing:border-box;min-width:0;}
 .transfer-block h3{margin:0 0 4px;font-size:13.5px;}
 .transfer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
 .transfer-tools{display:flex;align-items:center;gap:12px;margin:10px 0 6px;}
@@ -136,7 +137,8 @@
 .transfer-size{font-size:11px;color:var(--muted);min-width:62px;text-align:end;}
 .transfer-export{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;}
 .transfer-export select{flex:1;min-width:200px;}
-.model-transfer .models-pane[data-pane=transfer]{display:flex;flex-direction:column;overflow:visible;padding:8px 0;gap:12px;}
+.model-transfer .models-pane[data-pane=transfer]{display:flex;flex-direction:column;overflow:visible;padding:10px 12px;gap:12px;}
+.model-transfer .transfer-block{padding:12px 14px;}
 .model-transfer .transfer-head,.model-transfer .transfer-tools{flex-wrap:wrap;gap:8px;}
 .model-transfer .transfer-export select{min-width:0;width:100%;}
 .model-transfer .transfer-row{min-width:0;gap:6px;}
