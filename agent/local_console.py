@@ -377,7 +377,6 @@ class Console:
             self._append('\n\x1b[1;36m' + label + target_cwd + '>\x1b[0m ' + command + '\n', to_run=False)
             self._bump()
             try:
-                single_line = '\n' not in command and '\r' not in command
                 if shell in ('powershell', 'pwsh'):
                     tail = ('Write-Output (' + _ps_quote(self.sentinel)
                             + " + '|' + [string]$__val_ok + '|' + [string]$__val_code + '|' + (Get-Location).Path)")
