@@ -70,7 +70,7 @@ function writeStorage(key, value) {
 }
 let savedSettings = readStorage(LS.set, {});
 if (!savedSettings || typeof savedSettings !== "object") savedSettings = {};
-let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', ...savedSettings,
+let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', learning: true, ...savedSettings,
   sampling: { ...DEF_SAMPLING, ...savedSettings.sampling }, functions: { ...DEF_FUNCS, ...savedSettings.functions } };
 // Reset earlier automatic profile permissions once; later checkbox choices persist.
 if(S.roundsVersion!==2){S.rounds=50;S.roundsVersion=2;}
@@ -80,6 +80,7 @@ if(S.functionsVersion!==2){S.functions={...DEF_FUNCS};S.functionsVersion=2;}
 // limite, el hueco que quede en el contexto. Un valor elegido a mano se respeta.
 if(S.samplingVersion!==1){if((S.sampling.max_tokens|0)===8192)S.sampling.max_tokens=0;S.samplingVersion=1;}
 S.functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,!!S.functions[key]]));
+S.learning=S.learning!==false;
 if (!S.pcAccessMode && (S.functions.console || S.functions.admin || S.functions.computer)) S.pcAccessMode = "full_pc";
 if (S.pcAccessMode === "full_pc" || S.pcAccessMode === "sandbox") pcAccess.mode = S.pcAccessMode;
 // Any level name a model's template uses; syncAgentControls fits it to the selected model.

@@ -85,7 +85,8 @@ def coste(mensajes, tools, tpath):
     tpl = _plantilla(tpath)
     try:
         from templates import formato_llamada
-        template_tools = [{'type':'function','function':t} for t in tools] if formato_llamada(tpath,native=True)=='gemma' else tools
+        flat = [t['function'] if isinstance(t, dict) and t.get('type') == 'function' and isinstance(t.get('function'), dict) else t for t in tools]
+        template_tools = [{'type':'function','function':t} for t in flat] if formato_llamada(tpath,native=True) in ('gemma','dsml') else flat
         con = tpl.render(mensajes, tools=template_tools, add_generation_prompt=True,
                          compact_tool_prompt=False, strata_native_tools=True, no_date=True, enable_thinking=False)
         sin = tpl.render(mensajes, tools=None, add_generation_prompt=True,

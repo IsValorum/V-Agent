@@ -30,6 +30,21 @@ class CatalogTests(unittest.TestCase):
     def test_replaced_file_invalidates_capabilities(self):
         self.assertFalse(catalog.inspect(self.file)['head']);fixture(self.file,True)
         self.assertTrue(catalog.inspect(self.file)['head'])
+    def test_corrupt_and_truncated_headers_raise_value_error(self):
+        cases = [
+            b'',
+            b'GGUF' + b'\x03\x00',
+            struct.pack('<IIQQ', 0x46554747, 3, 1, 0) + string('t') + struct.pack('<I', 99) + b'\0' * 64,
+            struct.pack('<IIQQ', 0x46554747, 3, 1, 1) + struct.pack('<Q', 1 << 40) + b'x' * 16,
+            struct.pack('<IIQQ', 0x46554747, 3, 1, 1) + string('k') + struct.pack('<I', 999) + b'\0' * 8,
+            struct.pack('<IIQQ', 0x46554747, 3, 1, 1) + string('k') + struct.pack('<IIQ', 9, 6, 10**12) + b'\0' * 8,
+        ]
+        for i, raw in enumerate(cases):
+            path = self.root / f'corrupt{i}.gguf'
+            path.write_bytes(raw)
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                GGUFFile(path)
+
     def test_corrupt_cache_recovers_from_file(self):
         catalog.inspect(self.file);catalog._memory.clear()
         next((self.root/'cache/gguf-catalog').glob('*.json')).write_text('{broken')

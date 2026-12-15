@@ -226,12 +226,10 @@ function conversationForModel(history) {
       // The rounds exactly as the engine saw them (text, reasoning and call ids): a local engine reuses
       // what it already read only up to the first change, and hybrid models nothing after it (issue #2).
       result.push(...structuredClone(message.model_turn));
-      // A file the user recovered by hand afterwards is not in the engine's rounds: tell the model about it.
-      (message.tool_trace||[]).forEach((call,index)=>{
-        const file=call.recovery?fileFromDraft(call):null;if(!file)return;
-        const id='history_'+messageIndex+'_'+index;
-        result.push({role:'assistant',content:'',tool_calls:[{id,type:'function',function:{name:'pc__fs_write',arguments:JSON.stringify({path:file.filename,content:file.content})}}]});
-        result.push({role:'tool',tool_call_id:id,content:String(call.recovery?.result??'')});
+      // A file the user recovered by hand afterwards is not in the engine's rounds: tell the model about it,
+      // with the same note model_history in conversation_codec.py writes.
+      (message.tool_trace||[]).forEach(call=>{
+        if(call.recovery)result.push({role:'assistant',content:'Manual file recovery: '+String(call.recovery.path??'')+' '+String(call.recovery.result??'')});
       });
       const final=message.model_final&&typeof message.model_final==='object'?message.model_final:null;
       const content=final?final.content||'':message.content||'',reasoning=final?final.reasoning_content||'':'';
@@ -241,14 +239,15 @@ function conversationForModel(history) {
     if(message.role==='assistant'){
       const groups=new Map();
       for(const [index,call] of (message.tool_trace||[]).entries()){
-        if(!call.recovery&&(call.executed!==true||!Object.hasOwn(call,'result')))continue;
+        if(call.recovery){result.push({role:'assistant',content:'Manual file recovery: '+String(call.recovery.path??'')+' '+String(call.recovery.result??'')});continue;}
+        if(call.executed!==true||!Object.hasOwn(call,'result'))continue;
         const round=call.round??index;
         if(!groups.has(round))groups.set(round,[]);
-        const file=call.recovery?fileFromDraft(call):null;
-        const args=file?{path:file.filename,content:file.content}:call.args;
-        if(!args||typeof args!=='object')continue;
-        groups.get(round).push({id:'history_'+messageIndex+'_'+index,name:call.recovery?'pc__fs_write':call.name,args,
-          text:call.recovery?.result??call.model_result??String(call.result??'')});
+        const rawArgs=call.args;
+        if(!rawArgs||typeof rawArgs!=='object')continue;
+        const args=Object.fromEntries(Object.entries(rawArgs).filter(([key])=>!key.startsWith('_pc_')));
+        groups.get(round).push({id:'history_'+messageIndex+'_'+index,name:call.name,args,
+          text:call.model_result??String(call.result??'')});
       }
       for(const calls of groups.values()){
         if(!calls.length)continue;
@@ -607,7 +606,7 @@ async function generateResponse(replaceIndex=null) {
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
     const activeSystemPrompt=window.VALSystemPrompts?.activeText?.()||'';
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:S.learning!==false,messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
     if(!response.ok){let data;try{data=await response.json();}catch{}throw new Error(data?.error||'Error HTTP '+response.status);}
     if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('El servidor no devolvió una respuesta de chat válida.');
     generation.runId=response.headers.get('X-Strata-Run-Id');

@@ -82,7 +82,10 @@ class GGUFFile:
         self.alignment = 32
         self.skip_tokenizer = skip_tokenizer
         with self.path.open("rb") as fh:
-            self._parse(fh)
+            try:
+                self._parse(fh)
+            except struct.error as error:
+                raise ValueError(f"{self.path.name}: truncated or corrupt GGUF ({error})") from None
         self.data_start = self._data_start
 
     # ------------------------------------------------------------------ internals
@@ -102,6 +105,8 @@ class GGUFFile:
         for _ in range(n_tensors):
             name = self._str(fh)
             (n_dims,) = struct.unpack("<I", fh.read(4))
+            if n_dims > 8:
+                raise ValueError(f"{self.path.name}: corrupt GGUF (a tensor with {n_dims} dimensions)")
             shape = list(struct.unpack(f"<{n_dims}Q", fh.read(8 * n_dims)))
             type_id, offset = struct.unpack("<IQ", fh.read(12))
             self.tensors.append(TensorInfo(name, shape, type_id,
@@ -114,15 +119,24 @@ class GGUFFile:
 
     def _str(self, fh) -> str:
         (n,) = struct.unpack("<Q", fh.read(8))
-        return fh.read(n).decode("utf-8", "replace")
+        if n > 64 << 20:
+            raise ValueError(f"{self.path.name}: corrupt GGUF (a text of {n:,} bytes)")
+        data = fh.read(n)
+        if len(data) != n:
+            raise ValueError(f"{self.path.name}: truncated GGUF")
+        return data.decode("utf-8", "replace")
 
     def _skip_value(self, fh):
         (kind,) = struct.unpack('<I', fh.read(4))
+        if kind not in GGUF_META:
+            raise ValueError(f"{self.path.name}: unknown GGUF metadata type {kind}")
         name, size = GGUF_META[kind]
         if name == 'string':
             (length,) = struct.unpack('<Q', fh.read(8));fh.seek(length, 1)
         elif name == 'array':
             element, count = struct.unpack('<IQ', fh.read(12))
+            if element not in GGUF_META:
+                raise ValueError(f"{self.path.name}: unknown GGUF metadata type {element}")
             element_name, element_size = GGUF_META[element]
             if element_name == 'string':
                 for _ in range(count):
@@ -133,22 +147,35 @@ class GGUFFile:
 
     def _value(self, fh):
         (t,) = struct.unpack("<I", fh.read(4))
+        if t not in GGUF_META:
+            raise ValueError(f"{self.path.name}: unknown GGUF metadata type {t}")
         name, size = GGUF_META[t]
         if name == "string":
             return self._str(fh)
         if name == "array":
             (et,) = struct.unpack("<I", fh.read(4))
             (count,) = struct.unpack("<Q", fh.read(8))
+            if et not in GGUF_META:
+                raise ValueError(f"{self.path.name}: unknown GGUF metadata type {et}")
             ename, esize = GGUF_META[et]
             if ename == "string":
                 return [self._str(fh) for _ in range(count)]
+            if ename == "array":
+                raise ValueError("Unsupported nested GGUF array")
+            if count > 64_000_000 or esize * count > (512 << 20):
+                raise ValueError(f"{self.path.name}: corrupt GGUF (an array of {count:,} values)")
             fmt = {"u8": "B", "i8": "b", "u16": "H", "i16": "h", "u32": "I", "i32": "i",
                    "f32": "f", "bool": "?", "u64": "Q", "i64": "q", "f64": "d"}[ename]
             raw = fh.read(esize * count)
+            if len(raw) != esize * count:
+                raise ValueError(f"{self.path.name}: truncated GGUF")
             return list(struct.unpack(f"<{count}{fmt}", raw))
         fmt = {"u8": "B", "i8": "b", "u16": "H", "i16": "h", "u32": "I", "i32": "i",
                "f32": "f", "bool": "?", "u64": "Q", "i64": "q", "f64": "d"}[name]
-        return struct.unpack(f"<{fmt}", fh.read(size))[0]
+        raw = fh.read(size)
+        if len(raw) != size:
+            raise ValueError(f"{self.path.name}: truncated GGUF")
+        return struct.unpack(f"<{fmt}", raw)[0]
 
     # ------------------------------------------------------------------ helpers
     def by_type(self) -> dict[str, int]:

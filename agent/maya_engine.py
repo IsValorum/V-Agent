@@ -1169,7 +1169,7 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
         args = _set_flag(args, '--kv', kv)
 
     if 'kv_cache' in updates and family == 'minimax':
-        kv = str(updates.get('kv_cache') or 'fp16').strip().lower()
+        kv = str(updates.get('kv_cache') or 'int8').strip().lower()
         if kv not in schema['kv_options']:
             raise ValueError('Formato KV no admitido por MiniMax en Maya.')
         args = _set_flag(args, '--kv-cache', kv)

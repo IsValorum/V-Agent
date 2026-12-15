@@ -90,7 +90,7 @@ def save(name, description, content, data_dir=None):
         raise ValueError('Write the skill steps in "content".')
     if len(body) > MAX_SAVE:
         raise ValueError(f'A skill holds up to {MAX_SAVE} characters; this one has {len(body)}.')
-    head = (str(description or '').strip() or body.splitlines()[0].strip())[:MAX_DESCRIPTION]
+    head = (' '.join(str(description or '').split()) or ' '.join(body.splitlines()[0].split()))[:MAX_DESCRIPTION]
     target = folder(data_dir) / name / 'SKILL.md'
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -124,7 +124,8 @@ def prompt_index(data_dir=None):
         return ''
     lines = ['## Skills',
              'The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
-             'matches, load it with skills__view(name) and follow it.']
+             'matches, load it with skills__view(name) and follow it. When you work out a better procedure or '
+             'finish a reusable workflow, update or save it with skills__save so future chats reuse it.']
     for skill in skills:
         description = skill['description'][:MAX_INDEX_DESCRIPTION]
         lines.append(f'- {skill["name"]}: {description}')

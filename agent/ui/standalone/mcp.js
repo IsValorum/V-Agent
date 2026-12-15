@@ -45,7 +45,7 @@
         const row=document.createElement('label');row.className='setting-row';const text=document.createElement('span');text.textContent=label;
         const input=document.createElement(type==='select'?'select':'input');input.id='mcpopt-'+server+'-'+key;input.dataset.server=server;input.dataset.option=key;
         if(type==='select')for(const [value,title] of values){const option=document.createElement('option');option.value=value;option.textContent=title;input.append(option);}
-        else{input.type=type;if(values){input.min=values[0];input.max=values[1];input.step='1';}}
+        else{input.type=type;if(values){input.min=values[0];input.max=values[1];input.step='1';}if(type==='number')input.required=true;}
         row.append(text,input);content.append(row);
       }
       if(server==='search'){

@@ -97,11 +97,11 @@ async def scenario(core, model_id, out):
 
         # Select and load through the model window.
         screen = await run.ui("""await openModel(); $('modelChooser').click(); await w(300);
-            const option=[...document.querySelectorAll('#modelResults .model-option')].find(o=>o.innerText.includes(%s));
+            const option=[...document.querySelectorAll('#modelResults .model-option')].find(o=>o.dataset.id===%s);
             if(!option) return {error:'model not listed'}; option.click(); await w(400);
             const c=$('ctxInput'); c.value=8192; c.dispatchEvent(new Event('input',{bubbles:true})); await w(300);
             $('modelSummaryAction').click(); for(let k=0;k<240&&loadState()!=='loaded';k++) await w(500);
-            await w(1200); return {state:loadState(), name:t('modelSelectedName'), context:t('ctxValue')};""" % json.dumps(core.model_name))
+            await w(1200); return {state:loadState(), name:t('modelSelectedName'), context:t('ctxValue')};""" % json.dumps(model_id))
         stats = core.get('/api/stats')
         await run.shot('loaded')
         run.check('load: the screen says loaded and the core has that model', screen.get('state') == 'loaded' and stats.get('loaded')
@@ -176,7 +176,7 @@ async def scenario(core, model_id, out):
         await run.reload()
         lang = await run.ui("return document.documentElement.lang;")
         await run.shot('english')
-        run.check('language change survives a reload', lang == 'en', lang)
+        run.check('language change survives a reload', str(lang).lower().startswith('en'), lang)
         await run.ui("""$('gear').click(); await w(500); document.querySelector('[data-settings-category=general],[data-category=general]')?.click(); await w(300);
             const l=$('uiLanguage'); l.value='es'; l.dispatchEvent(new Event('change',{bubbles:true})); await w(900); $('gear').click(); await w(300);""")
 
@@ -212,7 +212,6 @@ def main():
     with IsolatedCore(engines_from=args.engines_from) as core:
         core.post('/api/harness/configure', {'engine': 'llama', 'variant': 'cuda'})
         model = core.post('/api/models/register', {'path': args.model}, timeout=600)['model']
-        core.model_name = model.get('name') or Path(args.model).stem
         rows = asyncio.run(scenario(core, model['id'], out))
     failed = [row for row in rows if row['status'] == 'fail']
     print(f'\n{len(rows)} checks, {len(failed)} failed. Screenshots: {out}')

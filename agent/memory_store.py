@@ -15,8 +15,12 @@ TARGETS = {'memory': 'MEMORY.md', 'profile': 'USER.md'}
 LIMITS = {'memory': 2200, 'profile': 1375}
 GUIDE = ('Past chats: when the user refers to something said in an earlier conversation, look it up with '
          'memory__search_sessions instead of asking them to repeat it.\n'
-         'Memory notes: use memory__save only when the user asks you to remember something, or confirms that '
-         'you should. Never save task details, facts from the current work or guesses on your own initiative.')
+         'Skills and memory: reusable procedures and workflows belong in skills (skills__save), which load only '
+         'when relevant; memory notes are only for durable facts and preferences that apply to every chat. Save a '
+         'note when the user asks you to remember something, confirms a stable preference, or states a lasting '
+         'fact about themselves; write declarative facts, never secrets, passwords or one-off task details. When '
+         'memory is full, replace or consolidate stale notes; action "list" shows the current notes, including '
+         'ones saved earlier in this chat.')
 
 
 def _folder(data_dir=None):

@@ -551,6 +551,12 @@ class Assembler:
         out.append(self.event("response.output_item.done", output_index=at, item=copy.deepcopy(item)))
         return out
 
+    def _close_open(self) -> list[dict]:
+        """Close the open item before another one starts: a tool call still open there was cut off (#211)."""
+        if self.item is not None and self.item["type"] in ("function_call", "custom_tool_call"):
+            return self.close("incomplete")
+        return self.close()
+
     def feed(self, ev: Event) -> list[dict]:
         out = []
         kind = ev.kind
@@ -558,7 +564,7 @@ class Assembler:
             if not ev.text:
                 return out
             if self.item is None or self.item["type"] != "reasoning":
-                out += self.close()
+                out += self._close_open()
                 out += self._open({"id": new_id("rs"), "type": "reasoning", "status": "in_progress", "summary": [],
                                    "content": [{"type": "reasoning_text", "text": ""}]})
             self.item["content"][0]["text"] += ev.text
@@ -572,14 +578,14 @@ class Assembler:
                 self.json_text.append(ev.text)
                 return out
             if self.item is None or self.item["type"] != "message":
-                out += self.close()
+                out += self._close_open()
                 out += self._open({"id": new_id("msg"), "type": "message", "status": "in_progress",
                                    "role": "assistant", "content": []})
             self.item["content"][0]["text"] += ev.text
             out.append(self.event("response.output_text.delta", item_id=self.item["id"], output_index=self.index,
                                   content_index=0, delta=ev.text, logprobs=[]))
         elif kind == "tool_start":
-            out += self.close()
+            out += self._close_open()
             out += self._call_started()
             out += self._open(self._call_item(ev))
         elif kind == "tool_args":
@@ -593,7 +599,7 @@ class Assembler:
         elif kind == "tool_call":
             item = self.item
             if item is None or item.get("call_id") != ev.call.id:     # a call that was not announced while written
-                out += self.close()
+                out += self._close_open()
                 out += self._call_started()
                 out += self._open(self._call_item(ev))
                 item = self.item
@@ -663,9 +669,9 @@ class Assembler:
             "input_tokens": prompt, "input_tokens_details": {"cached_tokens": min(done.get("reused") or 0, prompt)},
             "output_tokens": n, "output_tokens_details": {"reasoning_tokens": done.get("reasoning_tokens", 0)},
             "total_tokens": prompt + n}
-        if length:
+        if length or unfinished:
             self.response["status"] = "incomplete"
-            self.response["incomplete_details"] = {"reason": "max_output_tokens"}
+            self.response["incomplete_details"] = {"reason": "max_output_tokens" if length else "tool_call_incomplete"}
             return out + [self.event("response.incomplete", response=self.snapshot())]
         self.response["status"] = "completed"
         self.response["completed_at"] = int(time.time())

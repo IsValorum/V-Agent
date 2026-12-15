@@ -337,3 +337,121 @@ class ProviderProtocolHeadersTests(unittest.TestCase):
   done=[e for e in events if e.get('type')=='done']
   self.assertIn('Paso 1.',reasons);self.assertIn('Paso 2.',reasons);self.assertEqual(contents,'Respuesta final.')
   self.assertTrue(done and 'Paso 1.' in done[0].get('reasoning_content',''))
+
+
+class PromptCacheWireTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.patch=patch.object(engine_manager,'DATA_ROOT',Path(self.tmp.name));self.patch.start();self.manager=engine_manager.EngineManager()
+ def tearDown(self):
+  self.patch.stop();self.tmp.cleanup()
+ class Control:
+  cancelled=threading.Event()
+  def attach(self,*args):pass
+  def detach(self,*args):pass
+
+ def test_cache_ttl_config_validation_and_persistence(self):
+  m=self.manager
+  ident=m.configure({'engine':'api','protocol':'anthropic','base_url':'https://api.anthropic.com/v1','api_key':'key-cache','new_connection':True,'cache_ttl':'1h'})['api']['id']
+  self.assertEqual(m.snapshot()['api']['cache_ttl'],'1h')
+  before=json.loads(m.file.read_text(encoding='utf-8'))
+  with self.assertRaises(ValueError):
+   m.configure({'engine':'api','connection_id':ident,'cache_ttl':'forever'})
+  self.assertEqual(m.settings,before)
+  restarted=engine_manager.EngineManager()
+  self.assertEqual(restarted.snapshot()['api']['cache_ttl'],'1h')
+  m.configure({'engine':'api','connection_id':ident,'cache_ttl':'auto'})
+  self.assertEqual(m.snapshot()['api']['cache_ttl'],'auto')
+
+ def test_claude_stream_ttl_static_prefix_and_adaptive_upgrade(self):
+  bodies=[]
+  class Handler(BaseHTTPRequestHandler):
+   def log_message(self,*args):pass
+   def do_POST(self):
+    body=json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+    bodies.append((self.path,body))
+    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+    events=[{'type':'message_start','message':{'usage':{'input_tokens':12,'cache_read_input_tokens':6,'output_tokens':0}}},
+            {'type':'content_block_start','index':0,'content_block':{'type':'text','text':''}},
+            {'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'ok'}},
+            {'type':'message_delta','delta':{'stop_reason':'end_turn'},'usage':{'output_tokens':1}},
+            {'type':'message_stop'}]
+    for event in events:
+     self.wfile.write(('event: '+event['type']+'\ndata: '+json.dumps(event)+'\n\n').encode())
+  server=ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+  try:
+   base=f'http://127.0.0.1:{server.server_port}/v1'
+   m=self.manager
+   ident=m.configure({'engine':'api','protocol':'anthropic','provider_preset':'anthropic','base_url':base,'api_key':'local','new_connection':True,'cache_ttl':'1h'})['api']['id']
+   static='V-Agent rules\n\nTools and style'
+   payload={'model':'claude-cache','messages':[{'role':'system','content':static+'\n\n## Skills\n- alpha: First'},
+                                                {'role':'user','content':'a'},{'role':'assistant','content':'b'},
+                                                {'role':'user','content':'c'},{'role':'assistant','content':'d'},
+                                                {'role':'user','content':'e'}],
+            '_cache_static_prefix':static,'_cache_source':'scheduled'}
+   b''.join(m.stream(payload,self.Control(),conversation_id='conv-cache'))
+   path,body=bodies[-1]
+   self.assertEqual(path,'/v1/messages')
+   self.assertNotIn('_cache_static_prefix',body);self.assertNotIn('_cache_source',body)
+   marker={'type':'ephemeral','ttl':'1h'}
+   self.assertEqual(len(body['system']),2)
+   self.assertEqual(body['system'][0],{'type':'text','text':static,'cache_control':marker})
+   self.assertEqual(body['system'][1]['cache_control'],marker)
+   marked=['cache_control' in message['content'][-1] for message in body['messages']]
+   self.assertEqual(marked[-2:],[True,True]);self.assertFalse(any(marked[:-2]))
+   # Pinned 5m: plain ephemeral markers, the static prefix is still split.
+   m.configure({'engine':'api','connection_id':ident,'cache_ttl':'5m'})
+   b''.join(m.stream(payload,self.Control(),conversation_id='conv-cache'))
+   body5=bodies[-1][1]
+   self.assertEqual(body5['system'][0]['cache_control'],{'type':'ephemeral'})
+   self.assertEqual(len(body5['system']),2)
+   # Automatic tier: interactive chats start on 5m and upgrade after a pause on a supported route;
+   # machine-paced requests stay on 5m even after an upgrade.
+   m.configure({'engine':'api','connection_id':ident,'cache_ttl':'auto'})
+   auto_payload={k:v for k,v in payload.items() if k!='_cache_source'}
+   with patch.object(engine_manager.prompt_cache,'auto_1h_allowed',return_value=True):
+    b''.join(m.stream(auto_payload,self.Control(),conversation_id='conv-auto'))
+    self.assertEqual(bodies[-1][1]['system'][0]['cache_control'],{'type':'ephemeral'})
+    for entry in m.cache_sessions._sessions.values():
+     entry['last']-=400
+    b''.join(m.stream({'model':'claude-cache','messages':[{'role':'user','content':'a'},
+                                                         {'role':'assistant','content':'b'},
+                                                         {'role':'user','content':'c'}]},self.Control(),conversation_id='conv-auto'))
+    self.assertEqual(bodies[-1][1]['messages'][-1]['content'][-1]['cache_control'],marker)
+    b''.join(m.stream({'model':'claude-cache','messages':[{'role':'user','content':'a'},
+                                                         {'role':'assistant','content':'b'},
+                                                         {'role':'user','content':'c'}],'_cache_source':'scheduled'},
+                      self.Control(),conversation_id='conv-auto'))
+    self.assertEqual(bodies[-1][1]['messages'][-1]['content'][-1]['cache_control'],{'type':'ephemeral'})
+   # prompt_cache off: no markers at all.
+   m.configure({'engine':'api','connection_id':ident,'cache_ttl':'auto','prompt_cache':False})
+   b''.join(m.stream({'model':'claude-cache','messages':[{'role':'user','content':'a'},
+                                                        {'role':'assistant','content':'b'},
+                                                        {'role':'user','content':'c'}]},self.Control(),conversation_id='conv-cache'))
+   self.assertNotIn('cache_control',json.dumps(bodies[-1][1]))
+  finally:
+   server.shutdown();server.server_close()
+
+ def test_openai_stream_receives_stable_prompt_cache_key(self):
+  bodies=[]
+  class Handler(BaseHTTPRequestHandler):
+   def log_message(self,*args):pass
+   def do_POST(self):
+    body=json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+    bodies.append((self.path,body))
+    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+    self.wfile.write(b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  server=ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+  try:
+   base=f'http://127.0.0.1:{server.server_port}/v1'
+   self.manager.configure({'engine':'api','protocol':'openai','provider_preset':'openai','base_url':base,
+                           'api_key':'local','new_connection':True})
+   with patch.object(engine_manager.prompt_cache,'openai_cache_key',return_value='va_test_key') as helper:
+    b''.join(self.manager.stream({'model':'gpt-5.2','messages':[{'role':'user','content':'hi'}]},
+                                 self.Control(),conversation_id='conv-openai'))
+   self.assertEqual(bodies[-1][0],'/v1/chat/completions')
+   self.assertEqual(bodies[-1][1].get('prompt_cache_key'),'va_test_key')
+   helper.assert_called_once()
+   call=helper.call_args[0]
+   self.assertEqual(call[1],'gpt-5.2');self.assertEqual(call[2],'conv-openai')
+  finally:
+   server.shutdown();server.server_close()

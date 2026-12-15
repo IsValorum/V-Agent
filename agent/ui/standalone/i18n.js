@@ -155,11 +155,12 @@
     if(!root||roots.has(root))return;roots.add(root);decorate(root);
     const observer=new MutationObserver(changes=>{
       // Only settings/composer labels are observed: streaming chat tokens never enter here.
-      for(const change of changes){if(change.type==='characterData')textNode(change.target);else if(change.type==='attributes')element(change.target);else for(const node of change.addedNodes)decorate(node);}
+      for(const change of changes){if(change.type==='characterData')textNode(change.target);else if(change.type==='attributes')element(change.target);else for(const node of change.addedNodes)decorate(node);if(change.removedNodes.length)prune();}
     });
     observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder']});observers.set(root,observer);
   }
-  function refresh(){for(const root of roots)decorate(root);}
+  function prune(){for(const root of [...roots])if(!root.isConnected){roots.delete(root);const observer=observers.get(root);if(observer){observer.disconnect();observers.delete(root);}}}
+  function refresh(){prune();for(const root of roots)decorate(root);}
   function setLanguage(next){
     if(!codes.has(next))throw new Error('Unsupported language');language=next;document.documentElement.lang=localeMap[next]?.split('-u-')[0]||next;
     // Arabic reads right to left: the whole interface is mirrored, while code and paths keep their own direction.

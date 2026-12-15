@@ -47,6 +47,9 @@
 #drawer .drawer-body{padding:14px 18px 18px;}
 #drawer .settings-page h3{font-size:14.5px;font-weight:600;margin:0 0 8px;}
 #drawer .settings-data{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+#drawer #taskFormBox{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-items:stretch;}
+#drawer #taskFormBox>input,#drawer #taskFormBox>textarea{width:100%;min-width:0;box-sizing:border-box;}
+#drawer #taskFormBox>.setting-row{margin:2px 0 0;}
 #drawer #userGuide{display:inline-flex;align-items:center;min-height:32px;padding:6px 12px;font-size:12.5px;border-radius:var(--control-radius,9px);}
 #drawer .setting-row{min-height:36px;padding:7px 0;gap:12px;}
 .settings-group:not(.maya-disclosure){margin:10px 0;border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));padding:0 14px;background:var(--redesign-card-bg);box-sizing:border-box;min-width:0;}

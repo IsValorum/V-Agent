@@ -55,6 +55,7 @@ from tool_markup import strip_tool_markup, CallFilter, complete_json_call, compl
 from mcp_prompt import compact_tools, check_search_arguments, validate_tool_arguments, modern_tool_arguments
 import memory_store
 import skills_store
+import prompt_cache
 from model_preparation import ModelPreparation
 from draft_store import DraftStore, read_draft
 from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversation_id, workspace_signature
@@ -465,14 +466,87 @@ def permitted_families(tools, functions):
     return [tool for tool in tools if tool['function']['name'].split('__')[0] not in off]
 
 
+def system_volatile(functions):
+    """The volatile tail of the system prompt: skills index first, then the assistant's notes."""
+    functions = functions or {}
+    index = skills_store.prompt_index() if functions.get('skills') is not False else ''
+    memory = memory_store.prompt_section() if functions.get('memory') is not False else ''
+    return index, memory
+
+
 def system_tail(functions):
     """The volatile end of the system prompt: skills index first, then the assistant's notes."""
+    return '\n\n'.join(part for part in system_volatile(functions) if part)
+
+
+def learning_rule(learning, skills_on=True, memory_on=True):
+    """Short, stable guidance for continuous learning: reusable procedures go to skills, lasting facts to memory."""
+    if not learning:
+        return ''
     parts = []
-    if (functions or {}).get('skills') is not False:
-        parts.append(skills_store.prompt_index())
-    if (functions or {}).get('memory') is not False:
-        parts.append(memory_store.prompt_section())
-    return '\n\n'.join(part for part in parts if part)
+    if skills_on:
+        parts.append("reusable procedures go to skills (skills__save; load matching ones with skills__view "
+                     "before starting)")
+    if memory_on:
+        parts.append("durable facts and preferences that apply to every chat go to memory (memory__save; "
+                     "never secrets or one-off task details)")
+    return 'Learning: ' + '; '.join(parts) + '.' if parts else ''
+
+
+LEARNING_SKILL_NOTE = (
+    "System note: the previous task used several tool steps. If it produced a reusable procedure, save it for "
+    "future chats with skills__save (short lowercase name, one-line description, Markdown steps). If it was a "
+    "one-off or an existing skill already covers it, ignore this note.")
+LEARNING_MEMORY_NOTE = (
+    "System note: review long-term memory. If this conversation has a durable preference or fact about the user "
+    "that is not saved yet, save it with memory__save; otherwise ignore this note. Never save secrets or one-off "
+    "task details.")
+
+
+def learning_notes(messages, skills_on=True, memory_on=True):
+    """One-shot learning nudges for the latest user message.
+
+    They ride the last user message (behind the cached prefix) and therefore cost nothing cached.
+    A complex previous turn (six or more tool calls, no skill saved) suggests saving a skill; every
+    tenth user turn suggests reviewing long-term memory when memory is enabled."""
+    notes = []
+    user_positions = [i for i, m in enumerate(messages) if isinstance(m, dict) and m.get('role') == 'user']
+    if skills_on and len(user_positions) >= 2:
+        previous = messages[user_positions[-2] + 1:user_positions[-1]]
+        tool_calls = 0
+        saved_skill = False
+        for message in previous:
+            if not isinstance(message, dict):
+                continue
+            for call in message.get('tool_calls') or []:
+                if not isinstance(call, dict):
+                    continue
+                function = call.get('function') or {}
+                name = str(function.get('name') or '')
+                if not name:
+                    continue
+                tool_calls += 1
+                if name == 'skills__save':
+                    saved_skill = True
+                elif name == 'skills__skill':
+                    try:
+                        arguments = function.get('arguments')
+                        if isinstance(arguments, str):
+                            arguments = json.loads(arguments)
+                    except (TypeError, ValueError):
+                        arguments = {}
+                    if isinstance(arguments, dict) and arguments.get('action') == 'save':
+                        saved_skill = True
+        if tool_calls >= 6 and not saved_skill:
+            notes.append(LEARNING_SKILL_NOTE)
+    if memory_on and user_positions and len(user_positions) % 10 == 0:
+        notes.append(LEARNING_MEMORY_NOTE)
+    return notes
+
+
+def invalidate_prompt_cache(conversation_id=None):
+    """Drop the frozen system prompt of one conversation (or all) after its inputs changed."""
+    prompt_cache.invalidate_system_prompts(conversation_id)
 
 
 MEMORY_OFF_NOTE = ('Long-term memory has no active notes, so saving notes is unavailable this turn. If the user '
@@ -1623,7 +1697,7 @@ def tokenizer_del_modelo(model):
     return ruta
 
 
-def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=None):
+def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=None, learning=False):
     deferred_store = {} if probe else DIFERIDAS
     budget_target = budget_out if isinstance(budget_out, dict) else ({} if probe else ULTIMO_PRESUPUESTO)
     if not probe:
@@ -1675,9 +1749,9 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
     HUB.wait(None)
     tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","autobrowser","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external])
     tools = permitted_families(tools, fn)
-    # With no ACTIVE notes the memory family stays entirely out (tools and prompt) until one is
-    # activated or created again; the switch in the tools window keeps working as before.
-    if (fn or {}).get('memory') is not False and not memory_store.has_enabled():
+    # With no ACTIVE notes the memory family stays out unless continuous learning keeps it on so
+    # the assistant can save the first note; the switch in the tools window keeps working as before.
+    if (fn or {}).get('memory') is not False and not memory_store.has_enabled() and not learning:
         tools = [tool for tool in tools if not tool['function']['name'].startswith('memory__')]
     if not full_access:
         # The shell's own description already says what limited access allows ("only CMD built-ins and
@@ -1831,7 +1905,7 @@ def engine_chat_stream(payload, control):
             return
         import app_updates
         from remote_protocols import default_user_agent
-        wire_payload = {k: v for k, v in payload.items() if k != "conversation_id"} if isinstance(payload, dict) else payload
+        wire_payload = {k: v for k, v in payload.items() if k != "conversation_id" and not str(k).startswith("_")} if isinstance(payload, dict) else payload
         wire_headers = {
             "Content-Type": "application/json",
             "User-Agent": default_user_agent(app_updates.VERSION),
@@ -2127,10 +2201,22 @@ def _run_chat_stream(body, control=None):
     if body.get("agent_profile") == "text":
         project_root = None
     custom_system = str(body.get("system_prompt") or "").strip()[:32000]
-    plugin_instructions = "\n\n".join(
+    functions = body.get('functions') or {}
+    learning = body.get('learning') is True
+    skills_on = functions.get('skills') is not False
+    memory_on = functions.get('memory') is not False
+    skills_index_text, memory_section_text = system_volatile(functions)
+    volatile_text = '\n\n'.join(part for part in (skills_index_text, memory_section_text) if part)
+    client_system_text = ''
+    if messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
+            and isinstance(messages[0].get('content'), str):
+        client_system_text = messages[0]['content']
+    learning_text = learning_rule(learning, skills_on, memory_on)
+    stable_plugin = "\n\n".join(
         x for x in (custom_system, language_rule(messages), prompt_block(), instructions.prompt_section(project_root),
-                    system_tail(body.get('functions') or {})) if x
+                    learning_text) if x
     )
+    plugin_instructions = "\n\n".join(x for x in (stable_plugin, volatile_text) if x)
     if plugin_instructions:
         if messages and messages[0].get('role') == 'system':
             messages[0] = {**messages[0], 'content': messages[0].get('content', '') + '\n\n' + plugin_instructions}
@@ -2147,14 +2233,51 @@ def _run_chat_stream(body, control=None):
     plantilla_del_modelo = tokenizer_del_modelo(model)
     from agent_profiles import normalize,PROFILES
     agent_profile=normalize(body.get("agent_profile"))
-    tools = tools_for(body.get("functions") or {}, plantilla_del_modelo,agent_profile)
+    if learning:
+        tools = tools_for(functions, plantilla_del_modelo, agent_profile, learning=True)
+    else:
+        tools = tools_for(functions, plantilla_del_modelo, agent_profile)
     rule = tool_rule(tools, ACCESS.snapshot()["mode"] == "full_pc")
     if rule:
         if messages and messages[0].get('role') == 'system':
             messages[0] = {**messages[0], 'content': rule + '\n\n' + messages[0].get('content', '')}
         else:
             messages.insert(0, {'role': 'system', 'content': rule})
-    memory_note = memory_fallback_note(body.get('functions') or {}, tools)
+    # Cache-stable system prompt: frozen per conversation while its stable inputs stay equal. Skills saved
+    # mid-chat travel as a note on the next user message and memory writes apply to new conversations, so
+    # the prefix the local engine or provider already read is never rewritten mid-chat.
+    prompt_snapshot = None
+    system_static_prefix = ''
+    if chat_id is not None and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
+            and isinstance(messages[0].get('content'), str):
+        current_system = messages[0]['content']
+        current_prefix = current_system[:-len(volatile_text)] if volatile_text and current_system.endswith(volatile_text) else ''
+        signature = prompt_cache.system_signature([
+            rule or '', client_system_text, stable_plugin, str(project_root or ''), agent_profile,
+            bool(skills_on), bool(memory_on), bool(memory_store.has_enabled()), learning_text,
+            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
+        ])
+
+        def build_snapshot():
+            baseline = prompt_cache.parse_skills_index(skills_index_text) if skills_on else {}
+            return current_system, baseline, current_prefix
+
+        prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(chat_id, signature, build_snapshot)
+        if prompt_snapshot['text'] != current_system:
+            messages[0] = {**messages[0], 'content': prompt_snapshot['text']}
+        system_static_prefix = prompt_snapshot.get('prefix') or ''
+        if skills_on:
+            current_skills = prompt_cache.parse_skills_index(skills_index_text)
+            delta_note = prompt_cache.skills_change_note(messages, prompt_snapshot['skills'], current_skills)
+            if delta_note:
+                messages = attach_turn_note(messages, delta_note)
+    elif volatile_text and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
+            and isinstance(messages[0].get('content'), str) and messages[0]['content'].endswith(volatile_text):
+        system_static_prefix = messages[0]['content'][:-len(volatile_text)]
+    if learning and chat_id is not None:
+        for note in learning_notes(messages, skills_on, memory_on):
+            messages = attach_turn_note(messages, note)
+    memory_note = memory_fallback_note(functions, tools)
     if memory_note:
         messages = attach_turn_note(messages, memory_note)
     if tools and plantilla_del_modelo:
@@ -2283,6 +2406,10 @@ def _run_chat_stream(body, control=None):
             "chat_template_kwargs": {"no_date": True, "enable_thinking": effort != "none", "preserve_thinking": True,
                                      "compact_tool_prompt": False, "strata_native_tools": True},
         }
+        if system_static_prefix:
+            payload["_cache_static_prefix"] = system_static_prefix
+        if body.get("source"):
+            payload["_cache_source"] = body.get("source")
         for k in ("temperature", "top_p", "top_k", "min_p", "repetition_penalty",
                   "presence_penalty", "frequency_penalty", "max_tokens"):
             v = sampling.get(k)
@@ -3870,7 +3997,9 @@ class Handler(BaseHTTPRequestHandler):
                 msgs = (body or {}).get("messages")
                 if not isinstance(msgs, list) or not msgs:
                     raise ValueError("No hay mensajes suficientes para comprimir.")
-                self._json(200, compact_local_context(model_id, msgs, (body or {}).get("instructions")))
+                result = compact_local_context(model_id, msgs, (body or {}).get("instructions"))
+                invalidate_prompt_cache((body or {}).get("conversation_id"))
+                self._json(200, result)
             except ModelStateError as error:
                 self._json(error.status, {"error": str(error)})
             except ValueError as error:

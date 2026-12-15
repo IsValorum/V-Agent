@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PYTHON_TARGETS = ['agent', 'backend.py', 'tools', 'web_mcp', 'scripts', 'tests']
+PYTHON_TARGETS = ['agent', 'backend.py', 'serve', 'tools', 'web_mcp', 'scripts', 'tests']
 RUFF_SELECT = 'F,E9,B,PLE'
 # Style-only or intentional patterns in this code base (re-exports, lambdas, loop closures read at once…).
 RUFF_IGNORE = 'F401,F541,E731,B008,B905,B006,B007,B904,B023,B017,B028,B009,B010'
@@ -69,8 +69,8 @@ def bandit():
     exe = tool('bandit')
     if not exe:
         return record('bandit', 'skip', 'bandit not installed')
-    result = subprocess.run([exe, '-q', '-r', 'agent', 'backend.py', 'tools', 'web_mcp', 'scripts', '-ll', '-f', 'json',
-                             '-x', 'agent/ui'], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run([exe, '-q', '-r', 'agent', 'backend.py', 'serve', 'tools', 'web_mcp', 'scripts', '-ll',
+                             '-f', 'json', '-x', 'agent/ui'], cwd=ROOT, capture_output=True, text=True)
     found = Counter((r['test_id'], r['filename'].replace('\\', '/')) for r in json.loads(result.stdout)['results'])
     reviewed = {(r['test'], r['file']): r['count'] for r in json.loads((HERE / 'bandit-reviewed.json').read_text(encoding='utf-8'))['reviewed']}
     new = {f'{test} {file}': count - reviewed.get((test, file), 0) for (test, file), count in found.items()

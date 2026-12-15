@@ -291,11 +291,13 @@ function setupMarket() {
       check.setAttribute('aria-label', uiText('Activar MCP') + ': ' + entry.name);
       check.onchange = async () => {
         check.disabled = true;
+        status('');
         try {
           await action({ action: 'toggle', name: entry.name, enabled: check.checked });
           presupuestoFirmado = '';
           consultarPresupuesto();
           await load();
+          if (typeof pollMCP === 'function') pollMCP();
           if (check.checked) scheduleFastPoll(10);
         } catch (error) {
           check.checked = !check.checked;
@@ -343,6 +345,7 @@ function setupMarket() {
             await action({ action: 'reconnect', name: entry.name });
             status(uiText('Reconectando MCP…'));
             await load();
+            if (typeof pollMCP === 'function') pollMCP();
             scheduleFastPoll(10);
           } catch (error) {
             status(error.message, true);
@@ -375,6 +378,7 @@ function setupMarket() {
           consultarPresupuesto();
           status(uiText('MCP eliminado.'));
           await load();
+          if (typeof pollMCP === 'function') pollMCP();
         } catch (error) {
           status(error.message, true);
         }
@@ -484,6 +488,7 @@ function setupMarket() {
       consultarPresupuesto();
       status(uiText(wasEditing ? 'MCP actualizado.' : 'Añadido y desactivado. Actívalo cuando lo necesites.'));
       await load();
+      if (typeof pollMCP === 'function') pollMCP();
       if (wasEditing) scheduleFastPoll(8);
     } catch (error) {
       status(error.message, true, true);

@@ -103,7 +103,7 @@ def engine_key(value):
         return ""
     with _lock:
         if entry[1] is None:
-            entry[1] = " logit_bias=" + ",".join(f"{i}:{b:g}" for i, b in sorted(entry[0].items()))
+            entry[1] = " logit_bias=" + ",".join(f"{i}:{b!r}" for i, b in sorted(entry[0].items()))
         return entry[1]
 
 

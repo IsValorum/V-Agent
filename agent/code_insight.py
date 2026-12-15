@@ -209,6 +209,10 @@ def _walk_module_scope(stmts, bound):
                     _collect_targets(item.optional_vars, bound)
             if not _walk_module_scope(stmt.body, bound):
                 return False
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            _collect_targets(stmt.target, bound)
+            if not _walk_module_scope(stmt.body, bound) or not _walk_module_scope(stmt.orelse, bound):
+                return False
         elif hasattr(ast, 'TypeAlias') and isinstance(stmt, ast.TypeAlias):
             bound.add(stmt.name.id)
         elif hasattr(ast, 'Match') and isinstance(stmt, ast.Match):

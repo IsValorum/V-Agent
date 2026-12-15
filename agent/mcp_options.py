@@ -70,7 +70,7 @@ class MCPOptions:
     def get(self):
         with self.lock:
             try:
-                stat=self.path.stat();signature=(stat.st_mtime_ns,stat.st_size)
+                stat=self.path.stat();signature=(stat.st_mtime_ns,stat.st_size,stat.st_ctime_ns,stat.st_ino)
                 if signature!=self.signature:
                     body=validate(json.loads(self.path.read_text(encoding='utf-8-sig')))
                     self.cached=defaults()

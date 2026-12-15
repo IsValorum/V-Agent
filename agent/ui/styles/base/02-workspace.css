@@ -12,7 +12,7 @@ body { font-family:var(--ui-font); }
 .engine-card {  border-color:var(--border);  }.engine-heading { min-height:21px; }
 .sidebar-foot { font-size:10px;   }.sidebar-foot svg { width:12px; }.sidebar-foot #localHelpAnchor { margin-inline-start:auto; }
 .topbar {    backdrop-filter:blur(var(--blur)); -webkit-backdrop-filter:blur(var(--blur)); }
- .connection { margin-inline-end:8px; }.connection #connectionText { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+ .connection { margin-inline-end:8px; }
 #chat { padding:30px max(24px,calc((100% - var(--chat-width))/2)); }
 .welcome {  place-items:center;  max-width:none;  padding:0; margin:auto;  color:var(--accent); }
 .welcome>svg {   stroke-width:1.1; }

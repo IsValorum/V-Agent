@@ -38,6 +38,11 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   assert.match(plugins, /if \(!keepStatus\) pluginSetStatus\(''\);/);
   const market = read('agent/ui/app/agent/market.js');
   assert.match(market, /!document\.getElementById\('drawer'\)\?\.hidden && settingsCategory === 'market'/);
+  assert.match(market, /check\.disabled = true;\s*status\(''\);/, 'toggling an MCP clears the previous status line');
+  assert.match(market, /if \(typeof pollMCP === 'function'\) pollMCP\(\);/, 'MCP changes refresh the connections list');
+  const settings = read('agent/ui/app/settings/settings.js');
+  assert.match(settings, /\$\('#toolsWindow'\)\?\.addEventListener\('fw:open',\(\)=>\{syncDeferTools\(\);if\(typeof pollMCP==='function'\)pollMCP\(\);\}\);/,
+    'opening the tools window refreshes MCP connections');
 }
 
 // 5. Chat: queuedSendNow clears held, navigateChat checks openConv result, openConv checks before leaveTemporary,
@@ -62,6 +67,7 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 {
   const engine = read('agent/ui/app/models/engine-controls.js');
   assert.match(engine, /selectedKind==='api'\?parseExtraHeadersInput/);
+  assert.match(engine, /const presetNames=\{anthropic:'Claude · Anthropic'/,'saved connections show friendly provider names');
   assert.match(engine, /if\(selectedKind==='api'\|\|connect\)\{if\(\$\('#apiConnectionHelp'\)\)/);
   assert.match(engine, /\$\('#apiOptions'\)\?\.querySelectorAll/);
   assert.match(engine, /isOpen\('engineConfig'\)/);

@@ -11,7 +11,7 @@
     if(typeof el.getAnimations==='function'){for(const anim of el.getAnimations()){try{anim.cancel();}catch{}}}
   }
   // Clear data-motion synchronously on finish/cancel so there is never a 1-frame post-animation pop.
-  function settle(el,motion){el.dataset.motion='1';const done=()=>{if(visibility.get(el)!==motion||motion.playState==='finished')delete el.dataset.motion;};if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
+  function settle(el,motion){el.dataset.motion='1';const done=()=>{if(visibility.get(el)===motion||!visibility.has(el))delete el.dataset.motion;};if(typeof motion.addEventListener==='function'){motion.addEventListener('finish',done);motion.addEventListener('cancel',done);}else motion.finished?.then?.(done,done);}
   function showPopover(el,position){
     const visible=el.matches(':popover-open'),closing=el.dataset.motionClosing==='true';
     if(visible&&!closing)return;

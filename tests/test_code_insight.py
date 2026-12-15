@@ -74,6 +74,12 @@ class PythonTests(unittest.TestCase):
                            {'dyn.py': 'def __getattr__(name):\n    return name\n'})
         self.assertTrue(report['ok'], report)
 
+    def test_module_level_loop_targets_are_exported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = check(folder, 'use.py', 'from helper import item, last, fallback\nprint(item, last, fallback)\n',
+                           {'helper.py': 'for item in [1, 2]:\n    last = item\nelse:\n    fallback = last\n'})
+        self.assertTrue(report['ok'], report)
+
 
 class WebTests(unittest.TestCase):
     def test_page_loading_a_missing_script_or_style_fails(self):

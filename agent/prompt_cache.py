@@ -1,0 +1,307 @@
+"""Cache-friendly prompt stability for local engines and provider prompt caches.
+
+A local engine only reuses the prompt prefix it already read up to the first changed byte
+(hybrid models cannot reuse anything after it), and provider prompt caches work the same way.
+Two things used to rewrite that prefix in the middle of a chat: the live skills index and
+the memory notes inside the system prompt, and a short fixed cache lifetime.
+
+This module keeps V-Agent's prompt frame stable:
+
+* the system prompt is built once per conversation and reused while its stable inputs stay
+  equal; skills saved mid-chat reach the model as a short note on the next user message
+  (behind the cached prefix), and memory updates apply to new conversations;
+* provider cache tiers resolve per conversation: ``auto`` starts at 5 minutes and moves an
+  interactive chat to 1 hour once its 5 minute entry has expired (a pause of 5 minutes or
+  more) on routes known to keep that tier; scheduled and one-shot runs stay at 5 minutes;
+* OpenAI's official endpoint gets a stable ``prompt_cache_key`` per conversation for the
+  reasoning models that document it.
+
+Pure standard library and thread-safe: the agent and the engine manager share the caches.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+import time
+from collections import OrderedDict
+from urllib.parse import urlsplit
+
+# ------------------------------------------------------------------ skills index deltas
+# The frozen system prompt carries the skill index it was built with. When skills change on
+# disk later, the newest note on a user message states the FULL difference against that frozen
+# index, so the prompt plus the latest note is always the complete record the model was given.
+SKILL_NOTE_PREFIX = "System note: this chat's skill list changed after its system prompt was fixed."
+_ADDED_HEAD = "Skills now available (load one with skills__view when it fits the task):"
+_REMOVED_HEAD = "Skills no longer available:"
+_ACCURATE_AGAIN = " The system prompt's skill list is current again; earlier skill notes are superseded."
+_ROW = "  - "
+
+
+def parse_skills_index(text) -> dict[str, str]:
+    """``{name: row}`` of every ``- name: description`` line in a rendered skills index."""
+    entries: dict[str, str] = {}
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("- ") or ": " not in stripped[2:]:
+            continue
+        name = stripped[2:].split(": ", 1)[0].strip()
+        if name:
+            entries.setdefault(name, stripped[2:].strip())
+    return entries
+
+
+def _message_text(message) -> str:
+    content = message.get("content") if isinstance(message, dict) else message
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(part.get("text") or "") for part in content
+                         if isinstance(part, dict) and part.get("type") == "text")
+    return ""
+
+
+def announced_skills_delta(messages) -> tuple[frozenset[str], frozenset[str]]:
+    """Names added/removed by the newest skills-change note in the transcript (empty when none)."""
+    for message in reversed(messages or []):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        text = _message_text(message)
+        at = text.rfind(SKILL_NOTE_PREFIX)
+        if at < 0:
+            continue
+        tail = text[at + len(SKILL_NOTE_PREFIX):]
+        if _ACCURATE_AGAIN.strip() in tail:
+            return frozenset(), frozenset()
+        added: set[str] = set()
+        removed: set[str] = set()
+        for line in tail.splitlines():
+            clean = line.strip()
+            if clean.endswith("]"):
+                clean = clean[:-1].rstrip()
+            if clean == _ADDED_HEAD:
+                continue
+            if clean.startswith(_REMOVED_HEAD):
+                removed = {name.strip() for name in clean[len(_REMOVED_HEAD):].split(",") if name.strip()}
+                continue
+            if clean.startswith("- "):
+                name = clean[2:].split(": ", 1)[0].strip()
+                if name:
+                    added.add(name)
+        return frozenset(added), frozenset(removed)
+    return frozenset(), frozenset()
+
+
+def _render_skills_note(added: dict[str, str], removed: set[str]) -> str:
+    if not added and not removed:
+        return f"{SKILL_NOTE_PREFIX}{_ACCURATE_AGAIN}"
+    parts = [SKILL_NOTE_PREFIX]
+    if added:
+        parts.append(_ADDED_HEAD)
+        parts.extend(_ROW + added[name] for name in sorted(added))
+    if removed:
+        parts.append(f"{_REMOVED_HEAD} {', '.join(sorted(removed))}")
+    return "\n".join(parts)
+
+
+def skills_change_note(messages, baseline: dict[str, str], current: dict[str, str]):
+    """One-shot note for skills that changed since ``baseline`` was frozen, or None.
+
+    Nothing is returned when the model already knows the current set (the frozen index plus
+    the newest note in ``messages``) or when there is no difference to announce."""
+    stored = baseline if isinstance(baseline, dict) else {}
+    now = current if isinstance(current, dict) else {}
+    told_added, told_removed = announced_skills_delta(messages)
+    if (set(stored) | told_added) - told_removed == set(now):
+        return None
+    added = {name: row for name, row in now.items() if name not in stored}
+    removed = set(stored) - set(now)
+    return _render_skills_note(added, removed)
+
+
+# ------------------------------------------------------------------ frozen system prompts
+def system_signature(parts) -> str:
+    """Stable digest of the inputs that define a conversation's system prompt frame.
+
+    Volatile content (skills index, memory notes) is deliberately NOT part of it: that is what
+    lets the frozen prompt survive a skill or note saved mid-conversation."""
+    payload = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+class SystemPromptCache:
+    """In-memory LRU of frozen system prompts, one per conversation id.
+
+    The core keeps no long-lived agent object, so the cache lives beside it for as long as the
+    process runs.  A restarted core starts with an empty engine cache anyway; rebuilding after
+    a restart costs nothing that was still warm."""
+
+    def __init__(self, max_entries: int = 128):
+        self.max_entries = int(max_entries)
+        self._lock = threading.Lock()
+        self._items: OrderedDict[str, dict] = OrderedDict()
+
+    def get_or_build(self, conversation_id, signature: str, build) -> dict:
+        """The entry for ``conversation_id``; ``build()`` -> (system text, skills baseline[, static prefix])."""
+        key = str(conversation_id)
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is not None and entry["signature"] == signature:
+                self._items.move_to_end(key)
+                return entry
+        built = build()
+        if len(built) == 2:
+            text, skills = built
+            prefix = ""
+        else:
+            text, skills, prefix = built
+        candidate = {"signature": signature, "text": text, "skills": dict(skills or {}),
+                     "prefix": str(prefix or ""), "at": time.time()}
+        with self._lock:
+            current = self._items.get(key)
+            if current is not None and current["signature"] == signature:
+                self._items.move_to_end(key)
+                return current
+            self._items[key] = candidate
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+        return candidate
+
+    def get(self, conversation_id):
+        with self._lock:
+            return self._items.get(str(conversation_id))
+
+    def invalidate(self, conversation_id=None) -> None:
+        with self._lock:
+            if conversation_id is None:
+                self._items.clear()
+            else:
+                self._items.pop(str(conversation_id), None)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+
+SYSTEM_PROMPTS = SystemPromptCache()
+
+
+def invalidate_system_prompts(conversation_id=None) -> None:
+    SYSTEM_PROMPTS.invalidate(conversation_id)
+
+
+# ------------------------------------------------------------------ provider cache TTL
+CACHE_TTL_CHOICES = ("auto", "5m", "1h")
+DEFAULT_CACHE_TTL = "auto"
+AUTO_UPGRADE_AFTER_S = 300.0          # the 5m entry has expired: the next human turn moves to 1h
+TTL_SECONDS = {"5m": 300, "1h": 3600}
+MACHINE_PACED_SOURCES = frozenset({
+    "scheduled", "cron", "task", "subagent", "oneshot", "webhook", "api", "batch", "machine", "curator"})
+# Routes that publish the Anthropic 1h tier (official Anthropic and OpenRouter's Claude routes).
+# Anything else stays on 5m under 'auto': an unknown gateway may reject ttl=1h; the explicit
+# "1 hora" choice in the API form still asks for it.
+_AUTO_1H_HOSTS = ("anthropic.com", "openrouter.ai")
+
+
+def normalize_cache_ttl(value) -> str:
+    choice = str(value or DEFAULT_CACHE_TTL).strip().lower()
+    return choice if choice in CACHE_TTL_CHOICES else DEFAULT_CACHE_TTL
+
+
+def _host(base_url) -> str:
+    try:
+        return (urlsplit(str(base_url or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def clamps_to_5m(model="", base_url="", provider_preset="") -> bool:
+    """Qwen/Alibaba routes reject the 1h tier: keep them on 5m even when 1h is asked for."""
+    model_lower = str(model or "").lower()
+    host = _host(base_url)
+    return ("qwen" in model_lower or "alibaba" in host or "dashscope" in host or "qwen" in host)
+
+
+def auto_1h_allowed(base_url="", provider_preset="") -> bool:
+    host = _host(base_url)
+    return any(host == known or host.endswith("." + known) for known in _AUTO_1H_HOSTS)
+
+
+def clamp_cache_ttl(ttl, *, model="", base_url="", provider_preset="") -> str:
+    tier = "1h" if str(ttl or "").strip().lower() == "1h" else "5m"
+    if tier == "1h" and clamps_to_5m(model, base_url, provider_preset):
+        return "5m"
+    return tier
+
+
+class PromptCacheSessionTracker:
+    """Per-conversation cache tier state for the API engine (5m -> 1h adaptive upgrade)."""
+
+    def __init__(self, max_entries: int = 500):
+        self.max_entries = int(max_entries)
+        self._lock = threading.Lock()
+        self._sessions: OrderedDict[str, dict] = OrderedDict()
+
+    @staticmethod
+    def _key(conversation_id, base_url, model) -> str:
+        return f"{conversation_id}|{str(base_url or '').rstrip('/')}|{model}"
+
+    def ttl_for(self, conversation_id, *, configured="auto", source=None, provider_preset="",
+                base_url="", model="", now=None) -> str:
+        """The cache tier to ask this request's provider for: ``5m`` or ``1h``."""
+        choice = normalize_cache_ttl(configured)
+        now = time.time() if now is None else float(now)
+        model_text = str(model or "")
+        if choice == "1h":
+            return clamp_cache_ttl("1h", model=model_text, base_url=base_url, provider_preset=provider_preset)
+        if choice == "5m" or str(source or "").strip().lower() in MACHINE_PACED_SOURCES or not conversation_id:
+            return "5m"
+        if not auto_1h_allowed(base_url, provider_preset) or clamps_to_5m(model_text, base_url, provider_preset):
+            return "5m"
+        key = self._key(conversation_id, base_url, model_text)
+        with self._lock:
+            entry = self._sessions.get(key)
+            if entry is None:
+                self._sessions[key] = {"last": now, "upgraded": False}
+                while len(self._sessions) > self.max_entries:
+                    self._sessions.popitem(last=False)
+                return "5m"
+            upgraded = bool(entry.get("upgraded"))
+            if not upgraded and now - float(entry.get("last") or 0.0) >= AUTO_UPGRADE_AFTER_S:
+                upgraded = True
+                entry["upgraded"] = True
+            entry["last"] = now
+            self._sessions.move_to_end(key)
+            return "1h" if upgraded else "5m"
+
+    def reset(self) -> None:
+        with self._lock:
+            self._sessions.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+
+# ------------------------------------------------------------------ OpenAI prompt cache key
+_OPENAI_REASONING_MODEL = re.compile(r"(^|/)(gpt-[5-9]|o[1-9])")
+
+
+def openai_cache_key(base_url, model, conversation_id, provider_preset="auto"):
+    """Stable ``prompt_cache_key`` for OpenAI's own endpoint (GPT-5+/o-series), else None.
+
+    OpenAI routes an automatic prefix cache better when requests of one conversation carry the
+    same key; other gateways do not document the field, so they are left untouched.  Only a
+    hash leaves the app: conversation ids never travel in the body."""
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        return None
+    host = _host(base_url)
+    if host != "api.openai.com":
+        return None
+    bare = str(model or "").strip().lower().rsplit("/", 1)[-1]
+    if not _OPENAI_REASONING_MODEL.search(bare):
+        return None
+    digest = hashlib.sha256(f"v-agent|{host}|{bare}|{conversation_id}".encode("utf-8")).hexdigest()[:32]
+    return "va_" + digest

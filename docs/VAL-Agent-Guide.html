@@ -210,6 +210,18 @@
     <p>Choose the engine in the <b>Engine</b> card (tabs <b>This PC</b> and <b>APIs</b>). Official engine builds are
     installed, updated, rolled back or removed in <b>Settings → System and engines</b>; each engine can also point to
     an executable you built yourself. Unload the model before updating an engine.</p>
+    <h3>Prompt cache and conversation reuse</h3>
+    <p>V-Agent keeps the request prefix stable so local engines reuse the part of the conversation they already
+    read and provider prompt caches keep their hit rate. The system prompt is fixed for the life of a chat while
+    its stable settings stay the same: skills saved during the chat are announced in a short note on the next
+    message, and memory notes saved mid-chat apply to new chats. Each reply's performance detail shows the tokens
+    served from the cache and the cache hit percentage.</p>
+    <p>For API connections the <b>Prompt cache</b> switch (on by default for Claude) adds cache breakpoints.
+    <b>Prompt cache duration: Automatic</b> starts on the 5-minute tier and moves interactive chats to 1 hour once
+    the conversation has paused for 5 minutes or more on providers that support that tier (Anthropic and
+    OpenRouter); scheduled tasks and other unattended runs stay on 5 minutes. You can also pin 5 minutes or
+    1 hour explicitly. OpenAI's official endpoint receives a stable per-conversation cache key for models that
+    document it.</p>
   </section>
 
   <section id="tools" data-title="Tools, MCP and plugins">
@@ -231,6 +243,17 @@
       <li><b>Persistent instructions</b>: write them in <b>Settings → General</b> (saved as <code>AGENTS.md</code> in your data
       folder). A project's own <code>AGENTS.md</code> is added for chats in that project.</li>
     </ul>
+    <h3>Memory, skills and continuous learning</h3>
+    <p><b>Memory</b> (Settings → General → Agent memory) keeps durable facts and preferences shared by every chat;
+    only enabled notes reach the model, and you can add, pause or delete them there. <b>Skills</b> (Settings →
+    Plugins → Agent skills) are reusable procedures saved as <code>SKILL.md</code> files; the system prompt carries
+    only a compact index and the model loads a full skill when it matches the task. Reusable procedures belong in
+    skills; memory is only for lasting facts and preferences that apply to every chat.</p>
+    <p><b>Continuous learning</b> (Settings → General, on by default) lets the assistant save useful notes and
+    reusable skills on its own after a complex task or a periodic memory review. Depending on your access permission
+    mode it may ask for approval before saving. Turn it off whenever you want full manual control; scheduled tasks
+    never write memory or skills. The prompt cache stays warm when the assistant saves something mid-chat because
+    those updates travel as a short note on the next message instead of rewriting the system prompt.</p>
   </section>
 
   <section id="chats" data-title="Chats and files">

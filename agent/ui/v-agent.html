@@ -138,7 +138,7 @@ try{
     </div>
   </section>
 </div>
-<div id="composerControls" role="dialog" aria-labelledby="composerControlsTitle">
+<div id="composerControls" role="dialog" aria-labelledby="composerControlsTitle" hidden>
   <div class="controls-head"><h2 id="composerControlsTitle">Modelo y motor</h2><button id="closeControls" class="icon-btn" aria-label="Cerrar controles" title="Cerrar (Escape)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
   <div class="controls-body"><div id="controls-model" data-controls-pane="model" hidden><div class="sec">
         <div class="power-row"><span id="engineStateTxt">Comprobando motor…</span><button id="engineToggle" disabled>Encender motor</button></div>
@@ -189,7 +189,7 @@ try{
   <section class="tool-group"><h3>Hugging Face</h3><label class="chk"><input type="checkbox" id="f_hf"> Cuenta, repositorios y archivos</label><p class="mini">Usa tu sesión local de HF. Permite consultar, publicar, modificar y borrar contenido según tus permisos.</p></section><section class="tool-group"><h3>Agente</h3><label class="chk"><input type="checkbox" id="f_memory"> Memoria del asistente</label><label class="chk"><input type="checkbox" id="f_skills"> Skills</label></section><section class="tool-group"><h3>Opciones</h3><label class="chk"><input type="checkbox" id="f_date"> Fecha y hora</label><div class="row"><label for="p_rounds">Máximo de rondas</label><input id="p_rounds" type="number" min="2" max="100" step="1"></div></section>
 </div></div>
 </div>
-<aside id="drawer" role="dialog" aria-label="Configuración">
+<aside id="drawer" role="dialog" aria-label="Configuración" hidden>
   <div class="drawer-head"><div><h2>Personalización</h2></div><button id="closeDrawer" class="icon-btn" title="Cerrar ajustes" aria-label="Cerrar ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
   <div class="drawer-body">
 <div id="settings-appearance">

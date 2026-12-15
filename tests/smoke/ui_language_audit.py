@@ -86,13 +86,13 @@ async def run(core, language):
         report['idle'] = await browser.run(scan)
         await browser.run("""const w=ms=>new Promise(r=>setTimeout(r,ms));const $=id=>document.getElementById(id);
             if(!window.VALWindows?.isOpen('model'))$('modelBtn').click();await w(1000);const a=$('modelSummaryAction');
-            if(a&&/Usar modelo|Use model|Usar|Utiliser|verwenden/i.test(a.textContent))a.click();await w(1500);return 1""")
+            if(a&&!a.disabled&&a.offsetParent!==null)a.click();await w(1500);return 1""")
         report['model window'] = await browser.run(scan)
         await browser.run("window.VALWindows?.close?.('model');const i=document.getElementById('input');i.value='make a voxel island';"
                           "i.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('send').click();return 1")
         await asyncio.sleep(1.5)
         report['while reasoning'] = await browser.run(scan)
-        expected = catalog['Razonando…'][language]
+        expected = catalog['Pensando…'][language]
         shown = await browser.run('return document.getElementById("chat").innerText')
         if expected not in shown:
             report['while reasoning'].append('the reasoning note is not shown as "%s"' % expected)

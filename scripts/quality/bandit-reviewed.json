@@ -22,6 +22,11 @@
     {"test": "B604", "file": "agent/admin_mcp.py", "count": 1, "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."},
     {"test": "B608", "file": "agent/file_versions.py", "count": 1, "reason": "Only a fixed clause is concatenated; every value is a bound SQL parameter."},
     {"test": "B615", "file": "agent/hf_mcp.py", "count": 2, "reason": "Downloads the repository and file the user chose; integrity comes from Hugging Face's published hashes."},
-    {"test": "B701", "file": "agent/thinking_policy.py", "count": 1, "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."}
+    {"test": "B701", "file": "agent/thinking_policy.py", "count": 1, "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."},
+    {"test": "B104", "file": "serve/server.py", "count": 2, "reason": "Not a bind: the '0.0.0.0' literal is only compared (host_names_for and mapping the printed address to 127.0.0.1)."},
+    {"test": "B108", "file": "serve/server.py", "count": 1, "reason": "Fixed /dev/shm directory for a short-lived image-embeddings file, used only when it exists and has enough free space."},
+    {"test": "B310", "file": "serve/mcp.py", "count": 2, "reason": "The user's configured MCP server URLs (their own local or remote MCP endpoints)."},
+    {"test": "B310", "file": "serve/server.py", "count": 1, "reason": "Image URLs a client sends in a request; callers only pass http(s) URLs and download() is capped at IMAGE_URL_MAX."},
+    {"test": "B602", "file": "serve/server.py", "count": 1, "reason": "The owner's configured before_load hook command; a string is run by the shell as documented in the run config."}
   ]
 }

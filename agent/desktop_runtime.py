@@ -1106,6 +1106,7 @@ def install(a):
                             result['post_usage']={'prompt_tokens':post_tokens,'completion_tokens':0}
                     else:
                         result=manager.compact_context(model_id,msgs,instructions,conversation_id=body.get('conversation_id'),context_limit=ctx_limit,kept_messages=kept_messages,thinking_info=thinking_info)
+                    a.invalidate_prompt_cache(body.get('conversation_id'))
                     self._json(200,result)
                 except a.ModelStateError as error:self._json(error.status,{'error':str(error)})
                 except (ValueError,OSError,KeyError,TypeError) as error:self._json(400,{'error':str(error)})
@@ -1322,6 +1323,7 @@ def install(a):
                     elif action=='delete':memory_store.delete(body.get('id'))
                     elif action=='delete_all':memory_store.delete_all()
                     else:raise ValueError('Unknown memory action.')
+                    a.invalidate_prompt_cache()
                     self._json(200,memory_store.snapshot())
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
@@ -1329,7 +1331,7 @@ def install(a):
                 import skills_store
                 try:
                     body=self._read_json_dict(65536)
-                    if body.get('action')=='delete':skills_store.delete(body.get('name'))
+                    if body.get('action')=='delete':skills_store.delete(body.get('name'));a.invalidate_prompt_cache()
                     elif body.get('action')=='view':self._json(200,skills_store.view(body.get('name')));return
                     elif body.get('action')=='open-folder':
                         folder=skills_store.folder();folder.mkdir(parents=True,exist_ok=True)

@@ -54,14 +54,16 @@ def jsonschema_modules():
 def _only_objects(node, root, refs=()):
     """True when every value `node` accepts is a JSON object, so "return one JSON object" stays true.
 
-    `type: object`, an anyOf/oneOf whose branches all qualify (e.g. a root union of object shapes, which llama.cpp's
-    grammar path accepts and apps send), an allOf with a qualifying member, or a local `$ref` to one of these.
+    `type: object` (or `["object"]`), an anyOf/oneOf whose branches all qualify (e.g. a root union of object shapes,
+    which llama.cpp's grammar path accepts and apps send), an allOf with a qualifying member, or a local `$ref` to
+    one of these.
     Anything that can also be an array, string, number, boolean or null (including `type: ["object", "null"]`) is
     not, and a `$ref` cycle never qualifies.
     """
     if not isinstance(node, dict):
         return False
-    if node.get("type") == "object":
+    kind = node.get("type")
+    if kind == "object" or (isinstance(kind, list) and len(kind) == 1 and kind[0] == "object"):
         return True
     ref = node.get("$ref")
     if isinstance(ref, str) and ref.startswith("#") and ref not in refs:

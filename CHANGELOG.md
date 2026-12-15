@@ -4,6 +4,16 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.2.38
+
+Prompt cache reuse and continuous learning, hardened core and tools, and clearer interface controls.
+
+- **Prompt cache and conversation reuse (`prompt_cache.py`, `agent.py`, `remote_protocols.py`, `engine_manager.py`, `scheduled.py`, `desktop_runtime.py`):** the system prompt stays fixed for each conversation and skills saved mid-chat are announced in a short note on the next message, so local engines reuse the prompt prefix and provider caches keep their hits. Claude connections gain an adaptive prompt cache duration (`auto`, `5m`, `1h`) with a static system prefix breakpoint and up to four cache markers; the official OpenAI endpoint receives a stable per-conversation cache key. Reply details show the cache hit percentage.
+- **Continuous learning and memory/skills (`agent.py`, `memory_store.py`, `memory_mcp.py`, `skills_store.py`, `skills_mcp.py`, `mcp_prompt.py`, Settings):** a new **Continuous learning** switch (on by default, Settings → General) keeps memory tools available from the first chat, adds a short learning rule and occasional reminders, and keeps its guidance in English; memory is for lasting facts and preferences, skills for reusable procedures. Scheduled tasks never write memory or skills.
+- **Model-facing text in English:** every prompt, tool description and system note sent by V-Agent is in English while messages, system prompts, memory and skills written by the user are kept as written.
+- **Hardening and fixes (`agent.py`, `mcp_options.py`, `code_insight.py`, `maya_engine.py`, `serve/`, `tools/gguf_reader.py`, interface):** full code audit across the core, local servers, tools and stylesheets, with fixes to option-cache invalidation, stream and request handling, model metadata, code diagnostics, markdown and rendering edge cases, plus reviewed static-analysis allowances.
+- **Interface and translations (`settings-hub.js`, `chat.js`, `market.js`, `engine-controls.js`, `locales.json`, styles, guide):** the prompt cache duration selector, cache hit row, continuous learning help, readable tool names and parameter labels for memory and skills tools, stacked scheduled-task form, refreshed MCP connections after changes, friendly API connection names, and updated guide and translations (2,990 phrases in 14 languages).
+
 ## 1.2.31
 
 Consolidated single-tool MCP actions for small models, hardened file harness and code diagnostics on existing files, compact combined-model card, and shadowless composer styling.

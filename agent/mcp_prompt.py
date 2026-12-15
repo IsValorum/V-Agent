@@ -40,7 +40,7 @@ DESCRIPTIONS = {
     'computer__window': 'Manage desktop windows. action="list": list open windows; action="focus": bring window matching title_contains to foreground.',
     'computer__mouse': 'Mouse control in physical screen pixels (from computer__screen_capture). action: click (x, y, button, clicks), move (x, y), scroll (amount: positive up, negative down).',
     'computer__keyboard': 'Type text or press keys in the focused window. action="type" (text) or action="key" (keys like Enter, Tab, Ctrl+L).',
-    'skills__skill': 'List, view, or save reusable skills. action="list"; action="view" (needs name); action="save" (needs name, content, optional description).',
+    'skills__skill': 'List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" (needs name); action="save" (needs name, content, optional one-line description): use it when the user asks you to remember how to do something, teaches a process, or after finishing a reusable workflow.',
     'pc__sys_info': 'Exact CPU model, OS, RAM, disks and GPU.',
     'pc__browser': 'Control the visible V-Agent browser. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
     'pc__console': 'Use the visible persistent shell session; cwd and environment survive between calls. Full-PC only; Light mode requires approval for each execution. For background jobs use shell_run. Exit 0 only confirms the command completed.',

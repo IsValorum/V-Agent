@@ -265,22 +265,28 @@ class ImageGen:
                         proc.wait(timeout=30)
                     reader.join(timeout=10)
             secs = time.monotonic() - t0
-            log = logf.read_text(encoding="utf-8", errors="replace")
-            outs = [work / f"img_{i}.png" for i in range(job["n"])]
-            if why or proc.returncode != 0 or not all(p.is_file() for p in outs):
+            try:
+                log = logf.read_text(encoding="utf-8", errors="replace")
+                outs = [work / f"img_{i}.png" for i in range(job["n"])]
+                if why or proc.returncode != 0 or not all(p.is_file() for p in outs):
+                    with self.lock:
+                        self.totals["failed"] += 1
+                    tail = "\n".join(log.strip().splitlines()[-12:])
+                    what = why or (f"sd-cli exited with code {proc.returncode}" if proc.returncode
+                                   else "sd-cli wrote no image")
+                    self._say(f"image job failed: {what}\n{tail}")
+                    raise ImageJobFailed(f"{what}; the end of its log:\n{tail}")
+                images = [p.read_bytes() for p in outs]
+            except OSError as e:
                 with self.lock:
                     self.totals["failed"] += 1
-                tail = "\n".join(log.strip().splitlines()[-12:])
-                what = why or (f"sd-cli exited with code {proc.returncode}" if proc.returncode
-                               else "sd-cli wrote no image")
-                self._say(f"image job failed: {what}\n{tail}")
-                raise ImageJobFailed(f"{what}; the end of its log:\n{tail}")
-            images = [p.read_bytes() for p in outs]
+                raise ImageJobFailed(f"the job's output files could not be read ({e})") from e
         finally:
             self.progress = None
-            for p in work.iterdir():
-                with contextlib.suppress(OSError):
-                    p.unlink()
+            with contextlib.suppress(OSError):
+                for p in work.iterdir():
+                    with contextlib.suppress(OSError):
+                        p.unlink()
             with contextlib.suppress(OSError):
                 work.rmdir()
         figures = {"seconds": round(secs, 2), "steps": job["steps"], "n": job["n"],
@@ -367,8 +373,9 @@ def _client_gone(svc) -> Exception:
 
 @contextlib.contextmanager
 def gpu_turn(svc, gen: ImageGen, job: dict, cancel: threading.Event | None = None):
-    """The image job's turn on the GPU: the service's FIFO (and, with parallel requests, the engine's control lines
-    once no slot is generating), and the text engine made room for it per the policy.  Yields the policy used."""
+    """The image job's turn on the GPU: the service's FIFO, the exclusive turn against the parallel requests (batch
+    slots, replicas: the running ones finish first and new ones wait at the gate before touching the engine), and the
+    text engine made room for it per the policy.  Yields the policy used."""
     with svc.status_lock:
         svc.status["queued"] += 1
     queued = True
@@ -378,33 +385,29 @@ def gpu_turn(svc, gen: ImageGen, job: dict, cancel: threading.Event | None = Non
                 svc.status["queued"] -= 1
             queued = False
             ctl = getattr(svc.engine, "ctl", None) if getattr(svc.engine, "batch", 0) else None
-            if ctl is not None:
-                while not ctl.acquire(timeout=0.25):
-                    if cancel is not None and cancel.is_set():
-                        raise _client_gone(svc)
-            try:
-                if ctl is not None:                   # running parallel requests finish first
-                    while getattr(svc, "live_reqs", None):
+            with svc.parallel_exclusive_turn(cancel):
+                if ctl is not None:
+                    while not ctl.acquire(timeout=0.25):
                         if cancel is not None and cancel.is_set():
                             raise _client_gone(svc)
-                        time.sleep(0.25)
-                need = need_mib(gen.cfg, job["width"], job["height"])
-                policy = resolve_policy(svc, gen, need)
-                with svc.status_lock:
-                    svc.status.update(busy=True, phase="generating an image", started=time.time(),
-                                      first_token=None, prompt_tokens=None, generated=None, max_tokens=None)
-                restore = None
                 try:
-                    restore = _make_room(svc, gen, policy, need)
-                    yield policy
-                finally:
-                    _give_back(svc, gen, policy, restore)
+                    need = need_mib(gen.cfg, job["width"], job["height"])
+                    policy = resolve_policy(svc, gen, need)
                     with svc.status_lock:
-                        svc.status["busy"] = False
-                    svc.last_request_at = time.time()
-            finally:
-                if ctl is not None:
-                    ctl.release()
+                        svc.status.update(busy=True, phase="generating an image", started=time.time(),
+                                          first_token=None, prompt_tokens=None, generated=None, max_tokens=None)
+                    restore = None
+                    try:
+                        restore = _make_room(svc, gen, policy, need)
+                        yield policy
+                    finally:
+                        _give_back(svc, gen, policy, restore)
+                        with svc.status_lock:
+                            svc.status["busy"] = False
+                        svc.last_request_at = time.time()
+                finally:
+                    if ctl is not None:
+                        ctl.release()
     finally:
         if queued:
             with svc.status_lock:

@@ -509,6 +509,35 @@ class CrossModelAndProfileTests(unittest.TestCase):
         self.assertEqual(agent_profiles.tools_for_profile(raw_tools, 'balanced'), raw_tools)
         self.assertEqual(agent_profiles.tools_for_profile(raw_tools, 'advanced'), raw_tools)
 
+    def test_tool_budget_wraps_gemma_and_dsml_and_accepts_openai_shaped_tools(self):
+        seen = []
+
+        class FakeTpl:
+            def render(self, msgs, tools=None, **kwargs):
+                seen.append(tools)
+                return json.dumps(tools) if tools else '[]'
+
+        class FakeTok:
+            def encode(self, s, parse_special=True):
+                return list(s)
+
+        flat = [{'name': 'pc__fs_read', 'description': 'read a file',
+                 'parameters': {'type': 'object', 'properties': {}}}]
+        wrapped = [{'type': 'function', 'function': flat[0]}]
+        msgs = [{'role': 'user', 'content': 'hi'}]
+        for fmt in ('dsml', 'gemma'):
+            seen.clear()
+            with patch.object(tool_budget, '_template_fingerprint', return_value='fp-' + fmt), \
+                 patch.object(tool_budget, '_tokenizer', return_value=FakeTok()), \
+                 patch.object(tool_budget, '_plantilla', return_value=FakeTpl()), \
+                 patch('templates.formato_llamada', return_value=fmt):
+                tool_budget._MEMORIA.clear()
+                n_flat = tool_budget.coste(msgs, flat, ROOT)
+                n_wrapped = tool_budget.coste(msgs, wrapped, ROOT)
+            self.assertEqual(n_flat, n_wrapped, fmt)
+            self.assertEqual([t for t in seen if t is not None], [wrapped, wrapped], fmt)
+            self.assertGreater(n_flat, 0, fmt)
+
     def test_transport_boundary_normalizes_orphan_tool_messages_across_models(self):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

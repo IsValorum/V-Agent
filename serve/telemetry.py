@@ -219,7 +219,7 @@ class _Amd:
         for d in hops:
             g = self._gen(_Amd._read(d, "max_link_speed"))
             w = self._int(os.path.join(d, "max_link_width"))
-            read += 1 if (g is not None or w is not None) else 0
+            read += 1 if (g is not None and w is not None) else 0
             if g:
                 gens.append(g)
             if w:
@@ -227,8 +227,9 @@ class _Amd:
         own = self.dev or ""
         own_gen = self._gen(_Amd._read(own, "current_link_speed"))
         whole = bool(hops) and read == len(hops)
-        gen = min(gens) if (whole and gens) else own_gen
-        width = min(widths) if (whole and widths) else self._int(os.path.join(own, "current_link_width"))
+        gen = min(gens) if (whole and len(gens) == len(hops)) else own_gen
+        width = min(widths) if (whole and len(widths) == len(hops)) \
+            else self._int(os.path.join(own, "current_link_width"))
         return {"pcie_gen": gen, "pcie_gen_max": gen, "pcie_own_gen": own_gen, "pcie_width": width,
                 "pcie_path": "%d/%d" % (read, len(hops))}
 
@@ -601,7 +602,7 @@ class Telemetry:
             return None, None
         try:
             c = self.ps.disk_io_counters()
-        except (OSError, RuntimeError):
+        except Exception:  # noqa: BLE001 - psutil raises its own Error classes too (AccessDenied, ...)
             return None, None
         if c is None:   # psutil found no disk (a gVisor container, Windows with its disk counters off)
             return None, None
@@ -636,7 +637,7 @@ class Telemetry:
                 s["cpu"] = self.ps.cpu_percent(interval=None)
                 vm = self.ps.virtual_memory()
                 s["ram_used"], s["ram_total"] = vm.total - vm.available, vm.total
-            except (OSError, RuntimeError):
+            except Exception:  # noqa: BLE001 - psutil raises its own Error classes too (AccessDenied, ...)
                 pass
         else:
             s["cpu"] = self.fallback.cpu()
@@ -661,7 +662,11 @@ class Telemetry:
 
     def _loop(self):
         while not self._stop.is_set():
-            s = self.sample()
+            try:
+                s = self.sample()
+            except Exception:  # noqa: BLE001 - one bad reading must not end the sampler for the life of the process
+                self._stop.wait(1.0)
+                continue
             with self.lock:
                 self.now = s
                 for k in ("gpu_util", "gpu_mem_used", "gpu_temp", "gpu_power", "gpu_pcie_rx_mb", "cpu", "ram_used",

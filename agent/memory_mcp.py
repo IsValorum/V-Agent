@@ -22,9 +22,9 @@ TOOLS = [
                      '"replace" (change the note that contains "old_text" to "text"), "remove" (delete the '
                      'notes that contain "old_text"). target "memory" = durable facts and preferences '
                      'learned in chats (max 2200 characters); target "profile" = stable facts about the '
-                     'user (max 1375). Save only when the user asks you to remember something or confirms '
-                     'it; never save task details, facts from the current work or guesses on your own. '
-                     'Never store secrets, API keys, passwords or one-off task details.'),
+                     'user (max 1375). Save only lasting facts and preferences; reusable procedures belong in '
+                     'skills__save. Never store secrets, API keys, passwords or one-off task details. Action '
+                     '"list" shows notes saved earlier in this chat too.'),
      'inputSchema': {'type': 'object', 'properties': {
          'action': {'type': 'string', 'enum': ['list', 'add', 'replace', 'remove']},
          'target': {'type': 'string', 'enum': ['memory', 'profile']},

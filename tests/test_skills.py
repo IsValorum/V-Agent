@@ -35,6 +35,12 @@ class SkillsStoreTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in listed], ['house-style', 'release-checklist'])
         self.assertEqual(listed[0]['description'], 'Respuestas cortas y en español.')
 
+    def test_multiline_description_stays_on_the_frontmatter_line(self):
+        skills_store.save('deploy-notes', 'First line\nsecond line', 'Run the deploy script.')
+        listed = skills_store.list_skills()
+        self.assertEqual(listed[0]['description'], 'First line second line')
+        self.assertEqual(skills_store.view('deploy-notes')['description'], 'First line second line')
+
     def test_limits_and_errors(self):
         with self.assertRaises(ValueError):
             skills_store.save('Bad Name', 'x', 'y')

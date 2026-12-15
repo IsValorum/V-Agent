@@ -419,6 +419,9 @@ class MayaFamilyConfigsTests(unittest.TestCase):
         self.assertEqual(mm['kv_cache'], 'int8')
         self.assertEqual(mm['reserve_gb'], '4')
         self.assertEqual(mm['cache_gb'], '16')
+        # '' falls back to the family default (int8), which is in MiniMax's kv_options (fp16 is not)
+        mm_default = maya_engine.apply_family_settings(p_mm, {'kv_cache': ''})
+        self.assertEqual(mm_default['kv_cache'], 'int8')
 
         p_qw = self._write_cfg('maya-qwen-3.8-flash-next.json', {
             'model_name': 'Qwen-3.8-Flash-Next',

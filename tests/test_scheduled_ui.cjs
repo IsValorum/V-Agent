@@ -17,6 +17,8 @@ assert.match(hub,/scheduled:tasksPage/,'the page is in the settings navigation')
 const runtime=read('agent/desktop_runtime.py');
 assert.match(runtime,/scheduled\.SCHEDULED\.start\(a\.PORT\)/,'the scheduler starts with the app');
 assert.match(runtime,/scheduled\.SCHEDULED\.snapshot\(\)/,'the endpoint serves the tasks');
+const css=read('agent/ui/styles/panels/12-windows-and-inspectors.css');
+assert.match(css,/#drawer #taskFormBox\{display:grid;/,'the task form stacks its fields inside the settings drawer');
 
 const locales=JSON.parse(read('agent/ui/locales.json'));
 for(const key of ['Tareas programadas','Qué debe hacer','Cada 15 minutos','Cada día a las…','Guardar tarea',

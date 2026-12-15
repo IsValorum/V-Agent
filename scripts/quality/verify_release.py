@@ -1,6 +1,6 @@
 """Check what is really published on GitHub, the way installed copies of V-Agent will see it.
 
-    .venv\\Scripts\\python scripts\\quality\\verify_release.py [--previous 1.0.4] [--installer]
+    .venv\\Scripts\\python scripts\\quality\\verify_release.py [--previous VERSION] [--installer]
 
 - App update: the highest release's signed manifest (v-agent-update.json + .sig) is downloaded and
   validated exactly as the previous version validates it (Ed25519 signature, product, installer name,
@@ -54,6 +54,10 @@ def app_release(previous, installer):
     apps = [r for r in releases if not r.get('draft') and not r.get('prerelease')
             and not str(r.get('tag_name', '')).startswith('components-')]
     release = max(apps, key=lambda r: app_updates.parse_version(str(r['tag_name']).lstrip('vV')))
+    if previous is None:                              # the release before the latest: what an installed copy runs now
+        older = [r for r in apps if r is not release]
+        previous = str(max(older, key=lambda r: app_updates.parse_version(
+            str(r['tag_name']).lstrip('vV')))['tag_name']).lstrip('vV') if older else '0.0.0'
     assets = {a['name']: a for a in release.get('assets') or []}
     check(f"latest app release {release['tag_name']} has a signed manifest",
           app_updates.MANIFEST in assets and app_updates.MANIFEST + '.sig' in assets, sorted(assets))
@@ -81,7 +85,9 @@ def minor_updates(app_signature):
     state = channel.check()
     available = state.get('available')
     if not available:
-        check(f'minor updates for {app_updates.VERSION}', True, 'none published for this version (nothing to verify)')
+        error = state.get('error')
+        check(f'minor updates for {app_updates.VERSION}', not error,
+              error or 'none published for this version (nothing to verify)')
         return
     check(f"minor update r{available['revision']} for {app_updates.VERSION} is found and verified", not state.get('error'),
           f"{len(available['files'])} file(s): {', '.join(f['name'] for f in available['files'])}")
@@ -98,7 +104,8 @@ def minor_updates(app_signature):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--previous', default='1.0.4', help='validate as this installed version would')
+    parser.add_argument('--previous', default=None,
+                        help='validate as this installed version would (default: the release before the latest)')
     parser.add_argument('--installer', action='store_true', help='also download the installer and check its hash')
     parser.add_argument('--report', help='write the results as JSON here')
     args = parser.parse_args()

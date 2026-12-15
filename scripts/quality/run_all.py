@@ -42,6 +42,10 @@ LEVELS = {1: 'Automatic tests', 2: 'Static analysis', 3: 'Code checker', 4: 'Unt
           5: 'Interface', 6: 'Real models', 7: 'Published release'}
 
 
+def _text(value) -> str:
+    return value if isinstance(value, str) else (value or b'').decode('utf-8', 'replace')
+
+
 class Run:
     def __init__(self, models):
         self.rows, self.models = [], [Path(m) for m in models if m]
@@ -66,25 +70,35 @@ class Run:
         report.unlink(missing_ok=True)
         print(f'\n== [{level}] {name}', flush=True)
         started = time.time()
-        result = subprocess.run([PY, *argv, '--report', str(report)], cwd=ROOT, capture_output=True, text=True,
-                                encoding='utf-8', errors='replace', timeout=timeout, env={**os.environ, **(env or {})})
-        (OUT / f'{name}.log').write_text(result.stdout + result.stderr, encoding='utf-8')
-        print(result.stdout[-3000:], flush=True)
-        if report.is_file():
+        try:
+            result = subprocess.run([PY, *argv, '--report', str(report)], cwd=ROOT, capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace', timeout=timeout, env={**os.environ, **(env or {})})
+            output, code = result.stdout + result.stderr, result.returncode
+        except subprocess.TimeoutExpired as error:
+            output = _text(error.stdout) + _text(error.stderr) + f'\n[timed out after {timeout:g} s]'
+            code = None
+        (OUT / f'{name}.log').write_text(output, encoding='utf-8')
+        print(output[-3000:], flush=True)
+        if code is not None and report.is_file():
             self.add(level, json.loads(report.read_text(encoding='utf-8')))
         else:
             self.add(level, [{'engine': name, 'check': f'{name} ran to the end', 'status': 'fail',
-                              'detail': (result.stdout + result.stderr).strip().splitlines()[-1:] or 'no output'}])
+                              'detail': output.strip().splitlines()[-1:] or 'no output'}])
         print(f'   ({time.time() - started:.0f} s)')
 
     def plain(self, level, engine, name, argv, timeout=1800):
         """Run a tool without a JSON report: its exit code is the result."""
         print(f'\n== [{level}] {name}', flush=True)
-        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
-        output = result.stdout + result.stderr
+        try:
+            result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                    timeout=timeout)
+            output, code = result.stdout + result.stderr, result.returncode
+        except subprocess.TimeoutExpired as error:
+            output = _text(error.stdout) + _text(error.stderr) + f'\n[timed out after {timeout:g} s]'
+            code = None
         (OUT / (re.sub(r'\W+', '-', name).strip('-') + '.log')).write_text(output, encoding='utf-8')
         print(output[-1500:], flush=True)
-        self.add(level, [{'engine': engine, 'check': name, 'status': 'pass' if result.returncode == 0 else 'fail',
+        self.add(level, [{'engine': engine, 'check': name, 'status': 'pass' if code == 0 else 'fail',
                           'detail': output.strip().splitlines()[-1] if output.strip() else ''}])
         return output
 

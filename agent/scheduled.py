@@ -183,6 +183,7 @@ class ScheduledTasks:
         base = 'http://127.0.0.1:%d' % int(self.port)
         payload = json.dumps({'conversation_id': job['conversation_id'],
                               'title': job.get('name') or 'Tarea',
+                              'source': 'scheduled',
                               'persist_run': True,
                               'messages': [{'role': 'user', 'content': job['prompt']}],
                               'functions': FUNCTIONS, 'permission_mode': 'run',

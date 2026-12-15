@@ -19,7 +19,7 @@ def normalize_orphan_tool_messages(messages):
     return out
 
 
-def openai_payload(body,base_url,send_sampling=False):
+def openai_payload(body,base_url,send_sampling=False,prompt_cache_key=None):
     body=dict(body)
     for field in ('seed','frequency_penalty','presence_penalty'):body.pop(field,None)
     if not send_sampling:
@@ -41,6 +41,8 @@ def openai_payload(body,base_url,send_sampling=False):
             body['reasoning_effort']='high' if effort=='xhigh' else 'low' if effort=='minimal' else effort
         elif host=='api.openai.com':
             body['reasoning_effort']='none'
+    if prompt_cache_key:
+        body['prompt_cache_key']=str(prompt_cache_key)
     return body
 
 
@@ -79,7 +81,7 @@ def claude_content(content):
     return blocks
 
 
-def claude_payload(payload,version,output_limit=None,prompt_cache=False):
+def claude_payload(payload,version,output_limit=None,prompt_cache=False,cache_ttl='5m',static_system_prefix=None):
     system=[];messages=[]
     # Anthropic refuses a tool_use id used twice in a conversation. A history made with a local engine can
     # repeat one (call_0 on every round): a repeated id gets a suffix, and its results follow it.
@@ -121,12 +123,27 @@ def claude_payload(payload,version,output_limit=None,prompt_cache=False):
     if version<'2026-10-21' and 'temperature' in payload:body['temperature']=payload['temperature']
     if prompt_cache and not _one_shot_request(messages,body.get('tools')):
         # Cache breakpoints (Anthropic caches the prefix up to each marker): the end of the system prompt
-        # (tools travel before it) plus the last three messages, four markers at most. The next turn reads
-        # everything it already sent at the cached rate and only pays for what is new; without markers
-        # Anthropic never caches, however stable the prefix is.
-        marker={'type':'ephemeral'};marked=0
+        # (tools travel before it) plus the last three messages, four markers at most. With a known static
+        # system prefix (the frozen instructions and tool rules before the volatile skills/memory tail) its
+        # end takes one breakpoint too, so a changed tail no longer rewrites the shared static prefix; the
+        # remaining breakpoints mark the latest two messages. The next turn reads everything it already sent
+        # at the cached rate and only pays for what is new; without markers Anthropic never caches, however
+        # stable the prefix is. TTL 1h is requested by the adaptive policy in prompt_cache.py (human chats
+        # after a pause); everything else uses the 5 minute default.
+        marker={'type':'ephemeral','ttl':'1h'} if str(cache_ttl or '').strip().lower()=='1h' else {'type':'ephemeral'}
+        marked=0
         if system:
-            system[-1]['cache_control']=dict(marker);marked=1
+            prefix=static_system_prefix if isinstance(static_system_prefix,str) else ''
+            if prefix:
+                for index,block in enumerate(system):
+                    if not isinstance(block,dict) or not isinstance(block.get('text'),str):continue
+                    text=block['text']
+                    if text.startswith(prefix) and len(prefix)<len(text) and text[len(prefix):].strip():
+                        system[index:index+1]=[{'type':'text','text':prefix,'cache_control':dict(marker)},
+                                               {'type':'text','text':text[len(prefix):]}]
+                        marked=1
+                        break
+            system[-1]['cache_control']=dict(marker);marked+=1
         for message in reversed(messages):
             if marked>=4:break
             blocks=message.get('content') or []

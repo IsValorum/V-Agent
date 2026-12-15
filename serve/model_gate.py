@@ -60,7 +60,7 @@ class ModelGate:
             self._schedule()
             while not (ticket["go"] or ticket["switch"] or ticket["error"]):
                 if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
-                    self._queue.remove(ticket)
+                    self._drop(ticket)
                     self._schedule()
                     self._cond.notify_all()
                     raise Cancelled() if cancel is not None and cancel.is_set() else TimeoutError()
@@ -71,7 +71,7 @@ class ModelGate:
                 raise copy.copy(ticket["error"])
             if cancel is not None and cancel.is_set():  # its turn came after its client left: the next one's turn
                 self.switching = None
-                self._queue.remove(ticket)
+                self._drop(ticket)
                 self._schedule()
                 self._cond.notify_all()
                 raise Cancelled()
@@ -80,7 +80,7 @@ class ModelGate:
         except BaseException as e:
             with self._cond:
                 self.switching = None
-                self._queue.remove(ticket)
+                self._drop(ticket)
                 for t in self._queue:                # the others waiting for this model fail with it
                     if t["target"] == target and isinstance(e, Exception):
                         t["error"] = e
@@ -90,7 +90,7 @@ class ModelGate:
             raise
         with self._cond:
             self.switching = None
-            self._queue.remove(ticket)
+            self._drop(ticket)
             self.users += 1
             for t in self._queue:                    # every request waiting for the model now loaded goes with it
                 if t["target"] == target:
@@ -99,6 +99,12 @@ class ModelGate:
             self._queue = [t for t in self._queue if not t["go"]]
             self._schedule()
             self._cond.notify_all()
+
+    def _drop(self, ticket):
+        """Remove this request's own ticket.  Tickets are plain dicts that compare equal while two requests wait for
+        the same model, and list.remove() removes by equality: it could take another waiter's ticket, leaving its own
+        dead one at the head of the queue to be given the switch nobody would perform.  The caller holds the lock."""
+        self._queue = [t for t in self._queue if t is not ticket]
 
     def _schedule(self):
         """Under the lock: let in the requests for the loaded model that are not behind one for another model; when

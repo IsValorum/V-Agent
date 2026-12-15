@@ -64,7 +64,7 @@ function refreshToolBudget(){presupuestoFirmado='';lastToolBudget=null;updateToo
 window.syncDeferTools=syncDeferTools;
 window.refreshToolBudget=refreshToolBudget;
 if(deferButton){
-  $('#toolsWindow')?.addEventListener('fw:open',syncDeferTools);
+  $('#toolsWindow')?.addEventListener('fw:open',()=>{syncDeferTools();if(typeof pollMCP==='function')pollMCP();});
   deferButton.onclick=async()=>{
     try{
       const data=await requestJSON('/api/harness/mcp-options');

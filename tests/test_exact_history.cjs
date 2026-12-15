@@ -35,4 +35,22 @@ assert.strictEqual(out.length, 5);
 const legacy = ctx.conversationForModel([{ role: 'user', content: 'read a' },
   { role: 'assistant', content: 'Done.', tool_trace: [{ id: 't1', name: 'pc__fs_read', args: { path: 'a.txt' }, executed: true, result: 'text', round: 1 }] }]);
 assert.deepStrictEqual(JSON.parse(JSON.stringify(legacy.map(m => m.role))), ['user', 'assistant', 'tool', 'assistant']);
+
+// A reply with a call recovered by hand ("Guardar en este chat") tells the model with the same note as
+// conversation_codec.model_history, in both the engine-rounds and the rebuilt-from-trace paths.
+{
+  const note = 'Manual file recovery: salida.html Guardado por recuperación del borrador. salida.html';
+  const rounds = ctx.conversationForModel([{ role: 'user', content: 'haz una página' },
+    { role: 'assistant', content: 'Listo.', reasoning_content: 'plan', model_turn: turn, model_final: { content: 'Listo.', reasoning_content: '' },
+      tool_trace: [{ name: 'pc__fs_write', args: { path: 'salida.html', content: '<html>' }, status: 'completed',
+        recovery: { path: 'salida.html', result: 'Guardado por recuperación del borrador. salida.html' } }] }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rounds.slice(3, 4))), [{ role: 'assistant', content: note }]);
+  const legacyRecovery = ctx.conversationForModel([{ role: 'user', content: 'haz una página' },
+    { role: 'assistant', content: 'Listo.', tool_trace: [{ name: 'pc__fs_write', args: { path: 'salida.html', content: '<html>' }, status: 'error',
+      recovery: { path: 'salida.html', result: 'Guardado por recuperación del borrador. salida.html' } }] }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(legacyRecovery.slice(1))), [{ role: 'assistant', content: note }, { role: 'assistant', content: 'Listo.' }]);
+  const filtered = ctx.conversationForModel([{ role: 'user', content: 'leer' },
+    { role: 'assistant', content: 'Visto.', tool_trace: [{ id: 't1', name: 'pc__fs_read', args: { path: 'a.txt', _pc_workspace: { id: 'x' } }, executed: true, result: 'texto', round: 1 }] }]);
+  assert.strictEqual(JSON.parse(JSON.stringify(filtered[1].tool_calls[0].function.arguments)), '{"path":"a.txt"}');
+}
 console.log('exact history ok');

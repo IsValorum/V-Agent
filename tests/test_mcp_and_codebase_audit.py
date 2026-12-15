@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 import zlib
@@ -38,7 +39,8 @@ import render_check
 import runtime_paths
 from access_policy import AccessPolicy, workspace_signature
 from mcp_prompt import compact_tools, validate_tool_arguments
-from serve import frontend, logit_bias, mcp as serve_mcp, prometheus, replicas, runconfig, server, structured, telemetry
+from serve import (frontend, images, logit_bias, mcp as serve_mcp, prometheus, replicas, runconfig, responses,
+                   server, structured, telemetry)
 from serve.mcp import hub_from_config
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_sources import ui_source, ui_stylesheet  # noqa: E402
@@ -720,6 +722,503 @@ class ServeAndAgentAuditTests(unittest.TestCase):
         srv_src = (ROOT / "serve" / "server.py").read_text(encoding="utf-8")
         self.assertIn('("stop", "recover", "wrap")', srv_src)
         self.assertIn('self.reasoning_loop_recovery == "wrap"', srv_src)
+
+
+class ServeStabilityAuditTests(unittest.TestCase):
+    def _service(self, td):
+        tok = server.ByteTokenizer()
+        p = Path(td) / "serve-stability.jinja"
+        if not p.exists():
+            p.write_text("{% for m in messages %}<{{ m.role }}>{{ m.content }}</{{ m.role }}>{% endfor %}",
+                         encoding="utf-8")
+        tpl = frontend.ChatTemplate(str(p))
+        svc = server.Service(server.MockEngine(tok, "hi"), tok, tpl)
+        if not hasattr(svc, "call_format"):
+            svc.call_format = "function"
+        if not hasattr(svc, "effort_end"):
+            svc.effort_end = False
+        return svc, tok, tpl
+
+    def test_model_gate_cancel_keeps_other_waiters_ticket(self):
+        from serve import model_gate
+
+        gate = model_gate.ModelGate(lambda: "A")
+        held, release = threading.Event(), threading.Event()
+
+        def holder():
+            with gate.use("A", lambda: None):
+                held.set()
+                release.wait(2)
+
+        th = threading.Thread(target=holder)
+        th.start()
+        self.assertTrue(held.wait(2))
+        c1, c2 = threading.Event(), threading.Event()
+        out = {}
+
+        def waiter(tag, cancel):
+            try:
+                with gate.use("B", lambda: None, cancel=cancel, timeout=1.5):
+                    out[tag] = "entered"
+            except model_gate.Cancelled:
+                out[tag] = "cancelled"
+            except TimeoutError:
+                out[tag] = "timeout"
+
+        t1 = threading.Thread(target=waiter, args=("b1", c1))
+        t2 = threading.Thread(target=waiter, args=("b2", c2))
+        t1.start()
+        t2.start()
+        deadline = time.time() + 2
+        while len(gate._queue) < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(gate._queue), 2)
+        c2.set()
+        t2.join(2)
+        self.assertEqual(out.get("b2"), "cancelled")
+        release.set()
+        th.join(3)
+        t1.join(3)
+        self.assertEqual(out.get("b1"), "entered")
+        self.assertIsNone(gate.switching)
+        self.assertEqual(gate._queue, [])
+        self.assertEqual(gate.users, 0)
+
+    def test_responses_unfinished_tool_call_is_incomplete(self):
+        tc = frontend.ToolCall(name="f", arguments={"a": 1}, id="call_1")
+        asm = responses.Assembler({}, "m", 3, {"f": (None, "f", "function")}, False)
+        evs = asm.feed(frontend.Event("tool_start", call=tc))
+        self.assertTrue(evs and asm.item is not None)
+        end = asm.finish({"finish": "stop", "completion_tokens": 2, "prompt_tokens": 3})
+        last = end[-1]
+        self.assertEqual(last["type"], "response.incomplete")
+        self.assertEqual(last["response"]["status"], "incomplete")
+        self.assertEqual(last["response"]["incomplete_details"], {"reason": "tool_call_incomplete"})
+        self.assertEqual(last["response"]["output"][-1]["status"], "incomplete")
+        self.assertEqual(responses.collect(asm.start() + evs + end)["status"], "incomplete")
+        # normal answer still completes
+        asm2 = responses.Assembler({}, "m", 3, {}, False)
+        asm2.feed(frontend.Event("content", text="hi"))
+        out2 = asm2.finish({"finish": "stop", "completion_tokens": 1, "prompt_tokens": 3})
+        self.assertEqual(out2[-1]["type"], "response.completed")
+        self.assertEqual(out2[-1]["response"]["status"], "completed")
+        # switching away from an open call closes it incomplete
+        asm3 = responses.Assembler({}, "m", 3, {}, False)
+        asm3.feed(frontend.Event("tool_start", call=tc))
+        sw = asm3.feed(frontend.Event("content", text="x"))
+        done_items = [e["item"] for e in sw if e["type"] == "response.output_item.done"]
+        self.assertTrue(done_items and done_items[0]["status"] == "incomplete")
+
+    def test_logit_bias_engine_key_keeps_full_precision_and_structured_type_list(self):
+        k1 = logit_bias.engine_key({"1": 0.1234567})
+        k2 = logit_bias.engine_key({"1": 0.1234568})
+        self.assertIn("0.1234567", k1)
+        self.assertNotEqual(k1, k2)
+        self.assertEqual(logit_bias.engine_key({}), "")
+        self.assertTrue(structured._only_objects({"type": ["object"]}, {}))
+        self.assertFalse(structured._only_objects({"type": ["object", "null"]}, {}))
+        self.assertFalse(structured._only_objects({"type": ["string"]}, {}))
+        self.assertTrue(structured._only_objects({"type": "object"}, {}))
+
+    def test_telemetry_amd_partial_path_and_sampler_thread_survives_errors(self):
+        amd = object.__new__(telemetry._Amd)
+        amd.dev = "/sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0"
+        roots = ["/sys/devices/pci0000:00/0000:00:01.0", amd.dev]
+        amd._hops = lambda: list(roots)
+
+        def read_ok(d, name):
+            if name == "current_link_speed":
+                return "16.0 GT/s PCIe" if d == amd.dev else None
+            return "8.0 GT/s PCIe" if d == roots[0] else "32.0 GT/s PCIe"
+
+        with patch.object(telemetry._Amd, "_read", staticmethod(read_ok)), \
+             patch.object(telemetry._Amd, "_int", staticmethod(lambda path: 16)):
+            out = amd.link()
+        self.assertEqual(out["pcie_path"], "2/2")
+        self.assertEqual(out["pcie_gen"], 3)
+        self.assertEqual(out["pcie_own_gen"], 4)
+        with patch.object(telemetry._Amd, "_read", staticmethod(
+                lambda d, name: None if (name == "max_link_speed" and d == roots[0]) else
+                ("16.0 GT/s PCIe" if name == "current_link_speed" else "32.0 GT/s PCIe"))), \
+             patch.object(telemetry._Amd, "_int", staticmethod(lambda path: 16)):
+            partial = amd.link()
+        self.assertEqual(partial["pcie_path"], "1/2")
+        self.assertEqual(partial["pcie_gen"], 4)
+
+        class _Stop:
+            def __init__(self):
+                self.ev = threading.Event()
+
+            def is_set(self):
+                return self.ev.is_set()
+
+            def set(self):
+                self.ev.set()
+
+            def wait(self, timeout):
+                return self.ev.wait(min(timeout, 0.02) if timeout else 0.02)
+
+        tel = object.__new__(telemetry.Telemetry)
+        tel.lock = threading.Lock()
+        tel.now = {}
+        tel._stop = _Stop()
+        tel.hist = {k: [] for k in ("gpu_util", "gpu_mem_used", "gpu_temp", "gpu_power", "gpu_pcie_rx_mb", "cpu",
+                                    "ram_used", "disk_read_mb", "tok_s", "prefill_tok_s_mean")}
+        seq = [RuntimeError("boom"), {"cpu": 12.5}]
+
+        def sample():
+            item = seq.pop(0) if seq else {"cpu": 12.5}
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        tel.sample = sample
+        th = threading.Thread(target=tel._loop, daemon=True)
+        th.start()
+        deadline = __import__("time").time() + 2
+        while tel.now.get("cpu") != 12.5 and __import__("time").time() < deadline:
+            threading.Event().wait(0.01)
+        tel.close()
+        th.join(2)
+        self.assertEqual(tel.now.get("cpu"), 12.5)
+        self.assertFalse(th.is_alive())
+
+    def test_server_numeric_validators_never_raise_overflow(self):
+        self.assertEqual(server.request_int("16", "max_tokens"), 16)
+        self.assertEqual(server.request_int(16.0, "max_tokens"), 16)
+        for bad in (float("inf"), float("-inf"), float("nan"), "abc", [1], {"a": 1}):
+            with self.assertRaises(ValueError):
+                server.request_int(bad, "max_tokens")
+        for bad in (float("inf"), float("-inf"), float("nan")):
+            for fn in (lambda: server.clean_shared_defaults({"top_k": bad}),
+                       lambda: server.clean_shared_defaults({"seed": bad}),
+                       lambda: server.clean_shared_defaults({"max_tokens": bad}),
+                       lambda: server.clean_shared_defaults({"reasoning_budget_tokens": bad}),
+                       lambda: server.sampling_defaults_from_config({"sampling": {"top_k": bad}}),
+                       lambda: server.sampling_defaults_from_config({"sampling": {"seed": bad}}),
+                       lambda: server.model_settings({"idle_unload_s": bad}),
+                       lambda: server.model_settings({"min_free_vram_mib": bad})):
+                with self.assertRaises((ValueError, SystemExit)):
+                    fn()
+        self.assertEqual(server.clean_shared_defaults({"temperature": 1.5, "top_k": 40, "seed": 7}),
+                         {"temperature": 1.5, "top_k": 40, "seed": 7})
+        self.assertEqual(server.sampling_defaults_from_config({"sampling": {"temperature": 0.7, "top_k": 20}}),
+                         {"temperature": 0.7, "top_k": 20})
+        with patch("builtins.print"):
+            ms = server.model_settings({"before_load_timeout_s": float("inf")})
+        self.assertEqual(ms["before_load_timeout_s"], server.BEFORE_LOAD_TIMEOUT_S)
+
+    def test_parallel_turn_gate_gpu_turn_and_cancelled_queued_request(self):
+        with tempfile.TemporaryDirectory() as td:
+            svc, tok, tpl = self._service(td)
+
+            class FakeGen:
+                cfg = {"need_mib": 1}
+                policy = "auto"
+                reload = "lazy"
+
+                def _say(self, text):
+                    pass
+
+            class FakeEng:
+                batch = 2
+                info = {}
+                max_context = 1024
+
+                def __init__(self):
+                    self.ctl = threading.Lock()
+                    self.gen_started = threading.Event()
+                    self.gen_release = threading.Event()
+
+                def alive(self):
+                    return True
+
+                def exit_code(self):
+                    return None
+
+                def generate(self, ids, max_new, sampling, cancel, embeddings=None):
+                    self.gen_started.set()
+                    while not self.gen_release.wait(0.01):
+                        if cancel.is_set():
+                            return
+                    yield ord("h")
+                    yield ord("i")
+
+            eng = FakeEng()
+            svc.engine = eng
+            gen = FakeGen()
+            job = {"width": 256, "height": 256}
+            self.assertTrue(svc.hold_parallel_turn())
+            entered, leave = threading.Event(), threading.Event()
+
+            def image_job():
+                with images.gpu_turn(svc, gen, job) as policy:
+                    self.assertEqual(policy, "keep")
+                    entered.set()
+                    leave.wait(3)
+
+            ti = threading.Thread(target=image_job)
+            ti.start()
+            deadline = time.time() + 2
+            while svc.parallel_exclusive_waiters == 0 and time.time() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            self.assertFalse(entered.is_set())
+            self.assertFalse(eng.ctl.locked(), "gpu_turn must not hold the engine's control lines while waiting")
+            svc.release_parallel_turn()
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(eng.ctl.locked())
+            late = []
+
+            def late_req():
+                ok = svc.hold_parallel_turn()
+                late.append(ok)
+                if ok:
+                    svc.release_parallel_turn()
+
+            tl = threading.Thread(target=late_req)
+            tl.start()
+            time.sleep(0.15)
+            self.assertEqual(late, [], "a new parallel request must wait while the image job holds the GPU turn")
+            leave.set()
+            ti.join(3)
+            tl.join(3)
+            self.assertEqual(late, [True])
+            self.assertFalse(eng.ctl.locked())
+            self.assertEqual((svc.parallel_shared, svc.parallel_exclusive, svc.parallel_exclusive_waiters),
+                             (0, False, 0))
+
+            # a request waiting at the gate when an image job holds the turn stays queued; cancelling it ends
+            # cleanly and must not clear the image job's busy status
+            svc.status.update(busy=True, queued=0, phase="generating an image")
+            svc.live_reqs.clear()
+            cancel = threading.Event()
+            events = []
+
+            def run_req():
+                try:
+                    events.extend(list(svc.run([1, 2, 3], False, None, 8, {}, cancel)))
+                except BaseException as exc:  # noqa: BLE001
+                    events.append(("error", exc))
+
+            with svc.parallel_exclusive_turn():
+                tr = threading.Thread(target=run_req)
+                tr.start()
+                deadline = time.time() + 2
+                while svc.status.get("queued") != 1 and time.time() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(svc.status.get("queued"), 1)
+                self.assertEqual(svc.live_reqs, {})
+                cancel.set()
+                tr.join(3)
+            self.assertFalse(tr.is_alive())
+            self.assertTrue(any(k == "done" and isinstance(v, dict) and v.get("finish") == "cancel"
+                                for k, v in events), events)
+            self.assertEqual(svc.status.get("queued"), 0)
+            self.assertEqual(svc.live_reqs, {})
+            self.assertTrue(svc.status.get("busy"))
+            self.assertEqual(svc.status.get("phase"), "generating an image")
+            self.assertEqual(svc.parallel_shared, 0)
+
+            # normal parallel run registers live_reqs, holds the shared turn and ends clean
+            svc.status.update(busy=False, queued=0)
+            svc.status.pop("phase", None)
+            eng.gen_started.clear()
+            cancel2 = threading.Event()
+            events2 = []
+
+            def run_req2():
+                try:
+                    events2.extend(list(svc.run([1, 2, 3], False, None, 8, {}, cancel2)))
+                except BaseException as exc:  # noqa: BLE001
+                    events2.append(("error", exc))
+
+            tr2 = threading.Thread(target=run_req2)
+            tr2.start()
+            self.assertTrue(eng.gen_started.wait(2), events2)
+            self.assertEqual(len(svc.live_reqs), 1)
+            self.assertEqual(svc.parallel_shared, 1)
+            eng.gen_release.set()
+            tr2.join(3)
+            self.assertFalse(tr2.is_alive(), events2)
+            self.assertEqual(svc.live_reqs, {})
+            self.assertEqual(svc.parallel_shared, 0)
+            done = [v for k, v in events2 if k == "done"]
+            self.assertTrue(done and done[-1]["finish"] in ("stop", "length"), events2)
+
+    def test_resolve_prefix_uses_render_prompt_transformations(self):
+        with tempfile.TemporaryDirectory() as td:
+            svc, tok, tpl = self._service(td)
+            messages = [{"role": "user", "content": [{"type": "text", "text": "doc"}]},
+                        {"role": "user", "content": [{"type": "text", "text": "follow-up"}]}]
+            with patch.object(server, "_temporal_block", return_value="[DATE]"):
+                ids = svc.encode_prompt(messages, None, {})
+                rendered = server._inject_temporal(messages)
+                self.assertEqual(len(rendered), 3)
+                res = svc.resolve_prefix({"messages": 1}, messages, None, {}, ids, False)
+                head_text = tpl.render(rendered[:2], add_generation_prompt=False)
+                expected = len(tok.encode(head_text, parse_special=True))
+                self.assertEqual(res, {"tokens": expected})
+                self.assertGreater(expected, len(tok.encode(
+                    tpl.render(messages[:1], add_generation_prompt=False), parse_special=True)))
+                messages2 = [{"role": "user", "content": "abcdefghij"},
+                             {"role": "user", "content": [{"type": "text", "text": "q"}]}]
+                ids2 = svc.encode_prompt(messages2, None, {})
+                rendered2 = server._inject_temporal(messages2)
+                res2 = svc.resolve_prefix({"message": 0, "chars": 4}, messages2, None, {}, ids2, False)
+                cut_msgs = rendered2[:1] + [{**rendered2[1], "content": "abcd" + server.Service.PREFIX_END}]
+                text2 = tpl.render(cut_msgs, add_generation_prompt=False)
+                text2 = text2[:text2.find(server.Service.PREFIX_END)]
+                self.assertEqual(res2, {"tokens": len(tok.encode(text2, parse_special=True))})
+
+            # template_tokens merged and dsml tools wrapped as render_prompt does
+            p3 = Path(td) / "serve-stability-tools.jinja"
+            p3.write_text("{{ foo|default('') }}{% for t in tools or [] %}"
+                          "{{ t.function.name if t.function else t.name }}{% endfor %}|"
+                          "{% for m in messages %}<{{ m.role }}>{{ m.content }}</{{ m.role }}>{% endfor %}",
+                          encoding="utf-8")
+            tpl3 = frontend.ChatTemplate(str(p3))
+            svc3 = server.Service(server.MockEngine(tok, "hi"), tok, tpl3)
+            svc3.call_format = "dsml"
+            if not hasattr(svc3, "effort_end"):
+                svc3.effort_end = False
+            svc3.template_tokens = {"foo": "BAR"}
+            tools = [{"name": "f", "description": "d", "parameters": {"type": "object", "properties": {}}}]
+            messages3 = [{"role": "system", "content": "S"}, {"role": "user", "content": "Q"}]
+            kw = {"no_date": True}
+            ids3 = svc3.encode_prompt(messages3, tools, kw)
+            res3 = svc3.resolve_prefix({"messages": 1}, messages3, tools, kw, ids3, False)
+            wrapped = [{"type": "function", "function": t} for t in tools]
+            head3 = tpl3.render(messages3[:1], tools=wrapped, add_generation_prompt=False, foo="BAR")
+            self.assertEqual(res3, {"tokens": len(tok.encode(head3, parse_special=True))})
+
+    def test_status_parallel_reports_newest_live_request(self):
+        import http.client
+        from http.server import HTTPServer
+
+        with tempfile.TemporaryDirectory() as td:
+            svc, tok, tpl = self._service(td)
+            st = {"generated": 7, "started": time.time() - 2, "first_token": None, "busy": True,
+                  "phase": "answering", "prompt_tokens": 3}
+            svc.status.update(busy=True, queued=0)
+            svc.live_reqs[id(st)] = (st, svc.rate)
+            srv = HTTPServer(("127.0.0.1", 0), server.make_handler(svc))
+            srv.timeout = 3.0
+            t = threading.Thread(target=srv.handle_request, daemon=True)
+            t.start()
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=3.0)
+            try:
+                conn.request("GET", "/status", headers={"Connection": "close"})
+                resp = conn.getresponse()
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(data.get("generated"), 7)
+                self.assertEqual(data.get("phase"), "answering")
+                self.assertNotIn("first_token", data)
+                self.assertNotIn("started", data)
+            finally:
+                conn.close()
+                t.join(3)
+                srv.server_close()
+                svc.live_reqs.clear()
+
+    def test_cache_drop_resolves_relative_engine_paths_against_engine_cwd(self):
+        from serve import cache_drop
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "engine"
+            abs_file = str(Path(td) / "abs.gguf")
+
+            class Eng:
+                proc = None
+                spawn = ("exe", ["--model", "models/m.gguf", "--mmproj", abs_file], str(root))
+
+            seen = []
+            with patch.object(cache_drop, "enabled", lambda env=None: True), \
+                 patch.object(cache_drop, "drop", lambda paths, advise=None: seen.extend(paths) or len(paths)):
+                cache_drop.drop_after_exit(Eng(), env={})
+            self.assertEqual([Path(p).resolve() for p in seen],
+                             [(root / "models/m.gguf").resolve(), Path(abs_file).resolve()])
+
+    def test_run_all_records_timeouts_as_failed_rows(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("va_run_all_test", ROOT / "scripts" / "quality" / "run_all.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            old = mod.OUT
+            mod.OUT = Path(td)
+            try:
+                run = mod.Run([])
+                out = run.plain(1, "test", "slow", [sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3)
+                self.assertIn("timed out after 0.3 s", out)
+                self.assertEqual(run.rows[-1]["status"], "fail")
+                script = Path(td) / "slow.py"
+                script.write_text("import time; time.sleep(5)\n", encoding="utf-8")
+                with patch("builtins.print"):
+                    run.tool(1, "slowtool", [str(script)], timeout=0.3)
+                self.assertEqual(run.rows[-1]["status"], "fail")
+                self.assertIn("timed out", str(run.rows[-1]["detail"]))
+            finally:
+                mod.OUT = old
+
+    def test_verify_release_derives_previous_and_fails_on_component_error(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("va_verify_release_test",
+                                                      ROOT / "scripts" / "quality" / "verify_release.py")
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+            manifest_name = mod.app_updates.MANIFEST
+            releases = [
+                {"tag_name": "v1.2.37", "draft": False, "prerelease": False,
+                 "assets": [{"name": manifest_name, "size": 2, "browser_download_url": "m"},
+                            {"name": manifest_name + ".sig", "size": 3, "browser_download_url": "s"},
+                            {"name": "V-Agent_1.2.37_x64-setup.exe", "size": 5, "browser_download_url": "i"}]},
+                {"tag_name": "v1.2.36", "draft": False, "prerelease": False, "assets": []},
+                {"tag_name": "components-1.2.37-r1", "draft": False, "prerelease": False, "assets": []},
+            ]
+            seen = {}
+
+            class FakeUpdates:
+                repository = "IsValorum/V-Agent"
+
+                def _get(self, url, limit):
+                    if url.endswith("/releases?per_page=30"):
+                        return json.dumps(releases).encode()
+                    if url == "m":
+                        return b"{}"
+                    return b"sig"
+
+            def fake_validate(manifest, signature, previous):
+                if manifest != b"{}":
+                    raise ValueError("bad signature")
+                seen["previous"] = previous
+                return {"newer": True, "version": "1.2.37",
+                        "installer": {"name": "V-Agent_1.2.37_x64-setup.exe", "size": 5}}
+
+            mod.rows.clear()
+            with patch.object(mod.app_updates, "AppUpdates", FakeUpdates), \
+                 patch.object(mod.app_updates, "validate_manifest", fake_validate), \
+                 patch("builtins.print"):
+                mod.app_release(None, False)
+            self.assertEqual(seen.get("previous"), "1.2.36")
+            self.assertTrue(mod.rows and all(r["status"] == "pass" for r in mod.rows), mod.rows)
+
+            mod.rows.clear()
+
+            class FakeComponents:
+                def check(self):
+                    return {"available": None, "error": "signature invalid"}
+
+            with patch.object(mod.components, "Components", FakeComponents), patch("builtins.print"):
+                mod.minor_updates("sig")
+            self.assertEqual([r["status"] for r in mod.rows], ["fail"])
+            self.assertIn("signature invalid", mod.rows[0]["detail"])
+        finally:
+            shutil.rmtree(getattr(mod, "DATA", "") or "", ignore_errors=True)
 
 
 if __name__ == "__main__":

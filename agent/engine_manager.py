@@ -21,6 +21,7 @@ from remote_protocols import (
 )
 from runtime_paths import DATA_ROOT,RUNTIME_ROOT,LOG_ROOT
 from ui_preferences import atomic_json
+import prompt_cache
 from engine_updates import executable as updated_executable,active_installations
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -155,6 +156,7 @@ class EngineManager:
             self.settings={'active':'llama','llama':{'variant':self.recommended_variant(),'gpu_layers':'auto'},'api':{}}
         self.kind=self.settings.get('active','strata');self.process=None;self.loaded=None;self.online=False
         self.last_usage={};self.live=False;self.last_timing={};self.lock=threading.RLock();self.remote_models=[];self.completed_requests=0
+        self.cache_sessions=prompt_cache.PromptCacheSessionTracker()
         self.on_live=None
         self.last_gpu={};self.gpu_at=0;self.gpu_pending=False
         # Preserve the original connection and encrypted key without migrating any secret to JSON.
@@ -313,6 +315,9 @@ class EngineManager:
             raw_session=body['send_session_id'] if 'send_session_id' in body else previous.get('send_session_id',None)
             if raw_session not in (None,True,False,''):raise ValueError('Valor de sesión por conversación no válido.')
             send_session_id=None if raw_session in (None,'') else bool(raw_session)
+            cache_ttl=prompt_cache.normalize_cache_ttl(body.get('cache_ttl',previous.get('cache_ttl','auto')))
+            if body.get('cache_ttl') is not None and str(body.get('cache_ttl')).strip().lower() not in prompt_cache.CACHE_TTL_CHOICES:
+                raise ValueError('Duración de caché: auto, 5m o 1h.')
             if any('\n' in value or '\r' in value for value in [key,*extra.values()]):raise ValueError('Cabecera de conexión no válida.')
             changed=previous.get('base_url')!=url or previous.get('protocol','openai')!=protocol
             if (changed and not key) or body.get('clear_key'):file.unlink(missing_ok=True)
@@ -323,7 +328,8 @@ class EngineManager:
                  'vision':bool(body.get('vision',previous.get('vision',False))),
                  'api_version':version,'timeout':timeout,'include_usage':bool(body.get('include_usage',previous.get('include_usage',True))),
                  'send_sampling':bool(body.get('send_sampling',previous.get('send_sampling',False))),
-                 'send_session_id':send_session_id,'prompt_cache':bool(body.get('prompt_cache',previous.get('prompt_cache',True))),**extra}
+                 'send_session_id':send_session_id,'prompt_cache':bool(body.get('prompt_cache',previous.get('prompt_cache',True))),
+                 'cache_ttl':cache_ttl,**extra}
             if changed:cfg['models']=[];cfg['model_overrides']={};cfg.pop('selected_model',None)
             self.settings.setdefault('connections',{})[identifier]=cfg;self.settings['api']=dict(cfg)
             self.remote_models=list(cfg.get('models',[]))
@@ -833,7 +839,10 @@ class EngineManager:
                 prompt=self.estimate_prompt(len(json.dumps(body.get('messages') or [],ensure_ascii=False))+len(json.dumps(body.get('tools') or [],ensure_ascii=False)))
                 ceiling=min(ceiling,max(1024,int(window*0.99)-int(prompt*1.15)))
             body['max_tokens']=ceiling;auto_max=True
-        if self.kind=='api':body=openai_payload(body,self.base(),self.settings.get('api',{}).get('send_sampling',False))
+        cfg=self.settings.get('api',{}) if self.kind=='api' else {};claude=self.kind=='api' and cfg.get('protocol')=='anthropic'
+        if self.kind=='api':
+            cache_key=None if claude else prompt_cache.openai_cache_key(self.base(),body.get('model'),conv_id,cfg.get('provider_preset','auto'))
+            body=openai_payload(body,self.base(),cfg.get('send_sampling',False),prompt_cache_key=cache_key)
         if self.kind in ('llama','rust','maya') and isinstance(body.get('messages'),list):
             body['messages']=normalize_orphan_tool_messages(body['messages'])
         if self.kind in ('llama','maya'):
@@ -843,10 +852,21 @@ class EngineManager:
             # llama-server's own live figures: its timings on every chunk and the prompt read's progress
             # while it reads (timings_per_token, return_progress), and the final usage.
             body['timings_per_token']=True;body['return_progress']=True;body['stream_options']={'include_usage':True}
-        cfg=self.settings.get('api',{});claude=self.kind=='api' and cfg.get('protocol')=='anthropic'
         if self.kind=='api' and not cfg.get('vision') and any(isinstance(m,dict) and isinstance(m.get('content'),list) and any(p.get('type')=='image_url' for p in m['content'] if isinstance(p,dict)) for m in payload.get('messages',[])):
             raise ValueError('Activa imágenes en esta conexión API antes de enviarlas al proveedor.')
-        if claude:body=claude_payload(body,cfg.get('api_version',DEFAULT_ANTHROPIC_VERSION),(self.selected_remote() or {}).get('max_output_tokens'),prompt_cache=cfg.get('prompt_cache',True))
+        if claude:
+            remote_cfg=self.selected_remote() or {}
+            model_for_cache=str(remote_cfg.get('id') or body.get('model') or '')
+            preset=infer_provider_preset(cfg.get('protocol','anthropic'),self.base(),cfg.get('provider_preset','auto'))
+            tracker=getattr(self,'cache_sessions',None)
+            if tracker is None:
+                tracker=prompt_cache.PromptCacheSessionTracker();self.cache_sessions=tracker
+            ttl=tracker.ttl_for(conv_id,configured=cfg.get('cache_ttl','auto'),source=payload.get('_cache_source'),
+                                provider_preset=preset,base_url=self.base(),model=model_for_cache)
+            static_prefix=payload.get('_cache_static_prefix')
+            body=claude_payload(body,cfg.get('api_version',DEFAULT_ANTHROPIC_VERSION),remote_cfg.get('max_output_tokens'),
+                                prompt_cache=cfg.get('prompt_cache',True),cache_ttl=ttl,
+                                static_system_prefix=static_prefix if isinstance(static_prefix,str) else None)
         elif self.kind in ('rust','maya') or self.kind=='api' and cfg.get('include_usage',True):body['stream_options']={'include_usage':True}
         target=urllib.parse.urlsplit(self.url('/messages' if claude else '/chat/completions'));decoder=ClaudeStream() if claude else None
         timeout=cfg.get('timeout',180) if self.kind=='api' else 1800

@@ -64,7 +64,7 @@
   .brand { display:flex; align-items:center;   } .brand-mark { display:grid; place-items:center;   color:var(--accent); }
   .brand-mark svg {   stroke-width:1.5; } .brand h1 { margin:0;    line-height:1.15; } .brand h1 span { font-weight:400; color:var(--muted); } .brand .eyebrow { margin-top:5px; font-size:8px; letter-spacing:1.8px; }
   #newchat { width:100%; display:flex; align-items:center; gap:9px;      }
-  #newchat svg { width:16px; color:var(--accent); } #newchat kbd { margin-inline-start:auto; color:var(--muted); font:10px inherit; border:1px solid var(--border); padding:0 4px; border-radius:4px; }
+  #newchat svg { width:16px; color:var(--accent); } #newchat kbd { margin-inline-start:auto; color:var(--muted); font:inherit; font-size:10px; border:1px solid var(--border); padding:0 4px; border-radius:4px; }
   .side-head { display:flex; align-items:center; justify-content:space-between;   color:var(--muted);   }
   #convs { overflow-y:auto; flex:1; min-height:80px; margin:0 -5px; padding:0 5px; }
   .history-empty { color:var(--muted);  padding:8px 10px; line-height:1.7; } .history-empty p { margin:0 0 5px; color:var(--text); font-size:12px; opacity:.7; }
@@ -92,7 +92,7 @@
   /* volver abajo: aparece solo cuando te has desprendido del stream (ver followStream) */
   #followBtn { position:absolute;   bottom:0; display:none; z-index:6;
     padding:7px 14px; border-radius:999px; border:1px solid var(--border); background:var(--panel);
-    color:var(--muted); font:12px/1.4 inherit; cursor:pointer; }
+    color:var(--muted); font:inherit; font-size:12px; line-height:1.4; cursor:pointer; }
   #followBtn:hover { color:var(--text); border-color:var(--accent); } #followBtn.show { display:block; }
   #chat:has(.welcome) { display:flex; flex-direction:column; }
 

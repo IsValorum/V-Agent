@@ -189,6 +189,8 @@ function readableDraft(call) {
   state.out+=out;state.pos=i;return state.out;
 }
 function toolTitle(call) {
+  const full=({memory__save:'Guardar en memoria',memory__search_sessions:'Buscar en chats',memory__read_session:'Leer conversación',skills__skill:'Habilidades',skills__list:'Listar habilidades',skills__view:'Ver habilidad',skills__save:'Guardar habilidad'})[String(call&&call.name||'')];
+  if(full)return uiText(full);
   const name=toolName(call);
   return uiText(({hf_account:'Cuenta de Hugging Face',hf_cli:'Hugging Face CLI',hf_transfer:'Archivos de Hugging Face',web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo'})[name]||name||'Herramienta');
 }
@@ -211,7 +213,7 @@ function toolNotice(call) {
 }
 // Human-readable compact rendering for tool cards (Web Search list with local privacy-safe domain monograms,
 // Markdown pages, command output, file lists, key-value tables) with a Raw/Formatted toggle.
-const TOOL_PARAM_LABELS={query:'Consulta',q:'Consulta',url:'URL',href:'URL',link:'Enlace',path:'Ruta',file:'Archivo',filename:'Archivo',destination:'Destino',destino:'Destino',source:'Origen',src:'Origen',dir:'Carpeta',directory:'Carpeta',folder:'Carpeta',cwd:'Carpeta',command:'Comando',cmd:'Comando',pattern:'Patrón',regex:'Patrón',method:'Método',max_results:'Resultados',limit:'Límite',timeout:'Tiempo límite',encoding:'Codificación',mode:'Modo',recursive:'Recursivo',content:'Contenido',text:'Texto',body:'Cuerpo',headers:'Cabeceras'};
+const TOOL_PARAM_LABELS={query:'Consulta',q:'Consulta',url:'URL',href:'URL',link:'Enlace',path:'Ruta',file:'Archivo',filename:'Archivo',destination:'Destino',destino:'Destino',source:'Origen',src:'Origen',dir:'Carpeta',directory:'Carpeta',folder:'Carpeta',cwd:'Carpeta',command:'Comando',cmd:'Comando',pattern:'Patrón',regex:'Patrón',method:'Método',max_results:'Resultados',limit:'Límite',timeout:'Tiempo límite',encoding:'Codificación',mode:'Modo',recursive:'Recursivo',content:'Contenido',text:'Texto',body:'Cuerpo',headers:'Cabeceras',action:'Acción',target:'Ámbito',old_text:'Texto anterior',max_chars:'Máx. caracteres',name:'Nombre',description:'Descripción'};
 function safeHttpUrl(value){const s=String(value||'').trim();return /^https?:\/\/[^\s<>"]+$/i.test(s)?s:'';}
 function toolHost(url){try{return new URL(url).hostname.replace(/^www\./,'');}catch{return '';}}
 function toolBytesLabel(n){const v=Number(n);if(!Number.isFinite(v)||v<0)return '';if(v<1024)return v+' B';if(v<1048576)return uiDecimal(v/1024,1)+' KB';if(v<1073741824)return uiDecimal(v/1048576,1)+' MB';return uiDecimal(v/1073741824,2)+' GB';}
@@ -897,6 +899,7 @@ function responseMetricsDetail(performance){
   const locale=window.VALI18n?.locale||'es-ES',count=value=>Math.round(value).toLocaleString(locale),rate=(tokens,ms,exact)=>{if(d.rounds===1&&typeof exact==='number'&&Number.isFinite(exact)&&exact>0&&exact<1e9)return exact.toLocaleString(locale,{maximumFractionDigits:1})+' tok/s';return tokens>0&&ms>0?(tokens/(ms/1000)).toLocaleString(locale,{maximumFractionDigits:1})+' tok/s':null;};
   const rows=[];
   if(d.promptNew>0||d.cached>0)rows.push([uiText('Lectura del prompt'),[count(d.promptNew)+' '+uiText('tokens nuevos'),d.cached>0?count(d.cached)+' '+uiText('en caché'):null,d.promptMs>0?formatSeconds(d.promptMs):null,rate(d.promptNew,d.promptMs,performance?.prefill)].filter(Boolean).join(' · ')]);
+  if(d.cached>0&&d.promptNew+d.cached>0)rows.push([uiText('Aciertos caché'),Math.round(100*d.cached/(d.promptNew+d.cached))+' %']);
   if(d.generated>0)rows.push([uiText('Generación'),[count(d.generated)+' tokens',d.genMs>0?formatSeconds(d.genMs):null,rate(d.generated,d.genMs,performance?.decode)].filter(Boolean).join(' · ')]);
   if(Number.isFinite(d.firstMs))rows.push([uiText('Primer token'),formatSeconds(d.firstMs)]);
   if(Number.isFinite(d.totalMs))rows.push([uiText('Total'),formatSeconds(d.totalMs)]);

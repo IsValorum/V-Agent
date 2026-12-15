@@ -62,9 +62,11 @@ def drop_after_exit(engine, env=None, advise=None) -> int:
     if proc is not None and proc.poll() is None:
         return 0
     spawn = getattr(engine, "spawn", None)
-    args = list(spawn[1]) if spawn else []
+    args = list(spawn[1]) if spawn and isinstance(spawn[1], (list, tuple)) else []
+    cwd = Path(spawn[2]) if spawn and len(spawn) > 2 and isinstance(spawn[2], (str, os.PathLike)) else None
     wanted = {"--native", "--pack", "--mmproj", "--model"}
-    paths = [v for k, v in zip(args, args[1:]) if k in wanted]
+    paths = [str(cwd / v) if cwd is not None and not os.path.isabs(v) else v
+             for k, v in zip(args, args[1:]) if k in wanted]
     n = drop(paths or [getattr(engine, "model_path", None)], advise)
     print(f"[strata] STRATA_DROP_CACHE_ON_EXIT: released the page cache of {n} model files", flush=True)
     return n
