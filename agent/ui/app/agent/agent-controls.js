@@ -15,11 +15,14 @@ function syncAgentControls(){
   const menu=$('#thinkingMenu');
   if(menu.matches(':popover-open')){for(const button of menu.children)button.setAttribute('aria-checked',String(button.dataset.value===S.effort));}
   else{menu.replaceChildren(...info.choices.map(value=>{const button=document.createElement('button');button.type='button';button.textContent=thinkLabel(value,info);button.dataset.value=value;button.setAttribute('role','menuitemradio');button.setAttribute('aria-checked',String(value===S.effort));button.onclick=()=>{S.effort=value;$('#effort').value=value;markCustomProfile();saveSettings();syncComposerLabels();window.VALMotion.hidePopover(menu);};return button;}));}
-  for(const id of ['f_web','f_autobrowser']){const box=document.getElementById(id);if(box)box.disabled=busy||engineBusy||S.agentProfile==='light'||S.agentProfile==='text';}
-  for(const id of ['f_files','f_sys','f_browser','f_hf']){const box=document.getElementById(id);if(box)box.disabled=busy||engineBusy||S.agentProfile==='text';}
-  const browserUse=document.getElementById('browserAgentUse');if(browserUse)browserUse.disabled=busy||engineBusy||S.agentProfile==='text';
-  for(const id of ['f_shell','f_console']){const box=document.getElementById(id);if(box&&S.agentProfile==='text')box.disabled=true;}
-  for(const id of ['f_admin','f_computer']){const box=document.getElementById(id);if(box)box.disabled=busy||engineBusy||S.agentProfile!=='advanced'||pcAccess.mode!=='full_pc';}
+  for(const key of Object.keys(DEF_FUNCS)){
+    const box=document.getElementById('f_'+key);if(!box)continue;
+    const usable=modeAllowsFunc(key)&&funcAccessReady(key);
+    box.checked=effectiveFunc(key);
+    box.disabled=busy||engineBusy||!usable;
+  }
+  const learningBox=document.getElementById('f_learning');if(learningBox)learningBox.disabled=busy||engineBusy||!modeAllowsFunc('learning');
+  const browserUse=document.getElementById('browserAgentUse');if(browserUse)browserUse.disabled=busy||engineBusy||!modeAllowsFunc('browser');
   syncAgentModeSeat();
 }
 function showAgentMenu(menu,anchor){

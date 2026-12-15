@@ -108,9 +108,10 @@
     <div class="grid">
       <div class="card"><h4>Sidebar</h4><p><b>New chat</b>, a <b>temporary chat</b> (the ghost button), your
       <b>Recent</b> and pinned chats grouped by date, <b>Projects</b>, <b>Extensions</b> and <b>Models</b>.</p></div>
-      <div class="card"><h4>Message box</h4><p><b>+</b> attaches text files and images (images need a vision model),
-      and you can also paste or drop them. Below it: the model, the thinking effort, the agent mode, access and
-      approvals, and the globe for web search.</p></div>
+      <div class="card"><h4>Message box</h4><p><b>+</b> accepts any file: text, code and documents (PDF, DOCX, XLSX, PPTX, ODF,
+      EPUB, RTF, HTML, XML, CSV) are extracted locally to text; images are sent as images so the engine/model decides
+      whether it can process them (its error is shown if not). You can also paste or drop them. Below it: the model,
+      the thinking effort, the agent mode, access and approvals, and the globe for web search.</p></div>
       <div class="card"><h4>Replies</h4><p>Thinking, each tool call with its result, the files the agent wrote (open them
       with one click), speeds measured by the engine, and actions to copy, regenerate or edit.</p></div>
       <div class="card"><h4>Settings</h4><p>The gear opens Settings: General, Appearance, Message box, Tools, Market,
@@ -137,11 +138,17 @@
     <h3>Agent mode: which tools it has</h3>
     <table>
       <tr><th>Mode</th><th>Tools</th></tr>
-      <tr><td><b>Chat</b></td><td>Conversation only, with optional web search and page reading (the globe). No files or commands.</td></tr>
-      <tr><td><b>Light</b></td><td>Essential file, document, web and command tools; every command asks first.</td></tr>
-      <tr><td><b>Standard</b></td><td>Files, web, console, HTTP and Hugging Face tools you enable.</td></tr>
-      <tr><td><b>Full</b></td><td>Also desktop control and an elevated administrator helper, when you turn them on.</td></tr>
+      <tr><td><b>Chat</b></td><td>Conversation with optional web search/reading (the globe) and file attachments through <b>+</b> (documents extracted locally to text; images sent to the engine/model). No working folder or tools.</td></tr>
+      <tr><td><b>Light</b></td><td>Essential file, document, web, system, command and shared-console tools (console needs Whole computer). All allowed tools start on; optional Memory, Skills and Continuous learning can be enabled.</td></tr>
+      <tr><td><b>Standard</b></td><td>Middle tier: Light plus the visible browser, HTTP/API/downloads, Hugging Face and background jobs. All allowed tools start on; desktop control and administrator stay locked.</td></tr>
+      <tr><td><b>Full</b></td><td>All normal tools start on, adding desktop control and the elevated administrator helper (requiring Whole computer). Optional extras stay off by default.</td></tr>
     </table>
+    <p>Each mode remembers its last selection of the tools it allows; tools the mode does not allow are locked, and
+    <b>Restore default tools</b> in the Tools window resets the current mode to its defaults. When the model uses the
+    <b>visible browser</b>, its top-bar icon pulses green instead of opening the panel; you can open or close the panel at
+    any time without interrupting the model. Approvals belong to the
+    approval level chosen next to access: <b>Automatic never asks in any mode</b>; Ask and Confirm changes apply
+    their usual rules.</p>
     <h3>Access: where it may work</h3>
     <ul>
       <li><b>Sandbox</b> (default): each chat has its own folder, and commands run in an isolated Windows process
@@ -229,12 +236,12 @@
     <table>
       <tr><th>Server</th><th>What it does</th></tr>
       <tr><td><code>search</code></td><td>Web search (Exa + Yahoo/DDGS fallbacks) and a page reader that also reads PDF, Office, OpenDocument, EPUB and RTF.</td></tr>
-      <tr><td><code>pc</code></td><td>Files (read, write, edit, copy, search), documents with OCR, project maps, draft recovery, file history, code checks and commands.</td></tr>
-      <tr><td><code>autobrowser</code></td><td>A headless browser the agent drives (it cannot open V-Agent's own interface).</td></tr>
+      <tr><td><code>pc</code></td><td>Files (read, write, edit, copy, search), documents with OCR, project maps, draft recovery, file history, code checks, commands and the visible browser.</td></tr>
       <tr><td><code>web</code></td><td>Structured HTTP requests and downloads (public addresses only, unless you have whole-computer access).</td></tr>
       <tr><td><code>computer</code></td><td>Screen capture, OCR, windows, mouse and keyboard (Full mode, opt-in).</td></tr>
       <tr><td><code>admin</code></td><td>An elevated helper for administrator commands, approved once per session through Windows (Full mode, opt-in).</td></tr>
       <tr><td><code>hf</code></td><td>Your Hugging Face account, the official CLI and transfers. Tokens are never shown to the model.</td></tr>
+      <tr><td><code>memory</code> / <code>skills</code></td><td>Memory notes, past-chat search (opt-in) and reusable <code>SKILL.md</code> procedures. Switch them in the <b>Tools</b> window next to the message box.</td></tr>
     </table>
     <ul>
       <li><b>Your own MCP servers</b>: add them in <b>Settings → Tools</b> or from the <b>Market</b>. They run outside the
@@ -248,12 +255,18 @@
     only enabled notes reach the model, and you can add, pause or delete them there. <b>Skills</b> (Settings →
     Plugins → Agent skills) are reusable procedures saved as <code>SKILL.md</code> files; the system prompt carries
     only a compact index and the model loads a full skill when it matches the task. Reusable procedures belong in
-    skills; memory is only for lasting facts and preferences that apply to every chat.</p>
-    <p><b>Continuous learning</b> (Settings → General, on by default) lets the assistant save useful notes and
-    reusable skills on its own after a complex task or a periodic memory review. Depending on your access permission
-    mode it may ask for approval before saving. Turn it off whenever you want full manual control; scheduled tasks
-    never write memory or skills. The prompt cache stays warm when the assistant saves something mid-chat because
-    those updates travel as a short note on the next message instead of rewriting the system prompt.</p>
+    skills; memory is only for lasting facts and preferences that apply to every chat. The <b>Tools</b> window
+    next to the message box switches <b>Memory</b>, <b>Skills</b>, <b>Continuous learning</b> and <b>Search chats</b>
+    for the chat; all four are off by default, and each switch fully controls whether its tools and prompt text are
+    sent to the model (saved notes, skills and chats stay on disk when switched off). Search chats is never available
+    in Chat or Light mode and asks for approval before reading unless approval mode is Automatic; the assistant only
+    uses it when you ask about an earlier conversation.</p>
+    <p><b>Continuous learning</b> (Settings → General and the Tools window, off by default) lets the assistant save
+    useful notes and reusable skills on its own after a complex task or a periodic memory review. With it off, the
+    model saves a note or skill only when you explicitly ask. Depending on your access and approval mode it may ask
+    for approval before saving; scheduled tasks never write memory or skills. The prompt cache stays warm when the
+    assistant saves something mid-chat because those updates travel as a short note on the next message instead of
+    rewriting the system prompt.</p>
   </section>
 
   <section id="chats" data-title="Chats and files">

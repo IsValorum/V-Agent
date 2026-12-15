@@ -40,13 +40,13 @@ class DateNoteTests(unittest.TestCase):
 
 
 class DefaultToolsTests(unittest.TestCase):
-    def test_a_fresh_install_can_work_with_files_and_search(self):
+    def test_a_fresh_install_starts_in_standard_with_its_tools(self):
         source = ui_source('startup.js')
         defaults = re.search(r'const DEF_FUNCS = (\{[^}]+\})', source)[1]
         values = dict(re.findall(r'(\w+):\s*(true|false)', defaults))
-        for key in ('files', 'sys', 'search', 'visit'):
+        for key in ('files', 'sys', 'search', 'visit', 'shell', 'console', 'hf', 'browser', 'web'):
             self.assertEqual(values[key], 'true', key)
-        for key in ('shell', 'console', 'admin', 'computer'):  # need full access or are risky
+        for key in ('admin', 'computer', 'memory', 'skills', 'history'):
             self.assertEqual(values[key], 'false', key)
 
 

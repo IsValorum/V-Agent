@@ -1,23 +1,26 @@
-"""Run every level of testing and write the results report for this version.
+"""Run a release battery and write the test report for this version.
 
-    .venv\\Scripts\\python scripts\\quality\\run_all.py --small-model D:\\models\\small.gguf ^
+    .venv\\Scripts\\python scripts\\quality\\run_all.py
+    .venv\\Scripts\\python scripts\\quality\\run_all.py --deep --small-model D:\\models\\small.gguf ^
         --strata-model D:\\models\\lfm2-moe.gguf --rust-model D:\\models\\qwen3-moe.gguf
 
-Runs, in order, and records each check as passed, failed or skipped:
-
- 1. the automatic tests (Python and Node);
+The default battery takes a few minutes and needs no GPU or model:
+ 1. the automatic tests: interface build, Python suite and Node suites;
  2. static analysis (scripts/quality/static_analysis.py);
  3. the code checker in every language (tests/smoke/language_checks.py);
- 4. XSS attacks on the model-card renderer and remote APIs at their edges (xss_model_card.py,
-    api_edge_cases.py, against local fake providers);
- 5. the interface: screen-versus-core consistency, a walk through every window and settings page
-    in both themes and at the smallest window, and the repaint probe;
- 6. real models on llama.cpp, Strata and Strata Rust (tests/smoke/real_models.py);
- 7. the published release on GitHub (scripts/quality/verify_release.py).
+ 4. untrusted content: XSS vectors on the model-card renderer (tests/smoke/xss_model_card.py);
+ 5. the interface: a walk through every window and settings page and the repaint probe.
+
+`--deep` adds the slow or model-dependent checks, for a major release or an audit:
+ - remote API edge cases against a local fake provider (slow timeout cases, ~10 min);
+ - screen-versus-core consistency with a real model (--small-model), the live context meter,
+   and the walkthrough in both themes and at the smallest window;
+ - real models on llama.cpp, Strata and Strata Rust (tests/smoke/real_models.py);
+ - the published release on GitHub (scripts/quality/verify_release.py --installer).
 
 The report goes to build/quality/reports/<version>.md, with raw results in build/quality/. Model file
 names are left out of the report: it states what was checked, on which engine, and the outcome.
-`--skip` leaves out levels by number (for example `--skip 6 7` offline or without a GPU).
+`--skip` leaves out levels by number.
 """
 import argparse
 import json
@@ -38,7 +41,7 @@ sys.path[:0] = [str(ROOT / 'agent'), str(ROOT / 'tests' / 'smoke')]
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding='utf-8', errors='replace')
 
-LEVELS = {1: 'Automatic tests', 2: 'Static analysis', 3: 'Code checker', 4: 'Untrusted content and remote APIs',
+LEVELS = {1: 'Automatic tests', 2: 'Static analysis', 3: 'Code checker', 4: 'Untrusted content',
           5: 'Interface', 6: 'Real models', 7: 'Published release'}
 
 
@@ -119,15 +122,16 @@ def unit_tests(run):
                  'detail': failed or ', '.join(s.stem for s in suites)}])
 
 
-def interface(run, small_model):
-    if small_model:
+def interface(run, small_model, deep):
+    if deep and small_model:
         run.tool(5, 'ui-consistency', ['tests/smoke/ui_consistency.py', '--model', small_model])
         run.plain(5, 'interface', 'the context meter moves on screen while the model thinks and uses tools',
                   [PY, 'tests/smoke/live_context_screen.py', '--engine', 'llama', '--model', small_model])
     from isolated_core import IsolatedCore
     with IsolatedCore(19392) as core:
         url = core.base + '/'
-        for size, scheme in (('1280x800', 'dark'), ('1280x800', 'light'), ('800x600', 'dark')):
+        views = (('1280x800', 'dark'), ('1280x800', 'light'), ('800x600', 'dark')) if deep else (('1280x800', 'dark'),)
+        for size, scheme in views:
             output = run.plain(5, 'interface', f'walk through every window and settings page at {size}, {scheme} theme',
                                [PY, 'tests/smoke/ui_walkthrough.py', 'tests/smoke/ui_steps.json', '--url', url, '--size', size,
                                 '--scheme', scheme, '--out', str(ROOT / 'build' / 'ui-walkthrough' / f'{size}-{scheme}')])
@@ -152,16 +156,19 @@ def write_report(run, args, started):
     mark = {'pass': '✅', 'fail': '❌', 'skip': '⏭️'}
     lines = [f'# V-Agent {version} — test results', '',
              f'Run on {date.today().isoformat()} with `scripts/quality/run_all.py`, from the source of this version '
-             '(including any fixes listed as "Unreleased" in the [changelog](../../CHANGELOG.md)), '
+             '(see the [changelog](../../CHANGELOG.md)), '
              f'in {(time.time() - started) / 60:.0f} minutes. Every check below was executed for this report; '
              'none is copied from an earlier run.', '',
              f'**{counts["pass"]} passed · {counts["fail"]} failed · {counts["skip"]} skipped**', '',
              '| | |', '|---|---|',
-             f'| System | {platform.system()} {platform.release()} ({platform.version()}), Python {platform.python_version()} |']
+             f'| System | {platform.system()} {platform.release()} ({platform.version()}), Python {platform.python_version()} |',
+             f'| Battery | {"deep (real models / slow checks included)" if args.deep else "quick (no GPU or model needed)"} |']
     if gpu:
         lines.append(f'| GPU | {gpu} |')
-    lines += ['| Engines | llama.cpp (CUDA), Strata and Strata Rust, as installed by V-Agent |',
-              '| Models | Real GGUF models; Mixture-of-Experts models of up to 35B parameters on Strata and Strata Rust |', '']
+    if any(r['level'] == 6 for r in run.rows):
+        lines += ['| Engines | llama.cpp, Strata and Strata Rust, as installed by V-Agent |',
+                  '| Models | Real GGUF models passed with --deep; model names omitted |']
+    lines.append('')
     for level, title in LEVELS.items():
         rows = [r for r in run.rows if r['level'] == level]
         if not rows:
@@ -192,7 +199,8 @@ def write_report(run, args, started):
     lines += ['## How to reproduce', '',
               'Each level is a script in this repository; [docs/QUALITY.md](../QUALITY.md) explains them and '
               '[tests/README.md](../../tests/README.md) lists their options. "Skipped" means the check could not be made '
-              'on this machine or in this run (for example the model did not try the action); it is never counted as passed.', '']
+              'on this machine or in this run (for example the model did not try the action); it is never counted as passed. '
+              '`--deep` adds the slow API edge cases, real-model runs and the published-release check.', '']
     target.write_text('\n'.join(lines), encoding='utf-8')
     (OUT / 'results.json').write_text(json.dumps(run.rows, ensure_ascii=False, indent=1), encoding='utf-8')
     print(f'\nReport: {target}\n{counts}')
@@ -201,9 +209,11 @@ def write_report(run, args, started):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--small-model', help='small GGUF for llama.cpp (fast agent runs and the interface checks)')
-    parser.add_argument('--strata-model', help='GGUF Strata supports')
-    parser.add_argument('--rust-model', help='GGUF Strata Rust supports')
+    parser.add_argument('--small-model', help='small GGUF for llama.cpp (only used with --deep)')
+    parser.add_argument('--strata-model', help='GGUF Strata supports (only used with --deep)')
+    parser.add_argument('--rust-model', help='GGUF Strata Rust supports (only used with --deep)')
+    parser.add_argument('--deep', action='store_true',
+                        help='also run the slow or model-dependent checks (API edge cases, real models, published release)')
     parser.add_argument('--skip', type=int, nargs='*', default=[])
     parser.add_argument('--no-report', action='store_true', help='run only; leave docs/ untouched')
     args = parser.parse_args()
@@ -218,17 +228,18 @@ def main():
         run.tool(3, 'languages', ['tests/smoke/language_checks.py'])
     if 4 not in args.skip:
         run.tool(4, 'xss', ['tests/smoke/xss_model_card.py'])
-        run.tool(4, 'api', ['tests/smoke/api_edge_cases.py'])
+        if args.deep:
+            run.tool(4, 'api', ['tests/smoke/api_edge_cases.py'])
     if 5 not in args.skip:
-        interface(run, args.small_model)
-    if 6 not in args.skip:
+        interface(run, args.small_model, args.deep)
+    if args.deep and 6 not in args.skip:
         for engine, model in (('llama', args.small_model), ('strata', args.strata_model), ('rust', args.rust_model)):
             if model:
                 extra = ['--unsupported', args.small_model] if engine != 'llama' and args.small_model else []
                 run.tool(6, f'real-{engine}', ['tests/smoke/real_models.py', f'--{engine}', model, *extra], timeout=7200)
                 run.plain(6, engine, 'live context count moves during thinking and tool rounds',
                           [PY, 'tests/smoke/live_context_probe.py', '--engine', engine, '--model', model], timeout=3600)
-    if 7 not in args.skip:
+    if args.deep and 7 not in args.skip:
         run.tool(7, 'release', ['scripts/quality/verify_release.py', '--installer'])
     counts = {s: sum(r['status'] == s for r in run.rows) for s in ('pass', 'fail', 'skip')} if args.no_report \
         else write_report(run, args, started)

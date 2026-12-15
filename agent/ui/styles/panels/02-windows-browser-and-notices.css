@@ -120,6 +120,10 @@ body.browser-open.browser-overlay #notificationDock{inset-inline-end:16px;}
 .browser-state{flex:none;}
 .browser-dock-resize{position:absolute;inset-inline-start:-3px;top:0;bottom:0;width:7px;cursor:ew-resize;touch-action:none;z-index:2;}
 body.browser-resizing{cursor:ew-resize;user-select:none;}
+@keyframes browserAgentPulse{0%,100%{color:#22c55e;background:color-mix(in srgb,#22c55e 16%,var(--panel));border-color:#22c55e;filter:brightness(1);}50%{color:#052e16;background:#22c55e;border-color:#22c55e;filter:brightness(1.15);}}
+#openBrowser.agent-active{color:#22c55e!important;border-color:#22c55e!important;background:color-mix(in srgb,#22c55e 16%,var(--panel))!important;animation:browserAgentPulse .85s ease-in-out infinite;}
+#openBrowser.agent-active svg{stroke:currentColor!important;filter:drop-shadow(0 0 3px #22c55e);}
+@media(prefers-reduced-motion:reduce){#openBrowser.agent-active{animation:none;color:#052e16!important;background:#22c55e!important;}}
 @media(max-width:900px){.browser-start-tools{grid-template-columns:1fr;}.browser-start-brand h2{font-size:16px;}}
 
 /* All notification cards in one column at the top right, under the header, always in the same order:

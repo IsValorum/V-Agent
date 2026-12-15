@@ -344,6 +344,14 @@
     const agentUse=document.getElementById('browserAgentUse');
     const HISTORY_KEY='valBrowserHistoryV1',BOOKMARKS_KEY='valBrowserBookmarksV1',COUNTER_KEY='valBrowserCounterV1',WIDTH_KEY='valBrowserWidthV1';
     const tabs=[];let activeId=null,nextId=1,listMode='',open=false,boundsTimer=0,pollTimer=0,refreshing=false,bridgeActive=false;
+    let agentPulseTimer=0;
+    const AGENT_PULSE_HOLD=1600;
+    function markAgentUse(active=false){
+      const button=document.getElementById('openBrowser');if(!button)return;
+      clearTimeout(agentPulseTimer);
+      if(active){button.classList.add('agent-active');return;}
+      agentPulseTimer=setTimeout(()=>button.classList.remove('agent-active'),AGENT_PULSE_HOLD);
+    }
     function read(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
     function write(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{}}
     let history=read(HISTORY_KEY,[]);let bookmarks=read(BOOKMARKS_KEY,[]);
@@ -477,11 +485,11 @@
       if(tab&&tab.view){start.hidden=true;tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});}
       else showStart();
     }
-    function newTab(url=''){
+    function newTab(url='',background=false){
       const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false};
       nextId+=1;localStorage.setItem(COUNTER_KEY,String(nextId));tabs.push(tab);activeId=tab.id;
       renderTabs();renderInput();
-      if(url)navigateTab(tab,url);else{activateTab(tab.id);showStart();}
+      if(url)navigateTab(tab,url,background?true:false);else if(!background){activateTab(tab.id);showStart();}
       return tab;
     }
     function activateTab(id){
@@ -544,22 +552,27 @@
       bookmarks=exists?bookmarks.filter(item=>item.url!==tab.url):[{url:tab.url,title:tab.title||hostOf(tab.url)},...bookmarks].slice(0,80);
       write(BOOKMARKS_KEY,bookmarks);renderBookmark();
     }
-    async function navigateTab(tab,value){
+    async function navigateTab(tab,value,background=false){
       const url=normalUrl(value);
-      if(!url){setStatus('Escribe una dirección http o https válida.');return false;}
-      if(!open)openDock();
-      tab=tab||active()||newTab();
+      if(!url){if(!background)setStatus('Escribe una dirección http o https válida.');return false;}
+      if(!background&&!open)openDock();
+      tab=tab||active()||newTab('',background);
       activeId=tab.id;listMode='';tab.url=url;tab.title=hostOf(url);
-      renderTabs();renderInput();start.hidden=true;listView.hidden=true;setStatus('Cargando '+hostOf(url)+'…');
+      renderTabs();renderInput();
+      if(open){start.hidden=true;listView.hidden=true;setStatus('Cargando '+hostOf(url)+'…');}
       const rect=page.getBoundingClientRect();
+      const bounds=(open&&rect.width>=40&&rect.height>=40)?windowBox(rect):{x:0,y:0,w:1200,h:800};
+      const show=open;
       try{
-        if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url});
-        else{await tauri('browser_tab_open',{label:tab.label,url,...windowBox(rect)});tab.view=true;}
-        await waitReady(tab);await refreshTab(tab);record(tab.url,tab.title);setStatus('');setState('Abierta');syncBounds();
+        if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
+        else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show});tab.view=true;}
+        await waitReady(tab);await refreshTab(tab);record(tab.url,tab.title);
+        if(show){setStatus('');setState('Abierta');syncBounds();}
         return true;
       }catch(error){
         if(tab.view){tauri('browser_tab_close',{label:tab.label}).catch(()=>{});tab.view=false;}
-        setStatus(String(error&&error.message||error));showStart();setState('Abierta');
+        setStatus(String(error&&error.message||error));
+        if(open){showStart();setState('Abierta');}
         return false;
       }
     }
@@ -630,25 +643,25 @@
 
     window.__VAL_BRIDGE.tauri=hasTauri();
     async function bridgeCommand(item){
-      let result=null,error=null;const action=item.action,args=item.args||{};
+      let result=null,error=null,pulsed=false;const action=item.action,args=item.args||{};
       bridgeActive=true;
       try{
         if(!S.functions.browser)throw new Error('El uso del navegador por el agente está desactivado.');
         if(!hasTauri())throw new Error('La ventana de escritorio no está disponible.');
+        markAgentUse(true);pulsed=true;
         if(action==='open'||action==='navigate'){
-          openDock();setState('Agente');
-          const tab=active()||newTab();
-          const ok=await navigateTab(tab,String(args.url||''));
+          if(open)setState('Agente');
+          const tab=active()||newTab('',true);
+          const ok=await navigateTab(tab,String(args.url||''),true);
           if(!ok)throw new Error(status.textContent||'No se pudo abrir la página.');
           result={open:true,url:tab.url};
-          setState('Abierta');
+          if(open)setState('Abierta');
         }else if(action==='close'){
           closeDock();result={open:false,url:''};
         }else{
-          if(!open)openDock();
           const tab=active();
           if(!tab||!tab.view)throw new Error('No hay una página abierta en el navegador integrado.');
-          setState('Agente');
+          if(open)setState('Agente');
           if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'){
             const prevUrl=tab.url||'';
             result=await tauri('browser_tab_dom',{label:tab.label,action,selector:args.selector??null,text:args.text??null,key:args.key??null,script:args.script??null,max_chars:args.max_chars??null});
@@ -660,12 +673,13 @@
               }
             }
           }else if(action==='back'||action==='forward'||action==='reload'){
-            await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);syncBounds();
+            await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(open)syncBounds();
             result={open:true,url:tab.url};
           }else throw new Error('Acción de navegador no admitida.');
-          setState('Abierta');
+          if(open)setState('Abierta');
         }
-      }catch(caught){error=String(caught&&caught.message||caught);setState('Abierta');}finally{bridgeActive=false;}
+      }catch(caught){error=String(caught&&caught.message||caught);if(open)setState('Abierta');}
+      finally{bridgeActive=false;if(pulsed)markAgentUse(false);}
       try{await fetch('/api/harness/browser/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,result,error})});}catch{}
       if(error)setStatus(error);
     }

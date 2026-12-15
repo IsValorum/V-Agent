@@ -1075,7 +1075,7 @@ def _local_json(path, body=None, timeout=15):
             hint = 'Use pc__shell_run to run commands directly.'
             target = 'Visible V-Agent console'
         else:
-            hint = 'If enabled, use autobrowser__open / autobrowser__snapshot for headless browser automation or web__http_request to fetch URLs.'
+            hint = 'Make sure the V-Agent desktop app is running with its window open.'
             target = 'Visible V-Agent browser'
         reason = ('connection refused: the V-Agent app is not running or not ready' if isinstance(error.reason, ConnectionRefusedError)
                   else 'timed out' if isinstance(error.reason, TimeoutError)

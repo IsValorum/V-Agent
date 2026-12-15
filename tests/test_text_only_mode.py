@@ -20,6 +20,10 @@ class TextOnlyModeTests(unittest.TestCase):
                 self.assertEqual(agent_profiles.filter_enabled(EVERYTHING, 'text', full), {'web_search', 'web_visit'})
                 self.assertFalse(agent_profiles.external_allowed('text', full))
         self.assertEqual(agent_profiles.filter_enabled({'fs_read'}, 'text', True), set())
+        for profile in ('text', 'light'):
+            allowed = agent_profiles.filter_enabled({'search_sessions', 'read_session', 'save', 'web_search'}, profile, True)
+            self.assertNotIn('search_sessions', allowed, profile)
+            self.assertNotIn('read_session', allowed, profile)
 
     def test_is_a_known_profile(self):
         self.assertEqual(agent_profiles.normalize('text'), 'text')

@@ -459,34 +459,53 @@ def deferred_search(query, limit=8):
 
 
 def permitted_families(tools, functions):
-    """The tools window can switch memory and skills off; every other family follows its own flags."""
-    off = {family for family in ('memory', 'skills') if (functions or {}).get(family) is False}
-    if not off:
-        return tools
-    return [tool for tool in tools if tool['function']['name'].split('__')[0] not in off]
-
-
-def system_volatile(functions):
-    """The volatile tail of the system prompt: skills index first, then the assistant's notes."""
+    """The tools window switches memory notes, skills and past-chat search independently."""
     functions = functions or {}
-    index = skills_store.prompt_index() if functions.get('skills') is not False else ''
-    memory = memory_store.prompt_section() if functions.get('memory') is not False else ''
+    out = []
+    for tool in tools:
+        name = tool['function']['name']
+        family = name.split('__')[0]
+        if family == 'skills' and functions.get('skills') is not True:
+            continue
+        if family == 'memory':
+            if name == 'memory__save':
+                if functions.get('memory') is not True:
+                    continue
+            elif functions.get('history') is not True:
+                continue
+        out.append(tool)
+    return out
+
+
+def system_volatile(functions, learning=False, agent_profile='balanced'):
+    """The volatile tail of the system prompt: skills index first, then the assistant's notes."""
+    from agent_profiles import feature_flags
+    flags = feature_flags(functions, agent_profile)
+    skills_on, memory_on, history_on = flags['skills'], flags['memory'], flags['history']
+    index = skills_store.prompt_index(learning=learning) if skills_on else ''
+    memory = memory_store.prompt_section(history=history_on, memory=memory_on, learning=learning,
+                                         skills=skills_on) if (memory_on or history_on) else ''
     return index, memory
 
 
-def system_tail(functions):
+def system_tail(functions, learning=False, agent_profile='balanced'):
     """The volatile end of the system prompt: skills index first, then the assistant's notes."""
-    return '\n\n'.join(part for part in system_volatile(functions) if part)
+    return '\n\n'.join(part for part in system_volatile(functions, learning, agent_profile) if part)
 
 
 def learning_rule(learning, skills_on=True, memory_on=True):
     """Short, stable guidance for continuous learning: reusable procedures go to skills, lasting facts to memory."""
     if not learning:
-        return ''
+        names = (['memory__save'] if memory_on else []) + (["skills__skill (action 'save')"] if skills_on else [])
+        if not names:
+            return ''
+        subject = 'Notes and skills' if memory_on and skills_on else ('Skills' if skills_on else 'Memory')
+        return (subject + ': only call ' + ' or '.join(names) + ' when the user explicitly asks you to '
+                'save or remember something; never save on your own.')
     parts = []
     if skills_on:
-        parts.append("reusable procedures go to skills (skills__save; load matching ones with skills__view "
-                     "before starting)")
+        parts.append("reusable procedures go to skills (skills__skill, action 'save'; load matching ones with "
+                     "skills__skill, action 'view' before starting)")
     if memory_on:
         parts.append("durable facts and preferences that apply to every chat go to memory (memory__save; "
                      "never secrets or one-off task details)")
@@ -495,8 +514,8 @@ def learning_rule(learning, skills_on=True, memory_on=True):
 
 LEARNING_SKILL_NOTE = (
     "System note: the previous task used several tool steps. If it produced a reusable procedure, save it for "
-    "future chats with skills__save (short lowercase name, one-line description, Markdown steps). If it was a "
-    "one-off or an existing skill already covers it, ignore this note.")
+    "future chats with skills__skill (action 'save'; short lowercase name, one-line description, Markdown steps). "
+    "If it was a one-off or an existing skill already covers it, ignore this note.")
 LEARNING_MEMORY_NOTE = (
     "System note: review long-term memory. If this conversation has a durable preference or fact about the user "
     "that is not saved yet, save it with memory__save; otherwise ignore this note. Never save secrets or one-off "
@@ -547,24 +566,6 @@ def learning_notes(messages, skills_on=True, memory_on=True):
 def invalidate_prompt_cache(conversation_id=None):
     """Drop the frozen system prompt of one conversation (or all) after its inputs changed."""
     prompt_cache.invalidate_system_prompts(conversation_id)
-
-
-MEMORY_OFF_NOTE = ('Long-term memory has no active notes, so saving notes is unavailable this turn. If the user '
-                   'asks you to remember something, do not claim it is saved: ask them to add or activate a '
-                   'memory in Settings → General first.')
-
-
-def memory_fallback_note(functions, tools):
-    """A constant one-shot note for the latest user message when memory is on but has no active notes.
-
-    It never goes into the system prompt: the cached prefix (system + tools + earlier messages) must stay
-    byte-identical between turns; a note on the current user message costs nothing cached.
-    """
-    if (functions or {}).get('memory') is False:
-        return ''
-    if any(tool['function']['name'].startswith('memory__') for tool in tools or []):
-        return ''
-    return MEMORY_OFF_NOTE
 
 
 def apply_deferred(tools, store=None):
@@ -1714,8 +1715,6 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
         enabled.add("browser")
     if fn.get("web"):
         enabled.update({"http_request","download"})
-    if fn.get("autobrowser"):
-        enabled.update({"open","navigate","snapshot","text","click","fill","press","evaluate","wait","screenshot","cookies","network","browser_console","browser_download","tabs","close"})
     full_access = ACCESS.snapshot()['mode'] == 'full_pc'
     if fn.get("shell"):
         enabled.add('shell_run')
@@ -1726,11 +1725,10 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
         enabled.add("sys_info")
     if fn.get("hf"):
         enabled.update({"hf_account","hf_cli","hf_transfer"})
-    # The assistant's own notes and search over past chats: small tools that every profile keeps.
+    # The assistant's own notes, skills and past-chat search: the switches decide which of them travel.
     enabled.update({"save","search_sessions","read_session","skill","list","view"})
-    if agent_profile == 'advanced' and full_access:
-        if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
-        if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
+    if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
+    if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
     from agent_profiles import external_allowed,filter_enabled
     enabled=filter_enabled(enabled,agent_profile,full_access)
     external=set()
@@ -1747,12 +1745,8 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
     # The tool servers start in the background while the window opens; the first reply waits for
     # those still starting (each has its own start timeout), as the whole start-up used to.
     HUB.wait(None)
-    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","autobrowser","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external])
+    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external], learning=learning)
     tools = permitted_families(tools, fn)
-    # With no ACTIVE notes the memory family stays out unless continuous learning keeps it on so
-    # the assistant can save the first note; the switch in the tools window keeps working as before.
-    if (fn or {}).get('memory') is not False and not memory_store.has_enabled() and not learning:
-        tools = [tool for tool in tools if not tool['function']['name'].startswith('memory__')]
     if not full_access:
         # The shell's own description already says what limited access allows ("only CMD built-ins and
         # python run, offline"); the path rule for files is said once in tool_rule.
@@ -1853,12 +1847,12 @@ def _filter_server_gate_result(name, text, allowed, blocked_tools=None):
         )
     else:
         data["user_suggestion"] = (
-            "Site returned a temporary wait/JS interstitial instead of results; inform the user and suggest opening this URL directly in a browser."
+            "Site returned a temporary wait/JS interstitial instead of results; inform the user and suggest opening this URL directly."
             if is_interstitial
-            else "Server-side block detected. Do not retry this blocked endpoint; inform the user and suggest opening this URL directly in a browser."
+            else "Server-side block detected. Do not retry this blocked endpoint; inform the user and suggest opening this URL directly."
         )
         if not alts:
-            alts.append("Suggest the user open this URL directly in a browser.")
+            alts.append("Suggest the user open this URL directly.")
     data["alternatives"] = alts
     return json.dumps(data, ensure_ascii=False)
 
@@ -2055,6 +2049,98 @@ def attach_turn_note(messages, note):
     return messages
 
 
+_LEGACY_MEMORY_OFF_NOTE = ('Long-term memory has no active notes, so saving notes is unavailable this turn. If the user asks '
+                           'you to remember something, do not claim it is saved: ask them to add or activate a '
+                           'memory in Settings → General first.')
+_ATTACH_NOTE_PREFIX = 'System note: attached file(s) saved as working copies in the workspace:'
+_RECOVERY_NOTE_PREFIXES = ('Recovered working file:', 'Recovery state for this conversation:')
+_LEARNING_SKILL_PREFIX = "System note: the previous task used several tool steps."
+_LEARNING_MEMORY_PREFIX = "System note: review long-term memory."
+
+
+def _strip_bracket_block(text, marker, require_separator=True):
+    """Remove `[<marker>...]` blocks the core appended to a user message, leaving the user's own text."""
+    needle = ('\n\n[' if require_separator else '[') + marker
+    while True:
+        at = text.find(needle)
+        if at < 0:
+            return text
+        block_start = at + (2 if require_separator else 0)
+        search = block_start + 1
+        close = -1
+        while True:
+            candidate = text.find(']', search)
+            if candidate < 0:
+                break
+            after = candidate + 1
+            if after == len(text) or text.startswith('\n\n[', after):
+                close = candidate
+                break
+            search = candidate + 1
+        if close < 0:
+            following = text.find('\n\n[', block_start + 1)
+            if following < 0:
+                return text[:at]
+            text = text[:at] + text[following:]
+            continue
+        text = text[:at] + text[close + 1:]
+
+
+def _strip_notes_from_text(text, markers, strip_date=False, require_separator=True):
+    if strip_date:
+        text = re.sub(r'\n\n\[System note, not part of the user\'s message: current date and time [^\]]*\]', '', text)
+    for marker in markers:
+        text = _strip_bracket_block(text, marker, require_separator)
+    return text
+
+
+def strip_stale_generated_notes(messages, functions, learning=False, agent_profile='balanced'):
+    """Drop notes the core added to earlier user turns for switches that are now off.
+
+    The interface stores injected turn notes with the message so the engine can reuse its prompt
+    prefix. When a switch is turned off, those stored notes must not keep travelling to the model.
+    """
+    functions = functions or {}
+    from agent_profiles import feature_flags
+    flags = feature_flags(functions, agent_profile)
+    markers = [_LEGACY_MEMORY_OFF_NOTE]
+    strip_date = functions.get('date') is not True
+    if flags['skills'] is not True:
+        markers.append(prompt_cache.SKILL_NOTE_PREFIX)
+    if not (learning and flags['skills'] is True):
+        markers.append(_LEARNING_SKILL_PREFIX)
+    if not (learning and flags['memory'] is True):
+        markers.append(_LEARNING_MEMORY_PREFIX)
+    if functions.get('files') is not True or agent_profile == 'text':
+        markers.append(_ATTACH_NOTE_PREFIX)
+        markers.extend(_RECOVERY_NOTE_PREFIXES)
+    out = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get('role') != 'user':
+            out.append(message)
+            continue
+        content = message.get('content')
+        if isinstance(content, str):
+            clean = _strip_notes_from_text(content, markers, strip_date=strip_date)
+            out.append(message if clean == content else {**message, 'content': clean})
+        elif isinstance(content, list):
+            parts, changed = [], False
+            for part in content:
+                if isinstance(part, dict) and part.get('type') == 'text' and isinstance(part.get('text'), str):
+                    raw = part['text']
+                    clean = _strip_notes_from_text(raw, markers, strip_date=strip_date, require_separator=False)
+                    if clean != raw:
+                        changed = True
+                        if not clean.strip():
+                            continue
+                        part = {**part, 'text': clean}
+                parts.append(part)
+            out.append({**message, 'content': parts} if changed else message)
+        else:
+            out.append(message)
+    return out
+
+
 def turn_user_suffix(original, sent):
     """What this turn added to the latest user message (date line, recovery note), or None.
 
@@ -2083,6 +2169,18 @@ def _safe_attachment_name(raw_name):
     if not clean or clean in (".", ".."):
         return "attachment.txt"
     return clean[:120].rstrip(" .") or "attachment.txt"
+
+
+def extract_attachment_bytes(name, mime, raw):
+    """Extract readable text from an attached document/text file; never rejects a format or size."""
+    from doc_extractor import infer_extension, SUPPORTED_EXTENSIONS, extract_bytes
+    ext = infer_extension(name, mime)
+    if ext in SUPPORTED_EXTENSIONS:
+        cfg = {'extract_mode': 'auto', 'max_pages': 0, 'max_chars': 0, 'include_tables': True,
+               'ocr_scanned': True, 'include_metadata': False}
+        result = extract_bytes(raw, name, mime, config=cfg)
+        return str(result.get('text') or ''), str(result.get('format') or ext.lstrip('.')), False
+    return raw.decode('utf-8-sig', errors='replace'), ext.lstrip('.') or 'txt', False
 
 
 def _parse_inline_attachments(messages):
@@ -2203,9 +2301,19 @@ def _run_chat_stream(body, control=None):
     custom_system = str(body.get("system_prompt") or "").strip()[:32000]
     functions = body.get('functions') or {}
     learning = body.get('learning') is True
-    skills_on = functions.get('skills') is not False
-    memory_on = functions.get('memory') is not False
-    skills_index_text, memory_section_text = system_volatile(functions)
+    from agent_profiles import normalize, PROFILES, feature_flags
+    agent_profile = normalize(body.get("agent_profile"))
+    flags = feature_flags(functions, agent_profile)
+    skills_on = flags['skills']
+    memory_on = flags['memory']
+    history_on = flags['history']
+    messages = strip_stale_generated_notes(messages, functions, learning, agent_profile)
+    original_messages = [
+        ({**m, 'content': list(m['content'])} if isinstance(m, dict) and isinstance(m.get('content'), list)
+         else (dict(m) if isinstance(m, dict) else m))
+        for m in messages
+    ]
+    skills_index_text, memory_section_text = system_volatile(functions, learning, agent_profile)
     volatile_text = '\n\n'.join(part for part in (skills_index_text, memory_section_text) if part)
     client_system_text = ''
     if messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
@@ -2231,12 +2339,7 @@ def _run_chat_stream(body, control=None):
     effort = body.get("effort") or preset["effort"]
     sampling = {**preset["sampling"], **(body.get("sampling") or {})}
     plantilla_del_modelo = tokenizer_del_modelo(model)
-    from agent_profiles import normalize,PROFILES
-    agent_profile=normalize(body.get("agent_profile"))
-    if learning:
-        tools = tools_for(functions, plantilla_del_modelo, agent_profile, learning=True)
-    else:
-        tools = tools_for(functions, plantilla_del_modelo, agent_profile)
+    tools = tools_for(functions, plantilla_del_modelo, agent_profile, False, None, learning)
     rule = tool_rule(tools, ACCESS.snapshot()["mode"] == "full_pc")
     if rule:
         if messages and messages[0].get('role') == 'system':
@@ -2254,7 +2357,8 @@ def _run_chat_stream(body, control=None):
         current_prefix = current_system[:-len(volatile_text)] if volatile_text and current_system.endswith(volatile_text) else ''
         signature = prompt_cache.system_signature([
             rule or '', client_system_text, stable_plugin, str(project_root or ''), agent_profile,
-            bool(skills_on), bool(memory_on), bool(memory_store.has_enabled()), learning_text,
+            bool(skills_on), bool(memory_on), bool(history_on),
+            bool(memory_store.has_enabled()), learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
         ])
 
@@ -2277,9 +2381,6 @@ def _run_chat_stream(body, control=None):
     if learning and chat_id is not None:
         for note in learning_notes(messages, skills_on, memory_on):
             messages = attach_turn_note(messages, note)
-    memory_note = memory_fallback_note(functions, tools)
-    if memory_note:
-        messages = attach_turn_note(messages, memory_note)
     if tools and plantilla_del_modelo:
         contract = tool_contract.check_template(plantilla_del_modelo / 'chat_template.jinja')
         if not contract['ok']:
@@ -2325,7 +2426,7 @@ def _run_chat_stream(body, control=None):
         if (ventana_pre > 0 and agent_resilience.needs_trim(messages, ventana_pre, token_counter=PROMPT_TOKEN_COUNTER, threshold=0.85)) or (ventana_pre == 0 and len(json.dumps(messages, ensure_ascii=False)) > 160000):
             from context_policy import project_messages
             messages,context_projection=project_messages(messages,workspace,block=8)
-    user_suffix = turn_user_suffix(list(body.get("messages") or []), messages)
+    user_suffix = turn_user_suffix(original_messages, messages)
     # Every message this turn adds to the engine's history, exactly as the engine saw it. "done" carries it
     # so the interface sends the same rounds back next turn instead of a reconstruction.
     turn_log = []
@@ -3471,7 +3572,7 @@ class Handler(BaseHTTPRequestHandler):
             info = {**(HUB.status() if HUB else {"servers": [], "tools": 0}), 'access': {**access,'isolation':isolation,'shell_available':access['mode']=='full_pc' or isolation['available']}}
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
             activas = (q.get("on", [None])[0])
-            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":False, "web":False, "autobrowser":False, "browser":False, "console":False, "computer":False, "admin":False, "memory":True, "skills":True}
+            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":True, "web":True, "browser":True, "console":True, "computer":False, "admin":False, "memory":False, "skills":False, "history":False}
             if activas is not None:
                 elegidas = {x.strip() for x in activas.split(",") if x.strip()}
                 funciones = {k: (k in elegidas) for k in funciones}
@@ -3597,6 +3698,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != 'application/json':
                 self._json(415, {'error': 'Se requiere JSON.'})
                 return
+        if self.path == '/api/attachments/extract':
+            if not ui_origin_allowed(self.headers.get('Origin')):
+                self._json(403, {'error': 'Usa los controles de la interfaz para adjuntar archivos.'})
+                return
+            try:
+                size = int(self.headers.get('Content-Length') or 0)
+                if size <= 0:
+                    raise ValueError('Solicitud no válida.')
+                body = json.loads(self.rfile.read(size))
+                name = _safe_attachment_name(body.get('name'))
+                import base64
+                raw = base64.b64decode(str(body.get('data') or ''), validate=False)
+                text, fmt, truncated = extract_attachment_bytes(name, str(body.get('type') or ''), raw)
+                self._json(200, {'name': name, 'text': text, 'format': fmt, 'truncated': truncated})
+            except Exception as error:
+                self._json(400, {'error': str(error)})
+            return
         if self.path in ('/api/projects/select','/api/projects/add','/api/projects/remove','/api/models/vision'):
             if not ui_origin_allowed(self.headers.get('Origin')):
                 self._json(403,{'error':'Usa los controles de la interfaz para cambiar el proyecto o visión.'});return

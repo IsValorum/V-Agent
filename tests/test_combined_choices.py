@@ -73,6 +73,25 @@ class CombinedModelsNoScanTests(unittest.TestCase):
             self.assertEqual([e['file'] for e in parts['first']], ['chosen-main.gguf'])
             self.assertEqual([e['file'] for e in parts['second']], ['chosen-second.gguf'])
 
+    def test_duplicate_model_ids_keep_the_owner_combination(self):
+        old_link = self.models_dir / self.cm.LINK_FOLDER / 'old' / 'old-00001-of-00002.gguf'
+        good_link = self.models_dir / self.cm.LINK_FOLDER / 'good' / 'good-00001-of-00002.gguf'
+        self.cm._write([
+            {'id': 'old', 'name': 'Old', 'parts': [str(self.models_dir / 'gone.gguf'), str(self.second_file)],
+             'link': str(old_link), 'model': 'combo'},
+            {'id': 'good', 'name': 'Good', 'parts': [str(self.main_file), str(self.second_file)],
+             'link': str(good_link), 'model': 'combo'},
+        ])
+        items = self.cm.listing()
+        fake_import = mock.MagicMock()
+        fake_import.ROOT = self.root / 'strata'
+        fake_import.ROOT.mkdir(exist_ok=True)
+        import json
+        (fake_import.ROOT / 'strata-combo.json').write_text(json.dumps({'args': ['--model', str(good_link)]}), encoding='utf-8')
+        with mock.patch.dict(sys.modules, {'model_import': fake_import}):
+            self.assertEqual(self.cm.model_owner(items, 'combo'), 'good')
+        self.assertEqual(self.cm.model_owner(items, 'missing'), None)
+
     def test_remember_choice_rejects_linked_combination_paths(self):
         link_dir = self.models_dir / self.cm.LINK_FOLDER / 'combo-1'
         link_dir.mkdir(parents=True)

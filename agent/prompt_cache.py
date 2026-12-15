@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 # disk later, the newest note on a user message states the FULL difference against that frozen
 # index, so the prompt plus the latest note is always the complete record the model was given.
 SKILL_NOTE_PREFIX = "System note: this chat's skill list changed after its system prompt was fixed."
-_ADDED_HEAD = "Skills now available (load one with skills__view when it fits the task):"
+_ADDED_HEAD = "Skills now available (load one with skills__skill, action 'view', when it fits the task):"
 _REMOVED_HEAD = "Skills no longer available:"
 _ACCURATE_AGAIN = " The system prompt's skill list is current again; earlier skill notes are superseded."
 _ROW = "  - "

@@ -4,8 +4,9 @@
 
 **A local-first AI agent for Windows.**
 Run GGUF models on your own PC with four local engines (or your own custom builds), or connect an
-OpenAI / Claude / Azure / OpenRouter API, with built-in web search, document reading, browser tools and
-clear per-action permissions.
+OpenAI / Claude / Azure / OpenRouter API. V-Agent brings prompt-cache reuse, agent memory and reusable
+skills, scheduled tasks, built-in web search, document reading, browser tools and clear per-action
+permissions.
 
 <br>
 
@@ -69,29 +70,80 @@ maintainer's Ed25519 signature before it runs.
 - **Memory you can see:** weights, KV cache and reclaimable VRAM are estimated before loading, and generation
   and prompt-reading speeds are measured live.
 
+### Prompt cache and conversation reuse
+
+V-Agent keeps the start of every conversation stable so engines and providers do not process it again:
+
+- **Local engines:** the system prompt stays fixed for the life of a chat while its stable settings hold.
+  Skills saved mid-chat are announced in a short note on the next message instead of rewriting the
+  prompt, so the engine reuses the conversation prefix it already read.
+- **Claude connections:** cache breakpoints on the system prompt and the most recent messages, with a
+  **Prompt cache** switch and a **Prompt cache duration** selector (*Automatic*, *5 minutes* or *1 hour*).
+  Automatic starts at 5 minutes and moves interactive chats to 1 hour after a pause on supported
+  providers (Anthropic and OpenRouter); scheduled tasks stay on 5 minutes, and Qwen/Alibaba endpoints use
+  5 minutes.
+- **Official OpenAI endpoint:** a stable per-conversation `prompt_cache_key` for models that support it.
+- **Visible results:** each reply's details show the tokens served from cache and the cache hit
+  percentage. Editing memory or skills updates the snapshots for new chats; compacting a chat resets that
+  chat's snapshot.
+
+![Prompt cache settings for a Claude connection](docs/images/prompt-cache.png)
+
 ## Agent modes and tools
 
 | Mode | What the agent can use |
 |---|---|
-| **Chat** | Conversation with optional web search and page reading (the globe button). No files, commands or other tools. |
-| **Light** | Essential file, document, web and command tools; commands ask for approval. |
-| **Standard** | Files, web, console, HTTP and Hugging Face tools you enable. |
-| **Full** | Also desktop automation and an elevated administrator helper, when you turn them on. |
+| **Chat** | Conversation with optional web search and page reading (the globe button) and **file attachments** through `+`: any file is accepted; documents (text, code, PDF, DOCX, XLSX, PPTX, ODF, EPUB, RTF, HTML, XML, CSV) are extracted locally to text, and images are sent as images so the engine/model decides whether it can process them. No working folder, commands or other tools. |
+| **Light** | Essential file, document, web, system, **command** and **shared console** tools (console needs Whole PC). All tools this mode allows are on by default; optional Memory, Skills and Continuous learning can be enabled. |
+| **Standard** | Middle tier: everything Light allows plus the **visible browser**, **HTTP/API/downloads**, **Hugging Face** and background jobs. All of these are on by default; desktop control and administrator stay locked. |
+| **Full** | Activates **all normal tools** by default, adding desktop control and the elevated administrator helper (both need Whole PC, as does the console). Optional extras (Memory, Skills, Search chats, Continuous learning) stay off by default. |
 
-Access (an isolated folder per chat or project, or the whole PC) and approvals (*Ask*, *Confirm changes*,
-*Automatic*) are chosen separately and enforced by the core, not only by the interface.
+Each mode keeps its own last tool selection when you switch back and forth: turning a tool off in one mode does not enable it again there, and tools a mode does not allow stay locked. **Restore default tools** in the Tools window resets the current mode to its defaults. The **visible browser** runs in the background when the model uses it: the browser icon in the top bar pulses green, and opening or closing the browser panel never interrupts the model's session. Access (an isolated folder per chat or project, or the whole PC) and approvals (*Ask*, *Confirm changes*, *Automatic*) are chosen separately and enforced by the core, not only by the interface: **Automatic never asks for approval in any mode**, and no mode adds approvals of its own when Automatic is selected.
 
 | MCP server | Capabilities |
 |---|---|
-| **`search`** — WebSearch / WebVisit | Live web search (Exa + Yahoo/DDGS fallbacks) and a page reader that also extracts PDF, Office, OpenDocument, EPUB and RTF documents. |
-| **`pc`** — files, documents, commands | Reading, writing and editing files with version history, project maps, draft recovery, document reading with OCR, and sandboxed or full-PC commands with a shared console. |
-| **`autobrowser`** | A headless browser the agent drives, plus the visible browser you share with it. |
+| **`search`** — WebSearch / WebVisit | Live web search (Exa, Brave, Yahoo, Bing, Yandex and DDGS) and a page reader that also extracts PDF, Office, OpenDocument, EPUB, RTF, HTML, XML and CSV documents. |
+| **`pc`** — files, documents, commands | Reading, writing and editing files with version history, project maps, draft recovery, document reading with OCR, sandboxed or full-PC commands with a shared console, and the visible browser you can watch. |
 | **`web`** | Structured HTTP requests and verified downloads. |
 | **`computer`** | Opt-in screen capture, OCR, windows, mouse and keyboard. |
 | **`admin`** | Opt-in single-session elevated helper for administrator commands. |
+| **`memory`** | The assistant's long-term notes (memories and user profile) and full-text search over past conversations. |
+| **`skills`** | Reusable `SKILL.md` procedures: list, view and save; loaded on demand from a compact index. |
 | **`hf`** | Hugging Face account, CLI and transfers. |
 
-Your own MCP servers and local plugins can be added in *Tools* and *Extensions*.
+Your own MCP servers (stdio or Streamable HTTP) and local plugins can be added in *Marketplace & MCPs*.
+*Settings → Tools* configures search, document extraction, command timeouts and output limits. The **Tools**
+window (next to the message box) controls per-chat capabilities: **On demand**, **Continuous learning**,
+**Memory**, **Skills** and **Search chats**. These four assistant features are off by default and fully
+controlled by their switches: when one is off, its tools, prompt text, cross-references in other tool
+descriptions and any turn notes stored from earlier messages are left out of the model request; when on, they
+are included. Saved notes, skills and past chats remain on disk either way. Past-chat search is never available
+in Chat or Light mode, and asks for approval before reading unless the approval mode is Automatic.
+
+![MCP configuration](docs/images/mcp-settings.png)
+
+## Memory, skills and continuous learning
+
+- **Memory** (*Settings → General → Agent memory*; **Memory** switch in the **Tools** window, off by default)
+  holds lasting facts and preferences shared by every chat, split into **facts and preferences** and **user
+  profile**. You can add, enable, pause or delete notes; only enabled notes reach the model, and only while the
+  switch is on. The `memory__save` tool lets the assistant update them. **Search chats** (Tools window, off by
+  default) enables `memory__search_sessions` and `memory__read_session` for past conversations: Standard/Full
+  modes only, and used only when you explicitly ask about an earlier chat.
+- **Skills** (*Settings → Plugins → Agent skills*; **Skills** switch in the **Tools** window, off by default) are
+  reusable procedures stored as `SKILL.md` files. When enabled, the system prompt carries only a short index and
+  the model loads the full skill with `skills__skill` when it matches the task; when disabled, neither is sent.
+  Memory is for durable facts; reusable procedures belong in skills.
+- **Continuous learning** (*Settings → General*, also switchable in the **Tools** window; off by default) lets
+  the assistant save useful notes and reusable skills on its own after a complex task or a periodic memory
+  review. With it off, the model only saves a note or skill when you explicitly ask. Depending on your access
+  and approval mode it may ask before saving; scheduled tasks never write memory or skills. Existing installs
+  switch all four assistant features off once after upgrading, so nothing is injected or used until you turn it
+  on.
+- **Language:** every prompt, tool description and system note sent by V-Agent is in English, while your
+  messages, system prompts, instructions, memory and skills written by you are kept as written.
+
+![Settings: continuous learning and persistent instructions](docs/images/settings-general.png)
 
 ## Interface
 
@@ -100,14 +152,17 @@ Your own MCP servers and local plugins can be added in *Tools* and *Extensions*.
   and any folder you add), shows each in its real folder and imports a whole list in seconds, with its settings;
   settings can also be exported back to LM Studio and Unsloth Studio.
 - **Conversations:** temporary chats (never saved unless you choose **Save chat**), pinned chats, date groups, projects, a collapsible tool timeline,
-  context compaction and persistent instructions (`AGENTS.md`).
+  context compaction, persistent instructions (`AGENTS.md`), file history with restore, and per-conversation
+  system prompts from the **Prompts** library (with reusable templates).
 - **Productivity:** command palette (`Ctrl+K`), find in conversation (`Ctrl+F`), prompt library, keyboard
-  shortcuts (`Ctrl+/`) and local usage statistics computed only from your own history.
+  shortcuts (`Ctrl+/`), local usage statistics computed only from your own history, and **Scheduled tasks**
+  (*Settings → Tasks*) that run saved instructions on an interval or daily while V-Agent is open, each in its
+  own conversation with the access mode you chose.
 - **Code checks:** syntax and static checks for many languages, and HTML pages run in a headless preview.
 - **14 languages:** English, Español, Português, Français, Deutsch, 日本語, 简体中文, 한국어, हिन्दी,
   Bahasa Indonesia, Tiếng Việt, ไทย, Türkçe and العربية (right-to-left), with themes, palettes and logos.
 
-![Models window](docs/images/models.png)
+![V-Agent in the light theme](docs/images/light-theme.png)
 
 ## Repository map
 
@@ -138,6 +193,12 @@ python -m venv .venv
 .venv\Scripts\python -m unittest discover -s tests
 for %f in (tests\*.cjs) do node %f
 
+:: quick release battery (automatic tests, static analysis, code checker, XSS and UI walkthrough; a few minutes, no model)
+.venv\Scripts\python scripts\quality\run_all.py
+
+:: deep battery (adds remote API edge cases, real-model runs and the published-release check)
+.venv\Scripts\python scripts\quality\run_all.py --deep --small-model D:\models\small.gguf
+
 :: run the core from source with a throw-away data folder (http://127.0.0.1:19381)
 .venv\Scripts\python backend.py --port 19381 --data-dir %TEMP%\v-agent-dev -- --background
 
@@ -146,7 +207,8 @@ scripts\build-desktop.cmd
 scripts\build-release.cmd
 ```
 
-See [RELEASING.md](RELEASING.md) for signing and publishing (maintainer only).
+See [docs/QUALITY.md](docs/QUALITY.md) for every test level and [RELEASING.md](RELEASING.md) for signing
+and publishing (maintainer only).
 
 ## Security and privacy
 

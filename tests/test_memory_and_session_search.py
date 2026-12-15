@@ -44,7 +44,23 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(memory_store.prompt_section(), '')
         memory_store.add('memory', 'Keeps the guide only with active notes.')
         self.assertTrue(memory_store.has_enabled())
-        self.assertIn('memory__search_sessions', memory_store.prompt_section())
+        self.assertIn('memory__save', memory_store.prompt_section())
+        self.assertNotIn('memory__search_sessions', memory_store.prompt_section())
+        self.assertIn('memory__search_sessions', memory_store.prompt_section(history=True))
+        self.assertIn('memory__search_sessions', memory_store.prompt_section(history=True, memory=False))
+        self.assertEqual(memory_store.prompt_section(memory=False), '')
+        self.assertIn('only when the user explicitly asks', memory_store.prompt_section())
+        self.assertIn('Skills and memory:', memory_store.prompt_section())
+        without_skills = memory_store.prompt_section(skills=False)
+        self.assertIn('Memory: memory notes', without_skills)
+        self.assertNotIn('skills__skill', without_skills)
+        self.assertIn('confirms a stable preference', memory_store.prompt_section(learning=True))
+        self.assertIn('confirms a stable preference', memory_store.prompt_section(learning=True, skills=False))
+        memory_store.delete_all()
+        self.assertEqual(memory_store.prompt_section(), '')
+        history_only = memory_store.prompt_section(history=True)
+        self.assertIn('memory__search_sessions', history_only)
+        self.assertNotIn('Skills and memory:', history_only)
 
     def test_limits_and_the_legacy_files_are_imported_once(self):
         with self.assertRaises(ValueError):
@@ -120,34 +136,26 @@ class MemoryToolTests(unittest.TestCase):
         self.assertNotIn('isError', stripped)
 
 
-class MemoryFallbackNoteTests(unittest.TestCase):
-    def test_the_note_appears_only_with_memory_on_and_without_tools(self):
-        import agent
-        tool = lambda name: {'type': 'function', 'function': {'name': name}}
-        self.assertEqual(agent.memory_fallback_note({'memory': False}, [tool('memory__save')]), '')
-        self.assertEqual(agent.memory_fallback_note({}, [tool('memory__save')]), '')
-        note = agent.memory_fallback_note({}, [tool('pc__fs_read')])
-        self.assertIn('Settings → General', note)
-        self.assertEqual(agent.memory_fallback_note({}, []), note)
-
-    def test_the_note_rides_the_last_user_message_and_keeps_the_prefix(self):
+class MemoryPromptSwitchTests(unittest.TestCase):
+    def test_turn_notes_keep_the_prefix(self):
         import agent
         first = agent.attach_turn_note([{'role': 'system', 'content': 'rules'}, {'role': 'user', 'content': 'first'}],
-                                       agent.MEMORY_OFF_NOTE)
+                                       'NOTE')
         second = agent.attach_turn_note([*first, {'role': 'assistant', 'content': 'ok'},
-                                         {'role': 'user', 'content': 'second'}], agent.MEMORY_OFF_NOTE)
-        self.assertEqual(second[0], first[0])  # the system prompt never carries the note
-        self.assertEqual(second[1], first[1])  # the earlier turn stays byte-identical (cache prefix)
-        self.assertTrue(second[3]['content'].endswith('[' + agent.MEMORY_OFF_NOTE + ']'))
+                                         {'role': 'user', 'content': 'second'}], 'NOTE')
+        self.assertEqual(second[0], first[0])
+        self.assertEqual(second[1], first[1])
+        self.assertTrue(second[3]['content'].endswith('[NOTE]'))
 
 
 class ApprovalTests(unittest.TestCase):
-    def test_reads_never_ask_and_saving_a_note_asks(self):
+    def test_past_chat_reads_ask_and_saving_a_note_asks(self):
         from tool_approvals import needs_approval
         for mode in ('ask', 'auto'):
-            self.assertFalse(needs_approval(mode, 'memory__search_sessions', {}, 'balanced', False))
-            self.assertFalse(needs_approval(mode, 'memory__read_session', {}, 'balanced', False))
+            self.assertTrue(needs_approval(mode, 'memory__search_sessions', {}, 'balanced', False), mode)
+            self.assertTrue(needs_approval(mode, 'memory__read_session', {}, 'balanced', False), mode)
             self.assertTrue(needs_approval(mode, 'memory__save', {'action': 'add'}, 'balanced', False), mode)
+        self.assertFalse(needs_approval('run', 'memory__search_sessions', {}, 'balanced', False))
         self.assertFalse(needs_approval('run', 'memory__save', {'action': 'add'}, 'balanced', False))
         self.assertTrue(needs_approval('ask', 'pc__fs_write', {'path': 'a.txt'}, 'balanced', False))
 

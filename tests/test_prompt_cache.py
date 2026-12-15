@@ -181,12 +181,22 @@ class PromptCacheModuleTests(unittest.TestCase):
 
 class AgentLearningTests(unittest.TestCase):
     def test_learning_rule_and_periodic_notes(self):
-        self.assertEqual(agent.learning_rule(False), '')
+        self.assertEqual(agent.learning_rule(False, False, False), '')
+        manual = agent.learning_rule(False, True, True)
+        self.assertIn('only call', manual)
+        self.assertIn("memory__save or skills__skill (action 'save')", manual)
+        skills_only = agent.learning_rule(False, True, False)
+        self.assertIn("only call skills__skill (action 'save')", skills_only)
+        self.assertNotIn('memory__save', skills_only)
+        memory_only = agent.learning_rule(False, False, True)
+        self.assertIn('only call memory__save', memory_only)
+        self.assertNotIn('skills__skill', memory_only)
         both = agent.learning_rule(True, True, True)
-        self.assertIn('skills__save', both)
+        self.assertIn('Learning:', both)
+        self.assertIn("skills__skill, action 'save'", both)
         self.assertIn('memory__save', both)
         self.assertNotIn('memory__save', agent.learning_rule(True, True, False))
-        self.assertNotIn('skills__save', agent.learning_rule(True, False, True))
+        self.assertNotIn('skills__skill', agent.learning_rule(True, False, True))
 
         def calls(*names):
             return [{'id': f'c{i}', 'type': 'function', 'function': {'name': name, 'arguments': '{}'}}
@@ -210,13 +220,14 @@ class AgentLearningTests(unittest.TestCase):
         self.assertEqual(agent.learning_notes(ten_turns, skills_on=False, memory_on=True),
                          [agent.LEARNING_MEMORY_NOTE])
 
-    def test_tools_for_learning_keeps_memory_available_without_notes(self):
+    def test_tools_for_follows_the_memory_and_history_switches(self):
         class Hub:
             def wait(self, *args):
                 pass
 
             def openai_tools(self):
-                return [tool('memory__save', 'notes'), tool('pc__fs_read', 'read')]
+                return [tool('memory__save', 'notes'), tool('memory__search_sessions', 'search'),
+                        tool('memory__read_session', 'read'), tool('pc__fs_read', 'read')]
 
         class Options:
             def get(self):
@@ -224,12 +235,19 @@ class AgentLearningTests(unittest.TestCase):
 
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=False):
-            classic = [item['function']['name'] for item in agent.tools_for({'files': True}, None, 'balanced')]
-            learning = [item['function']['name']
-                        for item in agent.tools_for({'files': True}, None, 'balanced', learning=True)]
-        self.assertNotIn('memory__save', classic)
-        self.assertIn('memory__save', learning)
-        self.assertIn('pc__fs_read', learning)
+            pick = lambda functions: [item['function']['name']
+                                      for item in agent.tools_for(functions, None, 'balanced')]
+            memory_on = pick({'files': True, 'memory': True})
+            memory_off = pick({'files': True, 'memory': False})
+            history_on = pick({'files': True, 'memory': True, 'history': True})
+            default = pick({'files': True})
+        self.assertIn('memory__save', memory_on)
+        self.assertNotIn('memory__search_sessions', memory_on)
+        self.assertNotIn('memory__save', memory_off)
+        self.assertNotIn('memory__save', default)
+        self.assertIn('memory__search_sessions', history_on)
+        self.assertIn('memory__read_session', history_on)
+        self.assertIn('pc__fs_read', history_on)
 
 
 class ChatStreamCacheTests(unittest.TestCase):
@@ -248,8 +266,8 @@ class ChatStreamCacheTests(unittest.TestCase):
              patch.object(agent, 'tools_for', lambda *a, **k: insights.get('tools', [])), \
              patch.object(agent, 'engine_context', lambda *a: 32768), \
              patch.object(agent, 'engine_chat_stream', stream), \
-             patch.object(agent.skills_store, 'prompt_index', side_effect=lambda: insights.get('skills', '')), \
-             patch.object(agent.memory_store, 'prompt_section', side_effect=lambda: insights.get('memory', '')), \
+             patch.object(agent.skills_store, 'prompt_index', side_effect=lambda *a, **k: insights.get('skills', '')), \
+             patch.object(agent.memory_store, 'prompt_section', side_effect=lambda *a, **k: insights.get('memory', '')), \
              patch.object(agent.memory_store, 'has_enabled', side_effect=lambda: bool(insights.get('memory'))):
             events = list(agent._run_chat_stream(body))
         return events, captured[-1]
@@ -325,7 +343,7 @@ class ChatStreamCacheTests(unittest.TestCase):
                          {'role': 'assistant', 'content': '', 'tool_calls': calls},
                          {'role': 'user', 'content': 'follow-up'}]}, insights)
         self.assertIn('Learning: ', payload['messages'][0]['content'])
-        self.assertIn('skills__save', payload['messages'][-1]['content'])
+        self.assertIn("skills__skill (action 'save'", payload['messages'][-1]['content'])
         suffix = next(e['text'] for e in events if e.get('type') == 'prompt_suffix')
         self.assertIn('reusable procedure', suffix)
 

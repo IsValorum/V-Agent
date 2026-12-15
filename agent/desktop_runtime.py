@@ -780,7 +780,8 @@ def install(a):
         """The combined models and only the parts previously chosen for combinations (never scans disk)."""
         import combined_models
         items=combined_models.listing()
-        listed=[{**item,'model':active_model_id(item['model'])} for item in items]
+        owners={item['id']:combined_models.model_owner(items,item['model']) for item in items if item.get('model')}
+        listed=[{**item,'model':active_model_id(item['model']) if owners.get(item['id'])==item['id'] else ''} for item in items]
         if not scan:return {'items':listed}
         return {'items':listed,**combined_models.chosen_parts(items)}
 
@@ -1482,7 +1483,10 @@ def install(a):
                         if loaded_model_id()==ident:raise ValueError('Expulsa el modelo de la memoria antes de quitarlo.')
                         import combined_models,model_import
                         original=ident.split('--',1)[1] if manager.kind in ('llama','rust') and '--' in ident else ident
-                        item=next((entry for entry in combined_models.listing() if ident in combined_ids(entry) or entry.get('model')==original),None)
+                        raw_items=combined_models.listing()
+                        owner_id=combined_models.model_owner(raw_items,original)
+                        item=next((entry for entry in raw_items if entry['id']==owner_id),None) if owner_id else None
+                        if item is None:item=next((entry for entry in raw_items if ident in combined_ids(entry) or entry.get('model')==original),None)
                         handled=False
                         if item:
                             combined_models.delete(item['id']);handled=True

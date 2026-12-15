@@ -15,7 +15,7 @@ const context={
   modelKV:{},messages:[],attachments:[],profilesReady:true,activeGeneration:null,
   pendingModelContexts:new Map(),modelCatalog:['m1'],modelNames:{},
   S:{agentProfile:'balanced'},pcAccess:{mode:'full_pc',isolation:{available:true}},
-  uiText:s=>s,notes:[],sent:0,
+  uiText:s=>s,notes:[],sent:0,modeAllowsFunc:()=>true,funcAccessReady:()=>true,
   note:t=>context.notes.push(t),
   persistConv(){},renderAttachments(){},resizeInput(){},setFollow(){},setChatControls(){},
   renderComposerEditor(){},syncComposerLabels(){},syncPreparationView(){},syncEngineCapabilities(){},syncContextMeter(){},

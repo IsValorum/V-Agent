@@ -23,29 +23,28 @@ function renderAttachments() {
   });
 }
 $("#attach").onclick = () => $("#file").click();
+const TEXT_ATTACHMENT_EXT = /\.(txt|md|markdown|csv|tsv|json|ya?ml|toml|ini|cfg|conf|log|xml|html?|xhtml|css|js|mjs|cjs|jsx|ts|tsx|py|java|c|cc|cpp|h|hpp|cs|go|rs|rb|php|sh|bash|ps1|bat|cmd|sql|srt|vtt|tex|env|gitignore|dockerfile)$/i;
+const IMAGE_ATTACHMENT_NAME = /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i;
+async function extractAttachmentOnServer(f){
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||'').split(',').pop()||'');reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
+  const result=await requestJSON('/api/attachments/extract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,type:f.type||'',data})});
+  if(!result||typeof result.text!=='string')throw new Error(uiText('No se pudo leer el archivo adjunto.'));
+  return result.text;
+}
 // One path for the + button, pasted files/screenshots and files dropped on the composer.
 async function addFiles(files) {
   if (busy) { note(uiText('Espera a que termine la respuesta para adjuntar archivos.')); return; }
   for (const f of files) {
     if (busy) break;
-    if(/^image\/(png|jpeg|webp)$/.test(f.type)){
-      try{
-      if(f.size>2000000||attachments.filter(a=>a.image).length>=4){note('Máximo 4 imágenes de 2 MB.');continue;}
-      const vision=await requestJSON('/api/vision/status');
-      if(!vision.vision?.enabled||vision.model!==loadedModel){note(activeEngine==='api'?'Activa imágenes en la conexión API y selecciona un modelo compatible.':'Activa un mmproj compatible en Modelo y carga ese modelo antes de adjuntar imágenes.');continue;}
-      const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
-      attachments.push({name:f.name,image:data});
-      }catch(error){note(uiText('No se pudo adjuntar la imagen:')+' '+(error?.message||String(error)));}
-      continue;
-    }
-    if (f.size > 400000) { note("«" + f.name + "» " + uiText("es demasiado grande (máx. 400 KB).")); continue; }
     try {
-      const content = await f.text();
-      if (content.includes("\u0000") || ["image/", "audio/", "video/", "application/pdf"].some(t => f.type.startsWith(t))) {
-        note("«" + f.name + "»: " + uiText("adjunta un archivo de texto, código, CSV o Markdown.")); continue;
+      if(/^image\//i.test(f.type||'')||IMAGE_ATTACHMENT_NAME.test(f.name||'')){
+        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
+        attachments.push({name:f.name,image:data});
+      } else {
+        const content=await extractAttachmentOnServer(f);
+        attachments.push({name:f.name,content,...(TEXT_ATTACHMENT_EXT.test(f.name||'')?{}:{extracted:true})});
       }
-      attachments.push({ name: f.name, content });
-    } catch { note(uiText("No se pudo leer") + " «" + f.name + "»."); }
+    } catch(error) { note("«"+f.name+"»: "+uiText(error?.message||"No se pudo leer el archivo.")); }
   }
   renderAttachments();
 }
@@ -107,8 +106,8 @@ function updateControls() {
   // Moving the slider already saves it; the button is only needed to reload a loaded model with a new value.
   $('#ctxApply').hidden=!(loadedModel&&loadedModel===$('#model').value&&pendingModelContexts.has(loadedModel));
   $('#ctxApply').textContent=loadedModel===$('#model').value?uiText('Aplicar y recargar'):uiText('Guardar contexto');$('#ctxApply').title=loadedModel===$('#model').value?uiText('Recarga el modelo actual con el contexto elegido.'):uiText('Se aplicará en la próxima carga manual del modelo.');
-  $('#f_shell').disabled=(pcAccess.mode!=='full_pc'&&!pcAccess.isolation?.available)||busy||blocked||accessChanging||S.agentProfile==='text';
-  $('#f_console').disabled=pcAccess.mode!=='full_pc'||busy||blocked||accessChanging||S.agentProfile==='text';
+  $('#f_shell').disabled=busy||blocked||accessChanging||!modeAllowsFunc('shell')||!funcAccessReady('shell');
+  $('#f_console').disabled=busy||blocked||accessChanging||!modeAllowsFunc('console')||!funcAccessReady('console');
   $('#resetComposerLayout').disabled=busy||blocked;renderComposerEditor();
   // Without a loaded model the button stays usable: sending then shows "No model loaded" with Load / Choose
   // another (requireModelForChat). Disabled, it did nothing at all and only Enter showed the way.
@@ -436,7 +435,7 @@ async function sendMsg(resumeDraft=null) {
   if(refuseWhileBusy())return;
   if(!requireModelForChat())return;
   const images=attachments.filter(a=>a.image).map(a=>({name:a.name,url:a.image})),files=attachments.filter(a=>!a.image);
-  let payloadText=text;if(files.length)payloadText+='\n\n[Adjuntos]\n'+files.map(a=>'--- '+a.name+' ---\n'+a.content).join('\n\n');
+  let payloadText=text;if(files.length)payloadText+='\n\n[Adjuntos]\n'+files.map(a=>'--- '+(a.extracted?a.name+'.txt':a.name)+' ---\n'+a.content).join('\n\n');
   messages.push({role:'user',content:payloadText,...(images.length?{images}:{}),...(typeof resumeDraft==='string'?{resume_draft:resumeDraft}:{})});attachments=[];renderAttachments();$('#input').value='';resizeInput();persistConv();setFollow(true);
   await generateResponse();
 }
@@ -600,13 +599,13 @@ async function generateResponse(replaceIndex=null) {
   try {
     await flushSessionSaves();
     if(conflictedSessions.has(currentId))throw new Error('Vuelve a abrir el chat para usar la versión actual del disco. La copia en conflicto está conservada.');
-    const functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,!!S.functions[key]]));
+    const functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,effectiveFunc(key)]));
     if(pcAccess.mode!=='full_pc'&&!pcAccess.isolation?.available)functions.shell=false;
     const resumeDraftId=autoResumeDraftId(history,functions);
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
     const activeSystemPrompt=window.VALSystemPrompts?.activeText?.()||'';
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:S.learning!==false,messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:S.learning===true,messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
     if(!response.ok){let data;try{data=await response.json();}catch{}throw new Error(data?.error||'Error HTTP '+response.status);}
     if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('El servidor no devolvió una respuesta de chat válida.');
     generation.runId=response.headers.get('X-Strata-Run-Id');

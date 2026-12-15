@@ -15,8 +15,13 @@ which areas are reviewed for security, and what is still not covered.
 | Code checker | A language whose errors would slip through | `tests/smoke/language_checks.py` |
 | Release checks | A broken build or update reaching users | `scripts/quality/verify_release.py` |
 
-`scripts/quality/run_all.py` runs every level and writes a report per version, with screenshots of that
-version's real interface, to `build/quality/reports/` (a local folder, not part of the repository).
+`scripts/quality/run_all.py` writes a report per version to `build/quality/reports/` (a local folder,
+not part of the repository). By default it runs the quick battery (automatic tests, static analysis,
+code checker, XSS vectors, one interface walk-through and the repaint probe): a few minutes, no GPU
+or model needed. `--deep` adds the slow or model-dependent checks (remote API edge cases, real-model
+UI consistency, real models on the local engines, multi-size walk-throughs and the published release),
+which can also be run on their own. Screenshots of the version's real interface come from
+`scripts/quality/screenshots.py`.
 
 ## Automatic tests
 

@@ -25,24 +25,28 @@ for (const k of Object.keys(DEF_FUNCS)) {
   el.checked = !!S.functions[k];
   el.onchange = () => { S.functions[k] = el.checked; if(k==='admin'&&!el.checked)requestJSON('/api/harness/admin/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)}).catch(()=>{}); syncServerSwitches(); saveSettings(); };
 }
+const learningBox = document.getElementById('f_learning');
+if (learningBox) {
+  learningBox.checked = S.learning === true;
+  learningBox.onchange = () => {
+    S.learning = learningBox.checked; saveSettings();
+    const other = document.getElementById('autoLearning'); if (other) other.checked = S.learning;
+  };
+}
 function syncServerSwitches() {
   syncComposerMenu();
-  $('#f_shell').checked=!!S.functions.shell&&(pcAccess.mode==='full_pc'||!!pcAccess.isolation?.available);
-  $('#f_console').checked=pcAccess.mode==='full_pc'&&!!S.functions.console;
   updateToolCount();
-  for(const [id,keys] of [['s_ddg',['search','visit']],['s_pc',pcAccess.mode==='full_pc'?['files','shell','sys']:['files','sys']]]) {
-    const count=keys.filter(key=>S.functions[key]).length;$('#'+id).checked=count===keys.length;$('#'+id).indeterminate=count>0&&count<keys.length;
+  for(const [id,keys] of [['s_ddg',['search','visit']],['s_pc',['files','shell','sys'].filter(funcAccessReady)]]) {
+    const count=keys.filter(key=>effectiveFunc(key)).length;$('#'+id).checked=keys.length>0&&count===keys.length;$('#'+id).indeterminate=count>0&&count<keys.length;
   }
 }
 $("#s_ddg").onchange = () => {
   S.functions.search = S.functions.visit = $("#s_ddg").checked;
-  $("#f_search").checked = $("#f_visit").checked = $("#s_ddg").checked;
   syncServerSwitches();saveSettings();
 };
 $("#s_pc").onchange = () => {
   const on = $("#s_pc").checked;
-  S.functions.files = S.functions.sys = on;S.functions.shell = on&&(pcAccess.mode==='full_pc'||!!pcAccess.isolation?.available);
-  $("#f_files").checked = $("#f_sys").checked = on;$("#f_shell").checked=S.functions.shell;
+  S.functions.files = S.functions.sys = S.functions.shell = on;
   syncServerSwitches();saveSettings();
 };
 syncServerSwitches();
@@ -155,8 +159,7 @@ function syncAccessControls(){
   $('#pcAccess').value=pcAccess.mode;
   syncWorkspacePath();
   $('#accessStatus').textContent=pcAccess.mode==='sandbox'?(pcAccess.isolation?.available?'Archivos en la carpeta de trabajo. CMD aislado disponible; sin red.':'Archivos en la carpeta de trabajo. Comandos aislados no disponibles.'):'Acceso a toda la PC habilitado.';
-  $('#f_shell').checked=!!S.functions.shell&&(pcAccess.mode==='full_pc'||!!pcAccess.isolation?.available);
-  $('#f_console').checked=pcAccess.mode==='full_pc'&&!!S.functions.console;
+  if(typeof syncFunctionControls==='function')syncFunctionControls();
   updateControls();syncServerSwitches();
   $('#scopeLabel').textContent=uiText(pcAccess.mode==='full_pc'?'Toda la PC':'Sandbox')+' · '+uiText(S.permissionMode==='ask'?'Preguntar':S.permissionMode==='auto'?'Confirmar cambios':'Automático');
   $('#scopeBtn').dataset.scope=pcAccess.mode;
@@ -182,19 +185,14 @@ function updateToolCount() {
     consultarPresupuesto();
     return;
   }
-  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, autobrowser:15, computer:9, admin:4, memory:3, skills:3};
-  const profile = S.agentProfile || 'balanced';
+  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3};
+  const profile = currentAgentMode();
   $("#toolCount").textContent = Object.entries(S.functions).filter(([k,v]) =>
-    k !== "date" && v &&
-    (k!=='shell'||pcAccess.mode==='full_pc'||pcAccess.isolation?.available) &&
-    (k!=='console'||pcAccess.mode==='full_pc') &&
-    ((k!=='web'&&k!=='autobrowser')||profile!=='light') &&
-    (profile!=='text'||['search','visit','memory','skills'].includes(k)) &&
-    ((k!=='computer'&&k!=='admin')||(profile==='advanced'&&pcAccess.mode==='full_pc'))
+    k !== "date" && v && modeAllowsFunc(k, profile) && funcAccessReady(k)
   ).reduce((n,[k]) => n + (CUENTA[k]||1),0);
   consultarPresupuesto();
 }
-function herramientasActivas(){return Object.entries(S.functions).filter(([k,v])=>k!=='date'&&v&&(k!=='shell'||pcAccess.mode==='full_pc'||pcAccess.isolation?.available)&&(k!=='console'||pcAccess.mode==='full_pc')).map(([k])=>k).sort().join(',');}
+function herramientasActivas(){const profile=currentAgentMode();return Object.entries(S.functions).filter(([k,v])=>k!=='date'&&v&&modeAllowsFunc(k,profile)&&funcAccessReady(k)).map(([k])=>k).sort().join(',');}
 async function consultarPresupuesto(){
   const activo=herramientasActivas(),profile=S.agentProfile||'balanced',signature=typeof budgetSignature==='function'?budgetSignature():(activo+'|'+profile+'|'+pcAccess.mode);
   if(signature===presupuestoFirmado){if(lastToolBudget&&lastToolBudget.signature===signature&&typeof lastToolBudget.tools==='number')$('#toolCount').textContent=String(lastToolBudget.tools);return;}            // same set: no volver a medir por cada ajuste de muestreo

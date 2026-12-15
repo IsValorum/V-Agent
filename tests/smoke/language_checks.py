@@ -109,6 +109,9 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
+        # Helpers imported by the ES-module fixtures: the checker resolves their relative paths.
+        (folder / 'x.js').write_text('export const a = 1;\nexport const b = 2;\n', encoding='utf-8')
+        (folder / 'b.js').write_text('export const b = 3;\n', encoding='utf-8')
         run(folder, BUILT_IN)
         if shutil.which('node'):
             run(folder, JAVASCRIPT, ' (Node.js)')

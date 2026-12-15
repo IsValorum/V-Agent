@@ -238,9 +238,11 @@ class McpSevenServerAuditTests(unittest.TestCase):
             "computer__mouse_move", "computer__mouse_click", "computer__mouse_scroll",
             "computer__keyboard_type", "computer__keyboard_key",
         }
-        self.assertEqual(allowed_adv, raw_names - {"autobrowser__navigate"} - consolidated_legacy)
+        autobrowser_tools = {name for name in raw_names if name.startswith("autobrowser__")}
+        self.assertTrue(autobrowser_tools)
+        self.assertEqual(allowed_adv, raw_names - autobrowser_tools - consolidated_legacy)
         self.assertTrue({"pc__job", "admin__admin", "computer__window", "computer__mouse", "computer__keyboard"}.issubset(allowed_adv))
-        self.assertIn("autobrowser__evaluate", allowed_adv)
+        self.assertFalse([name for name in allowed_adv if name.startswith("autobrowser__")], "the autonomous browser is no longer offered")
         self.assertTrue({"search__web_search", "pc__fs_read", "pc__sys_info", "pc__shell_run"}.issubset(allowed_light))
         self.assertTrue(all("parameters" in t["function"] for t in compact_tools(offered_adv)))
 
@@ -317,7 +319,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
 
         r_br = self._call("pc__browser", {"action": "snapshot"})
         self.assertFalse(r_br["ok"])
-        self.assertIn("autobrowser", r_br["text"])
+        self.assertIn("Visible V-Agent browser", r_br["text"])
 
         r_sh = self._call("pc__shell_run", {"command": "echo hello_audit", "timeout": 0})
         self.assertTrue(r_sh["ok"] and "hello_audit" in r_sh["text"], r_sh["text"])

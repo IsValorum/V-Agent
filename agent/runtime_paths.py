@@ -211,7 +211,7 @@ def bootstrap():
             if changed!=cfg:dest.write_text(json.dumps(changed,ensure_ascii=False,indent=2),encoding='utf8')
     mcp=DATA_ROOT/'mcp.json'
     servers={}
-    for name,role in [('pc','pc'),('hf','hf'),('search','web'),('web','webtools'),('autobrowser','autobrowser'),('admin','admin'),('computer','computer'),('memory','memory'),('skills','skills')]:
+    for name,role in [('pc','pc'),('hf','hf'),('search','web'),('web','webtools'),('admin','admin'),('computer','computer'),('memory','memory'),('skills','skills')]:
         argv=command(role)
         servers[name]={'command':argv[0],'args':argv[1:],'cwd':str(DATA_ROOT),
             'timeout_ms':900000 if role=='hf' else 315000 if role=='pc' else 60000,
@@ -225,6 +225,10 @@ def bootstrap():
     old_ddg=existing.setdefault('mcpServers',{}).get('duckduckgo')
     if isinstance(old_ddg,dict) and (old_ddg.get('_val_bundled') or 'VALHarness' in old_ddg.get('command','')):
         existing['mcpServers'].pop('duckduckgo',None)
+    # The autonomous browser is no longer offered: the visible browser handles sites that block plain HTTP/search.
+    old_autobrowser=existing.setdefault('mcpServers',{}).get('autobrowser')
+    if isinstance(old_autobrowser,dict) and (old_autobrowser.get('_val_bundled') or 'VALHarness' in old_autobrowser.get('command','')):
+        existing['mcpServers'].pop('autobrowser',None)
     # Refresh bundled worker locations after moving/updating the portable app;
     # keep manually registered servers and their options intact.
     for name,entry in servers.items():

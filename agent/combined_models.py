@@ -395,6 +395,48 @@ def cleanup_orphans(loaded_ids=()):
         return removed
 
 
+def _norm_path(value):
+    try:
+        return os.path.normcase(str(Path(value).resolve()))
+    except (OSError, ValueError):
+        return os.path.normcase(str(value or ''))
+
+
+def _registered_link(model_id):
+    """Normalized link path the registered model actually loads, or '' when its config is gone."""
+    try:
+        import model_import
+        config = model_import.ROOT / f'strata-{model_id}.json'
+        data = json.loads(config.read_text(encoding='utf-8-sig'))
+        args = data.get('args') or []
+        for flag in ('--model', '--native'):
+            if flag in args[:-1]:
+                return _norm_path(Path(data.get('cwd') or model_import.ROOT) / args[args.index(flag) + 1])
+    except (OSError, ValueError, TypeError):
+        return ''
+    return ''
+
+
+def model_owner(items, model_id):
+    """Id of the saved combination whose link the registered model really points to.
+
+    Older broken combinations can share the same `model` string when a registration was reused; only the
+    combination whose link matches the active config owns that id, so the model card never reads a stale one.
+    """
+    candidates = [item for item in items if item.get('model') == model_id]
+    if not candidates:
+        return None
+    link = _registered_link(model_id)
+    if link:
+        for item in candidates:
+            if item.get('link') and _norm_path(item.get('link')) == link:
+                return item.get('id')
+    for item in candidates:
+        if not item.get('missing'):
+            return item.get('id')
+    return candidates[0].get('id')
+
+
 def listing():
     """The saved combinations, each with whether its two files are still there."""
     items = []

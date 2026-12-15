@@ -13,14 +13,15 @@ assert.match(hub,/function armDelete/,'deletes ask for a second click');
 assert.match(hub,/Confirmar borrado/,'the armed button says what it will do');
 assert.match(hub,/action:'add',target:memoryTarget\.value,text/,'a note can be added by hand');
 assert.match(hub,/'fw:open',\(\)=>\{loadGlobalInstructions\(\);loadMemory\(\);[^}]*\}/,'the block reloads when Settings opens');
-assert.match(hub,/id="autoLearning" type="checkbox" checked> Aprendizaje continuo/,'continuous learning switch lives in General');
-assert.match(hub,/learningCheck\.checked=S\.learning!==false/,'the switch reflects the saved preference');
+assert.match(hub,/id="autoLearning" type="checkbox"> Aprendizaje continuo/,'continuous learning switch lives in General and starts unchecked');
+assert.match(hub,/learningCheck\.checked=S\.learning===true/,'the switch reflects the saved preference');
 assert.match(hub,/S\.learning=learningCheck\.checked;saveSettings\(\)/,'toggling continuous learning persists it');
 const composer=read('agent/ui/app/chat/composer.js');
-assert.match(composer,/learning:S\.learning!==false/,'/api/chat receives the continuous learning preference');
+assert.match(composer,/learning:S\.learning===true/,'/api/chat receives the continuous learning preference');
 const startup=read('agent/ui/app/core/startup.js');
-assert.match(startup,/learning: true,/,'continuous learning is on by default');
-assert.match(startup,/S\.learning=S\.learning!==false;/,'the preference is normalized to a boolean');
+assert.match(startup,/learning: false,/,'continuous learning is off by default');
+assert.match(startup,/S\.learning=S\.learning===true;/,'the preference is normalized to a boolean');
+assert.match(startup,/S\.assistantFeaturesVersion=1/,'optional assistant features are migrated off once');
 
 const conv=read('agent/ui/app/chat/conversations.js');
 assert.match(conv,/'\/api\/v1\/sessions\/search\?q='/,'the sidebar asks the search endpoint');
@@ -37,9 +38,9 @@ assert.match(css,/\.memory-row\{/,'memory rows have their own style');
 const locales=JSON.parse(read('agent/ui/locales.json'));
 for(const key of ['Memoria del agente','Añadir memoria','Borrar todas','Confirmar borrado','Sin memorias guardadas.',
                   'Se usa en los chats','Perfil del usuario','Coincidencias en el contenido','Buscando en el contenido…','Sin coincidencias.',
-                  'Aquí están las notas duraderas del asistente: las guarda cuando se lo pides o, con Aprendizaje continuo activado, por su cuenta. Puedes añadirlas, activarlas, desactivarlas o borrarlas; solo las activas se usan en los chats.'])
+                  'Aquí están las notas duraderas del asistente: las guarda cuando se lo pides o, con Aprendizaje continuo activado, por su cuenta. Puedes añadirlas, activarlas, desactivarlas o borrarlas; las activas se usan en los chats si «Memoria del asistente» está activada en la ventana Herramientas.'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'the label is written in the 13 languages: '+key);
-for(const key of ['Aprendizaje continuo','Con Aprendizaje continuo activado, el asistente guarda por su cuenta lo que conviene recordar: hechos y preferencias duraderas en su memoria y procedimientos reutilizables como skills. Según tu modo de acceso, puede pedirte permiso antes de guardar. Puedes desactivarlo en cualquier momento; las tareas programadas nunca escriben memoria ni skills.'])
+for(const key of ['Aprendizaje continuo','Con Aprendizaje continuo activado, el asistente guarda por su cuenta lo que conviene recordar: hechos y preferencias duraderas en su memoria y procedimientos reutilizables como skills. Está desactivado por defecto y puedes activarlo o desactivarlo aquí o en la ventana Herramientas; según tu modo de acceso, puede pedirte permiso antes de guardar. Las tareas programadas nunca escriben memoria ni skills.','Procedimientos que el asistente carga solo cuando hacen falta. Se crean pidiéndoselo en el chat, con Aprendizaje continuo activado o colocando un SKILL.md en la carpeta. Actívalos o desactívalos en la ventana Herramientas.'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'the learning strings are translated: '+key);
 const chat=read('agent/ui/app/chat/chat.js');
 assert.match(chat,/memory__save:'Guardar en memoria'/,'memory tools have readable titles on cards and approvals');

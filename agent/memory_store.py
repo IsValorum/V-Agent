@@ -13,14 +13,31 @@ from ui_preferences import atomic_json
 
 TARGETS = {'memory': 'MEMORY.md', 'profile': 'USER.md'}
 LIMITS = {'memory': 2200, 'profile': 1375}
-GUIDE = ('Past chats: when the user refers to something said in an earlier conversation, look it up with '
-         'memory__search_sessions instead of asking them to repeat it.\n'
-         'Skills and memory: reusable procedures and workflows belong in skills (skills__save), which load only '
-         'when relevant; memory notes are only for durable facts and preferences that apply to every chat. Save a '
-         'note when the user asks you to remember something, confirms a stable preference, or states a lasting '
-         'fact about themselves; write declarative facts, never secrets, passwords or one-off task details. When '
-         'memory is full, replace or consolidate stale notes; action "list" shows the current notes, including '
-         'ones saved earlier in this chat.')
+GUIDE_HISTORY = ('Past chats: use memory__search_sessions ONLY when the user explicitly asks to recall something from an '
+                 'earlier conversation (for example, "what did we say about..."). Never search past chats for greetings, '
+                 'identity questions or ordinary requests.\n')
+GUIDE = ('Skills and memory: reusable procedures and workflows belong in skills (skills__skill, action "save"), '
+         'which load only when relevant; memory notes are only for durable facts and preferences that apply to '
+         'every chat. Save a note when the user asks you to remember something, confirms a stable preference, or '
+         'states a lasting fact about themselves; write declarative facts, never secrets, passwords or one-off '
+         'task details. When memory is full, replace or consolidate stale notes; action "list" shows the current '
+         'notes, including ones saved earlier in this chat.')
+GUIDE_MANUAL = ('Skills and memory: reusable procedures and workflows belong in skills (skills__skill, action "save"), '
+                'which load only when relevant; memory notes are only for durable facts and preferences that apply '
+                'to every chat. Save or update notes only when the user explicitly asks you to remember or change '
+                'something; write declarative facts, never secrets, passwords or one-off task details. When memory is '
+                'full, replace or consolidate stale notes; action "list" shows the current notes, including ones '
+                'saved earlier in this chat.')
+GUIDE_MEMORY = ('Memory: memory notes are only for durable facts and preferences that apply to every chat. Save a '
+                'note when the user asks you to remember something, confirms a stable preference, or states a '
+                'lasting fact about themselves; write declarative facts, never secrets, passwords or one-off task '
+                'details. When memory is full, replace or consolidate stale notes; action "list" shows the current '
+                'notes, including ones saved earlier in this chat.')
+GUIDE_MEMORY_MANUAL = ('Memory: memory notes are only for durable facts and preferences that apply to every chat. '
+                       'Save or update notes only when the user explicitly asks you to remember or change something; '
+                       'write declarative facts, never secrets, passwords or one-off task details. When memory is '
+                       'full, replace or consolidate stale notes; action "list" shows the current notes, including '
+                       'ones saved earlier in this chat.')
 
 
 def _folder(data_dir=None):
@@ -180,16 +197,19 @@ def has_enabled(data_dir=None):
     return any(item.get('enabled') for item in _load(data_dir))
 
 
-def prompt_section(data_dir=None):
-    """The English block appended at the end of the system prompt. With no ACTIVE notes it is empty,
-    so neither the guide nor the memory tools travel until a note is active (or created) again."""
-    items = [item for item in _load(data_dir) if item.get('enabled')]
-    if not items:
-        return ''
-    parts = [GUIDE]
-    for target, header in (('memory', 'Agent memory (saved with the memory__save tool; keep it current and never store secrets):'),
-                           ('profile', 'User profile (saved with the memory__save tool):')):
-        lines = [f'- {item["text"]}' for item in items if item['target'] == target]
-        if lines:
-            parts.append(header + '\n' + '\n'.join(lines))
+def prompt_section(data_dir=None, history=False, memory=True, learning=False, skills=True):
+    """The English block appended at the end of the system prompt. History guidance travels only when past-chat
+    search is switched on; memory notes and their guide only when memory is on and at least one note is active.
+    The guide only mentions skills when the skills switch is on."""
+    items = [item for item in _load(data_dir) if item.get('enabled')] if memory else []
+    parts = []
+    if history:
+        parts.append(GUIDE_HISTORY.rstrip('\n'))
+    if items:
+        parts.append((GUIDE if learning else GUIDE_MANUAL) if skills else (GUIDE_MEMORY if learning else GUIDE_MEMORY_MANUAL))
+        for target, header in (('memory', 'Agent memory (saved with the memory__save tool; keep it current and never store secrets):'),
+                               ('profile', 'User profile (saved with the memory__save tool):')):
+            lines = [f'- {item["text"]}' for item in items if item['target'] == target]
+            if lines:
+                parts.append(header + '\n' + '\n'.join(lines))
     return '\n\n'.join(parts)

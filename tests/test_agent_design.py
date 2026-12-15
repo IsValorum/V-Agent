@@ -20,8 +20,8 @@ class AgentDesignTests(unittest.TestCase):
   self.assertTrue(needs_approval('full','pc__code_check',{'run':True,'check':'test'},'light'))
   self.assertTrue(all(p['rounds']==50 for p in PROFILES.values()))
  def test_exact_alias_hidden_only_when_replacement_available(self):
-  tools=[{'function':{'name':n}} for n in ('autobrowser__open','autobrowser__navigate','autobrowser__snapshot','pc__browser','web__download')]
-  self.assertEqual(len(distinct_tools(tools)),4)
+  tools=[{'function':{'name':n}} for n in ('skills__skill','skills__list','skills__view','pc__fs_read')]
+  self.assertEqual(len(distinct_tools(tools)),2)
   self.assertEqual(distinct_tools([tools[1]]),[tools[1]])
  def test_operational_parameter_instructions_survive_compaction(self):
   tool={'function':{'name':'pc__fs_copy','parameters':{'type':'object','properties':{'ancla':{'type':'string','description':'Destination line or range, e.g. 24-31.'}}}}}

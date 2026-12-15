@@ -187,6 +187,22 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
   margin:10px 0 4px;padding:12px 14px;border-radius:var(--panel-radius,14px);
   border:1px solid var(--soft-line,var(--border));background:color-mix(in srgb,var(--accent) 5%,var(--panel));
 }
+#composerControls #draftSettings.settings-group{
+  margin:8px 0 2px;padding:10px 12px;border-radius:12px;box-sizing:border-box;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:7px;
+}
+#composerControls #draftSettings>.stack-field{display:block;min-width:0;margin:0;}
+#composerControls #draftSettings>.stack-field .field-label{margin-bottom:4px;}
+#composerControls #draftSettings>.row{
+  display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;min-width:0;margin:0;
+  grid-column:1;grid-row:auto;
+}
+#composerControls #draftSettings .field-label{display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;}
+#composerControls #draftSettings .field-label label{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+#composerControls #draftSettings>.row select{width:auto;min-width:104px;max-width:140px;}
+#composerControls #draftSettings #draftBrowse{grid-column:1;justify-self:start;}
+#composerControls #draftSettings #draftStatus,#composerControls #draftSettings #draftReload{grid-column:1;}
+#composerControls #draftSettings #draftStatus{margin:0;}
 #controls-model>#visionSettings>summary{padding-top:0;}
 #composerControls .sampling-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;}
 #engineOptions #modelLoadSettings{margin:0 0 14px;}

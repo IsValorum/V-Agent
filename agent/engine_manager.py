@@ -852,8 +852,6 @@ class EngineManager:
             # llama-server's own live figures: its timings on every chunk and the prompt read's progress
             # while it reads (timings_per_token, return_progress), and the final usage.
             body['timings_per_token']=True;body['return_progress']=True;body['stream_options']={'include_usage':True}
-        if self.kind=='api' and not cfg.get('vision') and any(isinstance(m,dict) and isinstance(m.get('content'),list) and any(p.get('type')=='image_url' for p in m['content'] if isinstance(p,dict)) for m in payload.get('messages',[])):
-            raise ValueError('Activa imágenes en esta conexión API antes de enviarlas al proveedor.')
         if claude:
             remote_cfg=self.selected_remote() or {}
             model_for_cache=str(remote_cfg.get('id') or body.get('model') or '')

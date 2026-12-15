@@ -118,14 +118,16 @@ def delete(name, data_dir=None):
     return {'deleted': name}
 
 
-def prompt_index(data_dir=None):
+def prompt_index(data_dir=None, learning=False):
     skills = list_skills(data_dir)
     if not skills:
         return ''
-    lines = ['## Skills',
-             'The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
-             'matches, load it with skills__view(name) and follow it. When you work out a better procedure or '
-             'finish a reusable workflow, update or save it with skills__save so future chats reuse it.']
+    rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
+            'matches, load it with skills__skill (action "view", name) and follow it.')
+    if learning:
+        rule += (' When you work out a better procedure or finish a reusable workflow, update or save it with '
+                 'skills__skill (action "save") so future chats reuse it.')
+    lines = ['## Skills', rule]
     for skill in skills:
         description = skill['description'][:MAX_INDEX_DESCRIPTION]
         lines.append(f'- {skill["name"]}: {description}')

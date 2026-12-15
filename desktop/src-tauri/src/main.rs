@@ -191,14 +191,15 @@ fn set_bounds(view:&Webview,x:f64,y:f64,w:f64,h:f64)->Result<(),String>{
 }
 
 #[tauri::command]
-async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64)->Result<BrowserState,String>{
+async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64,visible:Option<bool>)->Result<BrowserState,String>{
  if !valid_label(&label){return Err("Identificador de pestaña no válido.".into());}
  if ![x,y,w,h].iter().all(|value|value.is_finite()){return Err("Medidas de navegador no válidas.".into());}
  let target=web_url(&url)?;
+ let show=visible.unwrap_or(true);
  if let Some(view)=tab(&app,&label){
   set_bounds(&view,x,y,w,h)?;
   view.navigate(target).map_err(|error|error.to_string())?;
-  let _=view.show();let _=view.set_focus();
+  if show{let _=view.show();let _=view.set_focus();}else{let _=view.hide();}
  }else{
   let window=app.get_window("main").ok_or("No se encontró la ventana principal.")?;
   let app_handle=app.clone();
@@ -215,7 +216,7 @@ async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f6
    LogicalPosition::new(x.max(0.),y.max(0.)),
    LogicalSize::new(w.clamp(200.,4000.),h.clamp(120.,4000.))
   ).map_err(|error|error.to_string())?;
-  let _=view.show();let _=view.set_focus();
+  if show{let _=view.show();let _=view.set_focus();}else{let _=view.hide();}
  }
  Ok(tab_state(&app,&label))
 }
@@ -244,10 +245,10 @@ fn browser_tab_close(app:AppHandle,label:String)->Result<BrowserState,String>{
 #[tauri::command]
 fn browser_tab_state(app:AppHandle,label:String)->BrowserState{tab_state(&app,&label)}
 #[tauri::command]
-fn browser_tab_navigate(app:AppHandle,label:String,url:String)->Result<BrowserState,String>{
+fn browser_tab_navigate(app:AppHandle,label:String,url:String,visible:Option<bool>)->Result<BrowserState,String>{
  let view=tab(&app,&label).ok_or("La pestaña del navegador no existe.")?;
  view.navigate(web_url(&url)?).map_err(|error|error.to_string())?;
- let _=view.show();let _=view.set_focus();
+ if visible.unwrap_or(true){let _=view.show();let _=view.set_focus();}
  Ok(tab_state(&app,&label))
 }
 #[tauri::command]

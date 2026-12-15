@@ -33,16 +33,16 @@ DESCRIPTIONS = {
     'computer__mouse_click': 'Click absolute screen coordinates.',
     'computer__keyboard_type': 'Type Unicode text into the focused control.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
-    'pc__web_render': 'Execute HTML in a headless browser and report runtime errors, console.log output, visible text and available scene diagnostics. Timeouts are inconclusive. No console errors does not prove correct visuals, interactions or requirements.',
+    'pc__web_render': 'Execute HTML in an isolated headless renderer and report runtime errors, log output, visible text and available scene diagnostics. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
     'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access only CMD built-ins and python run, offline; use fs_list/fs_read for files. background=true starts a job for pc__job(action="wait|status|list|stop"). Environment is not kept between calls; use console for a persistent session.',
     'pc__job': 'Manage background jobs from shell_run(background=true). action: wait (for finish or until="ready text"), status (new output), list (all jobs), stop (kill job).',
     'admin__admin': 'Manage or run commands in the elevated Administrator session (auto-starts Windows UAC once on first run/start). action: run (needs command), status, start, stop.',
     'computer__window': 'Manage desktop windows. action="list": list open windows; action="focus": bring window matching title_contains to foreground.',
     'computer__mouse': 'Mouse control in physical screen pixels (from computer__screen_capture). action: click (x, y, button, clicks), move (x, y), scroll (amount: positive up, negative down).',
     'computer__keyboard': 'Type text or press keys in the focused window. action="type" (text) or action="key" (keys like Enter, Tab, Ctrl+L).',
-    'skills__skill': 'List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" (needs name); action="save" (needs name, content, optional one-line description): use it when the user asks you to remember how to do something, teaches a process, or after finishing a reusable workflow.',
+    'skills__skill': 'List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" (needs name); action="save" (needs name, content, optional one-line description): use it when the user asks you to remember how to do something or teaches a process; never save on your own otherwise.',
     'pc__sys_info': 'Exact CPU model, OS, RAM, disks and GPU.',
-    'pc__browser': 'Control the visible V-Agent browser. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
+    'pc__browser': 'Control the V-Agent visible browser (open, navigate, snapshot, text, click, fill, press, eval, back, forward, reload, close). It runs in the background even while the browser panel is closed; the user can open it to watch without affecting the session. Use it for search engines or sites that block plain HTTP/search requests. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
     'pc__console': 'Use the visible persistent shell session; cwd and environment survive between calls. Full-PC only; Light mode requires approval for each execution. For background jobs use shell_run. Exit 0 only confirms the command completed.',
 }
 
@@ -68,7 +68,39 @@ def compact_schema(schema):
         del result['anyOf']
     return result
 
-def _dynamic_description(name, enabled_names):
+def _skills_description(name, learning):
+    if name == 'skills__skill':
+        text = ('List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" '
+                '(needs name); action="save" (needs name, content, optional one-line description): use it when the '
+                'user asks you to remember how to do something or teaches a process')
+        if learning:
+            text += ', or when the system prompt learning rule asks you to save a reusable procedure'
+        return text + '; never save on your own otherwise.'
+    text = ('Create or update a skill: a reusable procedure worth keeping for future chats (a checklist, the steps '
+            'for a recurring task, a house style). Use it when the user asks you to remember how to do something or '
+            'teaches a process')
+    if learning:
+        text += ', or when the system prompt learning rule asks you to save a reusable procedure'
+    return (text + '; never save on your own otherwise. name is short and lowercase (e.g. "release-checklist"); '
+            'description is one line; content is the procedure in Markdown.')
+
+
+def _memory_save_description(learning):
+    text = ('Read or update the assistant\'s long-term notes, shared by every chat. Actions: "list" (the saved notes '
+            'with their ids and limits), "add" (save "text" as a new note), "replace" (change the note that contains '
+            '"old_text" to "text"), "remove" (delete the notes that contain "old_text"). target "memory" = durable '
+            'facts and preferences (max 2200 characters); target "profile" = stable facts about the user (max 1375). '
+            'Save only lasting facts and preferences, not procedures or secrets. ')
+    if learning:
+        text += ('Save on your own only when the system prompt learning rule asks you to; otherwise save only when '
+                 'the user explicitly asks. ')
+    else:
+        text += 'Save only when the user explicitly asks you to; never save on your own. '
+    return text + ('Never store secrets, API keys, passwords or one-off task details. Action "list" shows notes '
+                   'saved earlier in this chat too.')
+
+
+def _dynamic_description(name, enabled_names, learning=False):
     """Describe alternatives using only tools actually enabled in this request."""
     if name == 'web__http_request':
         alts = []
@@ -78,18 +110,20 @@ def _dynamic_description(name, enabled_names):
             alts.append('pc__browser')
         alts.append('public JSON APIs')
         alt_text = ', '.join(alts)
+        blocked = ('; if blocked on the server side, use pc__browser or suggest the user open it in a visible browser'
+                   if 'pc__browser' in enabled_names else '')
         return (
             'Call a URL/API directly, with explicit method, headers, cookies and body. '
-            f'Does not execute page JavaScript (prefer {alt_text}; if blocked on the server side, suggest the user open it in a visible browser). '
+            f'Does not execute page JavaScript (prefer {alt_text}{blocked}). '
             'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text.'
             + (' For large files use web__download.' if 'web__download' in enabled_names else '')
         )
     if name == 'autobrowser__open':
         alts = [t for t in ('pc__browser', 'search__web_search') if t in enabled_names]
         gate = (
-            f"If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; use {' or '.join(alts)} or suggest the user open it in the visible browser."
+            f"If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; use {' or '.join(alts)}."
             if alts
-            else "If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; suggest the user open it directly in a visible browser."
+            else "If a site returns server_blocked=true or a CAPTCHA, do not retry the blocked host here; suggest the user open it directly."
         )
         snap = 'autobrowser__snapshot' if 'autobrowser__snapshot' in enabled_names else 'snapshot'
         return f'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). {gate} Get selectors with {snap} before click/fill.'
@@ -97,14 +131,18 @@ def _dynamic_description(name, enabled_names):
         if 'search__web_visit' in enabled_names:
             return DESCRIPTIONS['search__web_search']
         return 'Search the web; returns titles, URLs and snippets.'
+    if name == 'search__web_visit':
+        return ('Read a public URL. Returns content, page_id, next_offset and has_more. Use it on relevant URLs '
+                'instead of answering from snippets alone. Continue only as needed: same url/page_id, '
+                'offset=next_offset. find_in_page focuses keywords.')
     if name == 'pc__console':
         bg = ' For background jobs use pc__shell_run.' if 'pc__shell_run' in enabled_names else ''
-        return ('Use the visible persistent shell session; cwd and environment survive between calls. '
+        return ('Use the visible persistent terminal session; cwd and environment survive between calls. '
                 f'Full-PC only; Light mode requires approval for each execution.{bg} Exit 0 only confirms the command completed.')
     if name == 'web__download':
         if 'autobrowser__browser_download' in enabled_names:
             return DESCRIPTIONS['web__download']
-        return 'Stream a URL to a file atomically; returns path, bytes and sha256. No browser session cookies. Does not execute or validate the file.'
+        return 'Stream a URL to a file atomically; returns path, bytes and sha256. No session cookies. Does not execute or validate the file.'
     if name == 'pc__shell_run':
         # What models trained on Linux transcripts get wrong in a Windows shell, said once up front
         # (the tool also notes or hints each of these when it happens).
@@ -119,7 +157,7 @@ def _dynamic_description(name, enabled_names):
         fs_hint = '; use pc__fs_list/pc__fs_read for files' if ({'pc__fs_list', 'pc__fs_read'} <= enabled_names) else ''
         parts = [
             'Run a Windows cmd command (default) or shell="powershell"; not bash: no ls/cat/grep/which, quote with "double '
-            'quotes" (single quotes are literal in cmd), %VAR% not $VAR, & or && between commands. No keyboard input: pass '
+            'quotes" (single quotes are literal in cmd), %VAR% not $VAR, & or && between commands. No interactive input: pass '
             'flags such as -y. Several lines run as a batch script. Default time limit LIMIT s (timeout up to 300). With limited '
             'access only CMD built-ins and python run, offlineFSHINT.'.replace('LIMIT', str(limit)).replace('FSHINT', fs_hint)
         ]
@@ -135,7 +173,7 @@ def _dynamic_description(name, enabled_names):
     return DESCRIPTIONS[name]
 
 
-def compact_tools(tools):
+def compact_tools(tools, learning=False):
     enabled_names = {((tool.get('function') or {}).get('name') or '') for tool in tools}
     output = []
     for tool in tools:
@@ -147,11 +185,16 @@ def compact_tools(tools):
         schema = fn.get('parameters') or {}
         props = schema.get('properties') or {}
         if name=='web__http_request':props.pop('download_dir',None)
-        if name in DESCRIPTIONS:
+        if name == 'memory__save':
+            fn['description'] = _memory_save_description(learning)
+        elif name in ('skills__skill', 'skills__save'):
+            fn['description'] = _skills_description(name, learning)
+        elif name in DESCRIPTIONS:
             orig_desc = str(fn.get('description') or '').strip()
-            dyn_desc = _dynamic_description(name, enabled_names)
+            dyn_desc = _dynamic_description(name, enabled_names, learning)
             # Never shorten an existing MCP description when no dynamic routing adjustment applies.
-            if name in ('web__http_request', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search', 'pc__console'):
+            if name in ('web__http_request', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search',
+                        'search__web_visit', 'pc__console', 'pc__web_render'):
                 fn['description'] = dyn_desc
             else:
                 fn['description'] = orig_desc if len(orig_desc) > len(dyn_desc) else dyn_desc
@@ -168,6 +211,10 @@ def compact_tools(tools):
                     'description': 'Only results from the past day, week, month or year; omit for any date.'}
                 fn['parameters']['properties']['region'] = {
                     'type': 'string', 'description': 'Results region, e.g. wt-wt (global), us-en, es-es; omit for the default.'}
+        if name == 'pc__shell_run':
+            background = props.get('background')
+            if isinstance(background, dict):
+                background['description'] = 'Start without waiting (Full-PC access only).'
         output.append(item)
     return output
 

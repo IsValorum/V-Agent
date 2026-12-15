@@ -31,9 +31,9 @@ TOOLS = [
     {'name': 'save',
      'description': ('Create or update a skill: a reusable procedure worth keeping for future chats (a checklist, '
                      'the steps for a recurring task, a house style). Use it when the user asks you to remember '
-                     'how to do something, teaches a process, or after finishing a non-trivial workflow that could '
-                     'repeat. name is short and lowercase (e.g. "release-checklist"); description is one line; '
-                     'content is the procedure in Markdown.'),
+                     'how to do something or teaches a process, or when the system prompt learning rule asks you '
+                     'to save a reusable procedure; never save on your own otherwise. name is short and lowercase '
+                     '(e.g. "release-checklist"); description is one line; content is the procedure in Markdown.'),
      'inputSchema': {'type': 'object', 'properties': {
          'name': {'type': 'string'}, 'description': {'type': 'string'}, 'content': {'type': 'string'}},
          'required': ['name', 'content']}},

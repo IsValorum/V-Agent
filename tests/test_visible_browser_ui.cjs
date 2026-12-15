@@ -1,0 +1,40 @@
+// Visible browser only: the autonomous browser is gone; background use keeps the panel closed and pulses the icon green.
+const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
+const ROOT=path.join(__dirname,'..');
+const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
+const tools=read('agent/ui/app/agent/tools.js');
+const start=tools.indexOf('async function bridgeCommand('),end=tools.indexOf('async function pollBridge(',start);
+assert.ok(start>=0&&end>start,'bridgeCommand exists');
+const bridge=tools.slice(start,end);
+assert.doesNotMatch(bridge,/openDock\s*\(/,'the model never opens the browser panel');
+assert.match(bridge,/markAgentUse\(true\)/,'the model use starts the green pulse');
+assert.match(bridge,/markAgentUse\(false\)/,'the pulse ends when the model stops');
+assert.match(bridge,/newTab\('',true\)/,'a closed panel gets a background tab');
+assert.match(tools,/window\.VALBrowser=\{open:url=>\{openDock\(\);navigateActive\(url\);\}/,'the user can still open the panel to watch');
+assert.match(tools,/const show=open;/,'the tab is shown only when the user has the panel open');
+assert.match(tools,/visible:show/,'Tauri receives the visible flag');
+assert.match(tools,/let agentPulseTimer=0/,'pulse timer state exists');
+assert.match(tools,/function markAgentUse\(active=false\)/,'pulse helper exists');
+const css=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
+assert.match(css,/@keyframes browserAgentPulse/,'green pulse animation exists');
+assert.match(css,/#22c55e/,'pulse is green');
+assert.match(css,/#openBrowser\.agent-active\{/,'the browser logo/button gets the active style');
+assert.match(css,/prefers-reduced-motion:reduce\)\{#openBrowser\.agent-active/,'reduced motion keeps a static green state');
+const rust=read('desktop/src-tauri/src/main.rs');
+assert.match(rust,/async fn browser_tab_open\(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64,visible:Option<bool>\)/,'tab open accepts background visibility');
+assert.match(rust,/fn browser_tab_navigate\(app:AppHandle,label:String,url:String,visible:Option<bool>\)/,'tab navigate accepts background visibility');
+assert.match(rust,/if show\{let _=view\.show\(\);let _=view\.set_focus\(\);\}else\{let _=view\.hide\(\);\}/,'hidden tabs are not shown or focused');
+assert.match(rust,/if visible\.unwrap_or\(true\)\{let _=view\.show\(\);let _=view\.set_focus\(\);\}/,'background navigation does not show or focus the panel');
+const html=read('agent/ui/v-agent.html');
+assert.doesNotMatch(html,/f_autobrowser|Navegador autónomo/,'the autonomous browser switch is gone');
+const startup=read('agent/ui/app/core/startup.js');
+assert.doesNotMatch(startup,/autobrowser/,'autonomous browser is not a tool switch');
+assert.doesNotMatch(read('agent/agent.py'),/fn\.get\("autobrowser"\)/,'the backend no longer enables autonomous browser tools');
+assert.match(read('agent/runtime_paths.py'),/existing\['mcpServers'\]\.pop\('autobrowser',None\)/,'old bundled autonomous servers are removed from mcp.json');
+assert.doesNotMatch(read('agent/agent_profiles.py'),/autobrowser/,'autonomous browser tools are out of the profile matrix');
+assert.match(read('agent/mcp_prompt.py'),/pc__browser.*runs in the background even while the browser panel is closed/s,'the visible browser description explains background use');
+const locales=JSON.parse(read('agent/ui/locales.json'));
+for(const key of ['Punto intermedio: añade navegador, HTTP/API, descargas y Hugging Face. El acceso y las aprobaciones se eligen por separado.',
+  'Activa todas las herramientas normales, incluidas consola, navegador, control del equipo y administrador. Los extras opcionales siguen apagados y el alcance y las aprobaciones no cambian.'])
+  assert.equal(Object.keys(locales[key]||{}).length,13,'updated mode text is translated: '+key);
+console.log('Visible browser: background tab, green pulse and panel independent of the model.');

@@ -19,7 +19,7 @@ assert.match(css,/\.skill-entry\{/,'skills have their own style');
 
 const locales=JSON.parse(read('agent/ui/locales.json'));
 for(const key of ['Skills del agente','Sin skills todavía.','Ver',
-                  'Procedimientos que el asistente carga solo cuando hacen falta. Se crean pidiéndoselo en el chat, con Aprendizaje continuo activado o colocando un SKILL.md en la carpeta.'])
+                  'Procedimientos que el asistente carga solo cuando hacen falta. Se crean pidiéndoselo en el chat, con Aprendizaje continuo activado o colocando un SKILL.md en la carpeta. Actívalos o desactívalos en la ventana Herramientas.'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'the label is written in the 13 languages: '+key);
 
 console.log('The skills block is wired and translated.');

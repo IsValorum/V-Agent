@@ -66,23 +66,61 @@ class FamilyToggleTests(unittest.TestCase):
     def test_memory_and_skills_can_be_switched_off(self):
         tools = [tool('memory__save', 'notes'), tool('skills__list', 'skills'), tool('pc__fs_read', 'read')]
         names = lambda items: [item['function']['name'] for item in items]
-        self.assertEqual(names(agent.permitted_families(tools, {'memory': False})), ['skills__list', 'pc__fs_read'])
-        self.assertEqual(names(agent.permitted_families(tools, {'skills': False})), ['memory__save', 'pc__fs_read'])
-        self.assertEqual(names(agent.permitted_families(tools, {})), names(tools))
+        self.assertEqual(names(agent.permitted_families(tools, {})), ['pc__fs_read'])
+        self.assertEqual(names(agent.permitted_families(tools, {'memory': True})), ['memory__save', 'pc__fs_read'])
+        self.assertEqual(names(agent.permitted_families(tools, {'skills': True})), ['skills__list', 'pc__fs_read'])
+        self.assertEqual(names(agent.permitted_families(tools, {'memory': False, 'skills': True})),
+                         ['skills__list', 'pc__fs_read'])
+        self.assertEqual(names(agent.permitted_families(tools, {'memory': True, 'skills': False})),
+                         ['memory__save', 'pc__fs_read'])
         self.assertEqual(names(agent.permitted_families(tools, {'memory': True, 'skills': True})), names(tools))
+
+    def test_past_chat_search_is_a_separate_opt_in_switch(self):
+        tools = [tool('memory__save', 'notes'), tool('memory__search_sessions', 'search'),
+                 tool('memory__read_session', 'read')]
+        names = lambda items: [item['function']['name'] for item in items]
+        self.assertEqual(names(agent.permitted_families(tools, {})), [])
+        self.assertEqual(names(agent.permitted_families(tools, {'memory': True})), ['memory__save'])
+        self.assertEqual(names(agent.permitted_families(tools, {'history': True})),
+                         ['memory__search_sessions', 'memory__read_session'])
+        self.assertEqual(names(agent.permitted_families(tools, {'memory': True, 'history': True})),
+                         ['memory__save', 'memory__search_sessions', 'memory__read_session'])
+        from unittest.mock import patch
+        with patch.object(agent.memory_store, 'has_enabled', return_value=True), \
+             patch.object(agent.memory_store, 'prompt_section', return_value='MEM') as prompt_section:
+            agent.system_volatile({'memory': True, 'history': True})
+            self.assertEqual(prompt_section.call_args.kwargs,
+                             {'history': True, 'memory': True, 'learning': False, 'skills': False})
+            agent.system_volatile({'memory': True, 'history': False})
+            self.assertEqual(prompt_section.call_args.kwargs,
+                             {'history': False, 'memory': True, 'learning': False, 'skills': False})
 
     def test_the_system_tail_drops_what_is_switched_off(self):
         from unittest.mock import patch
-        with patch.object(agent.memory_store, 'prompt_section', return_value='MEM'), \
-             patch.object(agent.skills_store, 'prompt_index', return_value='SK'):
-            self.assertEqual(agent.system_tail({}), 'SK\n\nMEM')
-            self.assertEqual(agent.system_tail({'memory': False}), 'SK')
-            self.assertEqual(agent.system_tail({'skills': False}), 'MEM')
-            self.assertEqual(agent.system_tail({'memory': False, 'skills': False}), '')
+        with patch.object(agent.memory_store, 'prompt_section', return_value='MEM') as prompt_section, \
+             patch.object(agent.skills_store, 'prompt_index', return_value='SK') as prompt_index:
+            self.assertEqual(agent.system_tail({}), '')
+            prompt_section.assert_not_called()
+            prompt_index.assert_not_called()
+            self.assertEqual(agent.system_tail({'memory': True, 'skills': True}), 'SK\n\nMEM')
+            self.assertEqual(agent.system_tail({'memory': True}), 'MEM')
+            self.assertEqual(agent.system_tail({'skills': True}), 'SK')
+            self.assertEqual(prompt_section.call_args.kwargs,
+                             {'history': False, 'memory': True, 'learning': False, 'skills': False})
+            self.assertEqual(prompt_index.call_args.kwargs, {'learning': False})
+            agent.system_tail({'skills': True}, learning=True)
+            self.assertEqual(prompt_index.call_args.kwargs, {'learning': True})
+            prompt_section.reset_mock()
+            prompt_index.reset_mock()
+            # Past-chat search alone still asks the memory store for its history guide, without notes.
+            self.assertEqual(agent.system_tail({'memory': False, 'skills': False, 'history': True}), 'MEM')
+            self.assertEqual(prompt_section.call_args.kwargs,
+                             {'history': True, 'memory': False, 'learning': False, 'skills': False})
+            prompt_index.assert_not_called()
 
 
 class DeferRegistryTests(unittest.TestCase):
-    def test_memory_tools_disappear_without_active_notes(self):
+    def test_memory_save_follows_its_switch_even_without_active_notes(self):
         from unittest.mock import patch
 
         class Hub:
@@ -98,13 +136,44 @@ class DeferRegistryTests(unittest.TestCase):
 
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=False):
-            names = [item['function']['name'] for item in agent.tools_for({'files': True}, None, 'balanced')]
-        self.assertNotIn('memory__save', names)
-        self.assertIn('pc__fs_read', names)
+            names_on = [item['function']['name']
+                        for item in agent.tools_for({'files': True, 'memory': True}, None, 'balanced')]
+            names_off = [item['function']['name']
+                         for item in agent.tools_for({'files': True, 'memory': False}, None, 'balanced')]
+            names_default = [item['function']['name'] for item in agent.tools_for({'files': True}, None, 'balanced')]
+        self.assertIn('memory__save', names_on)
+        self.assertNotIn('memory__save', names_off)
+        self.assertNotIn('memory__save', names_default)
+        self.assertIn('pc__fs_read', names_off)
+
+    def test_history_tools_are_opt_in_and_absent_from_light_and_chat(self):
+        from unittest.mock import patch
+
+        class Hub:
+            def wait(self, *args):
+                pass
+
+            def openai_tools(self):
+                return [tool('memory__save', 'notes'), tool('memory__search_sessions', 'search'),
+                        tool('memory__read_session', 'read'), tool('pc__fs_read', 'read')]
+
+        class Options:
+            def get(self):
+                return {'tools': {'defer': False}}
+
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=True):
-            names = [item['function']['name'] for item in agent.tools_for({'files': True}, None, 'balanced')]
-        self.assertIn('memory__save', names)
+            select = lambda functions, profile='balanced': [item['function']['name'] for item in agent.tools_for(functions, None, profile)]
+            self.assertEqual(select({'files': True}), ['pc__fs_read'])
+            self.assertEqual(select({'files': True, 'memory': True}), ['memory__save', 'pc__fs_read'])
+            self.assertEqual(select({'files': True, 'memory': True, 'history': True}),
+                             ['memory__save', 'memory__search_sessions', 'memory__read_session', 'pc__fs_read'])
+            self.assertEqual(select({'files': True, 'history': True}),
+                             ['memory__search_sessions', 'memory__read_session', 'pc__fs_read'])
+            self.assertNotIn('memory__search_sessions',
+                             select({'files': True, 'memory': True, 'history': True}, 'light'))
+            self.assertNotIn('memory__read_session',
+                             select({'files': True, 'memory': True, 'history': True}, 'text'))
 
     def test_the_deferred_names_do_not_survive_the_next_request(self):
         from unittest.mock import patch

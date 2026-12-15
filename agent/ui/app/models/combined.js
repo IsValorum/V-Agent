@@ -157,7 +157,8 @@ async function refreshCombinedCard(fetch=true){
   if(fetch&&['llama','rust','strata'].includes(activeEngine)){
     try{combined.items=(await requestJSON('/api/harness/external/combined?list=1',{cache:'no-store',signal:AbortSignal.timeout(15000)})).items||[];}catch{}
   }
-  const item=combined.items.find(entry=>entry.model===$('#model').value);
+  const matches=combined.items.filter(entry=>entry.model===$('#model').value);
+  const item=matches.find(entry=>!entry.missing?.length)||matches[0];
   const card=$('#combinedCard');if(!card)return;
   // Inside the model card, right under the chosen model's name.
   const chooser=$('#modelChooser');if(chooser&&card.previousElementSibling!==chooser)chooser.after(card);
@@ -203,7 +204,8 @@ function markCombinedOptions(){
   const results=$('#modelResults');
   if(results&&combinedResultsWatched!==results){combinedResultsWatched=results;new MutationObserver(markCombinedOptions).observe(results,{childList:true});}
   for(const row of document.querySelectorAll('#modelResults .model-option')){
-    const item=combined.items.find(entry=>entry.model===row.dataset.id),name=row.querySelector('.model-option-name');
+    const matches=combined.items.filter(entry=>entry.model===row.dataset.id);
+    const item=matches.find(entry=>!entry.missing?.length)||matches[0],name=row.querySelector('.model-option-name');
     if(!name)continue;
     let badge=name.querySelector('.combined-badge');
     if(item&&!badge){badge=document.createElement('span');badge.className='combined-badge';name.append(badge);}

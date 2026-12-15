@@ -22,23 +22,26 @@ TOOLS = [
                      '"replace" (change the note that contains "old_text" to "text"), "remove" (delete the '
                      'notes that contain "old_text"). target "memory" = durable facts and preferences '
                      'learned in chats (max 2200 characters); target "profile" = stable facts about the '
-                     'user (max 1375). Save only lasting facts and preferences; reusable procedures belong in '
-                     'skills__save. Never store secrets, API keys, passwords or one-off task details. Action '
-                     '"list" shows notes saved earlier in this chat too.'),
+                     'user (max 1375). Save only lasting facts and preferences, not procedures or secrets. '
+                     'Save on your own only when the system prompt learning rule asks you to; otherwise save only '
+                     'when the user explicitly asks. Never store secrets, API keys, passwords or one-off task '
+                     'details. Action "list" shows notes saved earlier in this chat too.'),
      'inputSchema': {'type': 'object', 'properties': {
          'action': {'type': 'string', 'enum': ['list', 'add', 'replace', 'remove']},
          'target': {'type': 'string', 'enum': ['memory', 'profile']},
          'text': {'type': 'string'},
          'old_text': {'type': 'string'}}, 'required': ['action']}},
     {'name': 'search_sessions',
-     'description': ('Search the user\'s past conversations by words (full text). Returns id, title, ts (timestamp) '
+     'description': ('Search the user\'s past conversations by words (full text). Use it ONLY when the user explicitly '
+                     'asks to recall something from an earlier conversation (for example "what did we say about..."): '
+                     'never for greetings, identity questions or ordinary requests. Returns id, title, ts (timestamp) '
                      'and a snippet; read one with memory__read_session before answering from it.'),
      'inputSchema': {'type': 'object', 'properties': {
          'query': {'type': 'string'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}},
          'required': ['query']}},
     {'name': 'read_session',
-     'description': ('Read a past conversation found with memory__search_sessions: its messages with their '
-                     'roles, up to about 16000 characters.'),
+     'description': ('Read a past conversation found with memory__search_sessions, only when the user asked about that '
+                     'earlier conversation: its messages with their roles, up to about 16000 characters.'),
      'inputSchema': {'type': 'object', 'properties': {
          'id': {'type': 'string'}, 'max_chars': {'type': 'integer', 'minimum': 2000, 'maximum': 32000}},
          'required': ['id']}},

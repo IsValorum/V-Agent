@@ -11,13 +11,95 @@ const $ = (s) => document.querySelector(s);
 const LS = { set: "strataSettings", theme: "strataTheme2", convs: "strataConvs" };
 
 const DEF_SAMPLING = { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repetition_penalty: 1.0, max_tokens: 0, seed: 0, presence_penalty: 0, frequency_penalty: 0 };
-// A fresh install starts with what the Standard mode describes: files and system (confined to the chat's
-// folder, every write asks in "Ask" mode) and web search. Before, only the browser was on, so a new
-// user's agent could not create a single file. Saved choices (savedSettings.functions) still win.
-const DEF_FUNCS = { search: true, visit: true, files: true, shell: false, sys: true, hf:false, date: true, browser: true, console: false, web:false, autobrowser:false, computer:false, admin:false, memory:true, skills:true };
+// Fresh installs start in Standard (the default mode): Light essentials plus commands, console, visible
+// browser, HTTP and Hugging Face. Standard and Light defaults are all the tools those modes allow;
+// Complete adds desktop control and the elevated administrator. Optional extras stay off by default.
+const DEF_FUNCS = { search: true, visit: true, files: true, shell: true, sys: true, hf:true, date: true, browser: true, console: true, web:true, computer:false, admin:false, memory:false, skills:false, history:false };
+const BASE_FUNCS = ['search','visit','files','shell','sys','hf','browser','console','web','computer','admin'];
+const MODE_ALLOWED_FUNCS = {
+  text: ['search','visit'],
+  light: ['search','visit','files','shell','sys','console','memory','skills'],
+  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history'],
+  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','memory','skills','history']
+};
 let activeEngine='strata',engineSnapshot=null;
 let selectedProject=null,selectedProjectChat=null,projectAssignments={},projectNames={};
 let pcAccess={mode:'sandbox',root:''},accessChanging=false;
+function currentAgentMode(){return S&&S.agentProfile&&MODE_ALLOWED_FUNCS[S.agentProfile]?S.agentProfile:'balanced';}
+function modeAllowsFunc(key, mode){
+  mode = mode || currentAgentMode();
+  if (key === 'date') return true;
+  if (key === 'learning') return mode !== 'text';
+  return (MODE_ALLOWED_FUNCS[mode] || MODE_ALLOWED_FUNCS.balanced).includes(key);
+}
+function funcAccessReady(key){
+  if (key === 'console' || key === 'computer' || key === 'admin') return pcAccess.mode === 'full_pc';
+  if (key === 'shell') return pcAccess.mode === 'full_pc' || !!pcAccess.isolation?.available;
+  return true;
+}
+function effectiveFunc(key, mode){
+  mode = mode || currentAgentMode();
+  if (key === 'learning') return S.learning === true && modeAllowsFunc(key, mode);
+  return !!S.functions[key] && modeAllowsFunc(key, mode) && funcAccessReady(key);
+}
+function modeDefaultFunctions(mode){
+  const allowed = MODE_ALLOWED_FUNCS[mode] || MODE_ALLOWED_FUNCS.balanced;
+  return Object.fromEntries(BASE_FUNCS.map(key => [key, allowed.includes(key)]));
+}
+function modeSelectableKeys(mode){
+  return Object.keys(DEF_FUNCS).filter(key => key !== 'date' && modeAllowsFunc(key, mode));
+}
+function snapshotModeTools(mode){
+  const saved = {};
+  for (const key of modeSelectableKeys(mode)) saved[key] = !!S.functions[key];
+  saved.learning = S.learning === true && modeAllowsFunc('learning', mode);
+  return saved;
+}
+function applyModeToolSelection(mode){
+  const stored = S.modeToolSelections && typeof S.modeToolSelections === 'object' ? S.modeToolSelections[mode] : null;
+  const defaults = modeDefaultFunctions(mode);
+  for (const key of Object.keys(DEF_FUNCS)) {
+    if (key === 'date') continue;
+    if (!modeAllowsFunc(key, mode)) { S.functions[key] = false; continue; }
+    const fallback = Object.prototype.hasOwnProperty.call(defaults, key) ? defaults[key] : false;
+    S.functions[key] = stored && Object.prototype.hasOwnProperty.call(stored, key) ? !!stored[key] : fallback;
+  }
+  S.learning = stored && Object.prototype.hasOwnProperty.call(stored, 'learning') ? !!stored.learning : false;
+}
+function switchModeTools(fromMode, toMode){
+  if (!S.modeToolSelections || typeof S.modeToolSelections !== 'object') S.modeToolSelections = {};
+  if (fromMode && fromMode !== toMode && MODE_ALLOWED_FUNCS[fromMode]) S.modeToolSelections[fromMode] = snapshotModeTools(fromMode);
+  applyModeToolSelection(toMode);
+}
+function initModeTools(mode, {preserveExtras = false} = {}){
+  if (!S.modeToolSelections || typeof S.modeToolSelections !== 'object') S.modeToolSelections = {};
+  const defaults = modeDefaultFunctions(mode);
+  for (const key of Object.keys(DEF_FUNCS)) {
+    if (key === 'date') continue;
+    if (!modeAllowsFunc(key, mode)) { S.functions[key] = false; continue; }
+    if (Object.prototype.hasOwnProperty.call(defaults, key)) S.functions[key] = defaults[key];
+    else if (!preserveExtras) S.functions[key] = false;
+  }
+  if (!modeAllowsFunc('learning', mode)) S.learning = false;
+}
+function resetModeTools(mode){
+  mode = mode || currentAgentMode();
+  if (S.modeToolSelections && typeof S.modeToolSelections === 'object') delete S.modeToolSelections[mode];
+  const defaults = modeDefaultFunctions(mode);
+  for (const key of Object.keys(DEF_FUNCS)) {
+    if (key === 'date') { S.functions[key] = true; continue; }
+    if (!modeAllowsFunc(key, mode)) { S.functions[key] = false; continue; }
+    S.functions[key] = Object.prototype.hasOwnProperty.call(defaults, key) ? !!defaults[key] : false;
+  }
+  S.learning = false;
+  saveSettings();
+  if (typeof syncFunctionControls === 'function') syncFunctionControls();
+  if (typeof syncServerSwitches === 'function') syncServerSwitches();
+  if (typeof syncAgentControls === 'function') syncAgentControls();
+  if (typeof syncAccessControls === 'function') syncAccessControls();
+  presupuestoFirmado = '';
+  if (typeof consultarPresupuesto === 'function') consultarPresupuesto();
+}
 // Presupuesto del bloque de tools. Declarado aqui arriba porque en la carga se llega a el desde
 // syncServerSwitches() (linea 1585 mas o menos) -> updateToolCount() -> consultarPresupuesto().
 // Con el let cerca de esas funciones la variable estaba en zona muerta y el panel de MCP reventaba
@@ -70,18 +152,25 @@ function writeStorage(key, value) {
 }
 let savedSettings = readStorage(LS.set, {});
 if (!savedSettings || typeof savedSettings !== "object") savedSettings = {};
-let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', learning: true, ...savedSettings,
+let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', learning: false, ...savedSettings,
   sampling: { ...DEF_SAMPLING, ...savedSettings.sampling }, functions: { ...DEF_FUNCS, ...savedSettings.functions } };
 // Reset earlier automatic profile permissions once; later checkbox choices persist.
 if(S.roundsVersion!==2){S.rounds=50;S.roundsVersion=2;}
-if(S.functionsVersion!==2){S.functions={...DEF_FUNCS};S.functionsVersion=2;}
+const legacyFullAccess=!!S.functionsVersion&&S.functionsVersion<3&&(S.functions.console||S.functions.admin||S.functions.computer);
+if(S.functionsVersion!==3){
+  const kept={date:S.functions.date!==false,memory:!!S.functions.memory,skills:!!S.functions.skills,history:!!S.functions.history};
+  S.functions={...DEF_FUNCS,...kept};
+  S.functionsVersion=3;
+}
 // Una sola vez: el limite de salida que venia de fabrica (8192) no era una eleccion del
 // usuario, y cortaba las respuestas largas (el HTML de una isla, por ejemplo). 0 = sin
 // limite, el hueco que quede en el contexto. Un valor elegido a mano se respeta.
 if(S.samplingVersion!==1){if((S.sampling.max_tokens|0)===8192)S.sampling.max_tokens=0;S.samplingVersion=1;}
 S.functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,!!S.functions[key]]));
-S.learning=S.learning!==false;
-if (!S.pcAccessMode && (S.functions.console || S.functions.admin || S.functions.computer)) S.pcAccessMode = "full_pc";
+S.learning=S.learning===true;
+// One-time migration: these assistant extras default to off so nothing is injected or used unless enabled.
+if(S.assistantFeaturesVersion!==1){S.learning=false;S.functions.memory=false;S.functions.skills=false;S.functions.history=false;S.assistantFeaturesVersion=1;}
+if (!S.pcAccessMode && legacyFullAccess) S.pcAccessMode = "full_pc";
 if (S.pcAccessMode === "full_pc" || S.pcAccessMode === "sandbox") pcAccess.mode = S.pcAccessMode;
 // Any level name a model's template uses; syncAgentControls fits it to the selected model.
 if (typeof S.effort !== "string" || !/^[A-Za-z][\w.-]{0,31}$/.test(S.effort)) S.effort = "high";
