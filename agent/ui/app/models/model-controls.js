@@ -233,6 +233,17 @@ async function unloadModel() {
   }catch(error){$('#modelStatus').textContent=uiText('No se pudo expulsar:')+' '+uiText(error.message);note($('#modelStatus').textContent);await loadModels();}
   finally{modelStateRevision++;setEngineBusy(false);syncEngineCapabilities();pollStats();}
 }
+async function savePendingVision(model, values=null) {
+  if(!model||!$('#visionSettings'))return null;
+  const edits=values||{enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value};
+  const result=await requestJSON('/api/models/vision',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model,...edits})
+  });
+  modelVision[model]=result.vision;
+  if($('#model').value===model){visionDirty=false;syncVisionSettings();}
+  return result;
+}
 async function loadModel(requestedModel=null) {
   if(busy){note('Espera a que termine la respuesta en curso o detenla.');return false;}
   {const reason=await modelActionBlocker();if(reason){note(reason);return false;}}
@@ -243,6 +254,15 @@ async function loadModel(requestedModel=null) {
   // Saving the model's settings must never swallow the click: if it fails, say so and load anyway
   // (a refused setting used to stop "Use model" silently on every click).
   try{await flushModelPreferences();}catch(error){note(uiText('No se pudieron guardar los ajustes del modelo:')+' '+uiText(error.message));}
+  // "Activar al cargar el modelo" also applies to the ordinary Load button, not only Reload.
+  // Without this, a first load read the old config and then showed an un-applied change.
+  if(selected===$('#model').value&&typeof visionDirty==='boolean'&&visionDirty&&$('#visionSettings')){
+    try{await savePendingVision(selected);}
+    catch(error){
+      const message=uiText('No se pudo guardar la visión:')+' '+uiText(error.message);
+      $('#modelStatus').textContent=message;note(message);return false;
+    }
+  }
   const context=pendingModelContexts.get(selected)??modelPreferences[selected]?.context;
   S.model=selected;saveSettings();modelStateRevision++;loadingModelId=selected;setEngineBusy(true);schedulePreparationPoll();syncModelSelectionSummary();
   const button=$('#load');button.textContent=uiText('Cargando…');const started=Date.now();
@@ -486,14 +506,7 @@ async function applyAndReloadModel() {
     queueModelPreferences();
     await flushModelPreferences();
     // 2. Save pending Vision / mmproj edits if modified
-    if (visionValues) {
-      const vRes = await requestJSON('/api/models/vision', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({model, ...visionValues})
-      });
-      modelVision[model] = vRes.vision;
-      if($('#model').value===model){visionDirty = false;syncVisionSettings();}
-    }
+    if (visionValues) await savePendingVision(model, visionValues);
     // 3. Save Strata MTP / draft selection (without separate partial reload)
     if (draftValues) {
       const dRes = await requestJSON('/api/models/draft', {

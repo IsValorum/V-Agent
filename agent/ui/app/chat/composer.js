@@ -146,6 +146,9 @@ function updateControls() {
   syncComposerLabels();syncPreparationView();
   syncEngineCapabilities();if($('#modelFilter'))$('#modelFilter').disabled=busy||blocked||!modelCatalog.length;
   syncSendButton();
+  // The reload banner's button is disabled while busy; unlike the other controls its state is not
+  // derived from updateControls itself, so resync it here after every busy/engineBusy transition.
+  window.syncModelReloadBanners?.();
 }
 function updatePreparation(state){
   if(state&&typeof state==='object'){

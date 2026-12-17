@@ -4,6 +4,10 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## Unreleased
+
+- **Vision settings apply reliably:** configuring an mmproj and checking “Activar al cargar el modelo” now also saves the vision settings when using the normal **Cargar modelo** action (not only “Aplicar y recargar”). After a model load, the reload banner now re-enables its button when the engine stops being busy, fixing the case where the banner said there were changes to apply but **Aplicar y recargar** did nothing.
+
 ## 1.3.1
 
 Browser privacy and reliability release: Brave Shields in the integrated browser, safer browser control and uploads, and a shorter model guide.
