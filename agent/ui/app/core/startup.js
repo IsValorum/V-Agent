@@ -1,7 +1,7 @@
   const coreReady=await waitForCore();
   if(coreReady)loadUiPatch();
   if(!coreReady){
-    const connection=document.getElementById('connectionText');if(connection)connection.textContent='Sin conexión local';
+    const connection=document.getElementById('connectionText');if(connection)connection.textContent='Sin conexión';
     const mode=document.getElementById('modeNote');if(mode)mode.textContent='El servicio local no respondió. Revisa data/logs/agent.log.';
     document.body.classList.add('app-ready');
     const cover=document.getElementById('bootCover');if(cover)cover.hidden=true;

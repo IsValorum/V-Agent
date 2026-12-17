@@ -8,7 +8,7 @@ assert.ok(start>=0&&end>start,'bridgeCommand exists');
 const bridge=tools.slice(start,end);
 assert.doesNotMatch(bridge,/openDock\s*\(/,'the model never opens the browser panel');
 assert.match(bridge,/markAgentUse\(true\)/,'the model use starts the green pulse');
-assert.match(bridge,/markAgentUse\(false\)/,'the pulse ends when the model stops');
+assert.match(bridge,/markAgentUse\(false\)/,'release ends the use pulse');
 assert.match(bridge,/newTab\('',true\)/,'a closed panel gets a background tab');
 assert.match(tools,/window\.VALBrowser=\{open:url=>\{openDock\(\);navigateActive\(url\);\}/,'the user can still open the panel to watch');
 const nstart=tools.indexOf('function normalUrl('),nend=tools.indexOf('function hostOf(',nstart);
@@ -17,7 +17,7 @@ const normalUrl=new Function(tools.slice(nstart,nend)+'; return normalUrl;')();
 assert.equal(normalUrl('python 3.13'),'https://www.google.com/search?q=python%203.13','the omnibox searches with Google by default');
 assert.equal(normalUrl('https://example.com/a'),'https://example.com/a','explicit URLs still work');
 assert.doesNotMatch(tools,/duckduckgo\.com\/\?q=/,'the omnibox no longer defaults to DuckDuckGo');
-assert.match(tools,/const show=open&&!agentControlLocked;/,'the tab is shown only when the user has the panel open and the agent is not locking it');
+assert.match(tools,/const show=open;/,'the tab stays visible when the browser panel is open, even under agent control');
 assert.match(tools,/visible:show/,'Tauri receives the visible flag');
 assert.match(tools,/let agentPulseTimer=0/,'pulse timer state exists');
 assert.match(tools,/function markAgentUse\(active=false\)/,'pulse helper exists');
@@ -33,30 +33,51 @@ assert.match(rust,/if show\{let _=view\.show\(\);let _=view\.set_focus\(\);\}els
 assert.match(rust,/if visible\.unwrap_or\(true\)\{let _=view\.show\(\);let _=view\.set_focus\(\);\}/,'background navigation does not show or focus the panel');
 const html=read('agent/ui/v-agent.html');
 assert.doesNotMatch(html,/f_autobrowser|Navegador autónomo/,'the autonomous browser switch is gone');
-assert.match(html,/id="browserAgentLock"[^>]*aria-modal="true"/,'the browser lock is a modal dialog');
+assert.match(html,/id="browserAgentLock"[^>]*role="region"/,'the browser lock is an inline status region, not a modal');
+assert.doesNotMatch(html,/id="browserAgentLock"[^>]*aria-modal=/,'the visible page is not hidden behind a modal');
 assert.match(html,/id="browserAgentStop"[^>]*>Detener y tomar el control</,'the user has a visible stop-and-take-control button');
+assert.match(html,/id="browserAgentClose"[^>]*>Cerrar panel</,'the panel can be closed without releasing the agent');
+assert.ok(html.indexOf('id="browserAgentLock"')<html.indexOf('class="browser-dock-foot"'),'the control bar sits at the bottom of the dock');
 const browserCss=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
-assert.match(browserCss,/\.browser-agent-lock\{position:absolute;inset:0;z-index:80/,'the lock covers the browser dock');
+assert.match(browserCss,/\.browser-agent-lock\{flex:none;z-index:80/,'the control bar takes bottom layout space instead of covering the page');
+assert.doesNotMatch(browserCss,/\.browser-agent-lock\{position:absolute/,'the lock is not a full-screen overlay');
+assert.doesNotMatch(browserCss,/\.browser-agent-lock\{[^}]*var\(--bg\) 94%/,'the page is no longer darkened by the lock');
+assert.match(browserCss,/\.browser-dock-resize\{[^}]*top:0;bottom:0;width:14px/,'the resize edge spans the full dock and has a larger hit area');
+const windowCss=read('agent/ui/styles/panels/14-style-presets.css');
+assert.match(windowCss,/#windowControls \.window-control\{width:46px;height:40px/,'window buttons have normal square hit areas');
+assert.match(windowCss,/\.window-control::before\{border-radius:/,'the visible hover highlight is smaller than the hit area');
 const startup=read('agent/ui/app/core/startup.js');
 assert.doesNotMatch(startup,/autobrowser/,'autonomous browser is not a tool switch');
 assert.doesNotMatch(read('agent/agent.py'),/fn\.get\("autobrowser"\)/,'the backend no longer enables autonomous browser tools');
 assert.match(read('agent/runtime_paths.py'),/existing\['mcpServers'\]\.pop\('autobrowser',None\)/,'old bundled autonomous servers are removed from mcp.json');
 assert.doesNotMatch(read('agent/agent_profiles.py'),/autobrowser/,'autonomous browser tools are out of the profile matrix');
-assert.match(read('agent/mcp_prompt.py'),/pc__browser.*runs in the background even while the browser panel is closed/s,'the visible browser description explains background use');
-assert.match(read('agent/mcp_prompt.py'),/action="search" with query \(Google by default/,'the model knows browser search defaults to Google');
-assert.match(read('agent/mcp_prompt.py'),/click a result selector.*do not try to decode redirect hrefs with eval/s,'the model is told to click search results instead of decoding redirects');
+assert.match(read('agent/mcp_prompt.py'),/pc__browser.*works with panel closed/s,'the visible browser description explains background use');
+assert.match(read('agent/mcp_prompt.py'),/search \(query; google\|bing\|duckduckgo\)/,'the model knows browser search defaults to Google');
+assert.match(read('agent/mcp_prompt.py'),/Search results may redirect.*never decode redirects with eval/s,'the model is told to click search results instead of decoding redirects');
+assert.match(read('agent/mcp_prompt.py'),/upload \(selector, paths\)/,'the model knows the upload action');
+assert.match(tools,/action==='upload'/,'the UI bridge passes upload commands');
+assert.match(rust,/if \(action === 'upload'\)/,'the DOM bridge fills file inputs with DataTransfer');
 assert.match(tools,/function setAgentControl\(locked\)/,'the browser lock state helper exists');
-assert.match(tools,/child\.toggleAttribute\('inert',agentControlLocked\)/,'locked browser controls are inert');
+assert.match(tools,/node\.toggleAttribute\('inert',agentControlLocked\)/,'locked browser controls are inert');
 assert.match(tools,/agentControlStopped=true;[\s\S]*?\/api\/harness\/browser\/stop/,'the stop button cancels pending browser calls');
 assert.match(tools,/const AGENT_STOPPED_MESSAGE="The user stopped the agent's use of the browser/,'the user-stop notice to the model is English');
-assert.match(tools,/if\(agentControlLocked&&open\)return;/,'the open panel cannot be closed around the lock');
-assert.match(tools,/if\(agentControlLocked&&!agentControlStopped&&!agentTurnRunning\(\)\)setAgentControl\(false\)/,'the browser unlocks when the agent turn ends');
+assert.doesNotMatch(tools,/if\(agentControlLocked&&open\)return;/,'the panel can be closed while the agent controls it');
+assert.match(tools,/agentClose\.addEventListener\('click',\(\)=>closeDock\(\)\)/,'the new close-panel button keeps the lock');
+assert.match(tools,/window\.addEventListener\('val:turn-finished'[\s\S]*?setAgentControl\(false\)/,'the browser unlocks at the real end of the turn');
+assert.match(tools,/if\(action==='release'\)\{[\s\S]*?setAgentControl\(false\)/,'the model can release control explicitly');
+assert.match(tools,/if\(action==='close'\)\{[\s\S]*?setAgentControl\(false\)/,'closing from the model also releases control');
+assert.doesNotMatch(tools,/agentTurnRunning/,'thinking or other tool calls do not release the browser lock');
+assert.match(tools,/id='val-agent-input-guard'/,'agent-controlled pages get a guard that keeps the user from interfering while remaining visible');
+assert.match(read('agent/ui/app/chat/composer.js'),/window\.dispatchEvent\(new Event\('val:turn-finished'\)\)/,'setBusy(false) announces the true end of the turn');
 const locales=JSON.parse(read('agent/ui/locales.json'));
 for(const key of ['Punto intermedio: añade navegador, HTTP/API, descargas y Hugging Face. El acceso y las aprobaciones se eligen por separado.',
   'Activa todas las herramientas normales, incluidas consola, navegador, control del equipo y administrador. Los extras opcionales siguen apagados y el alcance y las aprobaciones no cambian.'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'updated mode text is translated: '+key);
 for(const key of ['El agente está usando el navegador',
-  'La página y la barra están bloqueadas mientras el agente trabaja. Puedes detenerlo y recuperar el control.',
-  'Detener y tomar el control','Has detenido al agente. El navegador vuelve a estar bajo tu control.'])
+  'La página queda bloqueada mientras el agente trabaja. Cerrar el panel no lo interrumpe; toma el control solo si quieres usar la página tú.',
+  'Cerrar panel','Detener y tomar el control','Has detenido al agente. El navegador vuelve a estar bajo tu control.',
+  '¿Cerrar V-Agent mientras el agente trabaja?',
+  'Si cierras ahora, se interrumpirá la tarea en curso. ¿Quieres cerrar de todos modos?',
+  'Cerrar de todos modos','Seguir trabajando'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'browser lock text is translated: '+key);
 console.log('Visible browser: background tab, green pulse and panel independent of the model.');

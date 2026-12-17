@@ -347,6 +347,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     const agentUse=document.getElementById('browserAgentUse');
     const agentLock=document.getElementById('browserAgentLock');
     const agentStop=document.getElementById('browserAgentStop');
+    const agentClose=document.getElementById('browserAgentClose');
     const HISTORY_KEY='valBrowserHistoryV1',BOOKMARKS_KEY='valBrowserBookmarksV1',COUNTER_KEY='valBrowserCounterV1',WIDTH_KEY='valBrowserWidthV1';
     const tabs=[];let activeId=null,nextId=1,listMode='',open=false,boundsTimer=0,pollTimer=0,refreshing=false,bridgeActive=false;
     let agentPulseTimer=0;
@@ -359,26 +360,58 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       if(active){button.classList.add('agent-active');return;}
       agentPulseTimer=setTimeout(()=>button.classList.remove('agent-active'),AGENT_PULSE_HOLD);
     }
-    const agentTurnRunning=()=>document.getElementById('chatwrap')?.dataset.generating==='true';
+    function pageGuardScript(locked){
+      return `(() => {
+        const guard=window.__valAgentInputGuard||(window.__valAgentInputGuard={});
+        if((${locked ? 'true' : 'false'})) {
+          if(!document.getElementById('val-agent-input-guard')) {
+            const overlay=document.createElement('div');
+            overlay.id='val-agent-input-guard';
+            overlay.setAttribute('aria-hidden','true');
+            overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:transparent;cursor:progress;touch-action:none;';
+            (document.documentElement||document.body).appendChild(overlay);
+          }
+          if(!guard.block) {
+            guard.block=event=>{if(event.isTrusted){event.preventDefault();event.stopImmediatePropagation();}};
+            for(const type of ['keydown','keypress','keyup','beforeinput','paste','drop']) window.addEventListener(type,guard.block,true);
+            const focused=document.activeElement;
+            if(focused&&focused!==document.body&&typeof focused.blur==='function')focused.blur();
+          }
+        } else {
+          document.getElementById('val-agent-input-guard')?.remove();
+          if(guard.block){for(const type of ['keydown','keypress','keyup','beforeinput','paste','drop']) window.removeEventListener(type,guard.block,true);guard.block=null;}
+        }
+        return !!guard.block;
+      })()`;
+    }
+    function guardPage(tab,locked){
+      if(!hasTauri()||!tab||!tab.view)return;
+      tauri('browser_tab_dom',{label:tab.label,action:'eval',script:pageGuardScript(locked),selector:null,text:null,key:null,max_chars:null})
+        .then(value=>{window.__VAL_BRIDGE.pageGuard=value&&value.ok===false?'error':'applied';})
+        .catch(()=>{window.__VAL_BRIDGE.pageGuard='error';});
+    }
     function applyAgentControlUi(){
       dock.classList.toggle('agent-locked',agentControlLocked);
       agentLock.hidden=!agentControlLocked;
-      for(const child of dock.children)if(child!==agentLock)child.toggleAttribute('inert',agentControlLocked);
-    }
-    function focusAgentControl(){
-      if(agentControlLocked&&!dock.hidden){setState('Agente');try{agentStop.focus({preventScroll:true});}catch{}}
+      const locked=[tabsBar,document.getElementById('browserNewTab'),document.querySelector('.browser-toolbar'),page];
+      for(const node of locked)if(node)node.toggleAttribute('inert',agentControlLocked);
     }
     function setAgentControl(locked){
       if(agentControlLocked===locked)return;
       agentControlLocked=locked;
       applyAgentControlUi();
+      const tab=active();
+      guardPage(tab,locked);
       if(locked){
-        const tab=active();
-        if(open&&tab&&tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
-        focusAgentControl();
+        if(!open)return;
+        if(tab&&tab.view){
+          start.hidden=true;listView.hidden=true;listMode='';
+          tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
+        }
+        setState('Agente');
       }else{
-        if(document.activeElement===agentStop)agentStop.blur();
-        const tab=active();
+        if(document.activeElement===agentStop||document.activeElement===agentClose)document.activeElement.blur();
+        markAgentUse(false);
         if(open&&tab&&tab.view&&!listMode){
           start.hidden=true;listView.hidden=true;
           tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
@@ -534,13 +567,9 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       renderTabs();renderInput();
       if(tab.view){
         start.hidden=true;listView.hidden=true;
-        if(agentControlLocked){
-          tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
-          setState('Agente');
-        }else{
-          tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{tab.view=false;showStart();});
-          setState('Abierta');
-        }
+        tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{tab.view=false;showStart();});
+        guardPage(tab,agentControlLocked);
+        setState(agentControlLocked?'Agente':'Abierta');
       }else{
         showStart();setState(agentControlLocked?'Agente':'Abierta');
       }
@@ -577,6 +606,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
           tab.url=url;tab.title=title;
           if(tab.id===activeId)renderInput();
           renderTabs();record(url,title);
+          if(agentControlLocked)guardPage(tab,true);
         }
       }catch{}finally{refreshing=false;}
     }
@@ -602,30 +632,30 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       if(open){start.hidden=true;listView.hidden=true;setStatus('Cargando '+hostOf(url)+'…');}
       const rect=page.getBoundingClientRect();
       const bounds=(open&&rect.width>=40&&rect.height>=40)?windowBox(rect):{x:0,y:0,w:1200,h:800};
-      const show=open&&!agentControlLocked;
+      const show=open;
       try{
         if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
         else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show});tab.view=true;}
-        await waitReady(tab);await refreshTab(tab);record(tab.url,tab.title);
-        if(show){setStatus('');setState('Abierta');syncBounds();}
+        await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);record(tab.url,tab.title);
+        if(open){setStatus('');setState(agentControlLocked?'Agente':'Abierta');syncBounds();}
         return true;
       }catch(error){
         if(tab.view){tauri('browser_tab_close',{label:tab.label}).catch(()=>{});tab.view=false;}
         setStatus(String(error&&error.message||error));
-        if(open){showStart();setState('Abierta');}
+        if(open){showStart();setState(agentControlLocked?'Agente':'Abierta');}
         return false;
       }
     }
     function navigateActive(value){const tab=active()||newTab();navigateTab(tab,value);}
     async function historyAction(kind){
       const tab=active();if(!tab||!tab.view)return;
-      try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
+      try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
     }
     function openDock(){
       if(open)return;
       open=true;dock.hidden=false;document.body.classList.add('browser-open');document.body.classList.toggle('browser-fullscreen',fullscreen);applyWidth();syncFullscreenButton();setState('Abierta');
       if(!tabs.length)newTab();else activateTab(activeId||tabs[0].id);
-      if(agentControlLocked){applyAgentControlUi();focusAgentControl();}
+      if(agentControlLocked)applyAgentControlUi();
       setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
       clearInterval(pollTimer);pollTimer=setInterval(()=>{const tab=active();if(tab&&tab.view&&listView.hidden&&!bridgeActive)refreshTab(tab);},1400);
     }
@@ -637,10 +667,9 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       window.VALWindows?.arrange();
     }
     function toggleDock(){
-      if(agentControlLocked&&open)return;
       open?closeDock():openDock();
     }
-    window.VALBrowser={open:url=>{openDock();navigateActive(url);},navigate:navigateActive,toggle:toggleDock,close:closeDock};
+    window.VALBrowser={open:url=>{openDock();navigateActive(url);},navigate:navigateActive,toggle:toggleDock,close:closeDock,isAgentControlling:()=>agentControlLocked};
     document.addEventListener('click',event=>{
       if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       if(!hasTauri())return;
@@ -657,6 +686,11 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       markAgentUse(false);
       setStatus(uiText('Has detenido al agente. El navegador vuelve a estar bajo tu control.'));
       fetch('/api/harness/browser/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
+    });
+    agentClose.addEventListener('click',()=>closeDock());
+    window.addEventListener('val:turn-finished',()=>{
+      agentControlStopped=false;stoppedBridgeId='';
+      if(agentControlLocked)setAgentControl(false);
     });
     document.getElementById('browserDockClose').onclick=closeDock;
     if(fullscreenBtn){fullscreenBtn.onclick=()=>{if(!open)openDock();setFullscreen(!fullscreen);};syncFullscreenButton();window.VALI18n?.onChange?.(syncFullscreenButton);}
@@ -696,7 +730,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
 
     window.__VAL_BRIDGE.tauri=hasTauri();
     async function bridgeCommand(item){
-      let result=null,error=null,pulsed=false;const action=item.action,args=item.args||{};
+      let result=null,error=null;const action=item.action,args=item.args||{};
       if(agentControlStopped){
         try{await fetch('/api/harness/browser/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,result:null,error:AGENT_STOPPED_MESSAGE})});}catch{}
         return;
@@ -705,36 +739,42 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       try{
         if(!S.functions.browser)throw new Error('El uso del navegador por el agente está desactivado.');
         if(!hasTauri())throw new Error('La ventana de escritorio no está disponible.');
-        markAgentUse(true);pulsed=true;
-        if(!agentControlLocked)setAgentControl(true);
-        if(action==='open'||action==='navigate'){
-          if(open)setState('Agente');
-          const tab=active()||newTab('',true);
-          const ok=await navigateTab(tab,String(args.url||''),true);
-          if(!ok)throw new Error(status.textContent||'No se pudo abrir la página.');
-          result={open:true,url:tab.url};
-          if(open&&!agentControlLocked)setState('Abierta');
-        }else if(action==='close'){
-          closeDock();result={open:false,url:''};
+        if(action==='release'){
+          setAgentControl(false);markAgentUse(false);result={released:true};
         }else{
-          const tab=active();
-          if(!tab||!tab.view)throw new Error('No hay una página abierta en el navegador integrado.');
-          if(open)setState('Agente');
-          if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'){
-            const prevUrl=tab.url||'';
-            result=await tauri('browser_tab_dom',{label:tab.label,action,selector:args.selector??null,text:args.text??null,key:args.key??null,script:args.script??null,max_chars:args.max_chars??null});
-            if(action==='click'||(action==='press'&&(!args.key||args.key==='Enter'))){
-              await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);
-              if(result&&typeof result==='object'&&tab.url&&tab.url!==prevUrl){
-                result.navigated=true;result.url=tab.url;
-                if(action==='press')result.submitted=true;
-              }
-            }
-          }else if(action==='back'||action==='forward'||action==='reload'){
-            await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(open)syncBounds();
+          markAgentUse(true);
+          if(!agentControlLocked)setAgentControl(true);
+          if(action==='open'||action==='navigate'){
+            if(open)setState('Agente');
+            const tab=active()||newTab('',true);
+            const ok=await navigateTab(tab,String(args.url||''),true);
+            if(!ok)throw new Error(status.textContent||'No se pudo abrir la página.');
             result={open:true,url:tab.url};
-          }else throw new Error('Acción de navegador no admitida.');
-          if(open&&!agentControlLocked)setState('Abierta');
+            if(open&&!agentControlLocked)setState('Abierta');
+          }else if(action==='close'){
+            closeDock();setAgentControl(false);result={open:false,url:'',released:true};
+          }else{
+            const tab=active();
+            if(!tab||!tab.view)throw new Error('No hay una página abierta en el navegador integrado.');
+            if(open)setState('Agente');
+            if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'||action==='upload'){
+              const prevUrl=tab.url||'';
+              result=await tauri('browser_tab_dom',{label:tab.label,action,selector:args.selector??null,text:args.text??null,key:args.key??null,script:args.script??null,max_chars:args.max_chars??null,files:args.files??null});
+              if(action==='upload'){await new Promise(resolve=>setTimeout(resolve,200));if(agentControlLocked)guardPage(tab,true);}
+              if(action==='click'||(action==='press'&&(!args.key||args.key==='Enter'))){
+                await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);
+                if(agentControlLocked)guardPage(tab,true);
+                if(result&&typeof result==='object'&&tab.url&&tab.url!==prevUrl){
+                  result.navigated=true;result.url=tab.url;
+                  if(action==='press')result.submitted=true;
+                }
+              }
+            }else if(action==='back'||action==='forward'||action==='reload'){
+              await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);if(open)syncBounds();
+              result={open:true,url:tab.url};
+            }else throw new Error('Acción de navegador no admitida.');
+            if(open&&!agentControlLocked)setState('Abierta');
+          }
         }
         if(agentControlStopped&&stoppedBridgeId===item.id)return;
       }catch(caught){
@@ -744,8 +784,6 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       }
       finally{
         bridgeActive=false;bridgeCurrent=null;
-        if(pulsed)markAgentUse(false);
-        if(agentControlLocked&&!agentControlStopped&&!agentTurnRunning())setAgentControl(false);
       }
       if(agentControlStopped&&stoppedBridgeId===item.id)return;
       try{await fetch('/api/harness/browser/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,result,error})});}catch{}
@@ -754,10 +792,6 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     async function pollBridge(){
       window.__VAL_BRIDGE.polls++;window.__VAL_BRIDGE.tauri=hasTauri();
       try{
-        if(!agentTurnRunning()){
-          if(agentControlLocked)setAgentControl(false);
-          if(agentControlStopped){agentControlStopped=false;stoppedBridgeId='';}
-        }
         const response=await fetch('/api/harness/browser/pending',{cache:'no-store'});
         if(response.ok){const data=await response.json();for(const item of data.items||[]){window.__VAL_BRIDGE.took++;window.__VAL_BRIDGE.last=item.action;await bridgeCommand(item);}}
       }catch(error){window.__VAL_BRIDGE.error=String(error&&error.message||error);}

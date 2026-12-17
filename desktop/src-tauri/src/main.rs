@@ -4,9 +4,28 @@ use std::{io::{Read,Write},net::{TcpStream,SocketAddr},path::PathBuf,process::{C
 use std::os::windows::process::CommandExt;
 use tauri::{AppHandle,LogicalPosition,LogicalSize,Manager,Url,Webview,WebviewUrl,WebviewWindowBuilder};
 use tauri::webview::{PageLoadEvent,WebviewBuilder};
+mod browser_adblock;
+
+// WebView2 otherwise blocks the whole page while a script dialog is open; an
+// agent cannot click those native dialogs. Record them and answer the way a
+// popup-blocking browser does: accept confirm, keep prompt's default value.
+const BROWSER_DIALOG_SCRIPT:&str=r#"
+(()=>{
+  if(window.__valDialogGuard)return;
+  window.__valDialogGuard=true;
+  const log=window.__valBrowserDialogs=[];
+  const record=(kind,message,result)=>{try{log.push({kind,message:String(message??'').slice(0,1000),result:String(result??'').slice(0,1000)});if(log.length>30)log.shift();}catch{}};
+  window.alert=function(message){record('alert',message,'');};
+  window.confirm=function(message){record('confirm',message,'accepted');return true;};
+  window.prompt=function(message,value){const answer=value==null?'':String(value);record('prompt',message,answer);return answer;};
+  try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{configurable:true,enumerable:true,get:()=>true});}catch(e){}
+})();
+"#;
 
 #[derive(serde::Serialize)]
-struct BrowserState{open:bool,url:String}
+struct BrowserState{open:bool,url:String,blocked:u64}
+#[derive(serde::Serialize,serde::Deserialize)]
+struct BrowserUploadFile{name:String,#[serde(default)]mime:String,data:String}
 static BROWSER_TAB_LOCK:Mutex<()> = Mutex::new(());
 struct CoreState{child:Option<Child>,exiting:bool,startup:Option<std::thread::JoinHandle<()>>}
 
@@ -177,8 +196,8 @@ fn valid_label(label:&str)->bool{
 fn tab(app:&AppHandle,label:&str)->Option<Webview>{if !valid_label(label){return None;}app.get_webview(label)}
 fn tab_state(app:&AppHandle,label:&str)->BrowserState{
  if let Some(view)=tab(app,label){
-  BrowserState{open:true,url:view.url().map(|url|url.to_string()).unwrap_or_default()}
- }else{BrowserState{open:false,url:String::new()}}
+  BrowserState{open:true,url:view.url().map(|url|url.to_string()).unwrap_or_default(),blocked:browser_adblock::blocked_count()}
+ }else{BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count()}}
 }
 fn set_bounds(view:&Webview,x:f64,y:f64,w:f64,h:f64)->Result<(),String>{
  if ![x,y,w,h].iter().all(|value|value.is_finite()){return Err("Medidas de navegador no válidas.".into());}
@@ -203,17 +222,30 @@ async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f6
   let app_handle=app.clone();
   let tab_label=label.clone();
   let view=window.add_child(
-   WebviewBuilder::new(label.clone(),WebviewUrl::External(target))
+   WebviewBuilder::new(label.clone(),WebviewUrl::External(Url::parse("about:blank").map_err(|error|error.to_string())?))
     .on_navigation(|url|matches!(url.scheme(),"http"|"https"|"about")&&internal_navigation(url))
     .on_new_window(move|url,_features|{
      if matches!(url.scheme(),"http"|"https")&&internal_navigation(&url){
       if let Some(child)=tab(&app_handle,&tab_label){let _=child.navigate(url);}
      }
      tauri::webview::NewWindowResponse::Deny
+    })
+    .initialization_script(BROWSER_DIALOG_SCRIPT)
+    .initialization_script_for_all_frames(BROWSER_DIALOG_SCRIPT)
+    .on_page_load(|webview,payload|{
+     if matches!(payload.event(),PageLoadEvent::Finished){
+      if let Some(script)=browser_adblock::page_script(payload.url().as_str()){let _=webview.eval(&script);}
+     }
     }),
    LogicalPosition::new(x.max(0.),y.max(0.)),
    LogicalSize::new(w.clamp(200.,4000.),h.clamp(120.,4000.))
   ).map_err(|error|error.to_string())?;
+  // Queue the Shields hook before the first real navigation. about:blank gives
+  // the request handler time to attach, unlike starting directly at the target.
+  view.with_webview(|webview|{
+   if let Err(error)=browser_adblock::install(&webview){eprintln!("browser shields: {error}");}
+  }).map_err(|error|error.to_string())?;
+  view.navigate(target).map_err(|error|error.to_string())?;
   if show{let _=view.show();let _=view.set_focus();}else{let _=view.hide();}
  }
  Ok(tab_state(&app,&label))
@@ -239,7 +271,7 @@ fn browser_tab_hide(app:AppHandle,label:String)->Result<(),String>{
 fn browser_tab_close(app:AppHandle,label:String)->Result<BrowserState,String>{
  let _close_guard=BROWSER_TAB_LOCK.lock().unwrap_or_else(|error|error.into_inner());
  if let Some(view)=tab(&app,&label){view.close().map_err(|error|error.to_string())?;}
- Ok(BrowserState{open:false,url:String::new()})
+ Ok(BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count()})
 }
 #[tauri::command]
 fn browser_tab_state(app:AppHandle,label:String)->BrowserState{tab_state(&app,&label)}
@@ -269,12 +301,17 @@ fn browser_tab_reload(app:AppHandle,label:String)->Result<BrowserState,String>{
  Ok(tab_state(&app,&label))
 }
 #[tauri::command(rename_all="snake_case")]
-async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Option<String>,text:Option<String>,key:Option<String>,script:Option<String>,max_chars:Option<usize>)->Result<serde_json::Value,String>{
- const ACTIONS:[&str;6]=["snapshot","text","click","fill","press","eval"];
+async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Option<String>,text:Option<String>,key:Option<String>,script:Option<String>,max_chars:Option<usize>,files:Option<Vec<BrowserUploadFile>>)->Result<serde_json::Value,String>{
+ const ACTIONS:[&str;7]=["snapshot","text","click","fill","press","eval","upload"];
  if !ACTIONS.contains(&action.as_str()){return Err("Acción de navegador no admitida.".into());}
  let view=tab(&app,&label).ok_or("La pestaña del navegador no existe.")?;
- let args=serde_json::json!({"action":action,"selector":selector,"text":text,"key":key,"script":script,"maxChars":max_chars.unwrap_or(12000).clamp(500,20000)}).to_string();
- let js=r#"(({action, selector, text, key, script, maxChars}) => {
+ if matches!(action.as_str(),"snapshot"|"text"){
+  if let Ok(url)=view.url(){
+   if let Some(script)=browser_adblock::page_script(url.as_str()){let _=view.eval(&script);}
+  }
+ }
+ let args=serde_json::json!({"action":action,"selector":selector,"text":text,"key":key,"script":script,"maxChars":max_chars.unwrap_or(12000).clamp(500,20000),"files":files.unwrap_or_default()}).to_string();
+ let js=r#"(({action, selector, text, key, script, maxChars, files}) => {
   try {
     const clean = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
     const visible = el => {
@@ -327,7 +364,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           addChunk(r.body.innerText);
         }
       }
-      const pageText = textParts.join('\n').slice(0, maxChars);
+      let pageText = textParts.join('\n').slice(0, maxChars);
       const items = [];
       if (action === 'snapshot') {
         for (const r of roots) r.querySelectorAll('[data-val-ref]').forEach(el => el.removeAttribute('data-val-ref'));
@@ -359,6 +396,16 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           count += 1;
         }
       }
+      if (action === 'snapshot') {
+        try {
+          const records = Array.isArray(window.__valBrowserDialogs) ? window.__valBrowserDialogs.splice(0, 30) : [];
+          if (records.length) {
+            pageText = 'Browser dialogs (auto-handled):\n' + records.map(d =>
+              '- ' + d.kind + (d.result ? ' [' + d.result + ']' : '') + ': ' + clean(d.message).slice(0, 400)
+            ).join('\n') + '\n\n' + pageText;
+          }
+        } catch (e) {}
+      }
       return {ok: true, title: document.title, url: location.href, text: pageText, items};
     }
     if (action === 'eval') {
@@ -371,6 +418,32 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
     const el = findEl(selector);
     if (!el) return {ok: false, error: 'Element not found: ' + selector};
     el.scrollIntoView({block: 'center', inline: 'center'});
+    if (action === 'upload') {
+      if (el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'file') {
+        return {ok: false, error: 'Selector must point to an <input type="file"> element from snapshot.'};
+      }
+      if (el.disabled) return {ok: false, error: 'The file input is disabled.'};
+      if (!Array.isArray(files) || !files.length) return {ok: false, error: 'No files were supplied for upload.'};
+      if (files.length > 1 && !el.multiple) return {ok: false, error: 'This file input accepts only one file.'};
+      const chosen = [];
+      for (const item of files) {
+        if (!item || typeof item.name !== 'string' || !item.name || typeof item.data !== 'string') {
+          return {ok: false, error: 'Invalid upload file data.'};
+        }
+        let binary;
+        try { binary = atob(item.data); } catch (error) { return {ok: false, error: 'Invalid base64 data for ' + item.name + '.'}; }
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+        chosen.push(new File([bytes], item.name, {type: item.mime || 'application/octet-stream'}));
+      }
+      const transfer = new DataTransfer();
+      for (const file of chosen) transfer.items.add(file);
+      el.files = transfer.files;
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+      return {ok: true, uploaded: true, multiple: !!el.multiple,
+              files: chosen.map(file => ({name: file.name, size: file.size, type: file.type}))};
+    }
     if (action === 'click') {
       el.focus({preventScroll: true});
       const link = el.closest ? el.closest('a[href]') : null;
@@ -382,7 +455,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
     }
     if (action === 'fill') {
       if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'file') {
-        return {ok: false, error: 'WebView2 cannot programmatically set <input type="file"> paths; use autobrowser__open + autobrowser__fill for file uploads.'};
+        return {ok: false, error: 'For a file input use action="upload" with this selector and paths.'};
       }
       const value = text == null ? '' : text;
       el.focus({preventScroll: true});
@@ -391,6 +464,38 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
         el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: value}));
         el.dispatchEvent(new Event('change', {bubbles: true}));
         return {ok: true, filled: true, value: String(el.textContent).slice(0, 200)};
+      }
+      if (el.tagName === 'SELECT') {
+        const wanted = String(value).trim();
+        const norm = raw => clean(raw).toLowerCase();
+        const options = Array.from(el.options || []);
+        const titleOf = option => clean(option.label || option.textContent || option.value || '');
+        const findOption = raw => options.find(option => option.value === raw)
+          || options.find(option => norm(titleOf(option)) === norm(raw))
+          || options.find(option => norm(option.value) === norm(raw));
+        const asked = el.multiple ? String(value).split('|').map(part => part.trim()).filter(Boolean) : [value];
+        const chosen = asked.map(findOption);
+        if (!chosen.length || chosen.some(option => !option)) {
+          return {ok: false, error: 'No option matches "' + wanted + '". Available: ' + options.map(option => titleOf(option) + '=' + option.value).join(' | ').slice(0, 700)};
+        }
+        if (el.multiple) {
+          for (const option of options) option.selected = chosen.includes(option);
+        } else {
+          const setter = Object.getOwnPropertyDescriptor(el.ownerDocument.defaultView.HTMLSelectElement.prototype, 'value')?.set;
+          if (setter) setter.call(el, chosen[0].value); else el.value = chosen[0].value;
+        }
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+        return {ok: true, filled: true, value: String(el.value).slice(0, 200), text: chosen.map(titleOf).join(' | ').slice(0, 240)};
+      }
+      if (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes((el.type || '').toLowerCase())) {
+        const flag = String(value).trim().toLowerCase();
+        const toggles = /^(true|1|yes|on|checked)$/.test(flag);
+        if (!toggles && !/^(false|0|no|off|unchecked)$/.test(flag)) {
+          return {ok: false, error: 'For checkboxes and radios use action="click", or action="fill" with text="true" or "false".'};
+        }
+        if (el.checked !== toggles) el.click(); else { el.checked = toggles; el.dispatchEvent(new Event('change', {bubbles: true})); }
+        return {ok: true, filled: true, checked: !!el.checked};
       }
       const w = el.ownerDocument.defaultView || window;
       const proto = el instanceof w.HTMLTextAreaElement ? w.HTMLTextAreaElement.prototype : el instanceof w.HTMLSelectElement ? w.HTMLSelectElement.prototype : w.HTMLInputElement.prototype;

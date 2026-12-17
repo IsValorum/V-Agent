@@ -48,6 +48,9 @@ BROWSER_SEARCH_ENGINES = {
     'duckduckgo': 'https://duckduckgo.com/?q=',
 }
 BROWSER_DEFAULT_SEARCH_ENGINE = 'google'
+BROWSER_UPLOAD_MAX_FILES = 8
+BROWSER_UPLOAD_MAX_FILE = 24 * 2**20
+BROWSER_UPLOAD_MAX_TOTAL = 24 * 2**20
 
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -159,15 +162,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
     {"name": "sys_info", "description": "Exact CPU, OS, RAM, disks and GPU.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "browser", "description": "Control the visible V-Agent browser. open/navigate load a URL; search runs a query (Google by default; engine google, bing or duckduckgo) and returns a results snapshot; snapshot returns text plus selectors; text reads the page; click/fill use selectors; press sends a key; eval runs JavaScript. Search-result links can be redirects: click the result selector and the reply includes the final url; do not decode them with eval. The user sees the same window.",
+    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed (user can open it to watch without affecting the session). Use for searches or sites blocking plain HTTP. Actions: open|navigate (url), search (query; google|bing|duckduckgo), snapshot, text, click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. snapshot: page text, selectors, absolute link URLs and recent auto-handled JS dialogs; text: page. Follow links by selector click or opening the full URL, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. fill accepts a select visible label or true/false for checkbox/radio; upload uses selector + paths for file inputs. Agent keeps control until turn end, even while thinking or using other tools; closing panel does not release it. When done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["open","navigate","search","snapshot","text","click","fill","press","eval","back","forward","reload","close"]},
+         "action": {"type": "string", "enum": ["open","navigate","search","snapshot","text","click","fill","press","eval","upload","back","forward","reload","close","release"]},
          "url": {"type": "string", "description": "http or https URL for open/navigate."},
          "query": {"type": "string", "description": "Search query for action=search (not a URL)."},
          "engine": {"type": "string", "enum": list(BROWSER_SEARCH_ENGINES), "default": BROWSER_DEFAULT_SEARCH_ENGINE,
                     "description": "Search engine for action=search; default google."},
          "selector": {"type": "string", "description": "CSS selector, usually from snapshot."},
          "text": {"type": "string", "description": "Text for fill."},
+         "paths": {"type": "array", "items": {"type": "string"}, "description": "Files for upload: relative to the workspace, or absolute with Full-PC access."},
          "key": {"type": "string", "description": "Key for press, e.g. Enter."},
          "script": {"type": "string", "description": "JavaScript expression for eval."},
          "max_chars": {"type": "integer", "minimum": 500, "maximum": 20000, "description": "Text limit; snapshot prioritizes selectors."},
@@ -1182,9 +1186,12 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
     items = result.get('items') if isinstance(result.get('items'), list) else []
     item_lines = []
     has_search_redirect = False
+    has_links = False
     for item in items[:60]:
         raw_href = str(item.get('href') or '')
         raw_lower = raw_href.lower()
+        if item.get('tag') == 'a' and raw_href.strip():
+            has_links = True
         if '/goto?' in raw_lower or '/ck/a' in raw_lower or '/l/?uddg=' in raw_lower or (
                 '/url?' in raw_lower and 'google.' in raw_lower):
             has_search_redirect = True
@@ -1194,7 +1201,7 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
             extra.append(str(item['type'])[:20])
         href = _clean_snapshot_href(item.get('href'))
         if href:
-            extra.append(href[:70])
+            extra.append(href[:220])
         if item.get('disabled'):
             extra.append('disabled')
         line = '- ' + str(item.get('selector') or '') + ' · ' + str(label)[:70] + ((' · ' + ' · '.join(extra)) if extra else '')
@@ -1202,7 +1209,7 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
             break
         item_lines.append(line)
     text = str(result.get('text') or '')
-    budget = (max_chars if action == 'text' else 7600) - sum(len(value) + 1 for value in item_lines) - 250
+    budget = (max_chars if action == 'text' else 7600) - sum(len(value) + 1 for value in item_lines) - 450
     text_cap = max(500, min(max_chars, budget))
     if len(text) > text_cap:
         hint_trunc = (
@@ -1220,6 +1227,11 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
         lines.extend(item_lines)
         if len(items) > len(item_lines):
             lines.append("[more elements omitted; filter with action='eval' or read content with action='text']")
+    if has_links:
+        lines.append('')
+        lines.append('To follow a link, use action="click" with its selector, or action="open" with a full '
+                     'http(s) URL from the list. Call action="snapshot" after navigating to get the new page '
+                     'and its links.')
     if has_search_redirect:
         lines.append('')
         lines.append('Search-result links can be redirects. Use action="click" with a result selector to open it; '
@@ -1227,9 +1239,46 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
     return '\n'.join(lines)
 
 
-def _browser_tool(args):
+def _browser_upload_files(args, full_access, policy):
+    """Read validated local files and package them for the visible browser's upload action."""
+    import mimetypes
+    from core_lock import check_read
+    selector = args.get('selector')
+    if not isinstance(selector, str) or not selector.strip():
+        raise ValueError('upload requires selector: the CSS selector of an <input type="file"> from snapshot.')
+    paths = args.get('paths')
+    if not isinstance(paths, list) or not paths:
+        raise ValueError('upload requires a non-empty paths array containing the local file paths to upload.')
+    if len(paths) > BROWSER_UPLOAD_MAX_FILES:
+        raise ValueError(f'upload accepts at most {BROWSER_UPLOAD_MAX_FILES} files per call.')
+    files = []
+    total = 0
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError('Every entry in paths must be a non-empty file path.')
+        path = policy.path(raw, full_access, 'paths')
+        check_read(path)
+        if not path.is_file():
+            raise ValueError(f'Upload file does not exist or is not a file: {raw}.')
+        size = path.stat().st_size
+        if size > BROWSER_UPLOAD_MAX_FILE:
+            raise ValueError(f'{path.name} is larger than the {BROWSER_UPLOAD_MAX_FILE // 2**20} MB per-file upload limit.')
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise ValueError(f'Could not read upload file {path.name}: {error}') from error
+        total += len(data)
+        if total > BROWSER_UPLOAD_MAX_TOTAL:
+            raise ValueError(f'The uploaded files exceed the {BROWSER_UPLOAD_MAX_TOTAL // 2**20} MB total upload limit.')
+        files.append({'name': path.name, 'mime': mimetypes.guess_type(path.name)[0] or 'application/octet-stream',
+                      'data': base64.b64encode(data).decode('ascii')})
+    return files
+
+
+def _browser_tool(args, full_access=False, policy=None):
     action = args.get('action')
-    allowed = {'open','navigate','search','snapshot','text','click','fill','press','eval','back','forward','reload','close'}
+    policy = POLICY if policy is None else policy
+    allowed = {'open','navigate','search','snapshot','text','click','fill','press','eval','upload','back','forward','reload','close','release'}
     if action not in allowed:
         raise ValueError('Unsupported browser action.')
     timeout = max(5, min(int(args.get('timeout') or 40), 90))
@@ -1251,8 +1300,11 @@ def _browser_tool(args):
                            timeout=timeout + 5)
         return (f"search: {engine}\nquery: {query[:200]}\n\n"
                 + _format_browser_snapshot(data.get('result'), max_chars, action='snapshot'))
-    payload = {key: args[key] for key in ('url','selector','text','key','script','max_chars')
-               if args.get(key) is not None}
+    if action == 'upload':
+        payload = {'selector': args.get('selector'), 'files': _browser_upload_files(args, full_access, policy)}
+    else:
+        payload = {key: args[key] for key in ('url','selector','text','key','script','max_chars')
+                   if args.get(key) is not None}
     data = _local_json('/api/harness/browser',
                        {'action': action, 'args': payload, 'timeout': max(1, timeout - 5)},
                        timeout=timeout + 5)
@@ -1452,7 +1504,7 @@ def call(name, args, *, full_access=False, policy=None):
     args = internal_args(name, args)
     policy.check_tool(name, args, full_access)
     if name == 'browser':
-        return _browser_tool(args)
+        return _browser_tool(args, full_access=full_access, policy=policy)
     if name == 'console':
         return _console_tool(args, full_access, policy)
     if name == "draft_resume":

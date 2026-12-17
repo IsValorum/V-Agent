@@ -1,0 +1,127 @@
+{
+  "generated_at": "2026-12-17T20:31:07Z",
+  "generator": "scripts/update_browser_shields.py",
+  "engine": "brave/adblock-rust (crate `adblock`)",
+  "sources": [
+    {
+      "name": "EasyList",
+      "url": "https://easylist.to/easylist/easylist.txt",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "bytes": 2169692,
+      "sha256": "c7f77dbe6c8671cfba477d76882e944939ca5fafca30b6fd160999d5191c7825",
+      "title": "EasyList",
+      "version": "202612172017",
+      "last_modified": "17 Dec 2026 20:17 UTC"
+    },
+    {
+      "name": "EasyPrivacy",
+      "url": "https://easylist.to/easylist/easyprivacy.txt",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "bytes": 1532367,
+      "sha256": "45cc62ef67b2451c08f0871bb2ee036a0ee7a60ff351d671cff49e1b5f98a23d",
+      "title": "EasyPrivacy",
+      "version": "202612172017",
+      "last_modified": "17 Dec 2026 20:17 UTC"
+    },
+    {
+      "name": "uBlock filters (Brave mirror)",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/filters-mirror.txt",
+      "license": "GPL-3.0",
+      "bytes": 748266,
+      "sha256": "29856a95fd6d8d6ca514794f9456e56d1f2aff8d4269bd147dce23d4e7871c9b",
+      "title": "uBlock₀ filters",
+      "version": "",
+      "last_modified": "%timestamp%"
+    },
+    {
+      "name": "Brave Specific",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
+      "license": "MPL-2.0",
+      "bytes": 10937,
+      "sha256": "23319535d351cfa85493cbd9a14b92864f12b593dc41bebfc092f072f169d661",
+      "title": "Brave Specific",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave First Party",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty.txt",
+      "license": "MPL-2.0",
+      "bytes": 221444,
+      "sha256": "3c921ef9feffc085e81475f54047085fefe15b2e4e00dd880f28912512029f5f",
+      "title": "Brave Firstparty specific filters",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave First Party CNAME",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-cname.txt",
+      "license": "MPL-2.0",
+      "bytes": 428475,
+      "sha256": "62686ce875274a636b8e8b40fb05d64ce6f49e9b1ab77099877ba7d140aebac4",
+      "title": "",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave First Party Regional",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-regional.txt",
+      "license": "MPL-2.0",
+      "bytes": 51376,
+      "sha256": "c1a06034820b39de381746d9c4ee8251a29f56dbd9c609d404236f4b93d04e39",
+      "title": "",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave Unbreak",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-unbreak.txt",
+      "license": "MPL-2.0",
+      "bytes": 24,
+      "sha256": "63a1fdc6aeebbb93b8c15602b6180c85f9aadfddfab200b7c8f4e0cc8ee76159",
+      "title": "",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave Cookie Specific",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-specific.txt",
+      "license": "MPL-2.0",
+      "bytes": 23888,
+      "sha256": "5d1ad5699218c168f687005f0633670d7ea57d722f0d85309f54cdeebe36bf3a",
+      "title": "Brave Cookie-snippet list",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave Cookie Notice Block Exceptions",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-notice-blocker-exceptions.txt",
+      "license": "MPL-2.0",
+      "bytes": 1426,
+      "sha256": "cb6b835910a7cfe5d6ecac91e710a4d427bcac83d373272faa029cc592e6e693",
+      "title": "Brave cookie notice blocker exceptions",
+      "version": "",
+      "last_modified": ""
+    },
+    {
+      "name": "Brave Social",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt",
+      "license": "MPL-2.0",
+      "bytes": 1272,
+      "sha256": "b4a5abdf0388d3cf118096f370cab84d7578221733d27dd04e4bd52dad41a722",
+      "title": "Brave Social",
+      "version": "",
+      "last_modified": ""
+    }
+  ],
+  "bytes": 5190967,
+  "sha256": "da3051b9e02117016d8d2595a33f2d2d5353dfd124840bbd94eea4452e6a3703",
+  "query_rules": {
+    "bytes": 19411,
+    "groups": 55
+  },
+  "debounce_rules": {
+    "bytes": 10148,
+    "groups": 48
+  }
+}

@@ -464,11 +464,11 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
 }
 :root :is(.top-actions .icon-btn,#newTempChat):is(:hover,:focus-visible){color:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 55%,transparent)!important;}
 
-/* ===================== Window controls: rounded, not full-height squares ===================== */
-#windowControls{gap:4px;padding:6px 8px 6px 4px;align-items:center;}
-#windowControls .window-control{width:38px;height:32px;border-radius:999px!important;}
-:root[data-ui-style=soft] #windowControls .window-control{border-radius:var(--control-radius,10px)!important;}
-:root[data-ui-style=deco] #windowControls .window-control{border-radius:2px!important;}
+/* ===================== Window controls: normal hit squares, small rounded highlight ===================== */
+#windowControls{gap:4px;padding:4px 8px 4px 4px;align-items:center;}
+#windowControls .window-control{width:46px;height:40px;border-radius:0!important;}
+:root[data-ui-style=soft] #windowControls .window-control::before{border-radius:var(--control-radius,10px);}
+:root[data-ui-style=deco] #windowControls .window-control::before{border-radius:2px;}
 
 /* ===================== Temporary chat: the whole chat area shows it ===================== */
 #newTempChat svg circle{fill:none;stroke:currentColor;stroke-width:1.8;}

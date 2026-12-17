@@ -734,19 +734,31 @@ function renderHardwareStats(s) {
 }
 
 let statsPending = false, statsStream = null, statsStreamOk = false, statsRaf = 0, pendingStatsSnap = null;
+function connectionView(s){
+  if(s&&s.loaded)return {online:true,text:'Agente conectado'};
+  if(!s||s.engine_online===false)return {online:false,text:'Sin conexión'};
+  if(s.preparation&&s.preparation.active)return {online:false,text:'Cargando…'};
+  return {online:false,text:'Sin modelo'};
+}
+function renderConnection(s){
+  const view=connectionView(s);
+  const connection=$('#connection'),text=$('#connectionText');
+  if(connection)connection.classList.toggle('online',view.online);
+  if(text)text.textContent=view.text;
+}
 function applyStatsSnapshot(s, { hardwareOnly = false } = {}){
   updatePreparation(s.preparation);
+  renderConnection(s);
   renderHardwareStats(s);
   if(hardwareOnly)return;
   $("#engineCard").classList.toggle("online", !!s.loaded);
   setEngineState(s.engine_online !== false);
-  $("#connection").classList.add("online"); $("#connectionText").textContent = "Agente conectado";
   setLoadedModel(s.loaded?(s.model||loadedModel):null,true,s.context_usage?.limit??s.context??null);
 }
 function applyStatsOffline(){
+  renderConnection(null);
   setLoadedModel(null,false);
   $("#engineCard").classList.remove("online");
-  $("#connection").classList.remove("online"); $("#connectionText").textContent = "Sin conexión";
   renderHardwareStats(null); updateContextMeter(null);
 }
 let statsScrollTimer=0;

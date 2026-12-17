@@ -1,10 +1,12 @@
-import base64,json,sys,unittest
+import base64,json,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import MagicMock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'agent'))
 import pc_mcp
+import mcp_prompt
 from pc_mcp import _format_browser_snapshot,_clean_snapshot_href
 import browser_mcp
+from access_policy import AccessDenied,AccessPolicy
 
 class BrowserSnapshotFormatTests(unittest.TestCase):
     def test_snapshot_keeps_selectors_inside_result_limit(self):
@@ -159,6 +161,76 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         with patch.object(browser_mcp,'_page',return_value=page),patch.object(browser_mcp,'_list_pages',return_value=[{'id':'t0'}]):
             out=json.loads(browser_mcp.press('Enter','input[name=q]'))
         self.assertTrue(out['submitted']);self.assertTrue(out['navigated']);self.assertEqual(len(calls),2)
+
+    def test_snapshot_links_keep_long_hrefs_and_explain_how_to_follow_them(self):
+        long_url='https://example.org/docs/'+'section-'*10+'detail?view=full'
+        result={'ok':True,'title':'Docs','url':'https://example.org/start',
+                'text':'Start','items':[{'selector':'[data-val-ref="r-1"]','tag':'a',
+                                           'text':'Long link','href':long_url}]}
+        output=_format_browser_snapshot(result,12000)
+        self.assertIn(long_url,output)
+        self.assertIn('To follow a link, use action="click"',output)
+        self.assertIn('action="open" with a full http(s) URL',output)
+        self.assertIn('Call action="snapshot" after navigating',output)
+
+    def test_snapshot_reports_the_final_url_after_a_redirect(self):
+        result={'ok':True,'title':'Final','url':'https://example.org/final/',
+                'text':'Arrived','items':[{'selector':'[data-val-ref="r-1"]','tag':'a',
+                                            'text':'Next','href':'https://example.org/next/'}]}
+        output=_format_browser_snapshot(result,12000)
+        self.assertIn('url: https://example.org/final/',output)
+        self.assertIn('https://example.org/next/',output)
+        self.assertNotIn('https://example.org/start',output)
+
+    def test_browser_release_is_a_supported_action_and_reaches_the_bridge(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        self.assertIn('release',browser['inputSchema']['properties']['action']['enum'])
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            return {'result':{'released':True}}
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            result=json.loads(pc_mcp._browser_tool({'action':'release'}))
+        self.assertEqual(bodies[0]['action'],'release')
+        self.assertTrue(result['released'])
+    def test_browser_upload_validates_paths_inside_the_workspace_and_sends_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); (root/'notes.txt').write_text('hola',encoding='utf-8'); outside=root.parent/'outside-upload.txt'
+            bodies=[]
+            def fake_local_json(path,body=None,timeout=15):
+                bodies.append(body)
+                return {'result':{'ok':True,'uploaded':True,'files':[{'name':'notes.txt','size':4}]}}
+            with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+                result=json.loads(pc_mcp._browser_tool({'action':'upload','selector':'[data-val-ref="r1"]','paths':['notes.txt']},policy=AccessPolicy(root)))
+            self.assertEqual(bodies[0]['action'],'upload')
+            self.assertEqual(bodies[0]['args']['selector'],'[data-val-ref="r1"]')
+            sent=bodies[0]['args']['files'][0]
+            self.assertEqual(sent['name'],'notes.txt')
+            self.assertEqual(base64.b64decode(sent['data']),b'hola')
+            self.assertTrue(result['uploaded'])
+            with self.assertRaises(AccessDenied):
+                with patch.object(pc_mcp,'_local_json',return_value={'result':{}}):
+                    pc_mcp._browser_tool({'action':'upload','selector':'x','paths':[str(outside)]},policy=AccessPolicy(root))
+    def test_browser_upload_needs_selector_and_paths_and_is_in_the_schema(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        self.assertIn('upload',browser['inputSchema']['properties']['action']['enum'])
+        self.assertIn('paths',browser['inputSchema']['properties'])
+        with self.assertRaises(ValueError): pc_mcp._browser_tool({'action':'upload','paths':['x']})
+        with self.assertRaises(ValueError): pc_mcp._browser_tool({'action':'upload','selector':'x','paths':[]})
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'one.txt').write_text('x',encoding='utf-8')
+            with patch.object(pc_mcp,'_local_json',return_value={'result':{}}),patch.object(pc_mcp,'BROWSER_UPLOAD_MAX_FILES',0):
+                with self.assertRaises(ValueError): pc_mcp._browser_tool({'action':'upload','selector':'x','paths':['one.txt']},policy=AccessPolicy(Path(tmp)))
+    def test_browser_instructions_are_compact_without_losing_requirements(self):
+        text=mcp_prompt.DESCRIPTIONS['pc__browser']
+        self.assertLess(len(text),1000)
+        for phrase in ('works with panel closed','search (query; google|bing|duckduckgo)','absolute link URLs','then snapshot',
+                       'Search results may redirect','final url in reply','never decode redirects with eval',
+                       'keeps control until turn end','closing panel does not release it','release (panel stays)',
+                       'close (hides and releases)','eval only for specific advanced extraction','upload (selector, paths)',
+                       'auto-handled JS dialogs'):
+            self.assertIn(phrase,text)
+        self.assertEqual(next(t for t in pc_mcp.TOOLS if t['name']=='browser')['description'],text)
     def test_autobrowser_open_flags_google_sorry_and_cloudflare_challenge(self):
         for target_url,title,body in [
             ('https://www.google.com/sorry/index?continue=x','https://www.google.com/sorry/index','Our systems have detected unusual traffic from your computer network.'),

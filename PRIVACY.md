@@ -16,6 +16,10 @@ V-Agent connects to the internet only for things you start or enable:
 
 Local models run entirely on your PC.
 
+The integrated browser's Brave Shields engine filters ads, trackers and known telemetry locally with
+filter lists bundled in the application; it does not send browsing data to a V-Agent or Brave server.
+The lists are refreshed when a new V-Agent version is built.
+
 What V-Agent keeps on disk, and for how long:
 
 | Data | Where | Kept |

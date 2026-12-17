@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.1
+
+Browser privacy and reliability release: Brave Shields in the integrated browser, safer browser control and uploads, and a shorter model guide.
+
+- **Integrated browser:** the agent keeps control across pauses and other tools, and releases it explicitly with `pc__browser action="release"` (or `close`), when its turn ends, or when the user takes control. The panel can be closed and reopened without releasing control. The page stays visible and scrollable, but ignores user input while the agent works; the control bar moved to the bottom, the dock resizes from anywhere along its edge, and snapshots show longer link URLs plus instructions for following links and checking the final redirected URL.
+- **Integrated browser — Brave privacy engine:** the integrated browser now runs Brave's `adblock-rust` engine with bundled EasyList, EasyPrivacy, uBlock-mirror and Brave filter lists (ads, trackers, telemetry, cookie notices, social embeds), site-specific cosmetic filtering, Brave's tracking-query clean-up and link-tracking debouncing, Global Privacy Control (`navigator.globalPrivacyControl` and `Sec-GPC`), origin-capped `Referer`, and WebView2 strict tracking prevention. JavaScript `alert`/`confirm`/`prompt` no longer freeze the agent: they are answered, recorded and shown in the next snapshot; `<select>` and checkbox/radio can be filled by their visible label/state. Filter data refreshes with `scripts/update_browser_shields.py`; native Chromium-only HTTPS-first, farbling, Tor private windows and Brave's paid VPN are not part of this WebView2 integration.
+- **Browser tool guidance and uploads:** the `pc__browser` description was compacted from 1,242 to 966 characters (the full injected instruction from 1,290–1,436 to 1,014–1,160) without dropping search, link, redirect, eval or persistent-control rules. It now documents `upload`: `pc__browser action="upload"` sets a page's file input from `selector` plus up to eight `paths`, inside the sandbox policy (Full-PC paths when enabled), up to 24 MB total, and works for single and multiple file inputs.
+- **Status and window chrome:** the connection dot is green and says “Agente conectado” only with a loaded model; otherwise it shows “Sin modelo”, “Cargando…” or “Sin conexión”. Window controls keep normal square hit areas while the hover highlight stays inset, and closing V-Agent while the agent works asks for confirmation. The six new strings are translated in all 13 languages (3,074 translated phrases).
+
 ## 1.3.0
 
 Hardening, reliability and interface-polish release: a wider core lock, tougher tool and server boundaries, more robust local engines, and a clearer agent workspace.

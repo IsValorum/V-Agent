@@ -400,7 +400,8 @@ class ContextCompactionTests(unittest.TestCase):
         self.assertIn("kept_messages:keptForModel", composer_js)
         main_rs = (ROOT / "desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
         self.assertIn('value["product"]=="V-Agent"', main_rs)
-        self.assertIn("autobrowser__fill", main_rs)
+        self.assertIn('For a file input use action="upload" with this selector and paths.', main_rs)
+        self.assertNotIn("autobrowser__fill", main_rs)
 
 
 if __name__ == "__main__":

@@ -246,6 +246,15 @@
         "6208e5112ed936a4"
       ],
       "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."
+    },
+    {
+      "test": "B310",
+      "file": "scripts/update_browser_shields.py",
+      "count": 1,
+      "fingerprints": [
+        "933b978a6409188b"
+      ],
+      "reason": "Downloads only the fixed HTTPS URLs of the official Brave and EasyList filter sources; no URL comes from user input."
     }
   ]
 }

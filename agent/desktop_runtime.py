@@ -1244,7 +1244,7 @@ def install(a):
                 return
             if self.path in ('/api/harness/browser','/api/harness/browser/result','/api/harness/browser/stop'):
                 try:
-                    limit=131072 if self.path.endswith('/result') else 65536
+                    limit=131072 if self.path.endswith('/result') else (40 * 2**20 if self.path == '/api/harness/browser' else 65536)
                     body=self._read_json_dict(limit,'Solicitud de navegador no válida.')
                     if self.path.endswith('/stop'):
                         stopped=browser.stop_for_user()
@@ -1255,7 +1255,7 @@ def install(a):
                         self._json(200,{'ok':ok})
                         return
                     action=str(body.get('action') or '')
-                    if action not in ('open','navigate','snapshot','text','click','fill','press','eval','back','forward','reload','close'):
+                    if action not in ('open','navigate','snapshot','text','click','fill','press','eval','upload','back','forward','reload','close','release'):
                         raise ValueError('Acción de navegador no admitida.')
                     args=body.get('args') if isinstance(body.get('args'),dict) else {}
                     timeout=max(1,min(int(body.get('timeout') or 30),90))

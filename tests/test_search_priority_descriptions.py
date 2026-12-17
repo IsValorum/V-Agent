@@ -44,7 +44,7 @@ class SearchPriorityDescriptionTests(unittest.TestCase):
         description = mcp_prompt._dynamic_description(
             'pc__browser', {'pc__browser', 'search__web_search', 'web__http_request'})
         self.assertIn('use search__web_search first', description)
-        self.assertIn('runs in the background even while the browser panel is closed', description)
+        self.assertIn('works with panel closed', description)
         self.assertNotIn('Do not use web__http_request', description)
 
     def test_search_description_says_use_first_and_does_not_name_disabled_visit(self):

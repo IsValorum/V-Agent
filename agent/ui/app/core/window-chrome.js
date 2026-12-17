@@ -61,6 +61,17 @@ function setupWindowFrame(){
   const maximize=make('maximize','Maximizar',()=>win.toggleMaximize());
   make('close','Cerrar',()=>win.close());
   document.body.append(bar);
+  let closingPrompt=null;
+  win.onCloseRequested?.(async event=>{
+    const working=document.getElementById('chatwrap')?.dataset.generating==='true'||!!window.VALBrowser?.isAgentControlling?.();
+    if(!working)return;
+    if(closingPrompt){event.preventDefault();return;}
+    closingPrompt=valConfirm({
+      title:'¿Cerrar V-Agent mientras el agente trabaja?',
+      message:'Si cierras ahora, se interrumpirá la tarea en curso. ¿Quieres cerrar de todos modos?',
+      confirm:'Cerrar de todos modos',cancel:'Seguir trabajando',danger:true}).finally(()=>{closingPrompt=null;});
+    if(!(await closingPrompt))event.preventDefault();
+  })?.catch(error=>console.warn('Window close request:',error));
   const sync=async()=>{try{const max=await win.isMaximized();maximize.querySelector('svg').innerHTML=max?icons.restore:icons.maximize;const label=uiText(max?'Restaurar':'Maximizar');maximize.setAttribute('aria-label',label);maximize.title=label;document.body.classList.toggle('window-maximized',max);}catch{}};
   sync();win.onResized?.(()=>sync());
 }

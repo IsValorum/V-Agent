@@ -297,16 +297,19 @@ try{
       <div id="browserListItems"></div>
     </div>
   </div>
-  <div class="browser-dock-foot"><span id="browserStatus" role="status">Escribe una dirección o deja que el agente abra una página.</span><span id="browserState" class="browser-state">Cerrado</span></div>
-  <span id="browserDockResize" class="browser-dock-resize" title="Redimensionar" aria-hidden="true"></span>
-  <div id="browserAgentLock" class="browser-agent-lock" hidden role="dialog" aria-modal="true" aria-labelledby="browserAgentLockTitle" aria-describedby="browserAgentLockText">
-    <div class="browser-agent-lock-card">
-      <span class="browser-agent-lock-dot" aria-hidden="true"></span>
+  <div id="browserAgentLock" class="browser-agent-lock" hidden role="region" aria-live="polite" aria-labelledby="browserAgentLockTitle" aria-describedby="browserAgentLockText">
+    <span class="browser-agent-lock-dot" aria-hidden="true"></span>
+    <div class="browser-agent-lock-copy">
       <h2 id="browserAgentLockTitle">El agente está usando el navegador</h2>
-      <p id="browserAgentLockText">La página y la barra están bloqueadas mientras el agente trabaja. Puedes detenerlo y recuperar el control.</p>
+      <p id="browserAgentLockText">La página queda bloqueada mientras el agente trabaja. Cerrar el panel no lo interrumpe; toma el control solo si quieres usar la página tú.</p>
+    </div>
+    <div class="browser-agent-lock-actions">
+      <button id="browserAgentClose" type="button">Cerrar panel</button>
       <button id="browserAgentStop" type="button">Detener y tomar el control</button>
     </div>
   </div>
+  <div class="browser-dock-foot"><span id="browserStatus" role="status">Escribe una dirección o deja que el agente abra una página.</span><span id="browserState" class="browser-state">Cerrado</span></div>
+  <span id="browserDockResize" class="browser-dock-resize" title="Redimensionar" aria-hidden="true"></span>
 </aside>
 <div id="toast" role="status" hidden><span id="toastText" aria-atomic="true"></span><button id="dismissToast" type="button" aria-label="Cerrar notificación" title="Cerrar (Escape)">×</button></div>
 <div id="helpCard" role="tooltip" popover="manual" hidden><strong id="helpTitle"></strong><p id="helpText"></p></div>

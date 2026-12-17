@@ -197,6 +197,7 @@ function setBusy(value) {
   $("#chat").setAttribute("aria-busy", String(value));
   if(!value)document.querySelectorAll('#chat [data-generating=true]').forEach(row=>{row.dataset.generating='false';});
   $("#chatwrap").dataset.generating = String(value);
+  if(!value)window.dispatchEvent(new Event('val:turn-finished'));
   $("#modeNote").textContent = value ? uiText("Generando respuesta…") : "";
   syncSendButton();
   syncWelcomeHint();

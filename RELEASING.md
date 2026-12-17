@@ -17,9 +17,10 @@ Only the holder of the signing key can publish updates that installed copies of 
 1. Update `VERSION` in `agent/app_updates.py`, `version` in `desktop/src-tauri/tauri.conf.json` and
    `desktop/src-tauri/Cargo.toml`, and `CHANGELOG.md` (same number, e.g. `1.0.1`). Save these files
    as UTF-8 **without** BOM (Tauri and Cargo reject a BOM).
-2. Build the official installer (no engines, no personal data):
+2. Refresh the Brave/EasyList privacy data and build the official installer (no engines, no personal data):
 
    ```bat
+   .venv\Scripts\python scripts\update_browser_shields.py
    scripts\build-release.cmd
    ```
 

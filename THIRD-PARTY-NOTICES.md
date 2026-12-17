@@ -11,6 +11,9 @@ V-Agent downloads them from their official sources only when the user asks, unde
 | Python | Python Software Foundation License | https://www.python.org/ |
 | PyInstaller bootloader | GPL-2.0 with the bootloader exception (allows distributing bundled apps under any license) | https://pyinstaller.org/ |
 | Tauri | MIT OR Apache-2.0 | https://tauri.app/ |
+| adblock-rust (crate adblock, Brave Shields engine) | MPL-2.0 | https://github.com/brave/adblock-rust/ |
+| Brave adblock lists; EasyList; EasyPrivacy; uBlock filters mirror | MPL-2.0; GPL-3.0-or-later or CC-BY-SA-3.0; GPL-3.0 (see source headers) | https://github.com/brave/adblock-lists/ |
+| webview2-com (WebView2 bindings) | MIT | https://github.com/wravery/webview2-rs |
 | Microsoft Edge WebView2 Runtime (installed separately by Windows) | Microsoft Software License Terms | https://developer.microsoft.com/microsoft-edge/webview2/ |
 | Chrome Headless Shell (browser/, used to check pages) | BSD-3-Clause and others, see browser/*/LICENSE.headless_shell | https://developer.chrome.com/ |
 | Node.js (runtime/node.exe, used for JavaScript syntax checks) | MIT | https://nodejs.org/ |
