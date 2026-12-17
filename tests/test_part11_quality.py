@@ -23,8 +23,8 @@ class Part11QualityTests(unittest.TestCase):
 
     def test_site_matches_current_version_and_mcp_list(self):
         page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<span id="version">Version 1.3.2</span>', page)
-        self.assertIn("<h3>1.3.2</h3>", page)
+        self.assertIn('<span id="version">Version 1.3.21</span>', page)
+        self.assertIn("<h3>1.3.21</h3>", page)
         self.assertNotIn("autobrowser", page)
         self.assertNotIn("<strong>7</strong><span>built-in MCP servers", page)
         self.assertIn("<strong>8</strong><span>built-in MCP servers", page)

@@ -465,22 +465,29 @@ syncThemeControls();
 /* ---------- panel ---------- */
 
 let modelVision={},visionDirty=false,projectRequest=0;
+function visionFileName(path){
+  const text=String(path||'').trim();
+  return text?text.split(/[\\/]/).filter(Boolean).pop()||text:'';
+}
+function setVisionPath(id,path){
+  const input=document.getElementById(id);if(!input)return;
+  const full=String(path||'').trim();input.dataset.fullPath=full;input.value=visionFileName(full);input.title=full;
+}
+function visionPathValue(id){
+  const input=document.getElementById(id);if(!input)return '';
+  return input.dataset.fullPath!==undefined?input.dataset.fullPath:(input.value||'');
+}
 function setupVisionSettings(container){
   const section=document.createElement('details');section.id='visionSettings';section.className='settings-group';
-  section.innerHTML='<summary>Visión · mmproj</summary><label class="chk"><input type="checkbox" id="visionEnabled"> Activar al cargar el modelo</label><div class="vision-path"><input id="visionPath" type="text" placeholder="Proyector mmproj.gguf" aria-label="Archivo mmproj"><button id="browseVision" type="button">Elegir…</button></div><h5 class="block-title">Codificador</h5><div class="vision-path"><input id="visionEncoder" type="text" aria-label="Codificador strata-vision"><button id="browseEncoder" type="button">Elegir…</button></div><p id="visionStatus" role="status"></p><button id="saveVision" type="button">Guardar para próxima carga</button>';
+  section.innerHTML='<summary>Visión · mmproj</summary><label class="chk"><input type="checkbox" id="visionEnabled"> Activar al cargar el modelo</label><div class="vision-path"><input id="visionPath" type="text" readonly placeholder="Proyector mmproj.gguf" aria-label="Archivo mmproj"><button id="browseVision" type="button">Elegir…</button></div><h5 class="block-title">Codificador</h5><div class="vision-path"><input id="visionEncoder" type="text" readonly aria-label="Codificador strata-vision"><button id="browseEncoder" type="button">Elegir…</button></div><p id="visionStatus" role="status"></p>';
   container.append(section);
   HELP.visionConfig=['Visión y mmproj','El mmproj convierte imágenes para el modelo y debe ser compatible con él. Se guarda por modelo. Activarlo se aplica en la próxima carga manual; elegir un archivo no carga nada. El codificador trabaja en CPU cuando adjuntas una imagen.'];
   const help=helpButton('visionConfig');section.querySelector('summary').append(help);help.onclick=event=>{event.preventDefault();event.stopPropagation();if(helpPinned&&helpAnchor===help)hideHelp();else showHelp(help,true);};
-  for(const id of ['visionEnabled','visionPath','visionEncoder'])$('#'+id).addEventListener('input',()=>{visionDirty=true;window.markModelReloadNeeded?.();});
+  for(const id of ['visionEnabled','visionPath','visionEncoder'])$('#'+id).addEventListener('input',()=>{visionDirty=true;window.markModelReloadNeeded?.();$('#visionStatus').textContent=uiText('Se guarda al cargar o aplicar.');});
   for(const [button,kind,input] of [['browseVision','mmproj','visionPath'],['browseEncoder','encoder','visionEncoder']])$('#'+button).onclick=async()=>{
     const model=$('#model').value;$('#'+button).disabled=true;
-    try{const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});if(result.path&&model===$('#model').value){$('#'+input).value=result.path;visionDirty=true;window.markModelReloadNeeded?.();}}
+    try{const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});if(result.path&&model===$('#model').value){setVisionPath(input,result.path);visionDirty=true;window.markModelReloadNeeded?.();$('#visionStatus').textContent=uiText('Se guarda al cargar o aplicar.');}}
     catch(error){$('#visionStatus').textContent=error.message;}finally{$('#'+button).disabled=false;}
-  };
-  $('#saveVision').onclick=async()=>{
-    if(busy||engineBusy)return;const model=$('#model').value;$('#saveVision').disabled=true;
-    try{const result=await requestJSON('/api/models/vision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value})});modelVision[model]=result.vision;visionDirty=false;window.markModelReloadNeeded?.(model);syncVisionSettings();$('#visionStatus').textContent='Guardado por modelo. Se aplicará en la próxima carga manual.';}
-    catch(error){$('#visionStatus').textContent=error.message;}finally{$('#saveVision').disabled=false;}
   };
 }
 function syncVisionSettings(){
@@ -489,9 +496,9 @@ function syncVisionSettings(){
   if(section.dataset.model!==model){visionDirty=false;section.dataset.model=model;}
   if(visionDirty)return;
   const v=modelVision[model]||{};
-  $('#visionEnabled').checked=!!v.enabled;$('#visionPath').value=v.mmproj||'';$('#visionEncoder').value=v.encoder||'';
-  $('#visionEnabled').disabled=false;$('#saveVision').disabled=busy||engineBusy||!model;
-  $('#visionStatus').textContent=!v.encoder_available?'Falta el codificador visual. Puedes guardar el mmproj y seleccionar el codificador cuando lo instales.':'Usa un mmproj compatible con este modelo. Codificación en CPU, bajo demanda; elegir archivos no carga nada. Si el motor no lo admite, lo dirá al cargar.';
+  $('#visionEnabled').checked=!!v.enabled;setVisionPath('visionPath',v.mmproj||'');setVisionPath('visionEncoder',v.encoder||'');
+  $('#visionEnabled').disabled=false;
+  $('#visionStatus').textContent=uiText(!v.encoder_available?'Falta el codificador visual. Puedes guardar el mmproj y seleccionar el codificador cuando lo instales.':'Usa un mmproj compatible con este modelo. Codificación en CPU, bajo demanda; elegir archivos no carga nada. Si el motor no lo admite, lo dirá al cargar.')+' '+uiText('Se guarda al cargar o aplicar.');
 }
 async function syncProjectButton(){
   const request=++projectRequest,chat=currentId;

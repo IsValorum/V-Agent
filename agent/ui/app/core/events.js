@@ -16,7 +16,7 @@ document.addEventListener("keydown", (e) => {
     if (nodes.length >= 2) { e.preventDefault(); jumpTurn(e.key === "ArrowUp" ? -1 : 1); }
   }
 });
-bind("load", "click", loadModel);
+bind("load", "click", ()=>loadModel());
 bind("unload", "click", unloadModel);
 
 const HELP={

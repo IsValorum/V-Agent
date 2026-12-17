@@ -4,6 +4,12 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.21
+
+- **Apply and reload now completes with vision:** the unload that starts the reload was sent without a JSON content type, so the core rejected it with 415 “Se requiere JSON.” and the model never reloaded with the newly saved vision settings. The request now sends JSON like the rest of the core API; after applying, the model reloads with its vision encoder and reads images.
+- **Cargar modelo fixed:** the button passed its click event as the model id, so the core rejected the load as an unknown model. It now loads the selected model normally, saving pending vision/mmproj changes first so the model and vision start together.
+- **Simpler vision panel:** removed the confusing standalone “Guardar para próxima carga” button; settings are saved by **Cargar modelo** or **Aplicar y recargar**. The mmproj and encoder fields now show only the file name (the full path remains in the tooltip), instead of the whole folder path.
+
 ## 1.3.2
 
 Vision settings and browser management release: activating vision before loading works, and the integrated browser gains local files, per-engine incognito and history clearing.

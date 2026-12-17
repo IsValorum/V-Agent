@@ -235,7 +235,7 @@ async function unloadModel() {
 }
 async function savePendingVision(model, values=null) {
   if(!model||!$('#visionSettings'))return null;
-  const edits=values||{enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value};
+  const edits=values||{enabled:$('#visionEnabled').checked,mmproj:visionPathValue('visionPath'),encoder:visionPathValue('visionEncoder')};
   const result=await requestJSON('/api/models/vision',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({model,...edits})
@@ -245,6 +245,7 @@ async function savePendingVision(model, values=null) {
   return result;
 }
 async function loadModel(requestedModel=null) {
+  if(typeof requestedModel!=='string')requestedModel=null;
   if(busy){note('Espera a que termine la respuesta en curso o detenla.');return false;}
   {const reason=await modelActionBlocker();if(reason){note(reason);return false;}}
   const selected=requestedModel||$('#model').value;
@@ -496,7 +497,7 @@ async function applyAndReloadModel() {
   const status = $('#ctxStatus');
   // The user may change the selection while these requests are in flight. Keep the values that
   // belong to the captured model and do not let later UI reads save another model's settings.
-  const visionValues=typeof visionDirty==='boolean'&&visionDirty&&$('#visionSettings')?{enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value}:null;
+  const visionValues=typeof visionDirty==='boolean'&&visionDirty&&$('#visionSettings')?{enabled:$('#visionEnabled').checked,mmproj:visionPathValue('visionPath'),encoder:visionPathValue('visionEncoder')}:null;
   const draftBox=document.getElementById('draftSettings');
   const draftValues=draftBox&&!draftBox.hidden&&$('#draftSource')&&$('#draftTokens')?{source:$('#draftSource').value,tokens:Number($('#draftTokens').value)}:null;
   const tokens=$('#ctxInput')?.valueAsNumber;
@@ -535,7 +536,7 @@ async function applyAndReloadModel() {
     modelStateRevision++;
     setEngineBusy(true);
     try {
-      await requestJSON('/api/unload', {method: 'POST'});
+      await requestJSON('/api/unload', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}', signal: AbortSignal.timeout(130000)});
       setLoadedModel(null);
     } finally {
       modelStateRevision++;

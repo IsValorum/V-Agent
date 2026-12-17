@@ -46288,5 +46288,20 @@
     "th": "ป้อนที่อยู่เว็บหรือพาธไฟล์ที่ถูกต้อง",
     "tr": "Geçerli bir web adresi veya dosya yolu girin.",
     "ar": "أدخل عنوان ويب أو مسار ملف صالحًا."
+  },
+  "Se guarda al cargar o aplicar.": {
+    "en": "Saved when you load or apply.",
+    "pt": "Salvo ao carregar ou aplicar.",
+    "fr": "Enregistré lors du chargement ou de l’application.",
+    "de": "Wird beim Laden oder Anwenden gespeichert.",
+    "ja": "読み込みまたは適用時に保存されます。",
+    "zh": "加载或应用时保存。",
+    "ko": "불러오기 또는 적용 시 저장됩니다.",
+    "hi": "लोड या लागू करने पर सहेजा जाता है।",
+    "id": "Disimpan saat memuat atau menerapkan.",
+    "vi": "Được lưu khi tải hoặc áp dụng.",
+    "th": "บันทึกเมื่อโหลดหรือนำไปใช้",
+    "tr": "Yüklerken veya uygularken kaydedilir.",
+    "ar": "يتم الحفظ عند التحميل أو التطبيق."
   }
 }

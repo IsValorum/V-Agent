@@ -571,7 +571,7 @@ function syncEngineCapabilities(){
   $('#engineSettings').querySelectorAll('input,select,button').forEach(el=>el.disabled=busy||engineBusy);$('#apiOptions')?.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=busy||engineBusy);$('#modelSourceTabs').querySelectorAll('button').forEach(el=>el.disabled=busy||engineBusy);
   window.syncMayaActionButtons?.();
   $('#applyEngine').disabled=busy||engineBusy||!engineFormDirty();if(engineFormDirty())$('#load').disabled=true;
-  if(activeEngine==='llama'&&$('#visionEncoder')){$('#visionEncoder').value=uiText('Integrado en llama.cpp');$('#browseEncoder').hidden=true;}else if($('#browseEncoder'))$('#browseEncoder').hidden=false;
+  if(activeEngine==='llama'&&$('#visionEncoder')){setVisionPath('visionEncoder',uiText('Integrado en llama.cpp'));$('#browseEncoder').hidden=true;}else if($('#browseEncoder'))$('#browseEncoder').hidden=false;
   const add=$('#addModel');if(add){add.hidden=remote;add.textContent=uiText(maya?'Preparar modelo con Maya':'+ Añadir');if(maya)add.disabled=busy||engineBusy||!!loadedModel;}
   const combineBtn=$('#combineModel');if(combineBtn){combineBtn.hidden=remote||maya;combineBtn.disabled=busy||engineBusy;}
   const manageModels=$('#manageApiModels');if(manageModels){manageModels.hidden=!remote;manageModels.disabled=busy||engineBusy;manageModels.textContent=uiText('Administrar modelos API');}
