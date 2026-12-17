@@ -4,9 +4,12 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
-## Unreleased
+## 1.3.2
+
+Vision settings and browser management release: activating vision before loading works, and the integrated browser gains local files, per-engine incognito and history clearing.
 
 - **Vision settings apply reliably:** configuring an mmproj and checking “Activar al cargar el modelo” now also saves the vision settings when using the normal **Cargar modelo** action (not only “Aplicar y recargar”). After a model load, the reload banner now re-enables its button when the engine stops being busy, fixing the case where the banner said there were changes to apply but **Aplicar y recargar** did nothing.
+- **Browser management:** the integrated browser can open local HTML files (the address bar accepts paths and `file:` URLs, and the start screen has **Abrir archivo local**). The model's local-file URLs are constrained by its workspace access policy. Each engine can now keep its own **Incógnito para este motor** setting: its new tabs use a WebView2 InPrivate session and do not enter the history list. The History view has **Borrar historial**, which clears its own list and WebView2's browsing history while preserving cookies and sign-ins. Also fixed the first HTTP page opened after a local file being falsely blocked as third-party by Brave Shields.
 
 ## 1.3.1
 

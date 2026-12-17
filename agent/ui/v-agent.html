@@ -274,7 +274,7 @@ try{
     <button id="browserBack" type="button" title="Atrás" aria-label="Atrás">←</button>
     <button id="browserForward" type="button" title="Adelante" aria-label="Adelante">→</button>
     <button id="browserReload" type="button" title="Recargar" aria-label="Recargar">⟳</button>
-    <input id="browserUrl" type="text" autocomplete="off" spellcheck="false" placeholder="Busca o escribe una URL" aria-label="Dirección web">
+    <input id="browserUrl" type="text" autocomplete="off" spellcheck="false" placeholder="Busca, escribe una URL o una ruta de archivo" aria-label="Dirección web">
     <button id="browserGo" type="button">Abrir</button>
     <button id="browserBookmark" class="icon-btn" type="button" title="Guardar marcador" aria-label="Guardar marcador">☆</button>
   </div>
@@ -288,12 +288,14 @@ try{
         <button id="browserBookmarksCard" type="button"><strong>Marcadores</strong><small>Guardados en este equipo</small></button>
         <button id="browserHistoryCard" type="button"><strong>Historial</strong><small>Páginas visitadas</small></button>
         <button id="browserDownloadsCard" type="button"><strong>Descargas</strong><small>Abre los archivos del sistema</small></button>
+        <button id="browserLocalFile" type="button"><strong>Abrir archivo local</strong><small>HTML, imágenes, PDF y más</small></button>
       </div>
       <div class="browser-recent"><h3>Recientes</h3><div id="browserRecentList"></div></div>
+      <label class="browser-agent-toggle browser-incognito-toggle"><span><strong>Incógnito para este motor</strong><small>Las pestañas nuevas de este motor no se guardan en el historial y usan una sesión privada.</small></span><input type="checkbox" id="browserIncognito"></label>
       <label class="browser-agent-toggle"><span><strong>Uso del navegador</strong><small>Permite que los modelos controlen el navegador integrado</small></span><input type="checkbox" id="browserAgentUse" checked></label>
     </div>
     <div id="browserListView" class="browser-list-view" hidden>
-      <header><strong id="browserListTitle">Historial</strong><button id="browserListClose" class="icon-btn" type="button" aria-label="Cerrar lista">×</button></header>
+      <header><strong id="browserListTitle">Historial</strong><div class="browser-list-head-actions"><button id="browserClearHistory" class="text-btn" type="button" hidden>Borrar historial</button><button id="browserListClose" class="icon-btn" type="button" aria-label="Cerrar lista">×</button></div></header>
       <div id="browserListItems"></div>
     </div>
   </div>

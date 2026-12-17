@@ -25,6 +25,7 @@ fn main() {
             "browser_tab_forward",
             "browser_tab_reload",
             "browser_tab_dom",
+            "browser_clear_history",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

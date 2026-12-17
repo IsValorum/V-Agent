@@ -221,6 +221,27 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
             (Path(tmp)/'one.txt').write_text('x',encoding='utf-8')
             with patch.object(pc_mcp,'_local_json',return_value={'result':{}}),patch.object(pc_mcp,'BROWSER_UPLOAD_MAX_FILES',0):
                 with self.assertRaises(ValueError): pc_mcp._browser_tool({'action':'upload','selector':'x','paths':['one.txt']},policy=AccessPolicy(Path(tmp)))
+    def test_browser_open_accepts_workspace_files_and_blocks_outside_sandbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'workspace'; root.mkdir(); page=root/'mi página.html'; page.write_text('<h1>local</h1>',encoding='utf-8')
+            outside=Path(tmp)/'outside.html'; outside.write_text('<h1>outside</h1>',encoding='utf-8')
+            bodies=[]
+            def fake_local_json(path,body=None,timeout=15):
+                bodies.append(body);return {'result':{'open':True}}
+            policy=AccessPolicy(root)
+            with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+                pc_mcp._browser_tool({'action':'open','url':'mi página.html'},policy=policy)
+                pc_mcp._browser_tool({'action':'navigate','url':page.resolve().as_uri()},full_access=True,policy=policy)
+                pc_mcp._browser_tool({'action':'open','url':'https://example.org/page'},policy=policy)
+            self.assertEqual(bodies[0]['args']['url'],page.resolve().as_uri())
+            self.assertEqual(bodies[1]['args']['url'],page.resolve().as_uri())
+            self.assertEqual(bodies[2]['args']['url'],'https://example.org/page')
+            with self.assertRaises(AccessDenied):
+                pc_mcp._browser_tool({'action':'open','url':str(outside)},policy=policy)
+            with self.assertRaises(ValueError):
+                pc_mcp._browser_tool({'action':'open','url':'./missing.html'},policy=policy)
+            with self.assertRaises(ValueError):
+                pc_mcp._browser_tool({'action':'open','url':'file://server/share/a.html'},policy=policy)
     def test_browser_instructions_are_compact_without_losing_requirements(self):
         text=mcp_prompt.DESCRIPTIONS['pc__browser']
         self.assertLess(len(text),1000)
@@ -231,6 +252,10 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
                        'auto-handled JS dialogs'):
             self.assertIn(phrase,text)
         self.assertEqual(next(t for t in pc_mcp.TOOLS if t['name']=='browser')['description'],text)
+    def test_browser_file_picker_accepts_any_local_file(self):
+        import pick_model_file
+        self.assertEqual(pick_model_file._title('browser'),'Abrir archivo local')
+        self.assertIn(('Todos los archivos','*.*'),pick_model_file._filetypes('browser'))
     def test_autobrowser_open_flags_google_sorry_and_cloudflare_challenge(self):
         for target_url,title,body in [
             ('https://www.google.com/sorry/index?continue=x','https://www.google.com/sorry/index','Our systems have detected unusual traffic from your computer network.'),

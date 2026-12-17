@@ -16,7 +16,8 @@ use serde::Deserialize;
 use tauri::Url;
 use tauri::webview::PlatformWebview;
 use webview2_com::{
-    take_pwstr, Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler,
+    take_pwstr, ClearBrowsingDataCompletedHandler, Microsoft::Web::WebView2::Win32::*,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
 
@@ -200,11 +201,12 @@ fn request_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
 }
 
 fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
-    // A brand-new tab's WebView2 source is still about:blank. Passing that as
-    // the initiator makes EasyList/Brave's localhost third-party rules block the
-    // first real document; for a top-level navigation the destination is its
-    // own first party.
-    let source = if kind == "document" && (source.is_empty() || source.starts_with("about:")) {
+    // A brand-new tab's WebView2 source is still about:blank, and after a local
+    // file it is a file: URL. Passing either as the initiator makes EasyList/
+    // Brave's third-party rules block the next top-level document (seen as a
+    // Shields 403 after opening a local file). A document is its own first party.
+    let http_source = source.starts_with("http://") || source.starts_with("https://");
+    let source = if kind == "document" && (source.is_empty() || !http_source) {
         url
     } else {
         source
@@ -307,6 +309,35 @@ pub fn install(view: &PlatformWebview) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove the integrated browser's WebView2 history without touching cookies, sessions,
+/// cache or the UI's own localStorage.
+pub fn start_clear_browsing_history(
+    view: &PlatformWebview,
+) -> Result<std::sync::mpsc::Receiver<bool>, String> {
+    let controller = view.controller();
+    let webview = unsafe { controller.CoreWebView2() }.map_err(|error| error.to_string())?;
+    let recent = webview
+        .cast::<ICoreWebView2_13>()
+        .map_err(|error| error.to_string())?;
+    let profile = unsafe { recent.Profile() }.map_err(|error| error.to_string())?;
+    let profile = profile
+        .cast::<ICoreWebView2Profile2>()
+        .map_err(|error| error.to_string())?;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        let _ = sender.send(result.is_ok());
+        Ok(())
+    }));
+    unsafe {
+        profile.ClearBrowsingData(
+            COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+            &handler,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(receiver)
+}
+
 /// Page script for this URL: Brave query-parameter cleanup plus the cosmetic
 /// CSS/scriptlets that adblock-rust selects for it.
 pub fn page_script(url: &str) -> Option<String> {
@@ -385,6 +416,7 @@ mod tests {
     fn cold_start_document_is_first_party_but_ads_are_still_blocked() {
         assert!(!blocked("http://127.0.0.1:8787/", "about:blank", "document", "GET"));
         assert!(!blocked("https://example.com/", "about:blank", "document", "GET"));
+        assert!(!blocked("http://127.0.0.1:8788/check", "file:///D:/tmp/page.html", "document", "GET"));
         assert!(blocked(
             "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
             "https://example.com/",

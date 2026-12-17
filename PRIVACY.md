@@ -20,6 +20,11 @@ The integrated browser's Brave Shields engine filters ads, trackers and known te
 filter lists bundled in the application; it does not send browsing data to a V-Agent or Brave server.
 The lists are refreshed when a new V-Agent version is built.
 
+The browser's **Incógnito para este motor** option makes its new tabs use a WebView2 InPrivate session
+and skips the history list. **Borrar historial** in the browser's History view removes that list and
+WebView2's browsing history; cookies and sign-ins are not deleted. Opening local files in the browser
+does not send their contents anywhere by itself.
+
 What V-Agent keeps on disk, and for how long:
 
 | Data | Where | Kept |

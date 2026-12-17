@@ -60,6 +60,8 @@ def remember_selection(kind, path):
 
 
 def _title(kind):
+    if kind == 'browser':
+        return 'Abrir archivo local'
     if kind == 'draft' or kind == 'strata-draft':
         return 'Elegir cabeza MTP o draft'
     if kind == 'shard':
@@ -74,6 +76,8 @@ def _title(kind):
 
 
 def _filetypes(kind):
+    if kind == 'browser':
+        return [('Archivos compatibles', '*.html *.htm *.xhtml *.pdf *.png *.jpg *.jpeg *.gif *.webp *.svg *.txt *.md *.json *.xml *.css *.js *.mjs'), ('Todos los archivos', '*.*')]
     if kind == 'template':
         return [('Plantilla Jinja', '*.jinja *.jinja2')]
     if kind == 'encoder':

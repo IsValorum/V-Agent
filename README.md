@@ -100,6 +100,8 @@ V-Agent keeps the start of every conversation stable so engines and providers do
 
 Each mode keeps its own last tool selection when you switch back and forth: turning a tool off in one mode does not enable it again there, and tools a mode does not allow stay locked. **Restore default tools** in the Tools window resets the current mode to its defaults. The **visible browser** runs in the background when the model uses it: the browser icon in the top bar pulses green, and opening or closing the browser panel never interrupts the model's session. Access (an isolated folder per chat or project, or the whole PC) and approvals (*Ask*, *Confirm changes*, *Automatic*) are chosen separately and enforced by the core, not only by the interface: **Automatic never asks for approval in any mode**, and no mode adds approvals of its own when Automatic is selected.
 
+The integrated browser opens local HTML files through **Abrir archivo local** or a path / `file:` URL in its address bar; local-file URLs used by the model follow the same workspace access policy as its file tools. **Incógnito para este motor** is a per-engine setting: its new tabs use a WebView2 InPrivate session, stay out of the history list, and do not persist their cookies. **Historial → Borrar historial** clears the Recent list and WebView2's browsing history without deleting cookies or sign-ins.
+
 | MCP server | Capabilities |
 |---|---|
 | **`search`** — WebSearch / WebVisit | Live web search (Exa, Brave, Yahoo, Bing, Yandex and DDGS) and a page reader that also extracts PDF, Office, OpenDocument, EPUB, RTF, HTML, XML and CSV documents. |

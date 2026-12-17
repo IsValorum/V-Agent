@@ -149,6 +149,7 @@ function updateControls() {
   // The reload banner's button is disabled while busy; unlike the other controls its state is not
   // derived from updateControls itself, so resync it here after every busy/engineBusy transition.
   window.syncModelReloadBanners?.();
+  window.syncBrowserIncognito?.();
 }
 function updatePreparation(state){
   if(state&&typeof state==='object'){

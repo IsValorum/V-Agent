@@ -162,10 +162,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
     {"name": "sys_info", "description": "Exact CPU, OS, RAM, disks and GPU.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed (user can open it to watch without affecting the session). Use for searches or sites blocking plain HTTP. Actions: open|navigate (url), search (query; google|bing|duckduckgo), snapshot, text, click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. snapshot: page text, selectors, absolute link URLs and recent auto-handled JS dialogs; text: page. Follow links by selector click or opening the full URL, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. fill accepts a select visible label or true/false for checkbox/radio; upload uses selector + paths for file inputs. Agent keeps control until turn end, even while thinking or using other tools; closing panel does not release it. When done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
+    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed (user can open it to watch without affecting the session). Use for searches or sites blocking plain HTTP. Actions: open|navigate (url; local files: workspace policy), search (query; google|bing|duckduckgo), snapshot, text, click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. snapshot: page text, selectors, absolute link URLs and recent auto-handled JS dialogs; text: page. Follow links by selector click or opening the full URL, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. fill accepts a select visible label or true/false for checkbox/radio; upload uses selector + paths for file inputs. Agent keeps control until turn end, even while thinking or using other tools; closing panel does not release it. When done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["open","navigate","search","snapshot","text","click","fill","press","eval","upload","back","forward","reload","close","release"]},
-         "url": {"type": "string", "description": "http or https URL for open/navigate."},
+         "url": {"type": "string", "description": "http(s) URL or local file path/URL for open/navigate, subject to workspace access."},
          "query": {"type": "string", "description": "Search query for action=search (not a URL)."},
          "engine": {"type": "string", "enum": list(BROWSER_SEARCH_ENGINES), "default": BROWSER_DEFAULT_SEARCH_ENGINE,
                     "description": "Search engine for action=search; default google."},
@@ -1275,6 +1275,44 @@ def _browser_upload_files(args, full_access, policy):
     return files
 
 
+def _browser_local_url(value, full_access, policy):
+    """Return a file URL for a local path/file URL after the workspace policy allows it."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return value
+    if text.lower().startswith('file:'):
+        parsed = urllib.parse.urlsplit(text)
+        if parsed.scheme.lower() != 'file' or parsed.netloc not in ('', 'localhost'):
+            raise ValueError('Only local file URLs (file:///...) are allowed for browser open/navigate.')
+        raw = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+        if not raw:
+            raise ValueError('A local file URL needs a file path: file:///C:/path/file.html.')
+        path = policy.path(raw, full_access, 'url')
+    else:
+        if '://' in text:
+            return value
+        explicit = bool(re.match(r'^[A-Za-z]:[\\/]', text) or text.startswith(('\\\\', '/', './', '../', '.\\', '..\\')))
+        bare_filename = ('/' not in text and '\\' not in text and ':' not in text
+                         and bool(re.search(r'\.[A-Za-z0-9]{1,8}$', text)))
+        if not explicit and not bare_filename and '/' not in text and '\\' not in text:
+            return value
+        try:
+            path = policy.path(text, full_access, 'url')
+        except (AccessDenied, ValueError):
+            if explicit:
+                raise
+            return value
+        if not path.is_file():
+            if explicit:
+                raise ValueError(f'Local file not found: {text}.')
+            return value
+    if not path.is_file():
+        raise ValueError(f'Local file not found: {text}.')
+    return path.resolve().as_uri()
+
+
 def _browser_tool(args, full_access=False, policy=None):
     action = args.get('action')
     policy = POLICY if policy is None else policy
@@ -1305,6 +1343,8 @@ def _browser_tool(args, full_access=False, policy=None):
     else:
         payload = {key: args[key] for key in ('url','selector','text','key','script','max_chars')
                    if args.get(key) is not None}
+    if action in ('open', 'navigate') and payload.get('url') is not None:
+        payload['url'] = _browser_local_url(payload['url'], full_access, policy)
     data = _local_json('/api/harness/browser',
                        {'action': action, 'args': payload, 'timeout': max(1, timeout - 5)},
                        timeout=timeout + 5)

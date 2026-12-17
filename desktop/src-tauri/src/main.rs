@@ -180,7 +180,12 @@ fn web_url(value:&str)->Result<Url,String>{
  if text.is_empty(){return Err("Escribe una dirección web.".into());}
  let text=if text.contains("://"){text.to_string()}else{format!("https://{text}")};
  let url=Url::parse(&text).map_err(|_|"Dirección web no válida.".to_string())?;
- if !matches!(url.scheme(),"http"|"https"){return Err("Solo se permiten direcciones http o https.".into());}
+ if url.scheme()=="file"{
+  let path=url.to_file_path().map_err(|_|"Ruta de archivo local no válida.".to_string())?;
+  if !path.exists(){return Err("El archivo o carpeta local no existe.".into());}
+  return Ok(url);
+ }
+ if !matches!(url.scheme(),"http"|"https"){return Err("Solo se permiten direcciones http, https o archivos locales.".into());}
  if app_origin(&url) {
   return Err("La propia interfaz de VAL no se abre dentro del navegador.".into());
  }
@@ -207,7 +212,7 @@ fn set_bounds(view:&Webview,x:f64,y:f64,w:f64,h:f64)->Result<(),String>{
 }
 
 #[tauri::command]
-async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64,visible:Option<bool>)->Result<BrowserState,String>{
+async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64,visible:Option<bool>,incognito:Option<bool>)->Result<BrowserState,String>{
  let _open_guard=BROWSER_TAB_LOCK.lock().unwrap_or_else(|error|error.into_inner());
  if !valid_label(&label){return Err("Identificador de pestaña no válido.".into());}
  if ![x,y,w,h].iter().all(|value|value.is_finite()){return Err("Medidas de navegador no válidas.".into());}
@@ -223,9 +228,10 @@ async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f6
   let tab_label=label.clone();
   let view=window.add_child(
    WebviewBuilder::new(label.clone(),WebviewUrl::External(Url::parse("about:blank").map_err(|error|error.to_string())?))
-    .on_navigation(|url|matches!(url.scheme(),"http"|"https"|"about")&&internal_navigation(url))
+     .incognito(incognito.unwrap_or(false))
+     .on_navigation(|url|matches!(url.scheme(),"http"|"https"|"about"|"file")&&internal_navigation(url))
     .on_new_window(move|url,_features|{
-     if matches!(url.scheme(),"http"|"https")&&internal_navigation(&url){
+      if matches!(url.scheme(),"http"|"https"|"file")&&internal_navigation(&url){
       if let Some(child)=tab(&app_handle,&tab_label){let _=child.navigate(url);}
      }
      tauri::webview::NewWindowResponse::Deny
@@ -275,6 +281,20 @@ fn browser_tab_close(app:AppHandle,label:String)->Result<BrowserState,String>{
 }
 #[tauri::command]
 fn browser_tab_state(app:AppHandle,label:String)->BrowserState{tab_state(&app,&label)}
+#[tauri::command]
+async fn browser_clear_history(app:AppHandle)->Result<(),String>{
+ let view=app.get_webview("main").ok_or("No se encontró la ventana principal.")?;
+ let (sender,receiver)=std::sync::mpsc::sync_channel(1);
+ view.with_webview(move|webview|{
+  let _=sender.send(browser_adblock::start_clear_browsing_history(&webview));
+ }).map_err(|error|error.to_string())?;
+ let completion=receiver.recv_timeout(Duration::from_secs(10)).map_err(|_|"No se pudo iniciar el borrado del historial.".to_string())??;
+ match completion.recv_timeout(Duration::from_secs(25)){
+  Ok(true)=>Ok(()),
+  Ok(false)=>Err("WebView2 could not clear the browsing history.".into()),
+  Err(_)=>Err("Clearing the browsing history timed out.".into()),
+ }
+}
 #[tauri::command]
 fn browser_tab_navigate(app:AppHandle,label:String,url:String,visible:Option<bool>)->Result<BrowserState,String>{
  let view=tab(&app,&label).ok_or("La pestaña del navegador no existe.")?;
@@ -689,7 +709,7 @@ fn main(){
  let setup_child=owned.clone();
  let app=tauri::Builder::default()
  .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(window)=app.get_window("main"){let _=window.show();let _=window.unminimize();let _=window.set_focus();}}))
- .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,set_ui_zoom,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
+ .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,set_ui_zoom,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_clear_history,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
  .setup(move|app|{
   let (width,height)=app.primary_monitor()?.map(|monitor|{
    let area=monitor.work_area();let scale=monitor.scale_factor();
@@ -775,5 +795,16 @@ mod tests {
  fn browser_labels_are_restricted(){
   assert!(valid_label("browser12"));assert!(valid_label("browser-tab_2"));
   for label in ["main","browser/../main","browser 1","x".repeat(65).as_str()] {assert!(!valid_label(label),"{label} should be rejected");}
+ }
+ #[test]
+ fn local_files_are_navigable_but_missing_ones_are_rejected(){
+  let file=std::env::temp_dir().join(format!("v-agent-browser-test-{}.html",std::process::id()));
+  std::fs::write(&file,"<h1>local</h1>").unwrap();
+  let url=Url::from_file_path(&file).unwrap();
+  assert!(web_url(url.as_str()).is_ok());
+  assert!(internal_navigation(&url));
+  let missing=file.with_extension("missing");
+  assert!(web_url(Url::from_file_path(&missing).unwrap().as_str()).is_err());
+  let _=std::fs::remove_file(&file);
  }
 }

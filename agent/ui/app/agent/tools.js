@@ -345,10 +345,11 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     const stateLabel=document.getElementById('browserState');
     const recent=document.getElementById('browserRecentList');
     const agentUse=document.getElementById('browserAgentUse');
+    const incognitoUse=document.getElementById('browserIncognito');
     const agentLock=document.getElementById('browserAgentLock');
     const agentStop=document.getElementById('browserAgentStop');
     const agentClose=document.getElementById('browserAgentClose');
-    const HISTORY_KEY='valBrowserHistoryV1',BOOKMARKS_KEY='valBrowserBookmarksV1',COUNTER_KEY='valBrowserCounterV1',WIDTH_KEY='valBrowserWidthV1';
+    const HISTORY_KEY='valBrowserHistoryV1',BOOKMARKS_KEY='valBrowserBookmarksV1',COUNTER_KEY='valBrowserCounterV1',WIDTH_KEY='valBrowserWidthV1',INCOGNITO_KEY='valBrowserIncognitoEnginesV1';
     const tabs=[];let activeId=null,nextId=1,listMode='',open=false,boundsTimer=0,pollTimer=0,refreshing=false,bridgeActive=false;
     let agentPulseTimer=0;
     let agentControlLocked=false,agentControlStopped=false,stoppedBridgeId='',bridgeCurrent=null;
@@ -422,12 +423,30 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     function read(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
     function write(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{}}
     let history=read(HISTORY_KEY,[]);let bookmarks=read(BOOKMARKS_KEY,[]);
+    let incognitoEngines=read(INCOGNITO_KEY,{});
+    if(!incognitoEngines||typeof incognitoEngines!=='object'||Array.isArray(incognitoEngines))incognitoEngines={};
+    const browserEngine=()=>typeof activeEngine==='string'&&activeEngine?activeEngine:'strata';
+    const incognitoActive=()=>incognitoEngines[browserEngine()]===true;
+    function syncIncognitoToggle(){
+      const box=document.getElementById('browserIncognito');if(box)box.checked=incognitoActive();
+    }
+    window.syncBrowserIncognito=syncIncognitoToggle;
     nextId=Math.max(1,Number(localStorage.getItem(COUNTER_KEY)||1)||1);
     const active=()=>tabs.find(tab=>tab.id===activeId)||null;
     const setState=text=>{stateLabel.textContent=text;};
     const setStatus=text=>{status.textContent=text;};
     function normalUrl(value){
       let text=String(value||'').trim();if(!text)return '';
+      if(/^file:/i.test(text)){
+        try{const url=new URL(text);if(url.protocol==='file:')return url.href;}catch{}
+        return '';
+      }
+      if(/^[a-zA-Z]:[\\/]/.test(text)){
+        try{const url=new URL('file:///'+text.replace(/\\/g,'/'));return url.protocol==='file:'?url.href:'';}catch{return '';}
+      }
+      if(text.startsWith('\\\\')){
+        try{const url=new URL('file:'+text.replace(/\\/g,'/'));return url.protocol==='file:'?url.href:'';}catch{return '';}
+      }
       if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)){
         if(/^(localhost|127\.|\[::1\])(?::\d+)?(?:\/|$)/i.test(text))text='http://'+text;
         // Same default as pc__browser action="search": a query in the omnibox goes to Google.
@@ -490,6 +509,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       tabsBar.replaceChildren();
       for(const tab of tabs){
         const item=document.createElement('div');item.className='browser-tab';item.dataset.tab=tab.id;item.setAttribute('role','tab');item.tabIndex=tab.id===activeId?0:-1;item.setAttribute('aria-selected',String(tab.id===activeId));
+        if(tab.incognito){item.dataset.incognito='true';item.title=uiText('Pestaña incógnita');}
         const title=document.createElement('span');title.className='browser-tab-title';title.textContent=tab.title||hostOf(tab.url)||'Nueva pestaña';
         const close=document.createElement('button');close.type='button';close.className='browser-tab-close';close.setAttribute('aria-label','Cerrar pestaña');close.textContent='×';
         close.onclick=event=>{event.stopPropagation();closeTab(tab.id);};
@@ -522,6 +542,13 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
         button.append(title,small);button.onclick=()=>navigateTab(active(),entry.url);recent.append(button);
       }
     }
+    function showList(kind){
+      listMode=kind;start.hidden=true;listView.hidden=false;
+      document.getElementById('browserListTitle').textContent=kind==='bookmarks'?'Marcadores':kind==='history'?'Historial':'Descargas';
+      document.getElementById('browserClearHistory').hidden=kind!=='history';
+      renderListItems();
+      const tab=active();if(tab&&tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
+    }
     function renderListItems(){
       const items=document.getElementById('browserListItems');items.replaceChildren();
       if(listMode==='downloads'){
@@ -539,13 +566,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     }
     function showStart(){
       start.hidden=false;listView.hidden=true;listMode='';
+      syncIncognitoToggle();
       renderRecent();
-    }
-    function showList(kind){
-      listMode=kind;start.hidden=true;listView.hidden=false;
-      document.getElementById('browserListTitle').textContent=kind==='bookmarks'?'Marcadores':kind==='history'?'Historial':'Descargas';
-      renderListItems();
-      const tab=active();if(tab&&tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
     }
     function hideList(){
       listView.hidden=true;listMode='';
@@ -553,8 +575,26 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       if(tab&&tab.view){start.hidden=true;tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});}
       else showStart();
     }
+    async function clearBrowserHistory(){
+      if(!await valConfirm({title:'¿Borrar el historial del navegador?',message:'Se borrarán las páginas de Recientes y el historial del navegador. Las cookies y los inicios de sesión se conservarán.',confirm:'Borrar historial',cancel:'Cancelar',danger:true}))return;
+      const button=document.getElementById('browserClearHistory');button.disabled=true;
+      try{
+        await tauri('browser_clear_history',{});
+        history=[];write(HISTORY_KEY,history);
+        for(const tab of tabs)if(tab.view&&!tab.incognito)tab.skipHistory=true;
+        renderListItems();renderRecent();setStatus(uiText('Historial borrado.'));
+      }catch(error){setStatus(uiText('No se pudo borrar el historial:')+' '+String(error&&error.message||error));}
+      finally{button.disabled=false;}
+    }
+    async function openLocalFile(){
+      try{
+        const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'browser'}),signal:AbortSignal.timeout(310000)});
+        if(!result||!result.path)return;
+        const tab=newTab('',false);await navigateTab(tab,result.path);
+      }catch(error){setStatus(String(error&&error.message||error));}
+    }
     function newTab(url='',background=false){
-      const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false};
+      const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false,incognito:incognitoActive()};
       nextId+=1;localStorage.setItem(COUNTER_KEY,String(nextId));tabs.push(tab);activeId=tab.id;
       renderTabs();renderInput();
       if(url)navigateTab(tab,url,background?true:false);else if(!background){activateTab(tab.id);showStart();}
@@ -605,13 +645,14 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
           const url=String(value.value.url||tab.url);const title=String(value.value.title||hostOf(url));
           tab.url=url;tab.title=title;
           if(tab.id===activeId)renderInput();
-          renderTabs();record(url,title);
+          renderTabs();record(url,title,tab);
           if(agentControlLocked)guardPage(tab,true);
         }
       }catch{}finally{refreshing=false;}
     }
-    function record(url,title){
+    function record(url,title,tab=null){
       if(!url||!/^https?:/i.test(url))return;
+      if(tab&&(tab.incognito||tab.skipHistory))return;
       history=[{url,title:title||hostOf(url),ts:Date.now()},...history.filter(entry=>entry.url!==url)].slice(0,60);
       write(HISTORY_KEY,history);
       renderRecent();
@@ -624,9 +665,10 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     }
     async function navigateTab(tab,value,background=false){
       const url=normalUrl(value);
-      if(!url){if(!background)setStatus('Escribe una dirección http o https válida.');return false;}
+      if(!url){if(!background)setStatus('Escribe una dirección web o una ruta de archivo válida.');return false;}
       if(!background&&!open)openDock();
       tab=tab||active()||newTab('',background);
+      tab.skipHistory=false;
       activeId=tab.id;listMode='';tab.url=url;tab.title=hostOf(url);
       renderTabs();renderInput();
       if(open){start.hidden=true;listView.hidden=true;setStatus('Cargando '+hostOf(url)+'…');}
@@ -635,8 +677,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       const show=open;
       try{
         if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
-        else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show});tab.view=true;}
-        await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);record(tab.url,tab.title);
+        else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show,incognito:!!tab.incognito});tab.view=true;}
+        await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);record(tab.url,tab.title,tab);
         if(open){setStatus('');setState(agentControlLocked?'Agente':'Abierta');syncBounds();}
         return true;
       }catch(error){
@@ -649,6 +691,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     function navigateActive(value){const tab=active()||newTab();navigateTab(tab,value);}
     async function historyAction(kind){
       const tab=active();if(!tab||!tab.view)return;
+      tab.skipHistory=false;
       try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
     }
     function openDock(){
@@ -704,6 +747,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     document.getElementById('browserBookmarksCard').onclick=()=>showList('bookmarks');
     document.getElementById('browserHistoryCard').onclick=()=>showList('history');
     document.getElementById('browserDownloadsCard').onclick=()=>showList('downloads');
+    document.getElementById('browserLocalFile').onclick=openLocalFile;
+    document.getElementById('browserClearHistory').onclick=clearBrowserHistory;
     document.getElementById('browserListClose').onclick=hideList;
     urlInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();navigateActive(urlInput.value);}});
     agentUse.checked=typeof S!=='undefined'&&!!S.functions?.browser;
@@ -714,6 +759,13 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       setStatus(agentUse.checked?'El agente puede usar este navegador.':'El agente no puede usar este navegador.');
     };
     document.getElementById('f_browser')?.addEventListener('change',()=>{agentUse.checked=!!S.functions.browser;});
+    incognitoUse.checked=incognitoActive();
+    incognitoUse.onchange=()=>{
+      incognitoEngines[browserEngine()]=incognitoUse.checked;
+      write(INCOGNITO_KEY,incognitoEngines);
+      if(incognitoUse.checked)newTab('',false);
+      syncIncognitoToggle();
+    };
     const resize=document.getElementById('browserDockResize');
     resize.addEventListener('pointerdown',event=>{
       if(event.button!==0)return;event.preventDefault();
@@ -746,7 +798,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
           if(!agentControlLocked)setAgentControl(true);
           if(action==='open'||action==='navigate'){
             if(open)setState('Agente');
-            const tab=active()||newTab('',true);
+            let tab=active();
+            if(!tab||!!tab.incognito!==incognitoActive())tab=newTab('',true);
             const ok=await navigateTab(tab,String(args.url||''),true);
             if(!ok)throw new Error(status.textContent||'No se pudo abrir la página.');
             result={open:true,url:tab.url};
