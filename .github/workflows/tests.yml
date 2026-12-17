@@ -68,6 +68,10 @@ jobs:
       - name: Build the interface (agent/ui → agent/ui/dist)
         run: python scripts/build-ui.py
 
+      - name: Provide the core resource directory expected by tauri-build
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path dist-release/core | Out-Null
+
       - name: Desktop check and tests (Rust)
         run: |
           cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml

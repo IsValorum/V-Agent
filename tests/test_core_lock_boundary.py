@@ -35,7 +35,7 @@ class CoreLockBoundaryTests(unittest.TestCase):
 
     def test_protected_places_lists_the_whole_runtime_tree(self):
         names = {path.relative_to(ROOT).as_posix() for path, folder in core_lock.protected_places()
-                 if not folder and str(path).lower().startswith(str(ROOT).lower())}
+                 if not folder and path.is_relative_to(ROOT)}
         self.assertTrue(set(core_lock.CORE_FILES) <= names)
 
 
