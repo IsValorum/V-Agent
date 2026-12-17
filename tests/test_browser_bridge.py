@@ -49,5 +49,24 @@ class BrowserBridgeTests(unittest.TestCase):
         worker=threading.Thread(target=call);worker.start()
         time.sleep(0.05);self.bridge.close();worker.join(2)
         self.assertIn('cerró',result.get('error',''))
+    def test_user_stop_cancels_all_waiters_with_a_model_message(self):
+        results=[];lock=threading.Lock()
+        def call(action):
+            try:self.bridge.request(action,{},5)
+            except Exception as error:
+                with lock:results.append(str(error))
+        workers=[threading.Thread(target=call,args=('snapshot',)),threading.Thread(target=call,args=('click',))]
+        for worker in workers:worker.start()
+        for _ in range(100):
+            with self.bridge.lock:
+                if len(self.bridge.pending)==2:break
+            time.sleep(.01)
+        self.assertEqual(self.bridge.stop_for_user(),2)
+        for worker in workers:worker.join(2)
+        self.assertEqual(len(results),2)
+        for message in results:
+            self.assertIn('The user stopped',message)
+            self.assertIn('Do not retry browser actions',message)
+        self.assertEqual(self.bridge.stop_for_user(),0)
 
 if __name__=='__main__':unittest.main()

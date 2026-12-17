@@ -53,11 +53,15 @@ def app_release(previous, installer):
     releases = json.loads(updates._get('https://api.github.com/repos/%s/releases?per_page=30' % updates.repository, 2**21))
     apps = [r for r in releases if not r.get('draft') and not r.get('prerelease')
             and not str(r.get('tag_name', '')).startswith('components-')]
-    release = max(apps, key=lambda r: app_updates.parse_version(str(r['tag_name']).lstrip('vV')))
+    def number(release):
+        try:
+            return app_updates.parse_version(str(release.get('tag_name', '')).lstrip('vV'))
+        except ValueError:
+            return (-1, -1, -1)
+    release = max(apps, key=number)
     if previous is None:                              # the release before the latest: what an installed copy runs now
         older = [r for r in apps if r is not release]
-        previous = str(max(older, key=lambda r: app_updates.parse_version(
-            str(r['tag_name']).lstrip('vV')))['tag_name']).lstrip('vV') if older else '0.0.0'
+        previous = str(max(older, key=number)['tag_name']).lstrip('vV') if older else '0.0.0'
     assets = {a['name']: a for a in release.get('assets') or []}
     check(f"latest app release {release['tag_name']} has a signed manifest",
           app_updates.MANIFEST in assets and app_updates.MANIFEST + '.sig' in assets, sorted(assets))

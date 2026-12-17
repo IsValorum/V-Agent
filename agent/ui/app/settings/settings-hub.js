@@ -36,7 +36,7 @@ function setupSettingsHub(){
   smoothCheck.onchange=()=>{try{localStorage.setItem('valSmoothStream',smoothCheck.checked?'1':'0');}catch{}};
   // Continuous learning: S.learning, sent as "learning" in /api/chat (off by default; enabled only by choice).
   const learningCheck=general.querySelector('#autoLearning');
-  if(learningCheck){const learningAllowed=modeAllowsFunc('learning');learningCheck.checked=S.learning===true&&learningAllowed;learningCheck.disabled=!learningAllowed;learningCheck.onchange=()=>{S.learning=learningCheck.checked;saveSettings();const other=document.getElementById('f_learning');if(other)other.checked=S.learning&&learningAllowed;};}
+  if(learningCheck){const learningAllowed=modeAllowsFunc('learning');learningCheck.checked=effectiveFunc('learning');learningCheck.disabled=!learningAllowed||!extrasAccessReady();learningCheck.onchange=()=>{S.learning=learningCheck.checked;saveSettings();const other=document.getElementById('f_learning');if(other)other.checked=effectiveFunc('learning');};}
   async function loadGlobalInstructions(){
     try{
       const q=currentId&&!temporaryChat?'?conversation_id='+encodeURIComponent(currentId):'';
@@ -115,21 +115,25 @@ function setupSettingsHub(){
     catch(error){memoryList.replaceChildren();const p=document.createElement('p');p.className='mini';p.textContent=uiText(error?.message||'No se pudo cargar la memoria.');memoryList.append(p);}
   }
   window.loadMemory=loadMemory;
+  let memoryAddBusy=false;
   general.querySelector('#addMemory')?.addEventListener('click',async()=>{
+    if(memoryAddBusy)return;
     const text=memoryText.value.trim();
     if(!text){memoryText.focus();return;}
+    memoryAddBusy=true;const addButton=general.querySelector('#addMemory');if(addButton)addButton.disabled=true;
     try{
       await memoryAction({action:'add',target:memoryTarget.value,text});
       memoryText.value='';memoryAddState.textContent=uiText('Guardado en este equipo');
     }catch(error){memoryAddState.textContent=uiText(error?.message||'No se pudo guardar la memoria.');}
+    finally{memoryAddBusy=false;if(addButton)addButton.disabled=false;}
   });
   deleteAllMemory?.addEventListener('click',()=>armDelete(deleteAllMemory,async()=>{
     try{await memoryAction({action:'delete_all'});memoryDeleteState.textContent=uiText('Borrado.');}
     catch(error){memoryDeleteState.textContent=uiText(error?.message||'Error');}
   }));
-  const guideLink=general.querySelector('#userGuide');if(guideLink)guideLink.onclick=event=>{const invoke=window.__TAURI__?.core?.invoke;if(!invoke)return;event.preventDefault();invoke('open_guide').catch(()=>window.open('/guide.html','_blank','noopener'));};
+  const guideLink=general.querySelector('#userGuide');if(guideLink)guideLink.onclick=event=>{const invoke=window.VALDesktop?.invoke;if(!invoke)return;event.preventDefault();invoke('open_guide').catch(()=>window.open('/guide.html','_blank','noopener'));};
   const uninstall=document.createElement('div');uninstall.className='settings-data';uninstall.innerHTML='<h4>Desinstalar V-Agent</h4><p class="mini">Se abrirá el desinstalador y se cerrará V-Agent. Puedes elegir si conservar tus datos.</p><button id="openUninstaller" type="button">Abrir desinstalador</button>';general.append(uninstall);
-  uninstall.querySelector('button').onclick=async()=>{try{if(busy||engineBusy||preparationState?.active){note('Detén la operación actual antes de desinstalar.');return;}const invoke=window.__TAURI__?.core?.invoke;if(!invoke){note('Disponible en la aplicación de escritorio.');return;}await flushSessionSaves();await invoke('open_uninstaller');await window.__TAURI__.window.getCurrentWindow().close();}catch(error){note(String(error));}};
+  uninstall.querySelector('button').onclick=async()=>{try{if(busy||engineBusy||preparationState?.active){note('Detén la operación actual antes de desinstalar.');return;}const invoke=window.VALDesktop?.invoke;if(!invoke){note('Disponible en la aplicación de escritorio.');return;}await flushSessionSaves();await invoke('open_uninstaller');await window.VALDesktop.getCurrentWindow().close();}catch(error){note(String(error));}};
   const chat=document.createElement('section');chat.id='settings-chat';chat.className='settings-page';chat.innerHTML='<h3>Cuadro de mensaje</h3>';chat.append(layout);
   const visualLayout=layout.querySelector('details');if(visualLayout){visualLayout.open=false;appearance.append(visualLayout);}
   const system=document.createElement('section');system.id='settings-system';system.className='settings-page';
@@ -183,7 +187,7 @@ function setupSettingsHub(){
   window.loadSkills=loadSkills;
   skillsBox.querySelector('#openSkillsFolder').onclick=async()=>{
     try{
-      const invoke=window.__TAURI__?.core?.invoke;
+      const invoke=window.VALDesktop?.invoke;
       if(invoke)await invoke('open_engine_folder',{folder:'skills'});
       else await requestJSON('/api/harness/skills',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open-folder'})});
     }catch(error){note(String(error?.message||error));}
@@ -377,7 +381,7 @@ function setupSettingsHub(){
   $('#controls-tools').prepend(configureMCPs);
   $('#controls-tools').removeAttribute('data-controls-pane');$('#controls-tools').hidden=false;
   $('#toolsHost').append($('#controls-tools'));
-  $('#openToolsWindow').onclick=()=>window.VALWindows?.open('tools');
+  $('#openToolsWindow').onclick=()=>{if(agentModeKey()==='text'){note(uiText('Modo Chat: sin carpeta de trabajo, permisos ni otras herramientas.'));return;}window.VALWindows?.open('tools');};
   setupComposerMenu();setupAgentControls();setupAgentProfilesAndUpdates();organizeExecutionSettings();selectSettingsCategory('general');
 }
 function selectSettingsCategory(category){

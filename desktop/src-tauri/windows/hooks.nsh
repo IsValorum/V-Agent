@@ -37,6 +37,9 @@ FunctionEnd
 ; locked), then remove the layout of 1.1.15 and earlier (core\strata-core.exe and core\_internal\, ~0.5 GB),
 ; which the new one (core\v-agent-core.exe and core\lib\) would otherwise leave behind on an update.
 !macro NSIS_HOOK_PREINSTALL
+  ; MUI_GUIINIT does not run in silent installs: keep the same default there and retarget SetOutPath.
+  Call VAgentDefaultFolder
+  SetOutPath $INSTDIR
   ; Only V-Agent's own core\ folder: the install folder may be one the user picked that other programs share
   ; (stopping everything under it closed them). The window itself is closed by the installer's own check.
   !insertmacro VAGENT_STOP_PROCESSES_IN "$INSTDIR\core"
@@ -57,11 +60,17 @@ FunctionEnd
 ; unless the user ticks "Delete the application data" in the uninstaller.
 !macro NSIS_HOOK_POSTUNINSTALL
   Delete "$INSTDIR\install-language.txt"
+  ${If} $UpdateMode <> 1
+    ; Do not let a reinstall inherit the previous install folder: Tauri reads this default value before our hook.
+    DeleteRegValue HKCU "Software\V-Agent\V-Agent" ""
+    DeleteRegKey /ifempty HKCU "Software\V-Agent\V-Agent"
+  ${EndIf}
   ; Anything the core wrote next to itself after installing (caches, a file a scanner held a moment longer):
   ; core\ is V-Agent's own folder, so it goes whole. The install folder itself is removed only when empty.
   RMDir /r "$INSTDIR\core"
   RMDir "$INSTDIR"
   ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
     ; A loaded engine (llama.cpp, Strata…) runs from the data folder and would keep its files locked.
     !insertmacro VAGENT_STOP_PROCESSES_IN "$LOCALAPPDATA\V-Agent-Data"
     RMDir /r "$LOCALAPPDATA\V-Agent-Data"

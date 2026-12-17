@@ -6,8 +6,14 @@ import secrets
 
 
 def _target(record):
-    args = record.get("args") or {}
+    if not isinstance(record, dict):
+        return ""
+    args = record.get("args")
+    if not isinstance(args, dict):
+        args = {}
     path = args.get("path") or args.get("destination") or args.get("destino") or record.get("file_path") or ""
+    if not isinstance(path, str):
+        return ""
     if not path:
         return ""
     name = Path(str(path).replace("\\", "/")).name
@@ -28,6 +34,8 @@ def _discard_disk_target(workspace, target):
         try:
             snapshot = json.loads(snap_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            continue
+        if not isinstance(snapshot, dict):
             continue
         if snapshot.get("name") in RECOVERABLE and _target(snapshot) == target:
             for copy in folder.glob(snap_path.stem + "-*"):
@@ -66,11 +74,19 @@ def prune_finished(workspace):
             snapshot = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(snapshot, dict):
+            continue
         finished = snapshot.get("status") == "completed" and snapshot.get("ok") is not False
         if finished or snapshot.get("name") not in RECOVERABLE:
             for copy in folder.glob(path.stem + "-*"):
-                copy.unlink(missing_ok=True)
-            path.unlink(missing_ok=True)
+                try:
+                    copy.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class DraftStore:

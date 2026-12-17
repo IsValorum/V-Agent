@@ -33,12 +33,15 @@ SCENES = [
 ]
 # Smaller than this is a blinking caret or a number redrawn with the same value: not visible.
 TINY = 10
+# A 1-level flicker in a handful of pixels is capture noise, not a repaint a person can see.
+PIXEL = 8
 
 
 async def probe(url, idle, out):
     from PIL import Image, ImageChops
     out.mkdir(parents=True, exist_ok=True)
     noisy = []
+    unmeasured = []
     async with Browser() as browser:
         await browser.open(url)
         for name, script in SCENES:
@@ -50,10 +53,16 @@ async def probe(url, idle, out):
             await asyncio.sleep(idle)
             await browser.call('Page.stopScreencast')
             await asyncio.sleep(.3)
+            if not browser.frames:
+                print(f'{name}: no screencast frames received — the scene was not measured')
+                unmeasured.append(name)
+                continue
             images = [(t, Image.open(io.BytesIO(base64.b64decode(d))).convert('RGB')) for t, d in browser.frames]
             changes = []
             for (_, before), (when, after) in zip(images, images[1:]):
-                box = ImageChops.difference(before, after).getbbox()
+                r, g, b = ImageChops.difference(before, after).split()
+                strongest = ImageChops.lighter(ImageChops.lighter(r, g), b)
+                box = strongest.point(lambda v: 255 if v >= PIXEL else 0).getbbox()
                 if box and (box[2] - box[0] >= TINY or box[3] - box[1] >= TINY) and (box[2] - box[0]) * (box[3] - box[1]) >= TINY * TINY:
                     changes.append((round(when - images[0][0], 2), box, before, after))
             print(f'{name}: {len(images)} frames in {idle:g} s idle, {len(changes)} visible changes (caret and same-value redraws ignored)')
@@ -66,7 +75,9 @@ async def probe(url, idle, out):
                 if len(changes) > 1:
                     noisy.append(name)
     print('Windows repainting while idle:', noisy or 'none')
-    return 1 if noisy else 0
+    if unmeasured:
+        print('Scenes that could not be measured:', ', '.join(unmeasured))
+    return 1 if noisy or unmeasured else 0
 
 
 def main():

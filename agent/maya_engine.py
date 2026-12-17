@@ -824,10 +824,15 @@ def start_build(maya_root, backend: str = 'auto', model: str = '', options=None)
                     error = 'Maya no dejó un modelo configurado. Revisa maya-setup.log.'
                 else:
                     (root / '.v-agent-maya-needs-setup').unlink(missing_ok=True)
-        except OSError as exc:
-            with log_target.open('ab') as log:
-                log.write(str(exc).encode('utf8', errors='replace'))
+        except Exception as exc:
+            # Record the failure before touching the log: the log itself may be what could not be
+            # written, and that must not turn a failed preparation into a reported success.
             error = 'No se pudo preparar el modelo de Maya. Revisa el registro.'
+            try:
+                with log_target.open('ab') as log:
+                    log.write((str(exc) + '\n').encode('utf8', errors='replace'))
+            except OSError:
+                pass
         finally:
             with _BUILD_LOCK:
                 cancelled = _BUILD_STATE['cancelled']
@@ -837,7 +842,14 @@ def start_build(maya_root, backend: str = 'auto', model: str = '', options=None)
                 _BUILD_STATE.update(building=False, operation=operation,
                                     error='' if cancelled else error, exit_code=code)
 
-    threading.Thread(target=prepare, name='maya-setup', daemon=True).start()
+    thread = threading.Thread(target=prepare, name='maya-setup', daemon=True)
+    try:
+        thread.start()
+    except Exception as exc:
+        with _BUILD_LOCK:
+            _BUILD_STATE.update(building=False, operation='No se pudo preparar el modelo de Maya. Revisa el registro.',
+                                 error=str(exc)[:300], exit_code=None)
+        raise
     return build_status()
 
 
@@ -1269,7 +1281,7 @@ def list_configs(root: Path | None) -> list[dict]:
         seen.add(key)
         try:
             info = describe_config(file.resolve())
-        except (ValueError, TypeError, OSError):
+        except Exception:
             continue
         identifier = 'maya--' + hashlib.sha1(key.encode('utf-8'), usedforsecurity=False).hexdigest()[:12]
         info['id'] = identifier

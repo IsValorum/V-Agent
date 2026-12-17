@@ -77,8 +77,8 @@ window.VALPalette=(()=>{
     try{await queue;}catch{}
     try{if(typeof flushThemeSave==='function')await flushThemeSave();}catch{}
     try{if(typeof flushSessionSaves==='function')await flushSessionSaves();}catch{}
-    if(window.__TAURI__?.core?.invoke){
-      try{await window.__TAURI__.core.invoke('restart_app');return;}catch(error){console.warn('Restart:',error);}
+    if(window.VALDesktop?.invoke){
+      try{await window.VALDesktop.invoke('restart_app');return;}catch(error){console.warn('Restart:',error);}
     }
     if(typeof location!=='undefined'&&typeof location.reload==='function')location.reload();
   }
@@ -148,7 +148,7 @@ window.VALPalette=(()=>{
         const wrap=document.createElement('div');wrap.className='palette-choice';
         const reset=document.createElement('button');reset.type='button';reset.className='palette-reset';reset.textContent='↻';
         reset.setAttribute('aria-label',uiText('Restaurar paleta')+' '+uiText(item.name));reset.title=uiText('Restaurar paleta')+' '+uiText(item.name);
-        reset.onclick=()=>resetPalette(id);
+        reset.onclick=async()=>{if(!await valConfirm({title:'Restaurar paleta',confirm:'Restaurar paleta',danger:true}))return;resetPalette(id);};
         wrap.append(button,reset);groupGrid.append(wrap);
         const opt=new Option(uiText(item.name),id);opt.dataset.i18nOption=item.name;optGroup.append(opt);
       }
@@ -173,5 +173,5 @@ window.VALPalette=(()=>{
     }
     window.VALI18n?.observe(section);apply(uiPreferences.decoration||{});
   }
-  return {setup,apply,choose,resetPalette,normalize,tone,palettes,refreshTheme:()=>apply(current)};
+  return {setup,apply,choose,resetPalette,normalize,tone,palettes,refreshTheme:()=>apply(current),resetBootBaseline:()=>{bootIconAtStart=null;}};
 })();

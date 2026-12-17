@@ -13,7 +13,7 @@ import urllib.request
 import urllib.parse
 import uuid
 from remote_protocols import (
-    model_info,positive_int,claude_payload,ClaudeStream,openai_payload,normalize_orphan_tool_messages,
+    model_info,positive_int,usage_cached_tokens,claude_payload,ClaudeStream,openai_payload,normalize_orphan_tool_messages,
     COMPACT_INSTRUCTIONS,clean_compaction_summary,compact_chunks,compact_transcript,openai_responses_compact_payload,extract_responses_compact_summary,
     DEFAULT_ANTHROPIC_VERSION,PROVIDER_PRESETS,AUTH_MODES,default_user_agent,infer_provider_preset,opencode_inference_url,
     parse_extra_headers,append_api_version_query,build_provider_headers,
@@ -51,9 +51,7 @@ def measured_timings(usage, sent, first, end):
     """`timings` for a provider (API) that reports only token counts: the provider's own counts, and the
     output speed as received here (its tokens over the time they took to arrive). No reading speed: the
     wait before the first token is network, queue and reading together, not a reading speed."""
-    details = usage.get('prompt_tokens_details') or {}
-    cached = details.get('cached_tokens') if isinstance(details, dict) else 0
-    cached = cached if isinstance(cached, int) and cached >= 0 else 0
+    cached = usage_cached_tokens(usage)
     prompt = usage.get('prompt_tokens') or 0
     completion = usage.get('completion_tokens') or 0
     new = max(0, prompt - cached)
@@ -155,6 +153,8 @@ class EngineManager:
         except (OSError, ValueError):
             self.settings={'active':'llama','llama':{'variant':self.recommended_variant(),'gpu_layers':'auto'},'api':{}}
         self.kind=self.settings.get('active','strata');self.process=None;self.loaded=None;self.online=False
+        if self.kind!='api':self.settings['last_local']=self.kind
+        elif self.settings.get('last_local') not in ('strata','rust','llama','maya'):self.settings['last_local']='strata'
         self.last_usage={};self.live=False;self.last_timing={};self.lock=threading.RLock();self.remote_models=[];self.completed_requests=0
         self.cache_sessions=prompt_cache.PromptCacheSessionTracker()
         self.on_live=None
@@ -241,7 +241,7 @@ class EngineManager:
                     'extra_headers':self.read_extra_headers(cid,cfg.get('extra_headers')),
                     'has_key':self.credential_file(cid).exists()}
         remote=public(self.settings.get('api',{}))
-        return {'product':'V-Agent','version':__import__('app_updates').VERSION,'active':self.kind,'strata':self.settings.get('strata',{'variant':'official','executable':'','custom_build':{}}),'rust':self.settings.get('rust',{'variant':'official','executable':'','custom_build':{}}),'llama':self.settings.get('llama',{}),'maya':self.settings.get('maya',{'root':'','backend':'auto'}),'api':remote,
+        return {'product':'V-Agent','version':__import__('app_updates').VERSION,'active':self.kind,'last_local':self.settings.get('last_local') or ('strata' if self.kind=='api' else self.kind),'strata':self.settings.get('strata',{'variant':'official','executable':'','custom_build':{}}),'rust':self.settings.get('rust',{'variant':'official','executable':'','custom_build':{}}),'llama':self.settings.get('llama',{}),'maya':self.settings.get('maya',{'root':'','backend':'auto'}),'api':remote,
                 'data_dir':str(DATA_ROOT),'models':self.remote_models,'loaded_model':self.loaded,'online':self.online,
                 'builds':self.builds(),'connections':[public(cfg) for cfg in self.settings.get('connections',{}).values()],
                 'engines':[{'id':'strata','name':'Strata'},{'id':'rust','name':'Strata Rust'},{'id':'llama','name':'llama.cpp'},{'id':'maya','name':'Project Maya'},{'id':'api','name':'API compatible'}],'installed_engines':self.installed_engines(),'recommended_variant':self.recommended_variant()}
@@ -336,6 +336,8 @@ class EngineManager:
             self.online=bool(self.remote_models and cfg.get('base_url'))
             selected=cfg.get('selected_model')
             self.loaded=selected if self.online and selected in {self.remote_identifier(m) for m in self.remote_models} else None
+        if kind!='api':self.settings['last_local']=kind
+        elif self.kind!='api':self.settings['last_local']=self.kind
         self.settings['active']=kind;self.kind=kind;self.save();return self.snapshot()
 
     def base(self):
@@ -437,10 +439,33 @@ class EngineManager:
         value=positive_int(context)
         if context not in (None,'',0) and not value:raise ValueError('El contexto debe ser un número positivo de tokens.')
         cfg=self.settings['api'];overrides=cfg.setdefault('model_overrides',{})
-        if value:overrides[model['id']]={'context':value}
+        entry=dict(overrides.get(model['id'],{})) if isinstance(overrides.get(model['id'],{}),dict) else {}
+        if value:entry['context']=value
+        else:entry.pop('context',None)
+        if entry:overrides[model['id']]=entry
         else:overrides.pop(model['id'],None)
         # Refresh metadata on next connection; a manual override is immediately effective.
-        model['context']=value or model.get('reported_context');model['context_source']='manual' if value else 'unknown'
+        model['context']=value or model.get('reported_context');model['context_source']='manual' if value else ('provider' if model.get('reported_context') else 'unknown')
+        cfg['models']=self.remote_models
+        if cfg.get('id'):self.settings.setdefault('connections',{})[cfg['id']]=dict(cfg)
+        self.save()
+        return model
+
+    def remote_vision(self,model_id,mode):
+        """Per-model image preference: auto honours the provider's capability, on/off overrides it."""
+        model=next((m for m in self.remote_models if self.remote_identifier(m)==model_id),None)
+        if not model:raise ValueError('Selecciona un modelo de la conexión actual.')
+        if mode not in ('auto','on','off'):raise ValueError('La preferencia de imágenes debe ser automática, sí o no.')
+        cfg=self.settings['api'];overrides=cfg.setdefault('model_overrides',{})
+        entry=dict(overrides.get(model['id'],{})) if isinstance(overrides.get(model['id'],{}),dict) else {}
+        if mode=='auto':entry.pop('vision',None)
+        else:entry['vision']=mode
+        if entry:overrides[model['id']]=entry
+        else:overrides.pop(model['id'],None)
+        reported=model.get('vision_reported') if isinstance(model.get('vision_reported'),bool) else None
+        model['vision_reported']=reported;model['vision_mode']=mode
+        model['vision']=True if mode=='on' else False if mode=='off' else reported is not False
+        model['vision_source']='manual' if mode!='auto' else ('provider' if reported is not None else 'default')
         cfg['models']=self.remote_models
         if cfg.get('id'):self.settings.setdefault('connections',{})[cfg['id']]=dict(cfg)
         self.save()
@@ -578,7 +603,10 @@ class EngineManager:
                 process.wait(timeout=10)
             except (OSError, subprocess.TimeoutExpired):
                 # taskkill or the exit itself hung: stop the process directly rather than fail the unload.
-                process.kill()
+                try:process.kill()
+                except OSError:pass
+                try:process.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):pass
         config = getattr(self, '_maya_run_config', None)
         if config:
             config.unlink(missing_ok=True)
@@ -823,6 +851,11 @@ class EngineManager:
         if body.get('max_tokens')==0:body.pop('max_tokens')
         auto_max=False
         remote=(self.selected_remote() or {}) if self.kind=='api' else {}
+        if self.kind=='api' and remote.get('vision') is False:
+            for message in body.get('messages') or []:
+                content=message.get('content') if isinstance(message,dict) else None
+                if isinstance(content,list) and any(isinstance(part,dict) and part.get('type') in ('image_url','image') for part in content):
+                    raise ValueError('El modelo seleccionado no admite imágenes según la API. Elige otro modelo o cambia Imágenes en su configuración.')
         if (self.kind=='api' and self.settings.get('api',{}).get('protocol')!='anthropic' and not positive_int(body.get('max_tokens'))
                 and remote.get('id') not in getattr(self,'_no_auto_max',set())):
             # "No limit" must not mean the provider's default (often 4-8K tokens): reasoning used it all and
@@ -932,8 +965,8 @@ class EngineManager:
                 if first is None and self.kind!='llama' and line.startswith(b'data: {') and b'"delta"' in line:
                     first=time.monotonic();self._live_first=first;self.live_reading=False;self._emit_live()
                 if held is not None and line.startswith(b'data: [DONE]'):
-                    if self.kind=='maya':yield self._with_maya_timings(held,maya_before,sent,first)
-                    else:yield self._with_engine_timings(held)
+                    if self.kind=='maya':yield self._with_maya_timings(held,maya_before,sent,first,control.cancelled.is_set)
+                    else:yield self._with_engine_timings(held,control.cancelled.is_set)
                     held=None;timing_sent=True
                 if decoder:
                     if not line.startswith(b'data:'):continue
@@ -964,14 +997,24 @@ class EngineManager:
                 if splitter and line.startswith(b'data: {') and b'"delta"' in line:line=splitter.line(line)
                 if line.startswith(b'data: ') and (b'"usage"' in line or b'"timings"' in line or b'"prompt_progress"' in line):
                     try:
-                        packet=json.loads(line[6:]);usage=packet.get('usage');timing=packet.get('timings')
+                        packet=json.loads(line[6:])
+                        if not isinstance(packet,dict):raise ValueError('not an object')
+                        usage=packet.get('usage') if isinstance(packet.get('usage'),dict) else None
+                        timing=packet.get('timings') if isinstance(packet.get('timings'),dict) else None
+                        progress=packet.get('prompt_progress') if isinstance(packet.get('prompt_progress'),dict) else None
+                        malformed=False
+                        for field,value in (('usage',usage),('timings',timing),('prompt_progress',progress)):
+                            if value is None and field in packet:
+                                packet.pop(field,None);malformed=True
+                        if malformed:line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
                         final=any(isinstance(choice,dict) and choice.get('finish_reason') for choice in packet.get('choices') or [])
-                        if not usage and not final and (timing or packet.get('prompt_progress')) and self.kind=='llama':
+                        if not usage and not final and (timing or progress) and self.kind=='llama':
                             # A live figure, not the reply's result: kept for live meters (never counted as a finished
                             # round). The chunk that ends the reply keeps its full `timings`.
-                            self.live_timing=timing or self.live_timing
-                            self.live_progress=packet.pop('prompt_progress',None) or self.live_progress
-                            if (self.live_timing.get('predicted_n') or 0)>0:self.live_reading=False
+                            self.live_timing=timing or (self.live_timing if isinstance(getattr(self,'live_timing',None),dict) else None)
+                            self.live_progress=progress or (self.live_progress if isinstance(getattr(self,'live_progress',None),dict) else None)
+                            packet.pop('prompt_progress',None)
+                            if ((self.live_timing or {}).get('predicted_n') or 0)>0:self.live_reading=False
                             packet.pop('timings',None)
                             lt=self.live_timing or {};lp=self.live_progress or {}
                             live_pkt={'state':'reading' if (self.live_reading or (lp.get('total') and lp.get('processed') is not None and lp['processed']<lp['total'] and not lt.get('predicted_n'))) else 'decoding'}
@@ -1007,15 +1050,15 @@ class EngineManager:
                     self._emit_live()
                 ended=ended or stream_finished(line)
                 if ended and self.kind=='maya' and not timing_sent and held is None:
-                    maya_packet=self._with_maya_timings({},maya_before,sent,first)
+                    maya_packet=self._with_maya_timings({},maya_before,sent,first,control.cancelled.is_set)
                     if b'"timings"' in maya_packet:
                         yield maya_packet;timing_sent=True
                 yield line
             if held is not None:
-                yield self._with_maya_timings(held,maya_before,sent,first) if self.kind=='maya' else self._with_engine_timings(held)
+                yield self._with_maya_timings(held,maya_before,sent,first,control.cancelled.is_set) if self.kind=='maya' else self._with_engine_timings(held,control.cancelled.is_set)
                 timing_sent=True
             if ended and self.kind=='maya' and not timing_sent:
-                maya_packet=self._with_maya_timings({},maya_before,sent,first)
+                maya_packet=self._with_maya_timings({},maya_before,sent,first,control.cancelled.is_set)
                 if b'"timings"' in maya_packet:yield maya_packet
             if ended and not control.cancelled.is_set():
                 self.completed_requests=getattr(self,'completed_requests',0)+1
@@ -1045,10 +1088,13 @@ class EngineManager:
             with urllib.request.urlopen(request,timeout=timeout) as response:result=json.load(response)
             return result if isinstance(result,dict) else None
         except (OSError,ValueError,urllib.error.URLError):return None
-    def _with_engine_timings(self,packet):
+    def _with_engine_timings(self,packet,cancelled=None):
         """Strata Rust's usage line with that request's timings from the engine (GET /api/stats)."""
-        usage=packet.get('usage') or {};entry=None
+        usage=packet.get('usage') if isinstance(packet.get('usage'),dict) else {}
+        entry=None;deadline=time.monotonic()+1.5
         for _ in range(20):
+            if cancelled and cancelled():break
+            if time.monotonic()>=deadline:break
             recent=(self._engine_json('/api/stats') or {}).get('recent') or []
             last=recent[-1] if recent and isinstance(recent[-1],dict) else None
             if last and last.get('prompt_tokens')==usage.get('prompt_tokens') and last.get('completion_tokens')==usage.get('completion_tokens'):
@@ -1060,11 +1106,13 @@ class EngineManager:
         if timing:packet['timings']=timing;self.last_timing=timing
         return ('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
 
-    def _with_maya_timings(self,packet,before,sent,first):
+    def _with_maya_timings(self,packet,before,sent,first,cancelled=None):
         """Project Maya's real /metrics request timings attached at stream end so footer and Rendimiento match."""
-        newest=None
+        newest=None;deadline=time.monotonic()+1.5
         if getattr(self,'process',None) is not None:
             for _ in range(10):
+                if cancelled and cancelled():break
+                if time.monotonic()>=deadline:break
                 requests=(self._engine_json('/metrics',timeout=0.5) or {}).get('requests') or []
                 cand=requests[0] if requests and isinstance(requests[0],dict) else None
                 if cand and cand!=before and (cand.get('decode_tok_s') or cand.get('prefill_tok_s')):
@@ -1082,7 +1130,7 @@ class EngineManager:
                 **({'predicted_ms':round(float(decode_ms),1)} if isinstance(decode_ms,(int,float)) else {}),
                 **({'predicted_per_second':round(float(newest['decode_tok_s']),1)} if isinstance(newest.get('decode_tok_s'),(int,float)) and newest['decode_tok_s']>0 else {}),
             }
-        elif packet.get('usage') and first:
+        elif isinstance(packet.get('usage'),dict) and packet['usage'] and first:
             timing=measured_timings(packet['usage'],sent,first,time.monotonic())
         if timing:
             packet['timings']=timing;self.last_timing=timing

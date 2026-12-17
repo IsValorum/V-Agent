@@ -161,7 +161,10 @@
     const gaps=(rows.length-1)*GAP;
     const maxHeights=rows.map(current=>Math.max(...current.heights));
     const desiredTotal=maxHeights.reduce((sum,value)=>sum+value,0)+gaps;
-    const heightScale=desiredTotal>height?Math.max(0.28,(height-gaps)/Math.max(1,desiredTotal-gaps)):1;
+    // If the stack cannot fit, give every row an equal slice of the free height.  The old proportional
+    // scale still forced MIN_HEIGHT on each row, so the last rows ended below the viewport and could not
+    // be reached (the float layer is not scrollable).  When everything fits this is exactly Infinity.
+    const perRow=desiredTotal>height?Math.max(1,Math.floor((height-gaps)/Math.max(1,rows.length))):Infinity;
     const before=new Map();
     if(animate)for(const current of rows)for(const item of current.items){
       if(item.entering)continue;
@@ -178,17 +181,17 @@
         const factor=(width-rowGaps)/Math.max(1,sum-rowGaps);
         widths=widths.map(value=>Math.max(160,Math.floor(value*factor)));
       }
-      const rowHeight=Math.max(MIN_HEIGHT,Math.min(maxHeights[index],Math.floor(maxHeights[index]*heightScale)));
+      const rowHeight=Math.min(maxHeights[index],perRow);
       let x=box.left;
       for(let position=0;position<current.items.length;position++){
         const item=current.items[position];
-        const itemHeight=Math.max(MIN_HEIGHT,Math.min(current.heights[position],rowHeight));
+        const itemHeight=Math.max(Math.min(MIN_HEIGHT,rowHeight),Math.min(current.heights[position],rowHeight));
         item.el.style.width=widths[position]+'px';
         item.el.style.height=itemHeight+'px';
         item.el.style.left=x+'px';
         item.el.style.top=y+'px';
         item.el.style.right='auto';item.el.style.bottom='auto';
-        item.el.style.maxWidth='none';item.el.style.maxHeight='none';
+        item.el.style.maxWidth='none';item.el.style.maxHeight='none';item.el.style.minHeight=Math.min(160,rowHeight)+'px';
         if(before.has(item))animateLayout(item.el,before.get(item),{left:x,top:y,width:widths[position],height:itemHeight});
         x+=widths[position]+GAP;
       }

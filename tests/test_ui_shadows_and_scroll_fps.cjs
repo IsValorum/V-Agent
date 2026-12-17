@@ -57,18 +57,39 @@ const panelsCss = fs.readFileSync(path.join(root, 'agent/ui/dist/assets/ui-panel
   );
 }
 
-// 2. Combined models UI never scans folders on load or after picking a file, exposes the Models folder shortcut,
-//    on-demand button has persistent border + filled active state, and global [title] tooltips use the themed popover.
+// 2. Combined models UI never scans folders on load or after picking a file; every pick opens the file selector,
+//    the generic one asks which part to use, and its buttons are real outlined controls.
 {
   const combinedJs = fs.readFileSync(path.join(root, 'agent/ui/app/models/combined.js'), 'utf8');
   assert.doesNotMatch(combinedJs, /\?folder=/, 'combined.js must never trigger ?folder= directory scans');
   assert.match(combinedJs, /action:\s*'remember'/, 'combinedPick records only the explicitly chosen file');
-  assert.ok(html.includes('id="combineOpenModelsFolder"'), 'combined dialog includes Models folder button');
-  assert.match(combinedJs, /open_engine_folder['"],\s*\{folder:\s*'models'\}/, 'combined Models folder button uses Tauri open_engine_folder');
-  assert.match(combinedJs, /\/api\/harness\/hub\/open-folder/, 'combined Models folder button supports browser fallback');
+  assert.ok(!html.includes('id="combineOpenModelsFolder"'), 'the old folder-opening button is gone');
+  for (const id of ['combinePickFile', 'combineMainPick', 'combineSecondPick']) assert.ok(html.includes(`id="${id}"`), `combined dialog includes ${id}`);
+  assert.ok(!html.includes('<option>Elegir otro archivo…</option>'), 'pick buttons are not <option> items in the select');
+  assert.match(combinedJs, /\/api\/models\/pick/, 'the Models button uses the native file picker');
+  assert.doesNotMatch(combinedJs, /open_engine_folder|harness\/hub\/open-folder/, 'the Models button no longer only opens a folder');
+  assert.match(combinedJs, /function combinedAskPart\(path\)/, 'a file picked from Models asks if it is part 1 or 2');
+  assert.match(combinedJs, /chosen==='first'\?picked\.path:beforeMain/, 'the chosen file can become part 1');
+  assert.match(combinedJs, /chosen==='second'\?picked\.path:beforeSecond/, 'the chosen file can become part 2');
+  assert.match(panelsCss, /\.combine-pick-btn\{[^}]*border-color:color-mix/, 'choose-another-file is a visibly outlined button');
+  assert.match(panelsCss, /\.combine-pick-btn:focus-visible\{[^}]*outline:2px solid/, 'the choose-another-file button has a visible focus ring');
+  assert.match(panelsCss, /#composerControls #draftSettings #draftBrowse\{[^}]*border:1px solid color-mix\(in srgb,var\(--accent\) 42%,var\(--border\)\)/, 'the draft chooser has a persistent button outline');
+  assert.match(panelsCss, /#composerControls #draftSettings #draftBrowse:focus-visible\{[^}]*outline:2px solid/, 'the draft chooser has a visible keyboard focus ring');
+  const stemStart = combinedJs.indexOf('function combinedPartStem(item)');
+  const stemEnd = combinedJs.indexOf('function combinedSuggestName()', stemStart);
+  assert.ok(stemStart >= 0 && stemEnd > stemStart, 'combinedPartStem exists before combinedSuggestName');
+  const stemContext = {};
+  vm.createContext(stemContext);
+  vm.runInContext(combinedJs.slice(stemStart, stemEnd) + '\nthis.stem=combinedPartStem;', stemContext);
+  assert.equal(stemContext.stem({name: 'Hf_Model', file: 'Swift-Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3-Abliterated-00001-of-00002.gguf'}), 'Swift-Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3-Abliterated', 'Hf_Model metadata falls back to the real file name');
+  assert.equal(stemContext.stem({name: 'Qwen4 35B A3B', file: 'q.gguf'}), 'Qwen4 35B A3B', 'a real short metadata name is still used');
+  const picker = fs.readFileSync(path.join(root, 'agent/pick_model_file.py'), 'utf8');
+  assert.match(picker, /def initial_folder\(kind/, 'the native picker remembers a folder per kind');
+  assert.match(picker, /Downloads/, 'the first open starts in Downloads');
+  assert.match(picker, /remember_selection\(kind, path\)/, 'a successful pick remembers its folder');
 
   assert.match(panelsCss, /\.fw-head #deferToolsBtn\{[^}]*border:1\.5px solid/, '#deferToolsBtn always displays a crisp border');
-  assert.match(panelsCss, /\.fw-head #deferToolsBtn\[aria-pressed=true\]\{[^}]*background:var\(--accent\)/, '#deferToolsBtn fills with accent color when enabled');
+  assert.match(panelsCss, /\.fw-head #deferToolsBtn\[aria-checked=true\]\{[^}]*background:var\(--accent\)/, '#deferToolsBtn fills with accent color when enabled');
   const modesJs = fs.readFileSync(path.join(root, 'agent/ui/app/agent/agent-modes.js'), 'utf8');
   assert.match(modesJs, /target\.closest\('\[title\][^']*'\)/, 'global themed tooltip intercepts native [title] attributes');
   assert.match(panelsCss, /:root\[data-ui-style=cli\][^}]*#agentModeTooltip/, 'Terminal style covers themed tooltips');

@@ -32,35 +32,44 @@ async function extractAttachmentOnServer(f){
   return result.text;
 }
 // One path for the + button, pasted files/screenshots and files dropped on the composer.
+let attachmentReads=0;
 async function addFiles(files) {
-  if (busy) { note(uiText('Espera a que termine la respuesta para adjuntar archivos.')); return; }
-  for (const f of files) {
-    if (busy) break;
-    try {
-      if(/^image\//i.test(f.type||'')||IMAGE_ATTACHMENT_NAME.test(f.name||'')){
-        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
-        attachments.push({name:f.name,image:data});
-      } else {
-        const content=await extractAttachmentOnServer(f);
-        attachments.push({name:f.name,content,...(TEXT_ATTACHMENT_EXT.test(f.name||'')?{}:{extracted:true})});
-      }
-    } catch(error) { note("«"+f.name+"»: "+uiText(error?.message||"No se pudo leer el archivo.")); }
-  }
-  renderAttachments();
+const startChat=activeChatId(),startAttachments=attachments;
+  attachmentReads++;
+  try{
+    for (const f of files) {
+ if(activeChatId()!==startChat||attachments!==startAttachments) break;
+      try {
+        let item;
+        if(/^image\//i.test(f.type||'')||IMAGE_ATTACHMENT_NAME.test(f.name||'')){
+          const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||new Error(uiText('No se pudo leer el archivo.')));reader.readAsDataURL(f);});
+          item={name:f.name,image:data};
+        } else {
+          const content=await extractAttachmentOnServer(f);
+          item={name:f.name,content,...(TEXT_ATTACHMENT_EXT.test(f.name||'')?{}:{extracted:true})};
+        }
+        if(activeChatId()!==startChat||attachments!==startAttachments) break;
+ attachments.push(item);
+      } catch(error) { note("«"+f.name+"»: "+uiText(error?.message||"No se pudo leer el archivo.")); }
+    }
+  } finally { attachmentReads=Math.max(0,attachmentReads-1); renderAttachments(); }
 }
-$("#file").onchange = async (e) => { await addFiles([...e.target.files]); e.target.value = ""; };
+$("#file").onchange = async (e) => { try { await addFiles([...e.target.files]); } catch(error) { note(uiText(error?.message||String(error))); } finally { e.target.value = ""; } };
 // Ctrl+V of a screenshot or copied file attaches it; plain text keeps pasting as text.
 $("#input").addEventListener("paste", event => {
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
-  event.preventDefault(); addFiles(files);
+  if (busy) { note(uiText('Espera a que termine la respuesta para adjuntar archivos.')); return; }
+  const text = event.clipboardData?.getData?.('text/plain') || '';
+  if (!text) event.preventDefault();
+  addFiles(files).catch(error => note(uiText(error?.message||String(error))));
 });
 (function acceptDroppedFiles() {
   const box = $("#composerBox"); if (!box) return;
   const hasFiles = event => [...(event.dataTransfer?.types || [])].includes("Files");
   box.addEventListener("dragover", event => { if (!hasFiles(event)) return; event.preventDefault(); box.classList.add("drop-ready"); });
   box.addEventListener("dragleave", event => { if (!box.contains(event.relatedTarget)) box.classList.remove("drop-ready"); });
-  box.addEventListener("drop", event => { box.classList.remove("drop-ready"); if (!hasFiles(event)) return; event.preventDefault(); addFiles([...event.dataTransfer.files]); });
+  box.addEventListener("drop", event => { box.classList.remove("drop-ready"); if (!hasFiles(event)) return; event.preventDefault(); addFiles([...event.dataTransfer.files]).catch(error => note(uiText(error?.message||String(error)))); });
 })();
 
 /* ---------- enviar ---------- */
@@ -90,12 +99,23 @@ function modelLoading(){return engineBusy||localPreparing();}
 function refuseWhileBusy(){const why=busy?'Espera a que termine la respuesta en curso o detenla.':engineBusy?'Espera a que termine la operación del motor.':localPreparing()?'Espera a que termine la carga del modelo.':'';if(why)note(why);return !!why;}
 function modelIsReady(){return !localPreparing()&&modelStateKnown&&engineOnline===true&&loadedModel&&loadedModel===$('#model').value;}
 function requireModelForChat(){if(modelIsReady())return true;if(!loadedModel&&$('#model')?.value&&typeof window.openModelPromptDialog==='function'){window.openModelPromptDialog();return false;}note(loadedModel?'Expulsa el modelo en memoria y carga el seleccionado en Motor.':'Selecciona un modelo y pulsa Cargar modelo en Motor.');if(!document.querySelector('dialog[open]'))setChatControls('model');return false;}
+const SEND_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+const STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>';
+function syncSendButton(){
+  const send=$('#send');if(!send)return;
+  const queue=!!(busy&&$('#input').value.trim());
+  const action=queue?'queue':busy?'stop':'send';
+  if(send.dataset.action===action)return;
+  send.dataset.action=action;
+  send.setAttribute('aria-label',uiText(queue||!busy?'Enviar mensaje':'Detener respuesta'));
+  send.innerHTML=action==='stop'?STOP_ICON:SEND_ICON;
+}
 function updateControls() {
   const loading=modelLoading();
   const blocked=loading||accessChanging||draftSaving;
   if($('#kvCache'))$('#kvCache').disabled=busy||blocked||!(modelKV[$('#model').value]?.options?.length);
   for(const id of ['attach','file','model','effort','refreshModels','addModel','engineToggle','workProfile','p_rounds','mcpReconnect','pcAccess'])$('#'+id).disabled=busy||blocked||accessChanging;
-  // Typing stays possible during a reply (Enter queues the message) and while a model loads or the engine works
+  // Typing stays possible during a reply (Enter or Send queues the message) and while a model loads or the engine works
   // (Enter then says why it cannot send yet): the composer is not locked, only sending is.
   $('#input').disabled=accessChanging||draftSaving;
   $('#draftSource').disabled=$('#draftBrowse').disabled=busy||blocked||!$('#model').value;
@@ -125,6 +145,7 @@ function updateControls() {
   if(compactBtn)compactBtn.disabled=busy||blocked||accessChanging||!modelIsReady()||messages.length<2;
   syncComposerLabels();syncPreparationView();
   syncEngineCapabilities();if($('#modelFilter'))$('#modelFilter').disabled=busy||blocked||!modelCatalog.length;
+  syncSendButton();
 }
 function updatePreparation(state){
   if(state&&typeof state==='object'){
@@ -170,19 +191,16 @@ function setEngineState(online) {
   for (const id of ["engineToggle"]) { $("#"+id).textContent = online ? "Apagar motor" : "Encender motor"; $("#"+id).dataset.online = String(!!online); }
   updateControls();
 }
-function setEngineBusy(value) { engineBusy=value; updateControls(); }
+function setEngineBusy(value) { engineBusy=value; updateControls(); if(!value)setTimeout(flushQueuedFollowUp,0); }
 function setBusy(value) {
   busy = value; setFollow(followStream); if(value)closeChatControls(false); updateControls();
   $("#chat").setAttribute("aria-busy", String(value));
   if(!value)document.querySelectorAll('#chat [data-generating=true]').forEach(row=>{row.dataset.generating='false';});
   $("#chatwrap").dataset.generating = String(value);
   $("#modeNote").textContent = value ? uiText("Generando respuesta…") : "";
-  $("#send").setAttribute("aria-label", uiText(value ? "Detener respuesta" : "Enviar mensaje"));
-  $("#send").innerHTML=value?STOP_ICON:SEND_ICON;
+  syncSendButton();
   syncWelcomeHint();
 }
-const SEND_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
-const STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>';
 let activeGeneration=null,activityTimer=0;
 // What the turn is doing right now, above the composer: visible even when the user scrolled up to read.
 function setGenerationPhase(generation,phase){if(generation.phase!==phase){generation.phase=phase;generation.phaseSince=Date.now();}}
@@ -274,6 +292,7 @@ function conversationForModel(history) {
 async function compactConversationContext() {
   if(busy||engineBusy||!modelIsReady()||messages.length<2)return;
   const btn=$('#ctxCompact'),status=$('#contextCompactStatus');
+  const startChat=activeChatId(),startMessages=messages;
   let splitIndex=messages.length;
   if(messages.length>=4){
     for(let i=messages.length-1;i>=2;i--){
@@ -302,11 +321,12 @@ async function compactConversationContext() {
   if(status){status.dataset.uiLabel=waitingSrc;status.textContent=uiText(waitingSrc);}
   try{
     await flushSessionSaves();
+    if(activeChatId()!==startChat||messages!==startMessages){if(status)status.textContent='';return;}
     const result=await requestJSON('/api/harness/context/compact',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        conversation_id:activeChatId(),
+        conversation_id:startChat,
         model:loadedModel,
         messages:toCompact,
         kept_messages:keptForModel,
@@ -314,6 +334,7 @@ async function compactConversationContext() {
       }),
       signal:AbortSignal.timeout(600000)
     });
+    if(activeChatId()!==startChat||messages!==startMessages){if(status)status.textContent='';return;}
     const postUsage=result.post_usage||result.usage;
     const checkpoint={
       role:'assistant',
@@ -431,12 +452,15 @@ function cleanModelMessages(items,hasResume){
 async function sendMsg(resumeDraft=null) {
   const text=$('#input').value.trim();
   if((!text&&!attachments.length)||busy)return;
+  if(attachmentReads){note(uiText('Espera a que termine la operación actual.'));return;}
   // A model is loading or the engine is busy: the text stays where it is and the reason is shown.
   if(refuseWhileBusy())return;
   if(!requireModelForChat())return;
   const images=attachments.filter(a=>a.image).map(a=>({name:a.name,url:a.image})),files=attachments.filter(a=>!a.image);
+  if(activeEngine==='api'&&images.length&&modelCatalog.find(item=>item.id===$('#model').value)?.vision===false){note(uiText('El modelo seleccionado no admite imágenes según la API. Elige otro modelo o cambia Imágenes en su configuración.'));return;}
   let payloadText=text;if(files.length)payloadText+='\n\n[Adjuntos]\n'+files.map(a=>'--- '+(a.extracted?a.name+'.txt':a.name)+' ---\n'+a.content).join('\n\n');
-  messages.push({role:'user',content:payloadText,...(images.length?{images}:{}),...(typeof resumeDraft==='string'?{resume_draft:resumeDraft}:{})});attachments=[];renderAttachments();$('#input').value='';resizeInput();persistConv();setFollow(true);
+  const outgoing={role:'user',content:payloadText,...(images.length?{images}:{}),...(typeof resumeDraft==='string'?{resume_draft:resumeDraft}:{})};
+  messages.push(outgoing);if(typeof markMessageEntry==='function')markMessageEntry(outgoing);attachments=[];renderAttachments();$('#input').value='';resizeInput();persistConv();setFollow(true);
   await generateResponse();
 }
 async function regenerateResponse(index) {
@@ -450,6 +474,7 @@ async function generateResponse(replaceIndex=null) {
   const previous=replaceIndex===null?null:JSON.parse(JSON.stringify(messages[replaceIndex]));
   const history=replaceIndex===null?messages:messages.slice(0,replaceIndex);
   const requestModel=loadedModel;
+  if(activeEngine==='api'&&history.some(message=>Array.isArray(message.images)&&message.images.length)&&modelCatalog.find(item=>item.id===requestModel)?.vision===false){note(uiText('El modelo seleccionado no admite imágenes según la API. Elige otro modelo o cambia Imágenes en su configuración.'));return;}
   const requestSettings=requestModel===$('#model').value?{sampling:{...S.sampling},effort:S.effort,rounds:S.rounds,profile:S.profile}:structuredClone(modelPreferences[requestModel]||{sampling:DEF_SAMPLING,effort:'high',rounds:50,profile:'code'});
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
@@ -605,7 +630,7 @@ async function generateResponse(replaceIndex=null) {
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
     const activeSystemPrompt=window.VALSystemPrompts?.activeText?.()||'';
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:S.learning===true,messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
+const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:effectiveFunc('learning'),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
     if(!response.ok){let data;try{data=await response.json();}catch{}throw new Error(data?.error||'Error HTTP '+response.status);}
     if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('El servidor no devolvió una respuesta de chat válida.');
     generation.runId=response.headers.get('X-Strata-Run-Id');
@@ -719,7 +744,7 @@ async function generateResponse(replaceIndex=null) {
     else if(previous){const variants=previous.variants?.length?previous.variants.map(responseVersion):[responseVersion(previous)];variants.push(responseVersion(response));messages[replaceIndex]={...response,variants,variantIndex:variants.length-1};}
     else messages.push(response);
     showResponseMetrics(box,response.performance);
-    persistConv();activeGeneration=null;renderActivity();setBusy(false);
+    persistConv();activeGeneration=null;renderActivity();setBusy(false);window.dismissAgentDialogs?.();
     if(typeof pollStats==='function'&&!statsStreamOk&&!statsPending)pollStats();
     if (reviewingLive) {
       const finishView = () => {

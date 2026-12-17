@@ -48,6 +48,8 @@ def main():
     for engine in PLAN:
         parser.add_argument('--' + engine)
     args = parser.parse_args()
+    if not any(getattr(args, engine) for engine in PLAN):
+        parser.error('At least one of --llama, --strata or --rust is required.')
     rows = []
 
     def check(name, ok, detail=''):

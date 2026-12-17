@@ -5,14 +5,25 @@ from pathlib import Path
 
 
 def extract_file(snapshot):
-    args = snapshot.get('args') or {}
+    if not isinstance(snapshot, dict):
+        return None
+    args = snapshot.get('args')
+    if not isinstance(args, dict):
+        args = {}
     if isinstance(args.get('content'), str):
-        return args.get('path') or 'file.txt', args['content'], True
-    raw = snapshot.get('raw') or ''
+        name = args.get('path') if isinstance(args.get('path'), str) else ''
+        return name or 'file.txt', args['content'], True
+    raw = snapshot.get('raw')
+    if not isinstance(raw, str):
+        raw = ''
     from tool_markup import complete_draft_call
-    decoded = complete_draft_call(raw, {'pc__fs_write': {}})
-    if decoded and isinstance(decoded[1].get('content'), str):
-        return decoded[1].get('path') or 'file.txt', decoded[1]['content'], True
+    try:
+        decoded = complete_draft_call(raw, {'pc__fs_write': {}})
+    except (ValueError, TypeError):
+        decoded = None
+    if decoded and isinstance(decoded[1], dict) and isinstance(decoded[1].get('content'), str):
+        name = decoded[1].get('path') if isinstance(decoded[1].get('path'), str) else ''
+        return name or 'file.txt', decoded[1]['content'], True
     # A stopped JSON string: keep only complete decoded characters. Never invent
     # missing escapes, closing HTML or the rest of the program.
     match = re.search(r'"content"\s*:\s*"', raw)
@@ -44,7 +55,11 @@ def extract_file(snapshot):
         if not complete and content and 0xD800 <= ord(content[-1]) <= 0xDBFF:
             content = content[:-1]
         path = re.search(r'"path"\s*:\s*("(?:[^"\\]|\\.)*")', raw)
-        return json.loads(path[1]) if path else 'file.html', content, complete
+        try:
+            name = json.loads(path[1]) if path else 'file.html'
+        except (ValueError, TypeError):
+            name = 'file.html'
+        return name, content, complete
     match = re.search(r'<parameter=content>\r?\n?', raw)
     if match:
         tail = raw[match.end():]
@@ -60,8 +75,11 @@ def extract_file(snapshot):
 def pending_draft(workspace, draft_id=None):
     from draft_store import read_draft
     folder = workspace.path('drafts')
-    candidates = [folder / (draft_id + '.json')] if draft_id else sorted(
-        folder.glob('*.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    try:
+        candidates = [folder / (draft_id + '.json')] if draft_id else sorted(
+            folder.glob('*.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    except OSError:
+        return None
     for path in candidates:
         if not re.fullmatch(r'[0-9a-f]{32}', path.stem):
             continue
@@ -69,11 +87,17 @@ def pending_draft(workspace, draft_id=None):
             snapshot = read_draft(workspace, path.stem)
         except (OSError, ValueError):
             continue
+        if not isinstance(snapshot, dict) or snapshot.get('id') not in (None, path.stem):
+            continue
+        snapshot['id'] = path.stem
         if snapshot.get('name') not in ('pc__fs_write', 'mcp__draft'):
             continue
         if not draft_id and snapshot.get('status') == 'completed':
             return None
-        file = extract_file(snapshot)
+        try:
+            file = extract_file(snapshot)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
         if file and file[1]:
             return snapshot, file
     return None

@@ -22,7 +22,7 @@ class DnsRebindingTests(unittest.TestCase):
         server = ThreadingHTTPServer(('127.0.0.1', 0), agent.Handler)
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
 
         def status(host):
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
@@ -44,7 +44,7 @@ class DnsRebindingTests(unittest.TestCase):
         server = ThreadingHTTPServer(('127.0.0.1', 0), agent.Handler)
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         for body in (b'{', b'[]', json.dumps({'messages': 'x'}).encode(), json.dumps({'messages': ['x']}).encode()):
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
             connection.request('POST', '/api/chat', body, {'Content-Type': 'application/json'})

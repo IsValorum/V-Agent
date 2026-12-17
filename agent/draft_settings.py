@@ -57,6 +57,21 @@ def safetensors_drafter(path):
             "layers": [int(x) for x in layers if isinstance(x, int)]}
 
 
+def dmtp_drafter(path):
+    """A Qwen4 DMTP cascade drafter (dflash_config.mtp_t1_residual) uses --dmtp, not --draft-model."""
+    drafter = safetensors_drafter(path)
+    if not drafter:
+        return None
+    try:
+        cfg = json.loads((Path(drafter["path"]) / "config.json").read_text(encoding="utf-8-sig"))
+        dflash = cfg.get("dflash_config") if isinstance(cfg, dict) else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if not isinstance(dflash, dict) or dflash.get("mtp_t1_residual") is not True:
+        return None
+    return drafter
+
+
 def _drafter_candidates(weight):
     """Safetensors drafters in the model's folder, its subfolders and the folders beside it named for DFlash."""
     folders = []
@@ -93,14 +108,22 @@ def describe(config_path):
     except (OSError, ValueError, EOFError, KeyError):
         return {"integrated": False, "source": "", "tokens": 0, "files": [], "available": False}
     external = argument(args, "--draft-model", "")
-    source = external or ("integrated" if main["head"] else "")
+    dmtp_external = argument(args, "--dmtp", "")
+    source = dmtp_external or external or ("integrated" if main["head"] else "")
     files = []
     seen = set()
-    for folder in _drafter_candidates(weight) + ([Path(external)] if external else []):
-        drafter = safetensors_drafter(folder)
+    drafter_folders = _drafter_candidates(weight)
+    if external:
+        drafter_folders.append(Path(external))
+    if dmtp_external:
+        drafter_folders.append(Path(dmtp_external))
+    for folder in drafter_folders:
+        dmtp = dmtp_drafter(folder)
+        drafter = dmtp or safetensors_drafter(folder)
         if drafter and drafter["path"].lower() not in seen:
             seen.add(drafter["path"].lower())
-            files.append({"path": drafter["path"], "name": drafter["name"] + " (DFlash2)"})
+            files.append({"path": drafter["path"],
+                          "name": drafter["name"] + (" (DMTP)" if dmtp else " (DFlash2)")})
     weight_resolved = str(weight.resolve()).lower()
     candidates = [
         p for p in weight.parent.glob("*.gguf")
@@ -147,7 +170,8 @@ def save(config_path, source, tokens):
             main = Path(cfg.get("cwd") or path.parent) / main
         # Any draft goes to the engine as it is (a GGUF, a safetensors file or folder): whether this model takes it
         # is the engine's call, said in its own error at load.  V-Agent keeps no rules of its own about it.
-        drafter = safetensors_drafter(candidate)
+        dmtp = dmtp_drafter(candidate)
+        drafter = dmtp or safetensors_drafter(candidate)
         if drafter:
             source = drafter["path"]
         elif info["integrated"] and str(candidate).lower() == str(main.resolve()).lower():
@@ -158,12 +182,12 @@ def save(config_path, source, tokens):
         raise ValueError("Selecciona primero una fuente MTP.")
     before = json.loads(json.dumps(cfg))
     args = cfg["args"]
-    for flag in ("--draft-model", "--window", "--no-draft"):
+    for flag in ("--draft-model", "--dmtp", "--window", "--no-draft"):
         while flag in args:
             index = args.index(flag)
             del args[index:index + (1 if flag == "--no-draft" else 2)]
     if source and source != "integrated":
-        args.extend(["--draft-model", source])
+        args.extend(["--dmtp" if dmtp_drafter(source) else "--draft-model", source])
     args.extend(["--window", str(tokens + 1)])
     if not tokens or not source:
         args.append("--no-draft")

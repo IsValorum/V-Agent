@@ -3,9 +3,9 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const ROOT=path.join(__dirname,'..');
 const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
 const source=read('agent/ui/app/core/startup.js');
-const begin=source.indexOf('const DEF_FUNCS ='),end=source.indexOf('let presupuestoTimer=',begin);
+const begin=source.indexOf('const DEF_FUNCS ='),end=source.indexOf('let toolCostTimer=',begin);
 assert.ok(begin>=0&&end>begin,'the mode policy block lives in startup.js');
-const context={S:null,saveSettings(){context.saved++;},saved:0,presupuestoFirmado:'',modeAllowsFunc(){},syncFunctionControls(){},syncServerSwitches(){},syncAgentControls(){},syncAccessControls(){},consultarPresupuesto(){}};
+const context={S:null,saveSettings(){context.saved++;},saved:0,toolCostRequestKey:'',modeAllowsFunc(){},syncFunctionControls(){},syncServerSwitches(){},syncAgentControls(){},syncAccessControls(){},consultarToolCost(){}};
 vm.createContext(context);
 vm.runInContext(source.slice(begin,end),context);
 const DEF_FUNCS=JSON.parse(vm.runInContext('JSON.stringify(DEF_FUNCS)',context));

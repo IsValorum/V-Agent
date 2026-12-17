@@ -32,10 +32,11 @@ def _read():
 
 def _identifier(name):
     slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:40]
-    return slug or 'plugin-' + hashlib.sha1(name.encode('utf8')).hexdigest()[:10]
+    return slug or 'plugin-' + hashlib.sha1(name.encode('utf8'), usedforsecurity=False).hexdigest()[:10]
 
 
 def _file_within(root, value):
+    root = Path(root).resolve()
     path = (root / str(value)).resolve()
     if path != root and root not in path.parents:
         raise ValueError('El plugin intenta leer un archivo fuera de su carpeta.')
@@ -43,6 +44,8 @@ def _file_within(root, value):
 
 
 def _text(path, limit):
+    if path.stat().st_size > limit:
+        raise ValueError(f'El archivo {path.name} supera el límite de {limit // 1024} KB.')
     raw = path.read_bytes()
     if len(raw) > limit:
         raise ValueError(f'El archivo {path.name} supera el límite de {limit // 1024} KB.')
@@ -182,7 +185,7 @@ def install_path(value):
     path = Path(str(value)).expanduser().resolve()
     if not path.is_dir():
         raise ValueError('La carpeta del plugin no existe.')
-    manifest = path / 'plugin.json'
+    manifest = _file_within(path, 'plugin.json')
     if manifest.is_file():
         try:
             data = json.loads(_text(manifest, 64 * 1024))
@@ -191,7 +194,7 @@ def install_path(value):
         if not isinstance(data, dict):
             raise ValueError('plugin.json debe contener un objeto JSON.')
         data.setdefault('name', path.name)
-    elif (path / 'SKILL.md').is_file():
+    elif _file_within(path, 'SKILL.md').is_file():
         data = {'name': path.name}
     else:
         raise ValueError('La carpeta no contiene plugin.json ni SKILL.md.')
@@ -238,7 +241,7 @@ def reload_plugin(identifier):
         path = Path(source).expanduser().resolve()
         if not path.is_dir():
             raise ValueError('La carpeta original del plugin ya no existe.')
-        manifest = path / 'plugin.json'
+        manifest = _file_within(path, 'plugin.json')
         if manifest.is_file():
             try:
                 data = json.loads(_text(manifest, 64 * 1024))
@@ -247,7 +250,7 @@ def reload_plugin(identifier):
             if not isinstance(data, dict):
                 raise ValueError('plugin.json debe contener un objeto JSON.')
             data.setdefault('name', path.name)
-        elif (path / 'SKILL.md').is_file():
+        elif _file_within(path, 'SKILL.md').is_file():
             data = {'name': path.name}
         else:
             raise ValueError('La carpeta no contiene plugin.json ni SKILL.md.')

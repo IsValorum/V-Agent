@@ -26,7 +26,7 @@ class AgentAuditTests(unittest.TestCase):
    def chunks(*args):yield b'partial';raise OSError('network disconnected')
    response.iter_content.side_effect=chunks
    session=MagicMock();session.get.return_value=response
-   with patch.object(http,'_url',return_value='https://example.test/file.bin'),patch.object(http.requests,'Session',return_value=session):
+   with patch.object(http,'_url',return_value='https://example.test/file.bin'),patch.object(http.requests,'Session',return_value=session),patch.object(http,'_web_access',return_value=(False,AccessPolicy(Path(tmp)))):
     with self.assertRaises(OSError):http.download('https://example.test/file.bin',str(path))
    self.assertEqual(path.read_bytes(),b'previous content');self.assertEqual(list(Path(tmp).glob('*.part')),[])
  def test_redirect_is_validated_before_following(self):
@@ -118,7 +118,7 @@ class AgentAuditTests(unittest.TestCase):
    dl_resp=MagicMock();dl_resp.__enter__.return_value=dl_resp;dl_resp.headers={'Content-Type':'application/octet-stream'}
    dl_resp.iter_content.side_effect=lambda *a:iter([b'1234'])
    dl_session=MagicMock();dl_session.get.return_value=dl_resp;dl_session.hooks={'response':[]}
-   with patch.object(http,'_url',return_value='https://public.example/doc.bin'),patch.object(http.requests,'Session',return_value=dl_session):
+   with patch.object(http,'_url',return_value='https://public.example/doc.bin'),patch.object(http.requests,'Session',return_value=dl_session),patch.object(http,'_web_access',return_value=(False,AccessPolicy(Path(tmp)))):
     http.download('https://public.example/doc.bin',str(dst),headers={'Referer':'https://public.example/'})
    self.assertEqual(dl_session.get.call_args.kwargs['headers']['Referer'],'https://public.example/')
  def test_window_focus_reports_false_when_foreground_unchanged(self):

@@ -46,6 +46,11 @@ class UpdateHelperTests(unittest.TestCase):
         config = json.loads(Path('desktop/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         # LZMA took ~12 s of the ~25 s restart to unpack 540 MB; zlib unpacks it in ~2 s.
         self.assertEqual(config['bundle']['windows']['nsis']['compression'], 'zlib')
+        csp = config['app']['security']['csp']
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn('connect-src', csp)
+        self.assertIn('ipc:', csp)
+        self.assertIs(config['app']['withGlobalTauri'], False)
 
 
 if __name__ == '__main__':

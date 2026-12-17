@@ -11,7 +11,7 @@ function agentModeKey(){return AGENT_MODES[S.agentProfile]?S.agentProfile:'balan
 function syncFunctionControls(){
   for(const key of Object.keys(DEF_FUNCS)){const box=document.getElementById('f_'+key);if(box)box.checked=effectiveFunc(key);}
   const learning=document.getElementById('f_learning');if(learning)learning.checked=effectiveFunc('learning');
-  const generalLearning=document.getElementById('autoLearning');if(generalLearning){generalLearning.checked=S.learning===true&&modeAllowsFunc('learning');generalLearning.disabled=!modeAllowsFunc('learning');}
+  const generalLearning=document.getElementById('autoLearning');if(generalLearning){generalLearning.checked=effectiveFunc('learning');generalLearning.disabled=!modeAllowsFunc('learning')||!extrasAccessReady();}
   const dock=document.getElementById('browserAgentUse');if(dock)dock.checked=!!S.functions.browser&&modeAllowsFunc('browser');
   const search=document.getElementById('s_ddg');if(search){const count=['search','visit'].filter(key=>effectiveFunc(key)).length;search.checked=count===2;search.indeterminate=count===1;}
   const pc=document.getElementById('s_pc');if(pc){const keys=['files','shell','sys'].filter(key=>funcAccessReady(key));const count=keys.filter(key=>effectiveFunc(key)).length;pc.checked=keys.length>0&&count===keys.length;pc.indeterminate=count>0&&count<keys.length;}
@@ -33,6 +33,8 @@ function syncAgentModeSeat(){
     if(chat){if(!control.dataset.modeTitle)control.dataset.savedTitle=control.title||'';control.dataset.modeTitle='1';control.title=uiText('Modo Chat: sin carpeta de trabajo, permisos ni otras herramientas.');control.setAttribute('aria-disabled','true');}
     else if(control.dataset.modeTitle){control.title=control.dataset.savedTitle||'';delete control.dataset.modeTitle;delete control.dataset.savedTitle;control.removeAttribute('aria-disabled');}
   }
+  const access=document.getElementById('executionChangeAccess');
+  if(access){access.disabled=chat;access.classList.toggle('locked-by-mode',chat);}
   if(chat){
     for(const id of ['permissionMenu']){const menu=document.getElementById(id);if(menu?.matches?.(':popover-open'))window.VALMotion?.hidePopover(menu);}
     if(document.getElementById('scopeBtn')?.getAttribute('aria-expanded')==='true'||document.getElementById('mcpBtn')?.getAttribute('aria-expanded')==='true')window.closeChatControls?.(false,true);
@@ -51,21 +53,28 @@ function showAgentModeWarning(){
 }
 async function setAgentMode(key,options={}){
   // A model loading does not block a mode change: the mode only shapes the next message (read per request).
-  if(!AGENT_MODES[key]||busy)return false;
-  if(key==='advanced'&&!options.silent&&!await showAgentModeWarning())return false;
-  const previous=currentAgentMode();
-  if(key!==previous)switchModeTools(previous,key);
-  S.agentProfile=key;
-  saveSettings();syncFunctionControls();syncServerSwitches();syncAgentControls();syncAgentModeSeat();
-  if(typeof syncAccessControls==='function')syncAccessControls();
-  if(typeof updateControls==='function')updateControls();   // shell/console switches follow the new mode at once
-  presupuestoFirmado='';if(typeof consultarPresupuesto==='function')consultarPresupuesto();
-  try{await requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_profile:key})});}
-  catch(error){note(error.message);}
-  if(key!=='advanced'){
-    requestJSON('/api/harness/admin/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)}).catch(()=>{});
+  if(!AGENT_MODES[key]||busy||setAgentMode.saving)return false;
+  setAgentMode.saving=true;
+  try{
+    if(key==='advanced'&&!options.silent&&!await showAgentModeWarning())return false;
+    // Save first: a failed request must not leave the UI saying a mode was saved when a reload
+    // will restore the previous one. While this is in flight other mode clicks are ignored.
+    try{await requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_profile:key})});}
+    catch(error){note(error.message);return false;}
+    const previous=currentAgentMode();
+    if(key!==previous)switchModeTools(previous,key);
+    S.agentProfile=key;
+    saveSettings();syncFunctionControls();syncServerSwitches();syncAgentControls();syncAgentModeSeat();
+    if(typeof syncAccessControls==='function')syncAccessControls();
+    if(typeof updateControls==='function')updateControls();   // shell/console switches follow the new mode at once
+    toolCostRequestKey='';if(typeof consultarToolCost==='function')consultarToolCost();
+    if(key!=='advanced'){
+      requestJSON('/api/harness/admin/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)}).catch(()=>{});
+    }
+    return true;
+  } finally {
+    setAgentMode.saving=false;
   }
-  return true;
 }
 function setupAgentModeSeat(){
   if(document.getElementById('agentModeBtn'))return;
@@ -151,6 +160,6 @@ function setupAgentModeSeat(){
     closeChatControls(false,true);showAgentMenu(menu,button);
   };
   document.addEventListener('pointerdown',event=>{if(menu.matches(':popover-open')&&!event.target.closest('#agentModeMenu,#agentModeBtn'))window.VALMotion.hidePopover(menu);});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.matches(':popover-open'))window.VALMotion.hidePopover(menu);});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.matches(':popover-open')){const anchor=menu._anchor;window.VALMotion.hidePopover(menu,()=>anchor?.focus?.({preventScroll:true}));}});
   syncAgentModeSeat();
 }

@@ -44,14 +44,14 @@
       <a class="btn primary" href="https://github.com/IsValorum/V-Agent/releases/latest" id="download">Download for Windows</a>
       <a class="btn" href="https://github.com/IsValorum/V-Agent">View the source</a>
     </div>
-    <p class="meta"><span id="version">Version 1.2.28</span> · Windows 10/11 x64 · free and open source (Apache 2.0) · no account · no telemetry</p>
+<p class="meta"><span id="version">Version 1.3.0</span> · Windows 10/11 x64 · free and open source (Apache 2.0) · no account · no telemetry</p>
     <figure class="shot hero-shot">
       <img src="shots/chat.png" alt="V-Agent answering in a conversation, with the model, reasoning, context and access controls in the message box" width="1440" height="900">
     </figure>
     <ul class="stats" aria-label="V-Agent in numbers">
       <li><strong>4</strong><span>local engines, plus your own builds</span></li>
       <li><strong>6</strong><span>kinds of remote API</span></li>
-      <li><strong>7</strong><span>built-in MCP servers</span></li>
+<li><strong>8</strong><span>built-in MCP servers</span></li>
       <li><strong>14</strong><span>interface languages</span></li>
       <li><strong>0</strong><span>accounts, ads or telemetry</span></li>
     </ul>
@@ -251,7 +251,7 @@
           <li>File history: the last 100 versions of each file, ready to restore</li>
           <li>Draft recovery when a long write is cut off</li>
           <li>Code checks for many languages, project checks, and HTML pages run in a headless preview</li>
-          <li>A headless browser the agent drives, and a visible browser you share with it</li>
+<li>A visible browser you share with the agent</li>
           <li>HTTP requests and verified downloads</li>
           <li>Opt-in screen, OCR, windows, mouse and keyboard</li>
           <li>Opt-in elevated helper for administrator commands</li>
@@ -308,7 +308,7 @@
 
   <section id="tour" class="section">
     <h2>Every window, as it is</h2>
-    <p class="intro">Real screenshots of V-Agent 1.2.28. Click any of them to see it full size.</p>
+<p class="intro">Real screenshots of V-Agent. Click any of them to see it full size.</p>
     <div class="gallery">
       <figure><a href="shots/engine-options.png" target="_blank" rel="noopener"><img src="shots/engine-options.png" alt="llama.cpp options" width="978" height="854" loading="lazy"></a><figcaption><strong>llama.cpp options</strong>Parallel slots, batch sizes, checkpoints, VRAM margin, Flash Attention, CPU threads, warm-up and more. Automatic, or set by hand.</figcaption></figure>
       <figure><a href="shots/engine.png" target="_blank" rel="noopener"><img src="shots/engine.png" alt="Engine and connection" width="978" height="716" loading="lazy"></a><figcaption><strong>Engine and connection</strong>Pick the engine and its build (official, CUDA, Vulkan, CPU or your own), add a custom build, and see bundled engines and updates.</figcaption></figure>
@@ -356,7 +356,8 @@
     <div class="table">
       <div class="row"><strong><code>search</code></strong><span>Live web search and a page reader that also extracts PDF, Office, OpenDocument, EPUB and RTF documents.</span></div>
       <div class="row"><strong><code>pc</code></strong><span>Files with version history, project maps, document reading with OCR, code checks, and sandboxed or full-PC commands with a shared console.</span></div>
-      <div class="row"><strong><code>autobrowser</code></strong><span>A headless browser the agent drives, plus the visible browser you share with it.</span></div>
+<div class="row"><strong><code>memory</code></strong><span>Lasting notes the assistant can recall between chats, toggleable one by one.</span></div>
+<div class="row"><strong><code>skills</code></strong><span>Reusable SKILL.md procedures loaded on demand.</span></div>
       <div class="row"><strong><code>web</code></strong><span>Structured HTTP requests and verified downloads.</span></div>
       <div class="row"><strong><code>computer</code></strong><span>Opt-in screen capture, OCR, windows, mouse and keyboard.</span></div>
       <div class="row"><strong><code>admin</code></strong><span>Opt-in single-session elevated helper for administrator commands.</span></div>
@@ -386,6 +387,54 @@
   <section id="new" class="section">
     <h2>What's new</h2>
     <div class="releases">
+      <article class="card release">
+        <h3>1.3.0</h3>
+        <ul>
+          <li><strong>Hardened harness:</strong> a whole-runtime core lock, sandboxed file access and web renderer, signed workspace tickets, tighter MCP and document limits, safer servers and background shutdown.</li>
+          <li><strong>Tools and context:</strong> compact JSON tool schemas without losing instructions, the optional On-demand tool mode, and the visible-browser rendering path in Sandbox.</li>
+          <li><strong>Interface:</strong> queued messages while generating, a real file picker for combined models with folder memory, full dropdown motion, a lighter composer focus and clearer draft button, and more consistent translations and themes.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.39</h3>
+        <ul>
+          <li><strong>Modes and tools:</strong> each mode starts with its own tool matrix and remembers your selections; optional assistant features have strict off switches.</li>
+          <li><strong>Any-file attachments:</strong> Chat accepts any file; documents are extracted locally and images go to the model when it supports them.</li>
+          <li><strong>Visible browser only:</strong> the headless browser was removed; the shared visible browser runs in the background.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.38</h3>
+        <ul>
+          <li><strong>Prompt cache reuse:</strong> a stable system prompt and saved skills announced mid-chat keep local prompts and provider caches reusable.</li>
+          <li><strong>Continuous learning and memory:</strong> optional memory and skills tools, with English model-facing instructions and switches that control them.</li>
+          <li><strong>Hardening and interface:</strong> code-audit fixes across the core and tools, clearer controls, and more translated text.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.31</h3>
+        <ul>
+          <li><strong>Consolidated MCP actions:</strong> small models get single-tool jobs, admin, skills, window, mouse and keyboard actions with explicit choices.</li>
+          <li><strong>Diagnostics and files:</strong> better code checks on existing files, non-destructive file history restores and safer file operations.</li>
+          <li><strong>Interface:</strong> a compact combined-model card and a shadowless composer.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.30</h3>
+        <ul>
+          <li><strong>Interface polish:</strong> shadowless windows and menus, themed tooltips and smoother scrolling during streaming.</li>
+          <li><strong>Combined models:</strong> only previously chosen files are listed, with loaded-model protection when editing or deleting.</li>
+          <li><strong>Core fixes:</strong> safer MCP calls, a boundary on SSRF redirects, improved scheduled tasks and packaging roles.</li>
+        </ul>
+      </article>
+      <article class="card release">
+        <h3>1.2.29</h3>
+        <ul>
+          <li><strong>Claude prompt caching:</strong> breakpoints let repeated prompt text be read at the cached rate.</li>
+          <li><strong>Memory and skills:</strong> notes and procedures saved from chat and managed in Settings.</li>
+          <li><strong>On-demand tools and scheduled tasks:</strong> compact tool loading plus saved instructions that run on a schedule.</li>
+        </ul>
+      </article>
       <article class="card release">
         <h3>1.2.28</h3>
         <ul>

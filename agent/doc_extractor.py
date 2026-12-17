@@ -20,6 +20,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -60,6 +61,12 @@ _OFFICE_EXTS = {
 }
 
 _OCR_SCRIPT = pathlib.Path(__file__).resolve().with_name("ocr.ps1")
+_ZIP_EXTENSIONS = {".docx", ".xlsx", ".xlsm", ".pptx", ".odt", ".ods", ".odp", ".epub"}
+_ZIP_TOTAL_LIMIT = 256 * 1024 * 1024
+_ZIP_MAX_ENTRIES = 20_000
+_MAX_PAGE_CAP = 5000
+_PDF_TEXT_HARD_LIMIT = 4 * 1024 * 1024
+_PDF_TIME_BUDGET_S = 120.0
 
 
 def is_document_path(path_or_ext: str) -> bool:
@@ -109,6 +116,8 @@ def _resolve_config(
         base["ocr_scanned"] = bool(ocr_scanned)
     if include_metadata is not None:
         base["include_metadata"] = bool(include_metadata)
+    if not base.get("max_pages"):
+        base["max_pages"] = _MAX_PAGE_CAP
     if base.get("extract_mode") not in ("auto", "markdown", "text", "tables"):
         base["extract_mode"] = "auto"
     return base
@@ -320,8 +329,14 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
 
     sections: list[str] = []
     ocr_pages: list[int] = []
+    total_chars = 0
+    budget_stop = ""
+    deadline = time.monotonic() + _PDF_TIME_BUDGET_S
     try:
         for pno in selected_pages:
+            if time.monotonic() > deadline:
+                budget_stop = f"[Extraction stopped before page {pno}: time budget reached.]"
+                break
             idx = pno - 1
             header = f"[Page {pno}]" if mode == "text" else f"## Page {pno}"
             tables_md: list[str] = []
@@ -337,7 +352,12 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
 
             if mode == "tables":
                 body = "\n\n".join(tables_md) if tables_md else "(No tables detected on this page)"
-                sections.append(f"{header}\n{body}")
+                section = f"{header}\n{body}"
+                sections.append(section)
+                total_chars += len(section)
+                if total_chars >= _PDF_TEXT_HARD_LIMIT:
+                    budget_stop = f"[Extraction stopped after page {pno}: text budget reached.]"
+                    break
                 continue
 
             page_text = ""
@@ -366,7 +386,12 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
                 parts.append("\n\n".join(tables_md))
             if len(parts) == 1:
                 parts.append("(Page has no extractable text)")
-            sections.append("\n\n".join(parts))
+            section = "\n\n".join(parts)
+            sections.append(section)
+            total_chars += len(section)
+            if total_chars >= _PDF_TEXT_HARD_LIMIT:
+                budget_stop = f"[Extraction stopped after page {pno}: text budget reached.]"
+                break
     finally:
         if plumber_doc is not None:
             try:
@@ -379,8 +404,10 @@ def _extract_pdf(source: pathlib.Path | bytes, pages: str | None, cfg: dict) -> 
     if truncated_pages:
         sections.append(
             f"[Limit max_pages={cfg['max_pages']} applied: read {len(selected_pages)} of {total_pages} pages. "
-            f"Pass pages='...' to read other pages (or ask the user to set max_pages=0 in MCP Options).]"
+             f"Pass pages='...' to read other pages (or ask the user to set max_pages=0 in MCP Options).]"
         )
+    if budget_stop:
+        sections.append(budget_stop)
 
     body = "\n\n".join(sections)
     head = _format_metadata_header(meta, mode) if cfg["include_metadata"] else ""
@@ -584,6 +611,22 @@ def _extract_pptx(source: pathlib.Path | bytes, pages: str | None, cfg: dict) ->
 
 
 _ZIP_ENTRY_LIMIT = 64 * 1024 * 1024
+
+
+def _zip_preflight(source):
+    """Bound the whole archive before a library is allowed to open it (per-entry limits alone allow many parts)."""
+    stream = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else str(source)
+    try:
+        archive = zipfile.ZipFile(stream)
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid ZIP document: {error}") from error
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > _ZIP_MAX_ENTRIES:
+            raise ValueError(f"Document has too many ZIP parts ({len(infos)} > {_ZIP_MAX_ENTRIES}).")
+        total = sum(max(0, info.file_size) for info in infos)
+        if total > _ZIP_TOTAL_LIMIT:
+            raise ValueError(f"Document unpacks to more than {_ZIP_TOTAL_LIMIT // 2**20} MB.")
 
 
 def _zip_read(zf, name, limit=_ZIP_ENTRY_LIMIT):
@@ -927,6 +970,20 @@ def _extract_markup_or_text(raw_bytes: bytes, ext: str, cfg: dict) -> dict:
     return {"title": "", "text": _clean_text_block(text), "format": ext.lstrip(".") or "txt", "total_pages": None, "pages_read": None, "truncated_pages": False, "metadata": {}}
 
 
+def _extract_office_file(path, ext: str, pages: str | None, cfg: dict) -> dict:
+    if ext == ".docx":
+        return _extract_docx(path, cfg)
+    if ext in (".xlsx", ".xlsm"):
+        return _extract_xlsx(path, pages, cfg)
+    if ext == ".pptx":
+        return _extract_pptx(path, pages, cfg)
+    if ext in (".odt", ".ods", ".odp"):
+        return _extract_odf(path, ext, cfg)
+    if ext == ".epub":
+        return _extract_epub(path, pages, cfg)
+    raise ValueError(f"Unsupported ZIP document {ext}.")
+
+
 def extract_bytes(
     data: bytes,
     filename_or_ext: str = "",
@@ -941,6 +998,8 @@ def extract_bytes(
     config: dict | None = None,
 ) -> dict:
     ext = infer_extension(filename_or_ext, content_type)
+    if len(data) > _ZIP_ENTRY_LIMIT:
+        raise ValueError(f"File exceeds {_ZIP_ENTRY_LIMIT // 2**20} MB limit for doc_read.")
     cfg = _resolve_config(
         config,
         mode=mode,
@@ -951,6 +1010,8 @@ def extract_bytes(
     )
     if ext == ".pdf":
         return _extract_pdf(bytes(data), pages, cfg)
+    if ext in _ZIP_EXTENSIONS:
+        _zip_preflight(bytes(data))
     if ext == ".docx":
         return _extract_docx(bytes(data), cfg)
     if ext in (".xlsx", ".xlsm"):
@@ -990,6 +1051,8 @@ def extract_file(
             f"Unsupported format '{ext}' in doc_read. Supported: {', '.join(SUPPORTED_EXTENSIONS)}. "
             "For code and other plain-text files use fs_read."
         )
+    if file_path.stat().st_size > _ZIP_ENTRY_LIMIT:
+        raise ValueError(f"File exceeds {_ZIP_ENTRY_LIMIT // 2**20} MB limit for doc_read.")
 
     cfg = _resolve_config(
         config,
@@ -1006,16 +1069,9 @@ def extract_file(
 
     if ext == ".pdf":
         extracted = _extract_pdf(file_path, pages, cfg)
-    elif ext == ".docx":
-        extracted = _extract_docx(file_path, cfg)
-    elif ext in (".xlsx", ".xlsm"):
-        extracted = _extract_xlsx(file_path, pages, cfg)
-    elif ext == ".pptx":
-        extracted = _extract_pptx(file_path, pages, cfg)
-    elif ext in (".odt", ".ods", ".odp"):
-        extracted = _extract_odf(file_path, ext, cfg)
-    elif ext == ".epub":
-        extracted = _extract_epub(file_path, pages, cfg)
+    elif ext in _ZIP_EXTENSIONS:
+        _zip_preflight(file_path)
+        extracted = _extract_office_file(file_path, ext, pages, cfg)
     else:
         if file_path.stat().st_size > _ZIP_ENTRY_LIMIT:
             raise ValueError(f"File exceeds {_ZIP_ENTRY_LIMIT // 2**20} MB limit for doc_read.")

@@ -62,7 +62,7 @@
 .settings-group[open]>summary::after,#modelLibrary[open]>summary::after{transform:rotate(180deg);}
 
 /* ===================== Segmented controls with a sliding pill ===================== */
-:root:not([data-ui-style=deco]) :is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle)[data-segmented]{
+:root:not([data-ui-style=deco]) :is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode)[data-segmented]{
   position:relative;display:flex;gap:2px;padding:3px;isolation:isolate;border-radius:var(--control-radius);background:var(--soft-fill,color-mix(in srgb,var(--text) 6%,transparent));}
 :root:not([data-ui-style=deco]) [data-segmented]>button{position:relative;z-index:1;flex:1 1 0;border:0!important;box-shadow:none!important;
   background:transparent!important;color:var(--muted);border-radius:calc(var(--control-radius) - 3px)!important;transition:color .25s ease;}
@@ -88,3 +88,5 @@
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu)[data-motion]{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:color-mix(in srgb,var(--panel) 94%,transparent)!important;}
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu){transition:background-color .28s ease;}
+:root[dir=rtl]:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(-14px);}
+:root[dir=rtl]:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(-7px);}

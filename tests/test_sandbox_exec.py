@@ -49,8 +49,32 @@ class IsolatedCommandTests(unittest.TestCase):
             self.assertTrue((inside/'inside.txt').is_file())
             self.assertFalse((outside/'not-created.txt').exists())
             self.assertNotIn('VAL_SECRET_CANARY',result)
-            with self.assertRaisesRegex(ValueError,'Only CMD'):
-                pc_mcp.call('shell_run',{'command':'echo x','shell':'powershell'},policy=AccessPolicy(inside))
+
+    @unittest.skipUnless(os.name=='nt' and sandbox_exec._BINARY.is_file(),'Windows MXC runtime required')
+    def test_isolated_powershell_runs_and_stays_inside_the_workspace(self):
+        if not sandbox_exec.status()['available']:self.skipTest('MXC unavailable')
+        with tempfile.TemporaryDirectory(prefix='val-isolation-ps-') as folder:
+            root=Path(folder);work=root/'work';outside=root/'outside';work.mkdir();outside.mkdir()
+            secret=outside/'secret.txt';secret.write_text('VAL_SECRET_CANARY',encoding='utf8')
+            result=pc_mcp.call('shell_run',{'command':"Write-Output 'VAL_PS_OK'; Set-Content -LiteralPath inside.txt -Value 'created'",
+                                              'shell':'powershell'},policy=AccessPolicy(work))
+            self.assertIn('VAL_PS_OK',result)
+            self.assertIn('shell=powershell',result)
+            self.assertTrue((work/'inside.txt').is_file())
+            with self.assertRaises(RuntimeError) as raised:
+                pc_mcp.call('shell_run',{'command':"Get-Content -LiteralPath '"+str(secret)+"'",
+                                         'shell':'powershell'},policy=AccessPolicy(work))
+            self.assertNotIn('VAL_SECRET_CANARY',str(raised.exception))
+
+    def test_model_guidance_mentions_the_isolated_routes(self):
+        import mcp_prompt
+        render=mcp_prompt.DESCRIPTIONS['pc__web_render']
+        shell=mcp_prompt._dynamic_description('pc__shell_run',{'pc__fs_list','pc__fs_read'},False)
+        self.assertNotIn('Requires Full-PC',render)
+        self.assertIn('In Sandbox',render)
+        self.assertIn('PowerShell',shell)
+        self.assertIn('limited access',shell.lower())
+        self.assertNotIn('only CMD',shell.lower())
 
     @unittest.skipUnless(os.name=='nt' and sandbox_exec._BINARY.is_file(),'Windows MXC runtime required')
     def test_isolated_process_cannot_reach_local_network(self):

@@ -4,9 +4,14 @@ The store is one JSON list of items: {id, target ('memory' or 'profile'), text, 
 Only ENABLED items reach the prompt; the Settings list can switch each one off, delete one, or clear
 all. A legacy pair of MEMORY.md/USER.md files (one note per line) is imported once on first load.
 """
+import functools
+import inspect
 import json
+import os
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from runtime_paths import DATA_ROOT
 from ui_preferences import atomic_json
@@ -38,6 +43,57 @@ GUIDE_MEMORY_MANUAL = ('Memory: memory notes are only for durable facts and pref
                        'write declarative facts, never secrets, passwords or one-off task details. When memory is '
                        'full, replace or consolidate stale notes; action "list" shows the current notes, including '
                        'ones saved earlier in this chat.')
+
+_THREAD_LOCKS = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _locked(data_dir=None):
+    """One writer across threads and processes (the app writes from Settings; memory_mcp is another process)."""
+    folder = _folder(data_dir)
+    key = os.path.normcase(os.path.abspath(str(folder / 'memory.lock')))
+    with _THREAD_LOCKS_GUARD:
+        thread_lock = _THREAD_LOCKS.setdefault(key, threading.RLock())
+    with thread_lock:
+        folder.mkdir(parents=True, exist_ok=True)
+        handle = open(folder / 'memory.lock', 'a+b')
+        try:
+            handle.seek(0, 2)
+            if handle.tell() == 0:
+                handle.write(b'0')
+                handle.flush()
+            handle.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+def _serialized(function):
+    signature = inspect.signature(function)
+
+    @functools.wraps(function)
+    def wrapped(*args, **kwargs):
+        data_dir = signature.bind_partial(*args, **kwargs).arguments.get('data_dir')
+        with _locked(data_dir):
+            return function(*args, **kwargs)
+
+    return wrapped
 
 
 def _folder(data_dir=None):
@@ -74,16 +130,23 @@ def _migrate(data_dir=None):
 
 
 def _load(data_dir=None):
+    store = _store(data_dir)
     try:
-        data = json.loads(_store(data_dir).read_text(encoding='utf-8-sig'))
-        if isinstance(data, list):
-            return [item for item in data if isinstance(item, dict) and item.get('target') in TARGETS
-                    and isinstance(item.get('text'), str)]
-    except (OSError, ValueError):
-        pass
+        raw = store.read_text(encoding='utf-8-sig')
+    except FileNotFoundError:
+        raw = None
+    except OSError:
+        raise  # a transient read error must not quarantine (or overwrite) a good store
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                return [item for item in data if isinstance(item, dict) and item.get('target') in TARGETS
+                        and isinstance(item.get('text'), str)]
+        except ValueError:
+            pass
     # Unreadable store: keep a copy before anything else writes over it.
     try:
-        store = _store(data_dir)
         if store.is_file():
             store.replace(store.with_name(f'memory.json.corrupt-{int(time.time())}'))
     except OSError:
@@ -102,10 +165,12 @@ def _chars(items, target):
     return sum(len(item['text']) for item in items if item['target'] == target)
 
 
+@_serialized
 def list_items(data_dir=None):
     return _load(data_dir)
 
 
+@_serialized
 def add(target, text, data_dir=None):
     if target not in TARGETS:
         raise ValueError('Unknown memory target: use "memory" or "profile".')
@@ -130,6 +195,7 @@ def find(items, target, needle, enabled_only=True):
             and needle and needle in item['text']]
 
 
+@_serialized
 def replace(target, old_text, text, data_dir=None):
     if target not in TARGETS:
         raise ValueError('Unknown memory target: use "memory" or "profile".')
@@ -149,6 +215,7 @@ def replace(target, old_text, text, data_dir=None):
     return matches[0] if clean else {'removed': old_text}
 
 
+@_serialized
 def remove(target, old_text, data_dir=None):
     if target not in TARGETS:
         raise ValueError('Unknown memory target: use "memory" or "profile".')
@@ -161,6 +228,7 @@ def remove(target, old_text, data_dir=None):
     return len(matches)
 
 
+@_serialized
 def set_enabled(ident, enabled, data_dir=None):
     items = _load(data_dir)
     item = next((entry for entry in items if entry.get('id') == ident), None)
@@ -171,6 +239,7 @@ def set_enabled(ident, enabled, data_dir=None):
     return item
 
 
+@_serialized
 def delete(ident, data_dir=None):
     items = _load(data_dir)
     kept = [entry for entry in items if entry.get('id') != ident]
@@ -180,23 +249,27 @@ def delete(ident, data_dir=None):
     return {'deleted': ident}
 
 
+@_serialized
 def delete_all(data_dir=None):
     items = _load(data_dir)
     _save([], data_dir)
     return {'deleted': len(items)}
 
 
+@_serialized
 def snapshot(data_dir=None):
     items = _load(data_dir)
     return {'items': items, 'limits': dict(LIMITS),
             'chars': {target: _chars(items, target) for target in TARGETS}}
 
 
+@_serialized
 def has_enabled(data_dir=None):
     """True when at least one note is active: without active notes the whole memory part stays out."""
     return any(item.get('enabled') for item in _load(data_dir))
 
 
+@_serialized
 def prompt_section(data_dir=None, history=False, memory=True, learning=False, skills=True):
     """The English block appended at the end of the system prompt. History guidance travels only when past-chat
     search is switched on; memory notes and their guide only when memory is on and at least one note is active.

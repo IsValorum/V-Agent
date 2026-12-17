@@ -231,7 +231,44 @@ class DocExtractorTests(unittest.TestCase):
 
             with patch.object(web, "validate_public_url"), patch.object(web.requests, "Session", return_value=FakeSession()):
                 visited = json.loads(web.web_visit("https://example.org/informe.pdf"))
-            self.assertIn("Contenido local del sandbox", visited["content"])
+                self.assertIn("Contenido local del sandbox", visited["content"])
+
+
+class DocumentBudgetTests(unittest.TestCase):
+    def test_raw_document_bytes_are_bounded_before_parsing(self):
+        with patch.object(doc_extractor, "_ZIP_ENTRY_LIMIT", 10):
+            self.assertIsNotNone(doc_extractor.extract_bytes(b"x" * 10, "a.txt"))
+            with self.assertRaisesRegex(ValueError, "MB limit for doc_read"):
+                doc_extractor.extract_bytes(b"x" * 11, "a.txt")
+
+    def test_zip_uncompressed_budget_is_checked_before_opening_the_office_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bomb.docx"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("word/document.xml", b"x" * 2000)
+            with patch.object(doc_extractor, "_ZIP_TOTAL_LIMIT", 500):
+                with self.assertRaisesRegex(ValueError, "unpacks to more than"):
+                    doc_extractor.extract_file(path, max_chars=0)
+
+    def test_zero_max_pages_gets_the_hard_page_cap(self):
+        self.assertEqual(doc_extractor._resolve_config(None)["max_pages"], doc_extractor._MAX_PAGE_CAP)
+        selected, truncated = doc_extractor._parse_page_spec(None, 6000, doc_extractor._MAX_PAGE_CAP)
+        self.assertEqual(len(selected), 5000)
+        self.assertTrue(truncated)
+
+    def test_pdf_text_time_budgets_stop_between_pages_with_a_visible_note(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.pdf"
+            path.write_bytes(_build_pdf_bytes(["Primera pagina PDF", "Segunda pagina secreta", "Tercera pagina final"]))
+            with patch.object(doc_extractor, "_PDF_TEXT_HARD_LIMIT", 10):
+                text = doc_extractor.extract_file(path, max_chars=0, ocr_scanned=False,
+                                                  config={"include_tables": False})
+            self.assertIn("text budget reached", text)
+            self.assertNotIn("Tercera pagina final", text)
+            with patch.object(doc_extractor, "_PDF_TIME_BUDGET_S", -1):
+                text = doc_extractor.extract_file(path, max_chars=0, ocr_scanned=False,
+                                                  config={"include_tables": False})
+            self.assertIn("time budget reached", text)
 
 
 if __name__ == "__main__":

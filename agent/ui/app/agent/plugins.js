@@ -1,5 +1,5 @@
 /* Local plugin bundles: instructions and commands. MCP servers stay in Mercado. */
-let pluginItems = [], pluginRootPath = '', pluginBusy = false, pluginLoading = false, pluginEditingId = '';
+let pluginItems = [], pluginRootPath = '', pluginBusy = false, pluginLoading = false, pluginReloadPending = false, pluginEditingId = '';
 const PLUGIN_EXAMPLE = {
   name: 'Mi plugin',
   version: '1.0.0',
@@ -208,7 +208,7 @@ async function pluginAction(body) {
 }
 
 async function pluginLoad(keepStatus = false) {
-  if (pluginLoading) return;
+if (pluginLoading) { pluginReloadPending = true; return; }
   pluginLoading = true;
   pluginSetBusy(true);
   try {
@@ -220,8 +220,9 @@ async function pluginLoad(keepStatus = false) {
   } catch (error) {
     pluginSetStatus(error.message, true);
   } finally {
-    pluginLoading = false;
-    pluginSetBusy(false);
+pluginLoading = false;
+pluginSetBusy(false);
+if (pluginReloadPending) { pluginReloadPending = false; pluginLoad(keepStatus); }
   }
 }
 

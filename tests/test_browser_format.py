@@ -2,6 +2,7 @@ import base64,json,sys,unittest
 from pathlib import Path
 from unittest.mock import MagicMock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'agent'))
+import pc_mcp
 from pc_mcp import _format_browser_snapshot,_clean_snapshot_href
 import browser_mcp
 
@@ -26,6 +27,60 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         encoded='a1'+base64.urlsafe_b64encode(b'https://example.org/docs?utm_source=bing&id=7').decode().rstrip('=')
         bing_url=f'https://www.bing.com/ck/a?!&&p=123&u={encoded}&ntb=1'
         self.assertEqual(_clean_snapshot_href(bing_url),'https://example.org/docs?id=7')
+    def test_cleans_google_and_duckduckgo_result_redirects_and_hides_opaque_google_tokens(self):
+        google_old=('https://www.google.com/url?sa=t&source=web&rct=j&url='
+                    'https%3A%2F%2Fexample.org%2Fdocs%3Futm_source%3Dgoogle%26id%3D7&ved=123')
+        self.assertEqual(_clean_snapshot_href(google_old),'https://example.org/docs?id=7')
+        ddg=('https://duckduckgo.com/l/?uddg='
+             'https%3A%2F%2Fexample.org%2Fdocs%3Futm_source%3Dddg%26id%3D7&rut=abc')
+        self.assertEqual(_clean_snapshot_href(ddg),'https://example.org/docs?id=7')
+        opaque='https://www.google.com/goto?url=CAESTOKEN-that-would-be-truncated'
+        self.assertEqual(_clean_snapshot_href(opaque),'https://www.google.com/goto')
+    def test_snapshot_tells_the_model_to_click_search_redirects(self):
+        result={'ok':True,'title':'Google','url':'https://www.google.com/search?q=x','text':'hit',
+                'items':[{'selector':'[data-val-ref="r-1"]','tag':'a','text':'Example',
+                          'href':'https://www.google.com/goto?url=CAESTOKEN'}]}
+        output=_format_browser_snapshot(result,12000)
+        self.assertIn('action="click"',output)
+        self.assertIn('final url',output)
+        self.assertNotIn('CAESTOKEN',output)
+        direct={'ok':True,'text':'hit','items':[{'selector':'[data-val-ref="r-1"]','tag':'a',
+                                                'href':'https://example.org/doc'}]}
+        self.assertNotIn('Search-result links can be redirects',_format_browser_snapshot(direct,12000))
+    def test_browser_search_schema_has_google_default(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        props=browser['inputSchema']['properties']
+        self.assertIn('search',props['action']['enum'])
+        self.assertEqual(props['engine']['default'],'google')
+        self.assertEqual(set(props['engine']['enum']),{'google','bing','duckduckgo'})
+        self.assertIn('query',props)
+    def test_browser_search_calls_google_by_default_and_returns_snapshot(self):
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            if body['action']=='navigate':
+                return {'result':{'open':True,'url':body['args']['url']}}
+            return {'result':{'ok':True,'title':'x - Google','url':body.get('url') or 'https://google.test',
+                              'text':'Python 3.13 released','items':[]}}
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            output=pc_mcp._browser_tool({'action':'search','query':'python 3.13'})
+        self.assertEqual(bodies[0]['action'],'navigate')
+        self.assertEqual(bodies[0]['args']['url'],'https://www.google.com/search?q=python+3.13')
+        self.assertEqual(bodies[1]['action'],'snapshot')
+        self.assertIn('search: google',output)
+        self.assertIn('Python 3.13 released',output)
+    def test_browser_search_can_select_bing_or_duckduckgo(self):
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            return {'result':{'ok':True,'text':'hit','items':[]} if body['action']=='snapshot'
+                               else {'open':True,'url':body['args']['url']}}
+        for engine,url in [('bing','https://www.bing.com/search?q=x+y'),
+                           ('duckduckgo','https://duckduckgo.com/?q=x+y')]:
+            bodies.clear()
+            with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+                pc_mcp._browser_tool({'action':'search','query':'x y','engine':engine})
+            self.assertEqual(bodies[0]['args']['url'],url)
     def test_autobrowser_snapshot_trims_to_budget_and_caps_items(self):
         fake_page=MagicMock()
         fake_page.evaluate.return_value={

@@ -34,24 +34,24 @@ function organizeExecutionSettings(){
 
 /* Appearance work is deduplicated and runs only when appearance or the viewport changes. */
 function syncDesktopChrome(p,mode){
-  if(!window.__TAURI__?.core?.invoke)return;
+  if(!window.VALDesktop?.invoke)return;
   const args={dark:mode!=='day',background:p.panel,radius:Math.max(2,p.radius)};
   const signature=JSON.stringify(args);if(syncDesktopChrome.signature===signature)return;
   clearTimeout(syncDesktopChrome.timer);syncDesktopChrome.signature=signature;syncDesktopChrome.timer=setTimeout(()=>{
-    window.__TAURI__.core.invoke('window_appearance',args).catch(error=>{if(syncDesktopChrome.signature===signature)syncDesktopChrome.signature='';console.warn('Window appearance:',error);});
+    window.VALDesktop.invoke('window_appearance',args).catch(error=>{if(syncDesktopChrome.signature===signature)syncDesktopChrome.signature='';console.warn('Window appearance:',error);});
   },70);
 }
 function syncApplicationIcon(logo){
-  if(!window.__TAURI__?.core?.invoke||syncApplicationIcon.selected===logo)return;
+  if(!window.VALDesktop?.invoke||syncApplicationIcon.selected===logo)return;
   syncApplicationIcon.selected=logo;
-  window.__TAURI__.core.invoke('window_brand_icon',{logo}).then(()=>{const status=document.getElementById('decoIconStatus');if(status)status.textContent='';}).catch(error=>{if(syncApplicationIcon.selected===logo)syncApplicationIcon.selected='';const status=document.getElementById('decoIconStatus');if(status){status.textContent=uiText('No se pudo actualizar el icono de Windows. Vuelve a elegirlo.');status.title=String(error);}console.warn('Application icon:',error);});
+  window.VALDesktop.invoke('window_brand_icon',{logo}).then(()=>{const status=document.getElementById('decoIconStatus');if(status)status.textContent='';}).catch(error=>{if(syncApplicationIcon.selected===logo)syncApplicationIcon.selected='';const status=document.getElementById('decoIconStatus');if(status){status.textContent=uiText('No se pudo actualizar el icono de Windows. Vuelve a elegirlo.');status.title=String(error);}console.warn('Application icon:',error);});
 }
 
 // Desktop window frame: the native Windows title bar left an empty band above the sidebar. In the
 // desktop app the frame is drawn here instead: drag from the header, double-click to maximize, and
 // minimize / maximize / close buttons that follow the palette. Browsers never see any of this.
 function setupWindowFrame(){
-  const api=window.__TAURI__?.window;if(!api?.getCurrentWindow||document.getElementById('windowControls'))return;
+  const api=window.VALDesktop;if(!api?.getCurrentWindow||document.getElementById('windowControls'))return;
   const win=api.getCurrentWindow();document.body.classList.add('desktop-frame');
   for(const element of document.querySelectorAll('.topbar,.topbar .breadcrumb,.topbar .breadcrumb span,.topbar .spacer,#sidebar .sidebar-chrome,#sidebar .chrome-status'))element.setAttribute('data-tauri-drag-region','');
   const icons={minimize:'<path d="M6 12h12"/>',maximize:'<rect x="6" y="6" width="12" height="12" rx="1.5"/>',restore:'<rect x="8" y="5" width="11" height="11" rx="1.5"/><path d="M5 9v8.5A1.5 1.5 0 0 0 6.5 19H15"/>',close:'<path d="m7 7 10 10M17 7 7 17"/>'};
@@ -69,7 +69,7 @@ setupWindowFrame();
 // Segmented controls (pick one of a few): a pill slides to the chosen option, iOS style. One helper
 // for every group so they all look and move the same; it follows aria-pressed / aria-selected.
 function setupSegmentedSliders(){
-  const groups='#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle';
+  const groups='#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode';
   const place=group=>{
     const pill=group.querySelector(':scope>.seg-pill');if(!pill)return;
     const active=[...group.children].find(el=>el.tagName==='BUTTON'&&(el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true'));

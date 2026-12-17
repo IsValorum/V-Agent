@@ -90,6 +90,11 @@ class ControlsTests(unittest.TestCase):
                 self.assertIn('admin-pipe-ok', out.get('stdout', ''))
             finally:
                 admin_mcp.stop()
+    def test_admin_helper_argv_does_not_expose_an_authkey(self):
+        import admin_mcp
+        argv = admin_mcp._helper_argv('val-admin-test')
+        self.assertNotIn('--authkey', argv)
+        self.assertEqual(argv[-2:], ['--pipe', 'val-admin-test'])
     def test_hf_mcp_graceful_fallback_on_invalid_token(self):
         import hf_mcp
         class BadApi:

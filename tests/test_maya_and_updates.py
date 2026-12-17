@@ -649,7 +649,7 @@ class MayaAgentIntegrationTests(unittest.TestCase):
         self.assertIn(r'/^[A-Za-z][\w.-]{0,31}$/.test(S.effort)', startup)
         self.assertIn("max:'Máximo'", ui_source('agent-controls.js'))
 
-    def test_tool_budget_finds_a_tokenizer_relative_to_the_maya_checkout(self):
+    def test_tool_token_counter_finds_a_tokenizer_relative_to_the_maya_checkout(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         import agent
         with tempfile.TemporaryDirectory() as folder:

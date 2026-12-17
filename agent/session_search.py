@@ -27,19 +27,33 @@ def _content_text(content):
     return str(content or '')
 
 
+def _call_names(tool_calls):
+    names = []
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get('function')
+            if isinstance(function, dict) and function.get('name'):
+                names.append(str(function['name']))
+    return names
+
+
 def chat_text(chat):
     """Plain text of one saved chat for the index: title first, then every message with its role."""
     lines = []
     title = str(chat.get('title') or '').strip()
     if title:
         lines.append(title)
-    for message in chat.get('messages') or []:
+    messages = chat.get('messages')
+    for message in messages if isinstance(messages, list) else []:
         if not isinstance(message, dict):
             continue
         role = str(message.get('role') or 'user')
         text = _content_text(message.get('content'))[:MAX_MESSAGE_CHARS]
-        if role == 'assistant' and message.get('tool_calls'):
-            calls = ' '.join(str((call.get('function') or {}).get('name') or '') for call in message['tool_calls'] if isinstance(call, dict))
+        tool_calls = message.get('tool_calls')
+        if role == 'assistant' and isinstance(tool_calls, list):
+            calls = ' '.join(_call_names(tool_calls))
             text = (text + '\n' if text.strip() else '') + 'called ' + calls
         if text.strip():
             lines.append(f'[{role}] {text}')
@@ -84,11 +98,21 @@ class SessionSearch:
                             continue
                         try:
                             chat = json.loads(body)
-                        except ValueError:
+                        except (TypeError, ValueError):
+                            chat = None
+                        if not isinstance(chat, dict):
+                            # A damaged/mis-shaped chat must not break the whole search index. Mark it
+                            # indexed for this revision and remove any stale searchable copy.
+                            db.execute('DELETE FROM chats_fts WHERE id=?', (ident,))
+                            db.execute('INSERT OR REPLACE INTO indexed VALUES(?,?)', (ident, revision))
                             continue
                         title = str(chat.get('title') or '')[:200]
+                        try:
+                            timestamp = int(chat.get('ts') or 0)
+                        except (TypeError, ValueError, OverflowError):
+                            timestamp = 0
                         db.execute('DELETE FROM chats_fts WHERE id=?', (ident,))
-                        db.execute('INSERT INTO chats_fts VALUES(?,?,?,?)', (ident, title, int(chat.get('ts') or 0), chat_text(chat)))
+                        db.execute('INSERT INTO chats_fts VALUES(?,?,?,?)', (ident, title, timestamp, chat_text(chat)))
                         db.execute('INSERT OR REPLACE INTO indexed VALUES(?,?)', (ident, revision))
             except sqlite3.OperationalError:
                 return  # sessions locked by a running save: report the index as it stands
@@ -111,21 +135,26 @@ class SessionSearch:
         return [{'id': row[0], 'title': row[1], 'ts': row[2], 'snippet': ' '.join(str(row[3] or '').split())} for row in rows]
 
     def read(self, ident, max_chars=16000):
-        chat = self.sessions.get(conversation_id(ident))
-        if not chat:
+        try:
+            chat = self.sessions.get(conversation_id(ident))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError('That chat is damaged and cannot be read; search again.') from None
+        if not isinstance(chat, dict):
             raise ValueError('That chat is not in the history any more; search again.')
         try:
             max_chars = min(max(int(max_chars), 2000), 32000)
         except (TypeError, ValueError):
             max_chars = 16000
         lines = []
-        for message in chat.get('messages') or []:
+        messages = chat.get('messages')
+        for message in messages if isinstance(messages, list) else []:
             if not isinstance(message, dict):
                 continue
             role = str(message.get('role') or 'user')
             text = _content_text(message.get('content'))
-            if role == 'assistant' and message.get('tool_calls'):
-                calls = ' '.join(str((call.get('function') or {}).get('name') or '') for call in message['tool_calls'] if isinstance(call, dict))
+            tool_calls = message.get('tool_calls')
+            if role == 'assistant' and isinstance(tool_calls, list):
+                calls = ' '.join(_call_names(tool_calls))
                 text = (text + '\n' if text.strip() else '') + 'called ' + calls
             if text.strip():
                 lines.append(f'[{role}] {text}')

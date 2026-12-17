@@ -4,6 +4,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -32,8 +33,8 @@ class AppUpdateTests(unittest.TestCase):
             exe = root / 'V-Agent.exe'; exe.write_bytes(b'desktop')
             updater = app_updates.AppUpdates('owner/V-Agent')
             updater.state.update(ready=str(installer), available={'version':'9.0.0', 'installer':{'sha256':hashlib.sha256(b'verified').hexdigest()}})
-            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID':'123', 'V_AGENT_DESKTOP_EXE':str(exe)}), patch('subprocess.run') as run:
-                run.return_value.returncode = 0
+            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID':'123', 'V_AGENT_DESKTOP_EXE':str(exe)}), patch('subprocess.Popen') as run:
+                run.return_value.wait.return_value = 0
                 self.assertTrue(updater.launch()['launched'])
                 env = run.call_args.kwargs['env']
                 helper = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
@@ -113,6 +114,26 @@ class AppUpdateTests(unittest.TestCase):
                                                       {'tag_name': 'v1.1.0', 'assets': []}]).encode()
         self.assertIn('no signed update manifest', updater.check()['error'])
 
+    def test_check_does_not_clear_busy_of_a_download_started_meanwhile(self):
+        updater = app_updates.AppUpdates('owner/V-Agent')
+        entered, release = threading.Event(), threading.Event()
+
+        def get(url, limit):
+            entered.set(); release.wait(2); raise ValueError('stop check')
+
+        with patch.object(updater, '_get', side_effect=get):
+            worker = threading.Thread(target=updater.check)
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            with updater.lock:
+                updater.downloading = True
+                updater.state['busy'] = True
+            release.set(); worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(updater.state['busy'], 'check cleared the busy flag of the running download')
+        with updater.lock:
+            updater.downloading = False
+
     def test_highest_version_wins_regardless_of_order(self):
         updater = app_updates.AppUpdates('owner/V-Agent')
         def release(tag, **extra):
@@ -147,8 +168,8 @@ class AppUpdateTests(unittest.TestCase):
             updater = app_updates.AppUpdates('owner/V-Agent')
             updater.state.update(ready=str(installer), available={'version':'9.1.0', 'installer':{'sha256':hashlib.sha256(b'verified').hexdigest()}})
             seen = {}
-            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID':'123', 'V_AGENT_DESKTOP_EXE':str(exe)}), patch('subprocess.run') as run:
-                run.return_value.returncode = 0
+            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID':'123', 'V_AGENT_DESKTOP_EXE':str(exe)}), patch('subprocess.Popen') as run:
+                run.return_value.wait.return_value = 0
                 for lang in (None, 'en', 'es', 'es-MX', 'pt', 'fr', 'de', 'unknown'):
                     kw = {} if lang is None else {'language': lang}
                     self.assertTrue(updater.launch(**kw)['launched'])
@@ -180,8 +201,8 @@ class AppUpdateTests(unittest.TestCase):
             updater.state.update(ready=str(installer), available={'version': '9.1.0', 'installer': {'sha256': hashlib.sha256(b'verified').hexdigest()}})
             day = {'bg': '#f4f7f5', 'panel': '#ffffff', 'text': '#101418', 'accent': '#2f6f4f'}
             theme = {'mode': 'day', 'night': day, 'day': day}
-            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID': '123', 'V_AGENT_DESKTOP_EXE': str(exe)}), patch('subprocess.run') as run:
-                run.return_value.returncode = 0
+            with patch.object(app_updates, 'DATA_ROOT', root), patch.dict('os.environ', {'V_AGENT_DESKTOP_PID': '123', 'V_AGENT_DESKTOP_EXE': str(exe)}), patch('subprocess.Popen') as run:
+                run.return_value.wait.return_value = 0
                 self.assertTrue(updater.launch(language='es', theme=theme)['launched'])
                 helper = (root / 'update-helper.ps1').read_text(encoding='utf-8-sig')
                 self.assertTrue(updater.launch(language='ar')['launched'])
@@ -202,20 +223,20 @@ class AppUpdateTests(unittest.TestCase):
         self.assertEqual((colors['bg'], colors['card'], colors['text'], colors['accent']),
                          ([11, 13, 18], [20, 24, 33], [232, 236, 245], [122, 162, 247]))
         # the two greys are mixes of the text over the page background, so they stay readable in any theme
-        self.assertEqual(colors['stage'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.85))
-        self.assertEqual(colors['dim'], app_updates._blend([232, 236, 245], [11, 13, 18], 0.55))
+        self.assertEqual(colors['stage'], [199, 203, 211])
+        self.assertEqual(colors['dim'], [133, 136, 143])
 
     def test_the_window_takes_the_themes_edge_corners_and_font(self):
         night = {'bg': '#19140f', 'panel': '#272016', 'text': '#f1e8d9', 'accent': '#d2ad78',
                  'border': 10, 'radius': 4, 'font': 'rounded'}
         colors = app_updates.ui_colors({'mode': 'night', 'night': night, 'day': {}})
-        self.assertEqual(colors['line'], app_updates._blend([241, 232, 217], [39, 32, 22], 0.10))
-        self.assertEqual(colors['track'], app_updates._blend([241, 232, 217], [39, 32, 22], 0.10))
+        self.assertEqual(colors['line'], [59, 52, 42])
+        self.assertEqual(colors['track'], [59, 52, 42])
         self.assertEqual((colors['radius'], colors['font']), (4, 'Trebuchet MS'))
         # values the theme does not hold, or holds wrong, fall back to the app's own
         odd = app_updates.ui_colors({'mode': 'night', 'night': dict(night, radius=True, font='comic', border='x')})
         self.assertEqual((odd['radius'], odd['font'], odd['line']),
-                         (12, 'Segoe UI', app_updates._blend([241, 232, 217], [39, 32, 22], 0.12)))
+                         (12, 'Segoe UI', [63, 56, 45]))
         # the helper reads every one of them, and its waits keep the window drawn
         for key in ('$ui.line', '$ui.track', '$ui.radius', '$ui.font'):
             self.assertIn(key, app_updates.UPDATE_HELPER)

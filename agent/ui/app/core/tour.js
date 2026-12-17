@@ -32,13 +32,15 @@ const VAL_TOUR=(()=>{
     {sel:'#gear',title:'Configuración',text:'Idioma (14 disponibles), apariencia, instrucciones permanentes (AGENTS.md), herramientas, motores y actualizaciones. Cuando hay una versión nueva, aquí aparece una etiqueta. Desde General puedes repetir este recorrido.'},
     {title:'¡Listo!',text:'Ya conoces V-Agent. Carga un modelo y escribe tu primera petición.'}
   ];
-  let index=0,layer=null,ring=null,card=null,steps=ESSENTIAL,resizeHandler=null;
+  let index=0,layer=null,ring=null,card=null,steps=ESSENTIAL,resizeHandler=null,installing=false,session=0;
 
   async function state(){try{return await requestJSON('/api/harness/state');}catch{return null;}}
   function hasEngine(snapshot){const found=snapshot?.installed_engines||{};return Object.values(found).some(Boolean)||(snapshot?.connections||[]).length>0;}
 
   function close(done=true){
+    session++;
     layer?.remove();layer=ring=card=null;removeEventListener('keydown',keys,true);if(resizeHandler)removeEventListener('resize',resizeHandler);
+    installing=false;
     if(done)requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tour_done:true})}).catch(()=>{});
   }
   function keys(event){
@@ -49,7 +51,7 @@ const VAL_TOUR=(()=>{
     else if(event.key==='ArrowRight'||event.key==='Enter'&&event.target===card.querySelector('.tour-next')){event.preventDefault();go(1);}
     else if(event.key==='ArrowLeft'){event.preventDefault();go(-1);}
   }
-  function go(delta){const next=index+delta;if(next<0)return;if(next>=steps.length){close();return;}index=next;render();}
+  function go(delta){if(installing)return;const next=index+delta;if(next<0)return;if(next>=steps.length){close();return;}index=next;render();}
 
   function place(target){
     const pad=6,vw=innerWidth,vh=innerHeight;
@@ -61,11 +63,20 @@ const VAL_TOUR=(()=>{
     let left=r.left+r.width/2-cw/2;left=Math.min(vw-cw-12,Math.max(12,left));
     card.style.left=left+'px';card.style.top=top+'px';
   }
+  function visibleTarget(step){
+    const target=step.sel?document.querySelector(step.sel):null;
+    return target&&target.getClientRects().length&&getComputedStyle(target).visibility!=='hidden'?target:null;
+  }
+  function syncNavigation(){
+    if(!card)return;
+    card.querySelector('.tour-back').disabled=installing||index===0;
+    card.querySelector('.tour-next').disabled=installing;
+  }
   function render(){
     const step=steps[index],body=card.querySelector('.tour-body');
     const extra=index>=ESSENTIAL.length;
     card.querySelector('.tour-count').textContent=extra?uiText('Más')+' · '+(index-ESSENTIAL.length+1)+' / '+MORE.length:(index+1)+' / '+ESSENTIAL.length;
-    card.querySelector('.tour-back').disabled=index===0;
+    syncNavigation();
     card.querySelector('.tour-skip').hidden=index===steps.length-1;   // on the last card it would do what Terminar does
     card.querySelector('.tour-next').textContent=uiText(index===steps.length-1?'Terminar':'Siguiente');
     body.replaceChildren();
@@ -77,10 +88,9 @@ const VAL_TOUR=(()=>{
       more.onclick=()=>{steps=[...ESSENTIAL,...MORE];go(1);};
       body.append(more);
     }
-    const target=step.sel?document.querySelector(step.sel):null;
-    const visible=target&&target.getClientRects().length&&getComputedStyle(target).visibility!=='hidden';
-    if(visible)target.scrollIntoView({block:'nearest',inline:'nearest'});
-    requestAnimationFrame(()=>place(visible?target:null));
+    const target=visibleTarget(step);
+    if(target)target.scrollIntoView({block:'nearest',inline:'nearest'});
+    requestAnimationFrame(()=>place(target));
     card.querySelector('.tour-next').focus({preventScroll:true});
   }
 
@@ -109,9 +119,11 @@ const VAL_TOUR=(()=>{
     api.onclick=()=>{close(true);document.querySelector('#modelBtn')?.click();setTimeout(()=>document.querySelector('#modelSourceTabs [data-source=api]')?.click(),400);};
     actions.append(install,api);
     install.onclick=async()=>{
-      const chosenKey=select.value;
+      if(installing)return;
+      const chosenKey=select.value,mySession=session;
       if(chosenKey==='maya'){
         install.disabled=api.disabled=select.disabled=true;
+        installing=true;syncNavigation();
         try{
           status.textContent=uiText('Comprobando requisitos locales…');
           await requestJSON('/api/harness/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({engine:'maya'})});
@@ -126,19 +138,20 @@ const VAL_TOUR=(()=>{
             status.textContent=uiText('Faltan requisitos para compilar Project Maya: {items}').replace('{items}',missing||'—');
           }
         }catch(error){status.textContent=uiText(error.message);}
-        finally{install.disabled=api.disabled=select.disabled=false;}
+        finally{if(mySession===session){install.disabled=api.disabled=select.disabled=false;installing=false;syncNavigation();}}
         return;
       }
       install.disabled=api.disabled=select.disabled=true;
+      installing=true;syncNavigation();
       try{
         status.textContent=uiText('Buscando la versión oficial…');
         await requestJSON('/api/harness/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
         let release=null;
-        for(let i=0;i<60&&!release;i++){await new Promise(r=>setTimeout(r,1000));if(!layer)return;const u=await requestJSON('/api/harness/updates');const item=u.releases?.[chosenKey];if(item?.asset)release=item;else if(item?.error||item?.message)throw new Error(item.error||item.message);}
+        for(let i=0;i<60&&!release;i++){await new Promise(r=>setTimeout(r,1000));if(!layer||mySession!==session)return;const u=await requestJSON('/api/harness/updates');const item=u.releases?.[chosenKey];if(item?.asset)release=item;else if(item?.error||item?.message)throw new Error(item.error||item.message);}
         if(!release)throw new Error(uiText('No se pudo consultar GitHub. Revisa tu conexión.'));
         await requestJSON('/api/harness/updates/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({engine:chosenKey})});
         for(;;){
-          await new Promise(r=>setTimeout(r,800));if(!layer)return;const u=await requestJSON('/api/harness/updates');const g=u.progress;
+          await new Promise(r=>setTimeout(r,800));if(!layer||mySession!==session)return;const u=await requestJSON('/api/harness/updates');const g=u.progress;
           if(g&&g.engine===chosenKey)status.textContent=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[g.phase]||'Procesando')+(g.total?' · '+Math.round(g.received/g.total*100)+' % · '+(g.total/1048576).toFixed(0)+' MB':'');
           if(u.error)throw new Error(u.error);
           if(!u.busy){if(u.installed?.[chosenKey])break;throw new Error(uiText('No se pudo completar la instalación.'));}
@@ -147,11 +160,12 @@ const VAL_TOUR=(()=>{
         await requestJSON('/api/harness/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(engineCfg)});
         status.textContent=uiText('Motor instalado y verificado. Ahora añade o carga un modelo desde Modelo.');
       }catch(error){status.textContent=uiText('No se pudo instalar')+': '+error.message;install.disabled=api.disabled=select.disabled=false;}
+      finally{if(mySession===session){installing=false;syncNavigation();}}
     };
   }
 
   function start(){
-    if(layer)return;index=0;steps=ESSENTIAL;
+    if(layer)return;index=0;steps=ESSENTIAL;session++;installing=false;
     layer=document.createElement('div');layer.className='tour-layer';layer.setAttribute('role','dialog');layer.setAttribute('aria-modal','true');layer.setAttribute('aria-label',uiText('Tutorial de V-Agent'));
     ring=document.createElement('div');ring.className='tour-ring';
     card=document.createElement('div');card.className='tour-card';
@@ -159,7 +173,7 @@ const VAL_TOUR=(()=>{
     card.querySelector('.tour-skip').textContent=uiText('Saltar');card.querySelector('.tour-back').textContent=uiText('Atrás');
     card.querySelector('.tour-skip').onclick=()=>close();card.querySelector('.tour-back').onclick=()=>go(-1);card.querySelector('.tour-next').onclick=()=>go(1);
     layer.append(ring,card);document.body.append(layer);
-    addEventListener('keydown',keys,true);resizeHandler=()=>render();addEventListener('resize',resizeHandler);
+    addEventListener('keydown',keys,true);resizeHandler=()=>place(visibleTarget(steps[index]));addEventListener('resize',resizeHandler);
     render();
   }
 
@@ -258,7 +272,7 @@ const VAL_TOUR=(()=>{
     box.querySelector('#appUpdateCheck').onclick=async()=>{const btn=box.querySelector('#appUpdateCheck');btn.disabled=true;status.textContent=uiText('Comprobando…');try{const appState=await post('check');paint(appState);document.dispatchEvent(new CustomEvent('v-agent-app-state',{detail:appState}));paintComponents(await cPost('check'));}catch(e){status.textContent=e.message;}finally{btn.disabled=false;}};
     go.onclick=async()=>{
       try{
-        if(go.dataset.action==='launch'){go.disabled=true;try{if(typeof flushThemeSave==='function')await flushThemeSave();}catch{}const r=await post('launch');if(r.launched){const ver=r.available?.version||'';status.textContent=uiText('Cerrando V-Agent para instalar la actualización…');showUpdateOverlay(ver);setTimeout(()=>window.__TAURI__?.window?.getCurrentWindow?.().close(),700);}else go.disabled=false;return;}
+        if(go.dataset.action==='launch'){go.disabled=true;try{if(typeof flushThemeSave==='function')await flushThemeSave();}catch{}const r=await post('launch');if(r.launched){const ver=r.available?.version||'';status.textContent=uiText('Cerrando V-Agent para instalar la actualización…');showUpdateOverlay(ver);setTimeout(()=>window.VALDesktop?.getCurrentWindow?.().close(),700);}else go.disabled=false;return;}
         go.disabled=true;
         const started=await post('download');
         paint(started);document.dispatchEvent(new CustomEvent('v-agent-app-state',{detail:started}));

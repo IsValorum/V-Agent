@@ -80,12 +80,15 @@ async def run(core, model):
             if lang == 'en':
                 await shot('en-dark')
         # Light theme.
+        before_theme = await browser.run("return {mode:document.body.dataset.themeMode,bg:getComputedStyle(document.body).backgroundColor}")
         await browser.run("""const w=ms=>new Promise(r=>setTimeout(r,ms));document.getElementById('themeBtn').click();await w(1200);""")
         await browser.run(OPEN)
         colors = await browser.run("""const row=document.querySelector('#engineOptionsBody .engine-option'),help=row.querySelector('.engine-option-help');
-            return {bg:getComputedStyle(document.body).backgroundColor,text:getComputedStyle(row.querySelector('label')).color,help:getComputedStyle(help).color};""")
+            return {mode:document.body.dataset.themeMode,bg:getComputedStyle(document.body).backgroundColor,text:getComputedStyle(row.querySelector('label')).color,help:getComputedStyle(help).color};""")
         await shot('fr-light')
-        check('the light theme applies to the options', colors['text'] != colors['bg'], colors)
+        check('the light theme applies to the options',
+              colors['mode'] == 'day' and colors['mode'] != before_theme['mode'] and colors['bg'] != before_theme['bg'] and colors['text'] != colors['bg'],
+              (before_theme, colors))
         check('no page errors', not browser.errors, browser.errors[:2] or 'none')
     return rows
 

@@ -130,9 +130,11 @@ async def run(core):
         if not state.get('said'):
             ok.append(False)
             print('  FAIL the reply did not start:', state, flush=True)
-        errors = await browser.run("return (window.__errors||[]).slice(-5)")
-        print('  page errors:', errors)
-    return all(ok)
+        errors = list(browser.errors)
+        print('  page errors:', errors or 'none')
+        if errors:
+            ok.append(False)
+        return all(ok)
 
 
 def main():

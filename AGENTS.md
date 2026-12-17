@@ -17,7 +17,7 @@ agent/admin_mcp.py       web_mcp/buscador_mcp.py  web_mcp/busqueda_local.py
 web_mcp/http_tools_mcp.py                         agent/mcp_options.py     agent/mcp_prompt.py
 agent/shell_hygiene.py   agent/sandbox_exec.py    agent/file_versions.py   agent/doc_extractor.py
 agent/access_policy.py   agent/verify.py          agent/render_check.py    agent/scene_probe.js
-agent/tool_budget.py     agent/core_lock.py       serve/mcp.py
+agent/tool_cost.py       agent/core_lock.py       serve/mcp.py
 ```
 
 `CORE_FILES` in `agent/core_lock.py` is the authoritative list; if it differs from the table above, the

@@ -13,8 +13,22 @@ bindSampling("minp", "minp", "min_p", (v) => uiDecimal(v, 2));
 bindSampling("rep", "rep", "repetition_penalty", (v) => uiDecimal(v, 2));
 bindSampling("presence", "presence", "presence_penalty", v=>uiDecimal(v, 1));
 bindSampling("frequency", "frequency", "frequency_penalty", v=>uiDecimal(v, 1));
+function apiResponseCeiling(){
+  if(activeEngine!=='api')return 0;
+  const model=modelCatalog.find(item=>item.id===$('#model').value);if(!model)return 0;
+  const reported=Number(model.max_output_tokens),context=Number(model.reported_context||model.context);
+  return Math.floor(Math.min(reported>0?reported:32000,context>0?context:256000,256000));
+}
+function applyApiResponseMaximum(){
+  if(activeEngine!=='api'||$('#p_max').value!=='0')return false;
+  const ceiling=apiResponseCeiling();if(!(ceiling>0))return false;
+  S.sampling.max_tokens=ceiling;$('#p_max').value=ceiling;
+  $('#p_max').title=uiText('Máximo permitido para este modelo según la API.');
+  markCustomProfile();saveSettings();return true;
+}
 $("#p_max").value = S.sampling.max_tokens;
-$("#p_max").oninput = () => { S.sampling.max_tokens = Number($("#p_max").value) || 0; markCustomProfile(); saveSettings(); };
+$("#p_max").oninput = () => { S.sampling.max_tokens = Number($("#p_max").value) || 0; markCustomProfile(); if($("#p_max").value==='0')applyApiResponseMaximum(); saveSettings(); };
+$("#p_max").onchange = () => { applyApiResponseMaximum(); };
 $("#p_seed").value = S.sampling.seed;
 $("#p_seed").oninput = () => { S.sampling.seed = Number($("#p_seed").value) || 0; markCustomProfile(); saveSettings(); };
 $("#effort").value = S.effort;
@@ -42,47 +56,52 @@ function syncServerSwitches() {
 }
 $("#s_ddg").onchange = () => {
   S.functions.search = S.functions.visit = $("#s_ddg").checked;
-  syncServerSwitches();saveSettings();
+  syncServerSwitches();saveSettings();syncFunctionControls();syncAgentControls();
 };
 $("#s_pc").onchange = () => {
   const on = $("#s_pc").checked;
-  S.functions.files = S.functions.sys = S.functions.shell = on;
-  syncServerSwitches();saveSettings();
+  S.functions.files = S.functions.sys = on;
+  S.functions.shell = on && funcAccessReady('shell');
+  syncServerSwitches();saveSettings();syncFunctionControls();syncAgentControls();
 };
 syncServerSwitches();
 // Small switch in the tools window header: "Bajo demanda" replaces the tool schemas with the two bridges.
 const deferButton=$('#deferToolsBtn');
+let deferChanging=false;
 async function syncDeferTools(){
-  if(!deferButton)return;
+  if(!deferButton||deferChanging)return;
   deferButton.title=uiText('Envía solo unas pocas herramientas y carga las demás cuando se usan; ahorra tokens en cada mensaje.');
   try{
     const data=await requestJSON('/api/harness/mcp-options');
     const on=!!(data.tools&&data.tools.defer);
-    const prev=deferButton.getAttribute('aria-pressed');
-    deferButton.setAttribute('aria-pressed',String(on));
+    const prev=deferButton.getAttribute('aria-checked');
+    deferButton.setAttribute('aria-checked',String(on));
     const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
-    if(prev!==String(on)||(lastToolBudget&&Boolean(lastToolBudget.defer)!==on))refreshToolBudget();
+    if(prev!==String(on)||(lastToolCost&&Boolean(lastToolCost.tool_defer)!==on))refreshToolCost();
   }catch{}
 }
-function refreshToolBudget(){presupuestoFirmado='';lastToolBudget=null;updateToolCount();}
+function refreshToolCost(){toolCostRequestKey='';lastToolCost=null;updateToolCount();}
 window.syncDeferTools=syncDeferTools;
-window.refreshToolBudget=refreshToolBudget;
+window.refreshToolCost=refreshToolCost;
 if(deferButton){
   $('#toolsWindow')?.addEventListener('fw:open',()=>{syncDeferTools();if(typeof pollMCP==='function')pollMCP();});
   deferButton.onclick=async()=>{
+    if(deferChanging)return;
+    deferChanging=true;
     try{
       const data=await requestJSON('/api/harness/mcp-options');
       data.tools={...(data.tools||{}),defer:!(data.tools&&data.tools.defer)};
       const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       const on=!!(saved.tools&&saved.tools.defer);
-      deferButton.setAttribute('aria-pressed',String(on));
+      deferButton.setAttribute('aria-checked',String(on));
       const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
-      refreshToolBudget();
+      refreshToolCost();
     }catch(error){note(error.message);}
+    finally{deferChanging=false;}
   };
 }
 function syncModelPicker() { updateControls(); }
-$("#model").onchange = () => { S.model = $("#model").value; syncContextSelection(); syncDraftSettings(); $("#modelStatus").textContent=""; syncModelPicker(); restoreModelPreferences(); saveSettings(); updateControls(); };
+$("#model").onchange = () => { S.model = $("#model").value; syncContextSelection(); syncDraftSettings(); $("#modelStatus").textContent=""; syncModelPicker(); restoreModelPreferences(); applyApiResponseMaximum(); saveSettings(); updateControls(); };
 $("#refreshModels").onclick=async()=>{if(refuseWhileBusy())return;if(activeEngine!=='api'){await loadModels();return;}setEngineBusy(true);try{engineSnapshot=await requestJSON('/api/harness/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(120000)});await loadModels();}catch(error){note(error.message);}finally{setEngineBusy(false);}};
 function syncProfileControls() {
   for (const [id,key,digits] of [["temp","temperature",2],["topp","top_p",2],["topk","top_k",0],["minp","min_p",2],["rep","repetition_penalty",2],["presence","presence_penalty",1],["frequency","frequency_penalty",1]]) {
@@ -111,11 +130,11 @@ async function pollMCP() {
     const selection=herramientasActivas(),profile=S.agentProfile||'balanced';const data = await requestJSON('/api/mcp?on=' + encodeURIComponent(selection)+'&agent_profile='+encodeURIComponent(profile));
     if(selection!==herramientasActivas()||profile!==(S.agentProfile||'balanced'))return;
     const accessMode=data.access?.mode||pcAccess.mode;
-    const deferKey=data.presupuesto&&!data.presupuesto.error?(data.presupuesto.defer?'1':'0'):($('#deferToolsBtn')?.getAttribute('aria-pressed')==='true'?'1':'0');
-    const budgetKey=selection+'|'+profile+'|'+accessMode+'|defer:'+deferKey;
-    if(data.presupuesto&&!data.presupuesto.error){
-      presupuestoFirmado=budgetKey;
-      lastToolBudget={...data.presupuesto,signature:budgetKey};
+    const deferKey=data.tool_defer===true?'1':($('#deferToolsBtn')?.getAttribute('aria-checked')==='true'?'1':'0');
+    const costKey=selection+'|'+profile+'|'+accessMode+'|defer:'+deferKey;
+    if(typeof data.active_tools==='number'){
+      toolCostRequestKey=costKey;
+      lastToolCost={...data,signature:costKey};
     }
     if (data.access && !accessChanging && (!S.pcAccessMode || data.access.mode === S.pcAccessMode)) {
       const nextAccess = {...data.access,isolation:data.access.isolation||pcAccess.isolation};
@@ -148,7 +167,7 @@ async function pollMCP() {
     if (!health.children.length) health.textContent = 'Sin servidores configurados.';
     if($('#connectionsCount'))$('#connectionsCount').textContent=(data.servers||[]).filter(server=>server.status==='ready').length+'/'+(data.servers||[]).length;
     if((data.servers||[]).some(server=>server.error)&&$('#mcpConnections'))$('#mcpConnections').open=true;
-    pintarPresupuesto(data.presupuesto);
+    pintarToolCost(data);
   } catch {
     health.textContent = 'No se pudo comprobar la conexión con los servidores.';
   }
@@ -158,7 +177,7 @@ pollMCP();
 function syncAccessControls(){
   $('#pcAccess').value=pcAccess.mode;
   syncWorkspacePath();
-  $('#accessStatus').textContent=pcAccess.mode==='sandbox'?(pcAccess.isolation?.available?'Archivos en la carpeta de trabajo. CMD aislado disponible; sin red.':'Archivos en la carpeta de trabajo. Comandos aislados no disponibles.'):'Acceso a toda la PC habilitado.';
+  $('#accessStatus').textContent=pcAccess.mode==='sandbox'?(pcAccess.isolation?.available?'Archivos en la carpeta de trabajo. CMD y PowerShell aislados disponibles; sin red.':'Archivos en la carpeta de trabajo. Comandos aislados no disponibles.'):'Acceso a toda la PC habilitado.';
   if(typeof syncFunctionControls==='function')syncFunctionControls();
   updateControls();syncServerSwitches();
   $('#scopeLabel').textContent=uiText(pcAccess.mode==='full_pc'?'Toda la PC':'Sandbox')+' · '+uiText(S.permissionMode==='ask'?'Preguntar':S.permissionMode==='auto'?'Confirmar cambios':'Automático');
@@ -175,14 +194,14 @@ $('#pcAccess').onchange=async()=>{
 syncAccessControls();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollMCP();});
 
-function budgetSignature() {
-  return herramientasActivas() + '|' + (S.agentProfile || 'balanced') + '|' + pcAccess.mode + '|defer:' + ($('#deferToolsBtn')?.getAttribute('aria-pressed') === 'true' ? '1' : '0');
+function toolCostKey() {
+  return herramientasActivas() + '|' + (S.agentProfile || 'balanced') + '|' + pcAccess.mode + '|defer:' + ($('#deferToolsBtn')?.getAttribute('aria-checked') === 'true' ? '1' : '0');
 }
 function updateToolCount() {
-  const signature = typeof budgetSignature === 'function' ? budgetSignature() : ((S.agentProfile || 'balanced') + '|' + pcAccess.mode);
-  if (lastToolBudget && (!('signature' in lastToolBudget) || lastToolBudget.signature === signature) && typeof lastToolBudget.tools === 'number') {
-    $("#toolCount").textContent = String(lastToolBudget.tools);
-    consultarPresupuesto();
+  const signature = typeof toolCostKey === 'function' ? toolCostKey() : ((S.agentProfile || 'balanced') + '|' + pcAccess.mode);
+  if (lastToolCost && (!('signature' in lastToolCost) || lastToolCost.signature === signature) && typeof lastToolCost.active_tools === 'number') {
+    $("#toolCount").textContent = String(lastToolCost.active_tools);
+    consultarToolCost();
     return;
   }
   const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3};
@@ -190,33 +209,26 @@ function updateToolCount() {
   $("#toolCount").textContent = Object.entries(S.functions).filter(([k,v]) =>
     k !== "date" && v && modeAllowsFunc(k, profile) && funcAccessReady(k)
   ).reduce((n,[k]) => n + (CUENTA[k]||1),0);
-  consultarPresupuesto();
+  consultarToolCost();
 }
 function herramientasActivas(){const profile=currentAgentMode();return Object.entries(S.functions).filter(([k,v])=>k!=='date'&&v&&modeAllowsFunc(k,profile)&&funcAccessReady(k)).map(([k])=>k).sort().join(',');}
-async function consultarPresupuesto(){
-  const activo=herramientasActivas(),profile=S.agentProfile||'balanced',signature=typeof budgetSignature==='function'?budgetSignature():(activo+'|'+profile+'|'+pcAccess.mode);
-  if(signature===presupuestoFirmado){if(lastToolBudget&&lastToolBudget.signature===signature&&typeof lastToolBudget.tools==='number')$('#toolCount').textContent=String(lastToolBudget.tools);return;}            // same set: no volver a medir por cada ajuste de muestreo
-  presupuestoFirmado=signature;$('#mcpTokens').textContent=uiText(activo?'Calculando herramientas…':'Sin herramientas activas: no se inyecta bloque de tools.');
-  clearTimeout(presupuestoTimer);presupuestoTimer=setTimeout(async()=>{
-    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(signature===budgetSignature())pintarPresupuesto(d.presupuesto,signature);}
-    catch{if(presupuestoFirmado===signature){presupuestoFirmado='';$('#mcpTokens').textContent='';}}
+async function consultarToolCost(){
+  const activo=herramientasActivas(),profile=S.agentProfile||'balanced',signature=typeof toolCostKey==='function'?toolCostKey():(activo+'|'+profile+'|'+pcAccess.mode);
+  if(signature===toolCostRequestKey){if(lastToolCost&&lastToolCost.signature===signature&&typeof lastToolCost.active_tools==='number')$('#toolCount').textContent=String(lastToolCost.active_tools);return;}            // same set: no volver a medir por cada ajuste de muestreo
+  toolCostRequestKey=signature;$('#mcpTokens').textContent=uiText(activo?'Calculando herramientas…':'Sin herramientas activas: no se inyecta bloque de tools.');
+  clearTimeout(toolCostTimer);toolCostTimer=setTimeout(async()=>{
+    try{const d=await requestJSON('/api/mcp?on='+encodeURIComponent(activo)+'&agent_profile='+encodeURIComponent(profile),{cache:'no-store',signal:AbortSignal.timeout(60000)});if(signature===toolCostKey())pintarToolCost(d,signature);}
+    catch{if(toolCostRequestKey===signature){toolCostRequestKey='';$('#mcpTokens').textContent='';}}
   },500);
 }
-function pintarPresupuesto(p,signature=budgetSignature()){
-  lastToolBudget=p&&typeof p==='object'?{...p,signature}:p;
+function pintarToolCost(p,signature=toolCostKey()){
+  lastToolCost=p&&typeof p==='object'?{...p,signature}:p;
   const el=$('#mcpTokens');if(!el)return;
-  if(!p||p.error){el.textContent=p&&p.error?('No se pudo medir el coste de las herramientas: '+p.error):'';el.dataset.bad=p&&p.error?'1':'';return;}
-  const total=p.tools||0;$('#toolCount').textContent=String(total);const tokens=p.token_despues||p.token_antes||0,limite=p.limite||1000;
+  if(!p||p.tool_tokens_error){el.textContent=p&&p.tool_tokens_error?('No se pudo medir el coste de las herramientas: '+p.tool_tokens_error):'';el.dataset.bad=p&&p.tool_tokens_error?'1':'';return;}
+  const total=p.active_tools||0;$('#toolCount').textContent=String(total);const tokens=p.tool_tokens||0;
   if(!total){el.textContent='Sin herramientas activas: no se inyecta bloque de tools.';el.dataset.bad='';return;}
-  // "2421 / 1000 tokens" read as a limit exceeded; the 1000 is only the compaction target (in the tooltip).
-  const partes=[`${total} ${uiText(total===1?'Herramienta':'herramientas').toLocaleLowerCase()} · ~${formatTokens(tokens)} ${uiText('tokens en el prompt')}${p.aproximado?' ('+uiText('estimado')+')':''}`];
-  if(p.nivel)partes.push(uiText('Nivel')+' '+p.nivel);
-  if((p.fuera||[]).length)partes.push(uiText('Sin enviar')+': '+p.fuera.join(', '));
-  el.textContent=partes.join(' · ');
-  el.title=uiText('{} tokens es el objetivo del bloque de herramientas; se conservan sus funciones e instrucciones esenciales.').replace('{}',limite)+` ${p.recortes||''}`;
-  // The limit is a soft target (tools are compacted, never removed), so only tools that were
-  // actually left out deserve the warning colour.
-  el.dataset.bad=(p.fuera||[]).length?'1':'';
+  el.textContent=`${total} ${uiText(total===1?'Herramienta':'herramientas').toLocaleLowerCase()} · ~${formatTokens(tokens)} ${uiText('tokens en el prompt')}${p.tool_tokens_approximate?' ('+uiText('estimado')+')':''}`;
+  el.title='';el.dataset.bad='';
 }
 function themeUnit(key) {return ['alpha','composerAlpha','drawerAlpha','outsideOpacity','textShadow','responseOpacity','strength','grain','border','lineHeight','uiScale'].includes(key)?'%':key==='angle'?'°':'px';}
 function composerMotionDuration(){
@@ -402,7 +414,7 @@ if(composerToolsBar){
   });
 }
 $('#emptyComposerRaised').onchange=()=>{TH.composerLayout={...TH.composerLayout,emptyRaised:$('#emptyComposerRaised').checked};applyTheme();};
-$('#resetComposerLayout').onclick=()=>{TH.composerLayout=structuredClone(DEFAULT_COMPOSER);applyComposerLayout(true);applyTheme();};
+$('#resetComposerLayout').onclick=async()=>{if(!await valConfirm({title:'Restablecer',confirm:'Restablecer',danger:true}))return;TH.composerLayout=structuredClone(DEFAULT_COMPOSER);applyComposerLayout(true);applyTheme();};
 function syncThemeControls() {
   const p=TH[TH.mode];
   for(const key of [...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS)]) {
@@ -435,7 +447,7 @@ $('#workspaceName').oninput=()=>{TH.name=$('#workspaceName').value.trim().slice(
 function setMode(mode){TH.mode=mode;applyTheme();syncThemeControls();}
 $('#themeBtn').onclick=()=>setMode(TH.mode==='night'?'day':'night');
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
-$('#resetTheme').onclick=()=>{TH[TH.mode]={...DEF_THEME[TH.mode]};applyTheme();syncThemeControls();};
+$('#resetTheme').onclick=async()=>{if(!await valConfirm({title:'Restablecer',confirm:'Restablecer',danger:true}))return;TH[TH.mode]={...DEF_THEME[TH.mode]};applyTheme();syncThemeControls();};
 $('#exportTheme').onclick=async()=>{
   try{await downloadToolDraft('V-Agent-tema.json',JSON.stringify({type:'strata-theme',version:2,theme:TH},null,2),'application/json');}
   catch(error){note(error?.message||String(error));}
@@ -490,7 +502,7 @@ async function syncProjectButton(){
     if(chat){const before=projectAssignments[chat]||null,now=project?.id||null;projectAssignments[chat]=now;projectNames=Object.fromEntries((data.projects||[]).map(item=>[item.id,item]));if(before!==now)renderConvs();}
     $('#projectBtn span').textContent=project?.name||uiText('Sin proyecto');$('#projectBtn').dataset.selected=String(!!project);
     $('#projectBtn').title=project?project.path:uiText('Carpeta independiente de esta conversación');
-    if(pcAccess.mode==='sandbox')$('#accessStatus').textContent=pcAccess.isolation?.available?uiText('Archivos en la carpeta de trabajo. CMD aislado disponible; sin red.'):uiText('Archivos en la carpeta de trabajo. Comandos aislados no disponibles.');
+    if(pcAccess.mode==='sandbox')$('#accessStatus').textContent=pcAccess.isolation?.available?uiText('Archivos en la carpeta de trabajo. CMD y PowerShell aislados disponibles; sin red.'):uiText('Archivos en la carpeta de trabajo. Comandos aislados no disponibles.');
     return data;
   }catch(error){if(request===projectRequest)$('#projectBtn').title=error.message;}
 }
@@ -503,11 +515,17 @@ function setupProjectControl(){
     if(busy||engineBusy)return;
     $('#projectStatus').textContent='Guardando…';
     const previousId=currentId;
-    if(!currentId){currentId=crypto.randomUUID();convs.push({id:currentId,title:'Nuevo chat',ts:Date.now(),messages:[]});}
+    const targetId=previousId||crypto.randomUUID();
+    if(!previousId){currentId=targetId;convs.push({id:targetId,title:'Nuevo chat',ts:Date.now(),messages:[]});}
     try{
-      await requestJSON('/api/projects/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:currentId,...value})});
-      saveConvsLS();renderConvs();await syncProjectButton();closeProject();
-    }catch(error){if(!previousId){convs=convs.filter(c=>c.id!==currentId);currentId=null;}$('#projectStatus').textContent=error.message;}
+      await requestJSON('/api/projects/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:targetId,...value})});
+      saveConvsLS();renderConvs();
+      if(currentId===targetId)await syncProjectButton();
+      closeProject();
+    }catch(error){
+      if(!previousId){convs=convs.filter(c=>c.id!==targetId);if(currentId===targetId)currentId=null;}
+      if(currentId===targetId)$('#projectStatus').textContent=error.message;
+    }
   };
   $('#projectBtn').onclick=async()=>{
     if(busy||engineBusy){note('Detén la generación antes de cambiar de proyecto.');return;}

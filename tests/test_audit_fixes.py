@@ -255,6 +255,7 @@ class AuxModulesAudit(unittest.TestCase):
         import socket
         import tempfile
         from unittest import mock
+        from access_policy import AccessPolicy
         web_mcp = str(Path(__file__).resolve().parents[1] / 'web_mcp')
         if web_mcp not in sys.path:
             sys.path.insert(0, web_mcp)
@@ -283,6 +284,7 @@ class AuxModulesAudit(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, \
              mock.patch.object(http_tools_mcp.requests, 'Session', return_value=FakeSession()), \
+             mock.patch.object(http_tools_mcp, '_web_access', return_value=(False, AccessPolicy(folder))), \
              mock.patch.object(socket, 'getaddrinfo', side_effect=fake_getaddrinfo):
             http_tools_mcp._DNS_CACHE.clear()
             with self.assertRaises(ValueError) as raised:

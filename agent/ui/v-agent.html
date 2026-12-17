@@ -26,6 +26,7 @@ try {
 </style>
 <link rel="stylesheet" href="/assets/ui-panels.css">
 <script src="/assets/ui-mcp.js"></script>
+<script src="/assets/ui-motion-engine.js"></script>
 <script src="/assets/ui-motion.js"></script>
 <script src="/assets/ui-i18n.js"></script>
 </head>
@@ -82,6 +83,26 @@ try{
               <div><span class="telemetry-label" id="st-speed-label">Generación</span><div class="telemetry-value"><span id="st-speed">—</span><small>tok/s</small></div></div>
               <div><span class="telemetry-label" id="st-prefill-label">Lectura</span><div class="telemetry-value"><span id="st-prefill">—</span><small>tok/s</small></div></div>
             </div>
+            <section id="apiTelemetry" class="telemetry-api" hidden aria-label="Uso de la API">
+              <div class="telemetry-caption"><span>Última respuesta API</span><span id="st-api-last-note">—</span></div>
+              <dl class="telemetry-details">
+                <div><dt>Entrada</dt><dd id="st-api-prompt">—</dd></div>
+                <div><dt>Salida</dt><dd id="st-api-completion">—</dd></div>
+                <div><dt>En caché</dt><dd id="st-api-cached">—</dd></div>
+                <div><dt>Aciertos de caché</dt><dd id="st-api-hit">—</dd></div>
+                <div id="st-api-reasoning-row" hidden><dt>Razonamiento</dt><dd id="st-api-reasoning">—</dd></div>
+                <div id="st-api-cost-row" hidden><dt>Coste informado</dt><dd id="st-api-cost">—</dd></div>
+              </dl>
+              <details id="apiUsageDetails" class="api-usage-details" hidden><summary>Todos los datos de la API</summary><dl class="telemetry-details" id="apiUsageLeaves"></dl></details>
+              <div class="telemetry-caption telemetry-api-session"><span>Esta conversación</span><span id="st-api-session-requests">—</span></div>
+              <dl class="telemetry-details">
+                <div><dt>Tokens de entrada</dt><dd id="st-api-session-prompt">—</dd></div>
+                <div><dt>Tokens de salida</dt><dd id="st-api-session-completion">—</dd></div>
+                <div><dt>Total</dt><dd id="st-api-session-total">—</dd></div>
+                <div><dt>En caché</dt><dd id="st-api-session-cached">—</dd></div>
+                <div><dt>Aciertos de caché</dt><dd id="st-api-session-hit">—</dd></div>
+              </dl>
+            </section>
             <div class="telemetry-memory"><div class="telemetry-caption"><span>VRAM</span><span id="st-vram">—</span></div><div class="telemetry-track" id="st-vram-meter" role="meter" aria-label="Memoria gráfica utilizada" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Sin datos"><span></span></div></div>
             <div class="telemetry-memory"><div class="telemetry-caption"><span>RAM</span><span id="st-ram">—</span></div><div class="telemetry-track" id="st-ram-meter" role="meter" aria-label="Memoria del equipo utilizada" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Sin datos"><span></span></div></div>
             <div class="metrics-more"><dl class="telemetry-details"><div><dt>GPU</dt><dd id="st-gpu">—</dd></div><div><dt>Disco · lectura</dt><dd id="st-disk">—</dd></div><div><dt>Caché expertos</dt><dd id="st-cache">—</dd></div><div><dt>Aciertos caché</dt><dd id="st-hit">—</dd></div></dl></div>
@@ -213,7 +234,7 @@ try{
   </div>
 </aside>
 <section id="toolsWindow" class="fw" role="dialog" aria-label="Herramientas" hidden>
-  <header class="fw-head"><h2>Herramientas</h2><button id="deferToolsBtn" type="button" aria-pressed="false" aria-label="Bajo demanda" data-ui-aria="Bajo demanda">Bajo demanda</button><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar herramientas" title="Cerrar">×</button></header>
+  <header class="fw-head"><h2>Herramientas</h2><button id="deferToolsBtn" type="button" role="switch" aria-checked="false" aria-label="Bajo demanda" data-ui-aria="Bajo demanda">Bajo demanda</button><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar herramientas" title="Cerrar">×</button></header>
   <div class="fw-body" id="toolsHost"></div>
 </section>
 <section id="engineOptionsWindow" class="fw" role="dialog" aria-labelledby="engineOptionsTitle" hidden>
@@ -235,7 +256,7 @@ try{
   <header class="fw-head"><h2>Consola</h2><span id="consoleState" class="fw-state">Inactiva</span><div class="console-head-tools"><button id="consoleFindBtn" class="icon-btn" type="button" title="Buscar en la salida (Ctrl+F)" aria-label="Buscar en la salida">⌕</button><button id="consoleWrapBtn" class="icon-btn" type="button" title="Ajustar líneas" aria-label="Ajustar líneas" aria-pressed="true">↩</button><button id="consoleFontDown" class="icon-btn" type="button" title="Reducir texto" aria-label="Reducir texto">A−</button><button id="consoleFontUp" class="icon-btn" type="button" title="Aumentar texto" aria-label="Aumentar texto">A+</button><button id="consoleRestart" class="icon-btn" type="button" title="Reiniciar sesión" aria-label="Reiniciar sesión">↻</button><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar consola" title="Cerrar">×</button></div></header>
   <div class="fw-body console-body">
     <div class="console-tabs-bar"><div id="consoleTabs" class="console-tabs" role="tablist" aria-label="Pestañas de consola"></div><button id="consoleNewTab" class="icon-btn console-new-tab" type="button" title="Nueva pestaña de consola" aria-label="Nueva pestaña de consola">+</button></div>
-    <div id="consoleFindBar" class="console-find-bar" hidden><input id="consoleFindInput" type="search" placeholder="Buscar en la consola…" aria-label="Buscar en la consola"><span id="consoleFindCount" class="mini"></span><button id="consoleFindPrev" type="button" class="text-btn" aria-label="Coincidencia anterior">↑</button><button id="consoleFindNext" type="button" class="text-btn" aria-label="Siguiente coincidencia">↓</button><button id="consoleFindClose" type="button" class="text-btn" aria-label="Cerrar búsqueda">×</button></div>
+    <div id="consoleFindBar" class="console-find-bar" hidden><input id="consoleFindInput" type="search" placeholder="Buscar en la consola…" aria-label="Buscar en la consola"><span id="consoleFindCount" class="mini"></span><button id="consoleFindPrev" type="button" class="text-btn" aria-label="Resultado anterior">↑</button><button id="consoleFindNext" type="button" class="text-btn" aria-label="Resultado siguiente">↓</button><button id="consoleFindClose" type="button" class="text-btn" aria-label="Cerrar búsqueda">×</button></div>
     <pre id="consoleOutput" class="console-output" tabindex="0" aria-label="Salida de la consola"></pre>
     <div class="console-bar"><select id="consoleShell" aria-label="Intérprete"><option value="powershell">PowerShell</option><option value="cmd">CMD</option></select><textarea id="consoleCommand" rows="1" autocomplete="off" spellcheck="false" placeholder="Escribe un comando y pulsa Enter" aria-label="Comando"></textarea><button id="consoleRun" type="button">Ejecutar</button><button id="consoleStop" type="button" disabled>Detener</button></div>
     <p id="consoleHint" class="mini">Sesión persistente con múltiples pestañas, colores ANSI y entrada interactiva (stdin). Ctrl+C detiene, Ctrl+F busca, Ctrl+L limpia. Requiere «Toda la PC» (botón Acceso del chat).</p>
@@ -278,6 +299,14 @@ try{
   </div>
   <div class="browser-dock-foot"><span id="browserStatus" role="status">Escribe una dirección o deja que el agente abra una página.</span><span id="browserState" class="browser-state">Cerrado</span></div>
   <span id="browserDockResize" class="browser-dock-resize" title="Redimensionar" aria-hidden="true"></span>
+  <div id="browserAgentLock" class="browser-agent-lock" hidden role="dialog" aria-modal="true" aria-labelledby="browserAgentLockTitle" aria-describedby="browserAgentLockText">
+    <div class="browser-agent-lock-card">
+      <span class="browser-agent-lock-dot" aria-hidden="true"></span>
+      <h2 id="browserAgentLockTitle">El agente está usando el navegador</h2>
+      <p id="browserAgentLockText">La página y la barra están bloqueadas mientras el agente trabaja. Puedes detenerlo y recuperar el control.</p>
+      <button id="browserAgentStop" type="button">Detener y tomar el control</button>
+    </div>
+  </div>
 </aside>
 <div id="toast" role="status" hidden><span id="toastText" aria-atomic="true"></span><button id="dismissToast" type="button" aria-label="Cerrar notificación" title="Cerrar (Escape)">×</button></div>
 <div id="helpCard" role="tooltip" popover="manual" hidden><strong id="helpTitle"></strong><p id="helpText"></p></div>
@@ -298,6 +327,17 @@ try{
   <div class="dlg-body"><textarea id="editMessageInput" aria-label="Mensaje editado" rows="7"></textarea><p class="mini">Se conserva el chat original.</p><div class="import-actions"><button id="cancelMessageEdit">Cancelar</button><button id="saveMessageEdit">Guardar y reenviar</button></div></div>
 </dialog>
 
+<dialog id="apiModelsDialog" class="api-models-dialog" aria-labelledby="apiModelsTitle">
+  <div class="dlg-head"><span class="t" id="apiModelsTitle">Administrar modelos de la API</span><button id="closeApiModels" type="button" aria-label="Cerrar">×</button></div>
+  <div class="dlg-body">
+    <p class="mini api-models-intro">Oculta modelos para que no aparezcan en el selector rápido. No se borran de la API y puedes volver a mostrarlos aquí.</p>
+    <div class="api-models-toolbar"><input id="apiModelsSearch" type="search" placeholder="Buscar modelo…" aria-label="Buscar modelo de la API"><button id="apiModelsHiddenOnly" type="button" aria-pressed="false">Ver modelos ocultados <span id="apiModelsHiddenCount" class="api-models-count">0</span></button></div>
+    <div id="apiModelsList" class="api-models-list" role="list"></div>
+    <p id="apiModelsStatus" class="mini" role="status" aria-live="polite"></p>
+    <div class="api-models-foot"><span id="apiModelsCount" class="mini"></span><button id="apiModelsDone" type="button">Cerrar</button></div>
+  </div>
+</dialog>
+
 <section id="addModelDialog" class="fw" role="dialog" aria-labelledby="addModelTitle" hidden>
   <div class="dlg-head"><span class="t" id="addModelTitle">Añadir modelo</span><button id="closeAddModel" class="icon-btn" type="button" aria-label="Cerrar">×</button></div>
   <div class="dlg-body">
@@ -311,11 +351,11 @@ try{
     </div>
     <div id="combinePane" class="add-pane" hidden>
       <p class="mini combine-intro">Junta la parte principal de un modelo con la segunda parte que quieras, por ejemplo otra versión de su tabla n-gram. Tus archivos no se copian ni se renombran.</p>
-      <div class="combine-toolbar"><button id="combineOpenModelsFolder" type="button" class="combine-folder-btn" title="Abrir la carpeta Models de V-Agent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3V7Zm0 0V4h7l2 3"/></svg><span>Abrir carpeta Models</span></button></div>
+      <div class="combine-toolbar"><button id="combinePickFile" type="button" class="combine-folder-btn combine-pick-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6M9 14l3-3 3 3"/></svg><span>Elegir archivo de Models</span></button></div>
       <div class="combine-stack">
-        <div class="stack-field"><label for="combineMain" class="combine-label"><span class="combine-num" aria-hidden="true">1</span>Parte principal</label><select id="combineMain"></select><p id="combineMainInfo" class="mini combine-file-info"></p></div>
+        <div class="stack-field"><label for="combineMain" class="combine-label"><span class="combine-num" aria-hidden="true">1</span>Parte principal</label><select id="combineMain"></select><div class="combine-pick-row"><p id="combineMainInfo" class="mini combine-file-info"></p><button id="combineMainPick" type="button" class="combine-folder-btn combine-pick-btn">Elegir otro archivo…</button></div></div>
         <div class="combine-join" aria-hidden="true"><span>+</span></div>
-        <div class="stack-field"><label for="combineSecond" class="combine-label"><span class="combine-num" aria-hidden="true">2</span>Segunda parte</label><select id="combineSecond"></select><p id="combineSecondInfo" class="mini combine-file-info"></p></div>
+        <div class="stack-field"><label for="combineSecond" class="combine-label"><span class="combine-num" aria-hidden="true">2</span>Segunda parte</label><select id="combineSecond"></select><div class="combine-pick-row"><p id="combineSecondInfo" class="mini combine-file-info"></p><button id="combineSecondPick" type="button" class="combine-folder-btn combine-pick-btn">Elegir otro archivo…</button></div></div>
         <div class="stack-field combine-name"><label for="combineName" class="combine-label"><span class="combine-num" aria-hidden="true">3</span>Nombre en la lista</label><input id="combineName" type="text" maxlength="120" autocomplete="off" placeholder="Por ejemplo: Mini + NGRAM Q8"></div>
         <p id="combineSummary" class="mini"></p>
       </div>
@@ -329,6 +369,7 @@ try{
 
 
 <script>
+/*@include app/core/desktop-bridge.js*/
 /*@include app/core/core-connection.js*/
 (async function initializeAgent() {
 /*@include app/core/startup.js*/

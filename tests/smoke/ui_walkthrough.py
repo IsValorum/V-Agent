@@ -26,6 +26,13 @@ async def walk(steps, url, width, height, scheme, out):
     failed = []
     async with Browser(width, height, scheme) as browser:
         await browser.open(url)
+        if scheme == 'light':
+            mode = await browser.run(
+                "const b=document.getElementById('themeBtn');"
+                "if(document.body.dataset.themeMode!=='day'){b?.click();await new Promise(r=>setTimeout(r,900));}"
+                "return document.body.dataset.themeMode")
+            if mode != 'day':
+                failed.append(f'light theme: the app stayed in {mode or "unknown"} mode')
         for name, script, wait in steps:
             try:
                 if script == '@reload':
@@ -40,6 +47,10 @@ async def walk(steps, url, width, height, scheme, out):
             await asyncio.sleep(wait)
             shot = await browser.call('Page.captureScreenshot', {'format': 'png'})
             (out / f'{name}.png').write_bytes(base64.b64decode(shot['data']))
+        if scheme == 'light':
+            mode = await browser.run('return document.body.dataset.themeMode')
+            if mode != 'day':
+                failed.append(f'light theme: the app is in {mode or "unknown"} mode after the walkthrough')
         problems = failed + browser.errors
     print('Page errors:', problems or 'none')
     print('Screenshots:', out)

@@ -137,10 +137,10 @@ class DeferRegistryTests(unittest.TestCase):
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=False):
             names_on = [item['function']['name']
-                        for item in agent.tools_for({'files': True, 'memory': True}, None, 'balanced')]
+                        for item in agent.tools_for({'files': True, 'memory': True}, 'balanced')]
             names_off = [item['function']['name']
-                         for item in agent.tools_for({'files': True, 'memory': False}, None, 'balanced')]
-            names_default = [item['function']['name'] for item in agent.tools_for({'files': True}, None, 'balanced')]
+                         for item in agent.tools_for({'files': True, 'memory': False}, 'balanced')]
+            names_default = [item['function']['name'] for item in agent.tools_for({'files': True}, 'balanced')]
         self.assertIn('memory__save', names_on)
         self.assertNotIn('memory__save', names_off)
         self.assertNotIn('memory__save', names_default)
@@ -163,7 +163,7 @@ class DeferRegistryTests(unittest.TestCase):
 
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=True):
-            select = lambda functions, profile='balanced': [item['function']['name'] for item in agent.tools_for(functions, None, profile)]
+            select = lambda functions, profile='balanced': [item['function']['name'] for item in agent.tools_for(functions, profile)]
             self.assertEqual(select({'files': True}), ['pc__fs_read'])
             self.assertEqual(select({'files': True, 'memory': True}), ['memory__save', 'pc__fs_read'])
             self.assertEqual(select({'files': True, 'memory': True, 'history': True}),
@@ -195,18 +195,18 @@ class DeferRegistryTests(unittest.TestCase):
         saved = agent.HUB
         try:
             with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(True)):
-                out = agent.tools_for({'files': True}, None, 'balanced')
+                out = agent.tools_for({'files': True}, 'balanced')
                 self.assertIn('pc__fs_write', agent.DIFERIDAS)
                 self.assertIn('tools__search', [item['function']['name'] for item in out])
             with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(False)):
-                out = agent.tools_for({'files': True}, None, 'balanced')
+                out = agent.tools_for({'files': True}, 'balanced')
                 self.assertEqual(agent.DIFERIDAS, {})
                 self.assertIn('pc__fs_write', [item['function']['name'] for item in out])
         finally:
             agent.DIFERIDAS.clear()
             agent.HUB = saved
 
-    def test_probe_does_not_clobber_global_deferred_tools_or_budget(self):
+    def test_probe_does_not_clobber_global_deferred_tools(self):
         from unittest.mock import patch
 
         class Hub:
@@ -224,28 +224,18 @@ class DeferRegistryTests(unittest.TestCase):
                 return {'tools': {'defer': self.defer}}
 
         saved_hub = agent.HUB
-        saved_budget = dict(agent.ULTIMO_PRESUPUESTO)
         try:
             agent.DIFERIDAS.clear()
             agent.DIFERIDAS['sentinel__tool'] = tool('sentinel__tool', 'active turn tool')['function']
-            agent.ULTIMO_PRESUPUESTO.clear()
-            agent.ULTIMO_PRESUPUESTO.update({'token_antes': 777, 'token_despues': 777})
-            probe_budget = {}
             with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(True)):
-                out = agent.tools_for({'files': True}, None, 'balanced', probe=True, budget_out=probe_budget)
+                out = agent.tools_for({'files': True}, 'balanced', probe=True)
             self.assertEqual(list(agent.DIFERIDAS), ['sentinel__tool'])
-            self.assertEqual(agent.ULTIMO_PRESUPUESTO.get('token_antes'), 777)
-            self.assertTrue(probe_budget.get('defer'))
             self.assertIn('tools__search', [item['function']['name'] for item in out])
-            probe_budget_off = {}
             with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options(False)):
-                agent.tools_for({'files': True}, None, 'balanced', probe=True, budget_out=probe_budget_off)
+                agent.tools_for({'files': True}, 'balanced', probe=True)
             self.assertEqual(list(agent.DIFERIDAS), ['sentinel__tool'])
-            self.assertEqual(agent.ULTIMO_PRESUPUESTO.get('token_antes'), 777)
         finally:
             agent.DIFERIDAS.clear()
-            agent.ULTIMO_PRESUPUESTO.clear()
-            agent.ULTIMO_PRESUPUESTO.update(saved_budget)
             agent.HUB = saved_hub
 
 

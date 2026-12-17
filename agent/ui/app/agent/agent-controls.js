@@ -11,7 +11,8 @@ function syncAgentControls(){
   const info=currentThinking();if(!info.choices.includes(S.effort))S.effort=info.default;
   $('#responseBtnLabel').textContent=thinkLabel(S.effort,info);$('#responseBtn').setAttribute('aria-label',uiText('Pensamiento')+': '+$('#responseBtnLabel').textContent);$('#responseBtn').disabled=busy||!info.choices.length;
   const signature=JSON.stringify([info.choices,info.labels||{}]);if($('#effort').dataset.choices!==signature){$('#effort').replaceChildren(...(info.choices.length?info.choices:['default']).map(value=>{const option=document.createElement('option');option.value=value;option.textContent=thinkLabel(value,info);return option;}));$('#effort').dataset.choices=signature;}$('#effort').value=S.effort;
-  $('#searchToggle').setAttribute('aria-pressed',String(!!S.functions.search));$('#searchToggle').disabled=busy||engineBusy;
+  const webSearchOn=!!effectiveFunc('search')&&!!effectiveFunc('visit');
+  $('#searchToggle').setAttribute('aria-pressed',String(webSearchOn));$('#searchToggle').disabled=busy||engineBusy;
   const menu=$('#thinkingMenu');
   if(menu.matches(':popover-open')){for(const button of menu.children)button.setAttribute('aria-checked',String(button.dataset.value===S.effort));}
   else{menu.replaceChildren(...info.choices.map(value=>{const button=document.createElement('button');button.type='button';button.textContent=thinkLabel(value,info);button.dataset.value=value;button.setAttribute('role','menuitemradio');button.setAttribute('aria-checked',String(value===S.effort));button.onclick=()=>{S.effort=value;$('#effort').value=value;markCustomProfile();saveSettings();syncComposerLabels();window.VALMotion.hidePopover(menu);};return button;}));}
@@ -21,13 +22,35 @@ function syncAgentControls(){
     box.checked=effectiveFunc(key);
     box.disabled=busy||engineBusy||!usable;
   }
-  const learningBox=document.getElementById('f_learning');if(learningBox)learningBox.disabled=busy||engineBusy||!modeAllowsFunc('learning');
+  const learningBox=document.getElementById('f_learning');if(learningBox)learningBox.disabled=busy||engineBusy||!modeAllowsFunc('learning')||!extrasAccessReady();
   const browserUse=document.getElementById('browserAgentUse');if(browserUse)browserUse.disabled=busy||engineBusy||!modeAllowsFunc('browser');
   syncAgentModeSeat();
 }
+function bindAgentMenuKeyboard(menu){
+  if(menu._keyboardBound)return;
+  menu._keyboardBound=true;
+  menu.addEventListener('keydown',event=>{
+    const items=[...menu.querySelectorAll('button:not(:disabled),select:not(:disabled)')].filter(el=>!el.hidden);
+    if(!items.length)return;
+    if(event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();
+      const anchor=menu._anchor;
+      window.VALMotion.hidePopover(menu,()=>anchor?.focus?.({preventScroll:true}));
+      return;
+    }
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const at=items.indexOf(document.activeElement);
+    const next=event.key==='Home'?0:event.key==='End'?items.length-1:
+      event.key==='ArrowDown'?(at<0?0:(at+1)%items.length):(at<0?items.length-1:(at-1+items.length)%items.length);
+    items[next].focus({preventScroll:true});
+  });
+}
 function showAgentMenu(menu,anchor){
+  if(menu.id==='permissionMenu'&&agentModeKey()==='text')return;
   if(menu.matches(':popover-open')&&menu.dataset.motionClosing!=='true'){window.VALMotion.hidePopover(menu);return;}
   closeChatControls(false,true);for(const other of document.querySelectorAll('.agent-small-menu'))if(other!==menu&&other.matches(':popover-open'))window.VALMotion.hidePopover(other);
+  menu._anchor=anchor;bindAgentMenuKeyboard(menu);
   if(menu.id==='permissionMenu'){for(const button of menu.querySelectorAll('[data-mode]'))button.setAttribute('aria-checked',String(button.dataset.mode===(S.permissionMode||'ask')));for(const button of menu.querySelectorAll('[data-scope]'))button.setAttribute('aria-checked',String(button.dataset.scope===pcAccess.mode));}
   window.VALMotion.showPopover(menu,()=>{
     // Position before WAAPI starts so the menu never flashes at (0,0) or with the wrong slide direction.
@@ -52,9 +75,9 @@ function setupAgentControls(){
   for(const [mode,label,detail] of modes){const button=document.createElement('button');button.type='button';button.dataset.mode=mode;button.setAttribute('role','menuitemradio');button.innerHTML='<strong></strong><small></small>';button.querySelector('strong').textContent=label;button.querySelector('small').textContent=detail;button.onclick=()=>{if(busy){note('Espera a que termine la respuesta en curso o detenla.');return;}S.permissionMode=mode;saveSettings();syncAgentControls();for(const item of permission.querySelectorAll('[data-mode]'))item.setAttribute('aria-checked',String(item.dataset.mode===mode));};permission.append(button);}
   const hint=document.createElement('p');hint.className='mini';hint.textContent='El aislamiento de comandos se comprueba antes de usarse.';permission.append(hint);window.VALI18n?.observe(permission);
   const scope=$('#scopeBtn');scope.removeAttribute('data-controls');scope.setAttribute('aria-controls','permissionMenu');scope.onclick=()=>showAgentMenu(permission,scope);
-  const search=document.createElement('button');search.type='button';search.id='searchToggle';search.className='composer-control icon-only';search.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.48 9.48A7.5 7.5 0 1 0 9.74 17.5"/><path d="M2.5 10h14.9"/><path d="M10 2.5c-2.8 3.2-2.8 11.8 0 15"/><path d="M10 2.5c1.7 1.8 2.4 4.8 2.3 8.2"/><circle cx="16" cy="15.5" r="4"/><path d="M18.9 18.4 22 21.5"/></svg>';search.setAttribute('aria-label','Internet: buscar y leer páginas web');search.onclick=()=>{$('#s_ddg').checked=!S.functions.search;$('#s_ddg').onchange();syncAgentControls();};$('#mcpBtn').before(search);if(typeof bindComposerButtonDrag==='function')bindComposerButtonDrag(search);if(typeof applyComposerLayout==='function')applyComposerLayout();
+  const search=document.createElement('button');search.type='button';search.id='searchToggle';search.className='composer-control icon-only';search.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.48 9.48A7.5 7.5 0 1 0 9.74 17.5"/><path d="M2.5 10h14.9"/><path d="M10 2.5c-2.8 3.2-2.8 11.8 0 15"/><path d="M10 2.5c1.7 1.8 2.4 4.8 2.3 8.2"/><circle cx="16" cy="15.5" r="4"/><path d="M18.9 18.4 22 21.5"/></svg>';search.setAttribute('aria-label','Internet: buscar y leer páginas web');search.onclick=()=>{$('#s_ddg').checked=!(effectiveFunc('search')&&effectiveFunc('visit'));$('#s_ddg').onchange();syncAgentControls();};$('#mcpBtn').before(search);if(typeof bindComposerButtonDrag==='function')bindComposerButtonDrag(search);if(typeof applyComposerLayout==='function')applyComposerLayout();
   document.addEventListener('pointerdown',event=>{for(const id of ['thinkingMenu','permissionMenu']){const menu=$('#'+id);if(menu.matches(':popover-open')&&!event.target.closest('#'+id+',#responseBtn,#scopeBtn,#executionChangeAccess'))window.VALMotion.hidePopover(menu);}});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const id of ['thinkingMenu','permissionMenu'])if($('#'+id).matches(':popover-open'))window.VALMotion.hidePopover($('#'+id));});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const id of ['thinkingMenu','permissionMenu']){const menu=$('#'+id);if(menu.matches(':popover-open')){const anchor=menu._anchor;window.VALMotion.hidePopover(menu,()=>anchor?.focus?.({preventScroll:true}));}}});
 }
 // In-app replacement for window.confirm: follows the palette, translates, and keeps focus on the
 // safe choice. Resolves true only when the user presses the confirm button.
@@ -117,9 +140,10 @@ function showToolApproval(event){
   const actions=document.createElement('div');actions.className='tool-approval-actions';
   const status=document.createElement('p');status.className='tool-approval-status';status.setAttribute('role','status');
   let sent=false;
-  const reply=async(allowed,remember=false)=>{if(sent)return;sent=true;for(const button of actions.querySelectorAll('button'))button.disabled=true;try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}sent=false;status.textContent=error.message;for(const button of actions.querySelectorAll('button'))button.disabled=false;}};
+  const reply=async(allowed,remember=false)=>{if(sent)return;sent=true;for(const button of actions.querySelectorAll('button'))button.disabled=true;try{await requestJSON('/api/harness/approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,allowed,remember})});dialog.close();dialog.remove();event.onAnswered?.(allowed);}catch(error){if(activeGeneration?.controller.signal.aborted||error.status===400){try{dialog.close();}catch{}dialog.remove();return;}sent=false;status.textContent=error.message;for(const button of actions.querySelectorAll('button'))button.disabled=false;}};
   const choices=[['Denegar',false,false],...(event.rememberable?[['Permitir siempre en este chat',true,true]]:[]),['Permitir una vez',true,false]];
   for(const [label,allowed,remember] of choices){const button=document.createElement('button');button.type='button';button.textContent=uiText(label);if(remember)button.title=uiText('No volverá a preguntar por esta herramienta en esta conversación hasta que cierres V-Agent.');button.className='soft-btn'+(label==='Permitir una vez'?' primary':label==='Denegar'?' tool-approval-deny':'');button.onclick=()=>reply(allowed,remember);actions.append(button);}
+  const close=document.createElement('button');close.type='button';close.className='soft-btn';close.textContent=uiText('Cerrar');close.onclick=()=>{try{dialog.close();}catch{}dialog.remove();};actions.append(close);
   dialog.append(...parts,status,actions);dialog.addEventListener('cancel',e=>{e.preventDefault();reply(false);});activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.tabIndex=-1;dialog.showModal();
   // The card itself takes the focus: no button looks pressed on arrival, and Tab reaches each in order.
   dialog.focus({preventScroll:true});window.VALI18n?.observe(dialog);
@@ -141,16 +165,19 @@ function showAgentQuestion(event){
     if(sent)return;if(!skip&&!String(answer||'').trim()){status.textContent=uiText('Escribe una respuesta o deja que decida el agente.');field.focus();return;}
     sent=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;
     try{await requestJSON('/api/harness/question',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,answer:skip?null:String(answer).trim(),skip})});dialog.close();dialog.remove();}
-    catch(error){if(activeGeneration?.controller.signal.aborted){dialog.remove();return;}sent=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;status.textContent=error.message;}
+    catch(error){if(activeGeneration?.controller.signal.aborted||error.status===400){try{dialog.close();}catch{}dialog.remove();return;}sent=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;status.textContent=error.message;}
   };
   for(const option of (Array.isArray(event.options)?event.options:[]).slice(0,4)){const button=document.createElement('button');button.type='button';button.className='soft-btn agent-question-option';button.textContent=String(option);button.onclick=()=>reply(String(option));options.append(button);}
   const decide=document.createElement('button');decide.type='button';decide.className='soft-btn';decide.textContent=uiText('Que decida el agente');decide.title=uiText('El agente seguirá con su mejor criterio y te dirá qué supuso.');decide.onclick=()=>reply(null,true);
   const send=document.createElement('button');send.type='button';send.className='soft-btn primary';send.textContent=uiText('Enviar respuesta');send.onclick=()=>reply(field.value);
+  const close=document.createElement('button');close.type='button';close.className='soft-btn';close.textContent=uiText('Cerrar');close.onclick=()=>{try{dialog.close();}catch{}dialog.remove();};
   field.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();reply(field.value);}});
-  actions.append(decide,send);
+  actions.append(decide,send,close);
   dialog.append(title,question,...(options.childElementCount?[options]:[]),field,status,actions);
   // Esc means "let the agent decide", never a silent stop of the turn.
   dialog.addEventListener('cancel',e=>{e.preventDefault();reply(null,true);});
   activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});
   document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);(options.querySelector('button')||field).focus();
 }
+
+window.dismissAgentDialogs=()=>{for(const dialog of document.querySelectorAll('dialog.tool-approval-card,dialog.agent-question')){try{if(dialog.open)dialog.close();}catch{}dialog.remove();}};

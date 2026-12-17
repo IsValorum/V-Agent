@@ -76,8 +76,10 @@ def plans(path,root_limit=None):
     if (root/'package.json').is_file():
         try:
             package=json.loads((root/'package.json').read_text(encoding='utf-8-sig'))
-            for name in ('lint','typecheck','check','test','build'):
-                if name in package.get('scripts',{}):add(name,['npm','run',name],tag='node')
+            scripts=package.get('scripts') if isinstance(package,dict) else None
+            if isinstance(scripts,dict):
+                for name in ('lint','typecheck','check','test','build'):
+                    if name in scripts:add(name,['npm','run',name],tag='node')
         except (ValueError,OSError):pass
         if (root/'tsconfig.json').is_file() and not any(c['id']=='typecheck' for c in checks):
             exe=root/'node_modules/typescript/bin/tsc'

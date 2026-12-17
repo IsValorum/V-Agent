@@ -164,3 +164,5 @@ finally:
         pass
 OUT.write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding='utf-8')
 print('== resultado: %d/%d' % (sum(r['ok'] for r in records), len(records)), flush=True)
+if not records or any(not r.get('ok') for r in records):
+    sys.exit(1)

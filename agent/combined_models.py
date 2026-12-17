@@ -465,24 +465,34 @@ def save(name, main, second, ident=None):
     with LOCK:
         items = _read()
         previous = next((item for item in items if item['id'] == ident), None) if ident else None
-        if previous:
-            _remove_files(previous)
-            items = [item for item in items if item['id'] != ident]
         base = _slug(name)
         new_id, suffix = base, 2
         taken = {item['id'] for item in items}
         while new_id in taken:
             new_id, suffix = f'{base}-{suffix}', suffix + 1
         link = _links(main, second, new_id)
+        new_model = None
         try:
             result = model_import.register_local_model(str(link), name, combination=True)
+            new_model = result['model']['id']
+            entry = {'id': new_id, 'name': name, 'parts': [str(main), str(second)], 'link': str(link),
+                     'model': new_model}
+            committed = [item for item in items if not (previous and item['id'] == ident)] + [entry]
+            _write(committed)
         except Exception:
-            shutil.rmtree(link.parent, ignore_errors=True)
+            # The new combination is only provisional until its store entry is written.  Remove its
+            # registration and links; the previous combination was never touched.
+            try:
+                _remove_files({'link': str(link), 'model': new_model})
+            except Exception:
+                shutil.rmtree(link.parent, ignore_errors=True)
             raise
-        entry = {'id': new_id, 'name': name, 'parts': [str(main), str(second)], 'link': str(link),
-                 'model': result['model']['id']}
-        items.append(entry)
-        _write(items)
+        if previous:
+            # The new entry is safely stored: the old links/config/assets can now be discarded.
+            try:
+                _remove_files(previous)
+            except Exception:
+                pass
         choices = _read_choices()
         changed = _append_choice_unlocked(choices, 'first', main)
         changed = _append_choice_unlocked(choices, 'second', second) or changed

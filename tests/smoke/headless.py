@@ -57,30 +57,58 @@ class Browser:
             [browser_path(), '--headless', f'--remote-debugging-port={port}', f'--user-data-dir={self.profile}',
              f'--window-size={self.width},{self.height}', '--force-device-scale-factor=1', '--hide-scrollbars',
              'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        tabs = []
-        for _ in range(100):
-            try:
-                tabs = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=1))
-                break
-            except OSError:
-                time.sleep(.1)
-        url = next(t['webSocketDebuggerUrl'] for t in tabs if t['type'] == 'page')
-        self.socket = await websockets.connect(url, max_size=None)
-        self.reader = asyncio.create_task(self._read())
-        for method in ('Runtime.enable', 'Page.enable'):
-            await self.call(method)
-        await self.call('Emulation.setDeviceMetricsOverride',
-                        {'width': self.width, 'height': self.height, 'deviceScaleFactor': 1, 'mobile': False})
-        await self.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-color-scheme', 'value': self.scheme}]})
-        await self.call('Page.addScriptToEvaluateOnNewDocument', {'source': SKIP_TOUR})
-        return self
+        try:
+            tabs = []
+            for _ in range(100):
+                if self.process.poll() is not None:
+                    break
+                try:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=1) as response:
+                        tabs = json.load(response)
+                    break
+                except OSError:
+                    time.sleep(.1)
+            if not tabs:
+                raise RuntimeError('Headless browser did not expose a page.')
+            url = next(t['webSocketDebuggerUrl'] for t in tabs if t['type'] == 'page')
+            self.socket = await websockets.connect(url, max_size=None)
+            self.reader = asyncio.create_task(self._read())
+            for method in ('Runtime.enable', 'Page.enable'):
+                await self.call(method)
+            await self.call('Emulation.setDeviceMetricsOverride',
+                            {'width': self.width, 'height': self.height, 'deviceScaleFactor': 1, 'mobile': False})
+            await self.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-color-scheme', 'value': self.scheme}]})
+            await self.call('Page.addScriptToEvaluateOnNewDocument', {'source': SKIP_TOUR})
+            return self
+        except BaseException:
+            await self.__aexit__(None, None, None)
+            raise
 
     async def __aexit__(self, *error):
-        self.reader.cancel()
-        await self.socket.close()
-        self.process.kill()
-        self.process.wait()
-        shutil.rmtree(self.profile, ignore_errors=True)
+        reader = getattr(self, 'reader', None)
+        if reader:
+            reader.cancel()
+            try:
+                await reader
+            except BaseException:
+                pass
+        sock = getattr(self, 'socket', None)
+        if sock:
+            try:
+                await sock.close()
+            except Exception:
+                pass
+        process = getattr(self, 'process', None)
+        if process and process.poll() is None:
+            process.kill()
+        if process:
+            process.wait()
+        if getattr(self, 'profile', None):
+            for _ in range(20):
+                shutil.rmtree(self.profile, ignore_errors=True)
+                if not Path(self.profile).exists():
+                    break
+                time.sleep(.05)
 
     async def _read(self):
         async for raw in self.socket:
@@ -107,10 +135,19 @@ class Browser:
 
     async def call(self, method, params=None):
         self._next += 1
+        ident = self._next
         future = asyncio.get_running_loop().create_future()
-        self._pending[self._next] = future
-        await self.socket.send(json.dumps({'id': self._next, 'method': method, 'params': params or {}}))
-        message = await asyncio.wait_for(future, 120)
+        self._pending[ident] = future
+        await self.socket.send(json.dumps({'id': ident, 'method': method, 'params': params or {}}))
+        try:
+            message = await asyncio.wait_for(future, 300)
+        except asyncio.TimeoutError:
+            raise RuntimeError('CDP %s timed out' % method)
+        finally:
+            self._pending.pop(ident, None)
+        if message.get('error'):
+            detail = message['error']
+            raise RuntimeError('CDP %s: %s' % (detail.get('code', ''), detail.get('message', detail)))
         return message.get('result', {})
 
     async def open(self, url):

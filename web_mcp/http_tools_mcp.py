@@ -9,8 +9,11 @@ from __future__ import annotations
 import base64
 import codecs
 import hashlib
+import hmac
+import ipaddress
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -20,6 +23,9 @@ from urllib.parse import urlparse, urljoin
 
 import requests
 from requests.adapters import HTTPAdapter
+import urllib3
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 import trafilatura
 from bs4 import BeautifulSoup
 from mcp.server.fastmcp import FastMCP
@@ -32,6 +38,23 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint
 
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+# Requests removes Authorization on a cross-origin redirect, but custom API-key/token headers
+# survived.  These names are credentials too.
+_SECRET_HEADER = re.compile(r'(?i)(?:^|[-_])(?:auth(?:orization|entication)?|token|secret|api[-_]?key|credential|session)(?:$|[-_])')
+
+
+class _GuardedSession(requests.Session):
+    def rebuild_auth(self, prepared_request, response):
+        super().rebuild_auth(prepared_request, response)
+        try:
+            cross_origin = self.should_strip_auth(response.request.url, prepared_request.url)
+        except Exception:
+            cross_origin = True
+        if not cross_origin:
+            return
+        for name in list(prepared_request.headers):
+            if _SECRET_HEADER.search(name):
+                prepared_request.headers.pop(name, None)
 
 _REAL_SESSION = requests.Session
 _HTTP_LOCAL = threading.local()
@@ -40,10 +63,44 @@ _DNS_CACHE: dict[tuple[str, int], tuple[float, bool]] = {}
 _DNS_TTL_S = 60.0
 
 
+class _PublicHTTPConnection(HTTPConnection):
+    """The URL check runs before requests resolves again; this checks the real peer as a backstop."""
+    def _new_conn(self):
+        sock = super()._new_conn()
+        try:
+            peer = ipaddress.ip_address(sock.getpeername()[0].split('%', 1)[0])
+            public = peer.is_global
+        except (OSError, ValueError):
+            public = False
+        if not public:
+            sock.close()
+            raise urllib3.exceptions.NewConnectionError(self, 'connection to a non-public address is not allowed')
+        return sock
+
+
+class _PublicHTTPSConnection(_PublicHTTPConnection, HTTPSConnection):
+    pass
+
+
+class _PublicHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _PublicHTTPConnection
+
+
+class _PublicHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _PublicHTTPSConnection
+
+
+class _PublicHTTPAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {'http': _PublicHTTPConnectionPool,
+                                                   'https': _PublicHTTPSConnectionPool}
+
+
 def _http_session(allow_private: bool) -> requests.Session:
     if requests.Session is not _REAL_SESSION:
         session = requests.Session()
-        session.trust_env = True
+        session.trust_env = False
         return session
     sessions = getattr(_HTTP_LOCAL, "sessions", None)
     if sessions is None:
@@ -52,14 +109,43 @@ def _http_session(allow_private: bool) -> requests.Session:
     key = bool(allow_private)
     session = sessions.get(key)
     if session is None:
-        session = requests.Session()
-        session.trust_env = True
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        session = _GuardedSession()
+        # Environment proxies would replace the direct connection guarded by _PublicHTTPAdapter,
+        # and .netrc would silently attach credentials to public requests.
+        session.trust_env = False
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16) if allow_private else _PublicHTTPAdapter(pool_connections=16, pool_maxsize=16)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         sessions[key] = session
     session.cookies.clear()
     return session
+
+
+def _web_access(access_key, workspace, allow_private):
+    """Validate the signed chat ticket and the Full-PC key; return (full_access, policy)."""
+    expected = os.environ.get('STRATA_PC_ACCESS_KEY', '')
+    full_access = bool(expected and isinstance(access_key, str) and hmac.compare_digest(access_key, expected))
+    policy = None
+    if workspace is not None:
+        if not expected or not isinstance(workspace, dict) or not isinstance(workspace.get('signature'), str):
+            raise PermissionError('Unauthorized conversation workspace.')
+        from access_policy import AccessPolicy, workspace_signature
+        chat_id = workspace.get('id')
+        if not hmac.compare_digest(workspace['signature'], workspace_signature(expected, chat_id)):
+            raise PermissionError('Unauthorized conversation workspace.')
+        from projects import PROJECTS
+        policy = PROJECTS.workspace(AccessPolicy(), chat_id)
+    if allow_private and not full_access:
+        raise PermissionError('allow_private=true requires Full-PC access; this argument cannot expand permissions.')
+    return full_access, policy
+
+
+def _workspace_file(value, policy, full_access, field):
+    if value is None:
+        return None
+    if policy is None:
+        raise ValueError(f'{field} requires a signed conversation workspace.')
+    return str(policy.path(value, full_access, field))
 
 
 def _url(value: str, allow_private: bool) -> str:
@@ -141,6 +227,8 @@ def _target(value: str | None, fallback: str, root: str | None = None) -> Path:
     else:
         path = root / fallback
     path = path.resolve()
+    import core_lock
+    core_lock.check_write(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -226,6 +314,19 @@ def _build_headers(headers: dict | None, default_accept: str = "*/*") -> dict[st
     return request_headers
 
 
+def _cookie_header(cookies: dict | None) -> str:
+    if not isinstance(cookies, dict):
+        return ''
+    pairs = []
+    for name, value in cookies.items():
+        name = str(name)
+        value = str(value)
+        if not name or any(char in name for char in ';\r\n=') or any(char in value for char in ';\r\n'):
+            raise ValueError('Cookies must be simple name/value strings without separators or newlines.')
+        pairs.append(name + '=' + value)
+    return '; '.join(pairs)
+
+
 @mcp.tool(annotations=WRITE)
 def http_request(url: str, method: str = "GET", headers: dict | None = None,
                  body: str | dict | list | None = None, body_base64: str | None = None,
@@ -234,8 +335,9 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
                  allow_private: bool = False,
                  format: Literal["auto", "text", "markdown", "readability", "json", "base64"] = "auto",
                  extract: Literal["readability", "markdown", "text"] | None = None,
-                 save_path: str | None = None, download_dir: str | None = None) -> str:
-    """Send a real HTTP request. Returns status, headers, size and extracted/raw text, or a saved path. Truncates cleanly at max_bytes when reading. format=auto|text|markdown|readability|json|base64; extract=readability."""
+                 save_path: str | None = None, download_dir: str | None = None,
+                 pc_access_key: str = "", pc_workspace: dict | None = None) -> str:
+    """Fetch one known URL or call an API directly. Not a web search engine: for a web search use the dedicated search tool or the visible browser, not this tool. It does not execute page JavaScript. Returns status, headers, size and extracted/raw text, or a saved path. Truncates cleanly at max_bytes when reading. format=auto|text|markdown|readability|json|base64; extract=readability."""
     method = str(method or "GET").upper()
     if method not in METHODS:
         raise ValueError("Unsupported HTTP method.")
@@ -248,6 +350,13 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
     timeout = max(1, min(int(timeout), 300))
     max_bytes = max(1024, min(int(max_bytes), 100_000_000))
     request_headers = _build_headers(headers)
+    cookie_header = _cookie_header(cookies)
+    if cookie_header:
+        # Send the explicit cookies once.  requests drops a Cookie header when it follows a
+        # redirect and re-prepares cookies from the jar; putting them in the header keeps them from
+        # following a 302 to another host.
+        request_headers = {key: value for key, value in request_headers.items() if key.lower() != 'cookie'}
+        request_headers['Cookie'] = cookie_header
     payload: bytes | None
     if body_base64:
         payload = base64.b64decode(body_base64, validate=True)
@@ -259,11 +368,13 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
         payload = str(body).encode("utf-8")
     else:
         payload = None
+    full_access, policy = _web_access(pc_access_key, pc_workspace, allow_private)
+    save_path = _workspace_file(save_path, policy, full_access, 'save_path')
+    download_dir = _workspace_file(download_dir, policy, full_access, 'download_dir')
     target = _url(url, allow_private)
     session = _http_session(allow_private)
     req_hooks = {"response": [_redirect_guard(allow_private)]} if allow_redirects else None
     with session.request(method, target, headers=request_headers, data=payload,
-                         cookies=cookies if isinstance(cookies, dict) else None,
                          timeout=(min(5, timeout), timeout), stream=True,
                          allow_redirects=bool(allow_redirects), hooks=req_hooks) as response:
             content_type = response.headers.get("Content-Type", "")
@@ -329,8 +440,11 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
 
 @mcp.tool(annotations=WRITE)
 def download(url: str, path: str | None = None, headers: dict | None = None,
-             timeout: int = 300, max_bytes: int = 536_870_912, allow_private: bool = False) -> str:
+             timeout: int = 300, max_bytes: int = 536_870_912, allow_private: bool = False,
+             pc_access_key: str = "", pc_workspace: dict | None = None) -> str:
     """Download a URL to disk (data/downloads by default) and return path, bytes and sha256."""
+    full_access, policy = _web_access(pc_access_key, pc_workspace, allow_private)
+    path = _workspace_file(path, policy, full_access, 'path')
     target = _url(url, allow_private)
     timeout = max(1, min(int(timeout), 1800))
     max_bytes = max(1024, min(int(max_bytes), 2_000_000_000))

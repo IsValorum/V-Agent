@@ -1,32 +1,251 @@
 {
-  "about": "Bandit findings (medium and high) reviewed by hand. The count per file and test is fixed: a new finding, or one more of the same kind in a file, fails static_analysis.py until it is reviewed and listed here.",
+  "about": "Bandit findings (medium and high) reviewed by hand. Every finding is identified by test, file and a hash of its normalized source lines (bandit_fingerprint in static_analysis.py). A new finding or a changed finding fails until it is reviewed here; a fingerprint that no longer matches also fails, so the list stays exact.",
   "reviewed": [
-    {"test": "B310", "file": "agent/agent.py", "count": 3, "reason": "Fixed http://127.0.0.1 addresses of the local engines and the core itself."},
-    {"test": "B310", "file": "agent/app_updates.py", "count": 3, "reason": "Fixed https URLs of the official GitHub releases (the release list, read conditionally with its ETag, and the assets); the manifest is then checked with Ed25519."},
-    {"test": "B310", "file": "agent/browser_mcp.py", "count": 2, "reason": "DevTools endpoints of the bundled browser on 127.0.0.1."},
-    {"test": "B310", "file": "agent/engine_manager.py", "count": 3, "reason": "The engine's own server on 127.0.0.1:19383 (health, slots, Project Maya API), with its private key."},
-    {"test": "B310", "file": "agent/engine_updates.py", "count": 2, "reason": "Fixed https URLs of the engines' official GitHub releases, checked against published digests."},
-    {"test": "B310", "file": "agent/extensions.py", "count": 3, "reason": "Fixed https registry URLs, and raw.githubusercontent.com URLs built only from validated owner/repo/path."},
-    {"test": "B310", "file": "agent/maya_engine.py", "count": 2, "reason": "Fixed https://api.github.com URLs of the official Project Maya releases and tags."},
-    {"test": "B310", "file": "agent/pc_mcp.py", "count": 1, "reason": "The core's own API on http://127.0.0.1."},
-    {"test": "B310", "file": "agent/render_check.py", "count": 1, "reason": "DevTools endpoint of the bundled browser on 127.0.0.1."},
-    {"test": "B310", "file": "agent/scheduled.py", "count": 1, "reason": "The core's own API on http://127.0.0.1, with the local port the scheduler was started with."},
-    {"test": "B310", "file": "agent/templates.py", "count": 2, "reason": "Fixed https://huggingface.co API URLs."},
-    {"test": "B310", "file": "agent/vram_policy.py", "count": 2, "reason": "The engine's own server on 127.0.0.1."},
-    {"test": "B310", "file": "scripts/release.py", "count": 2, "reason": "Maintainer script: https://api.github.com for the published `notifications` release, then the asset URL GitHub itself returns, read only for its revision number before signing locally."},
-    {"test": "B310", "file": "web_mcp/busqueda_local.py", "count": 1, "reason": "Fixed http://127.0.0.1 address of the local engine."},
-    {"test": "B314", "file": "agent/doc_extractor.py", "count": 5, "reason": "ODF/EPUB XML read from a user-chosen document; ElementTree never resolves external entities and the bundled expat (Python 3.13) caps entity amplification."},
-    {"test": "B314", "file": "agent/verify.py", "count": 1, "reason": "Syntax check of the user's own XML/SVG; DTD and entity declarations are refused before parsing."},
-    {"test": "B324", "file": "agent/plugins.py", "count": 1, "reason": "SHA-1 used as a short folder name, not for security."},
-    {"test": "B324", "file": "agent/tool_budget.py", "count": 2, "reason": "SHA-1 used to detect repeated tool calls, not for security."},
-    {"test": "B604", "file": "agent/admin_mcp.py", "count": 1, "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."},
-    {"test": "B608", "file": "agent/file_versions.py", "count": 1, "reason": "Only a fixed clause is concatenated; every value is a bound SQL parameter."},
-    {"test": "B615", "file": "agent/hf_mcp.py", "count": 2, "reason": "Downloads the repository and file the user chose; integrity comes from Hugging Face's published hashes."},
-    {"test": "B701", "file": "agent/thinking_policy.py", "count": 1, "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."},
-    {"test": "B104", "file": "serve/server.py", "count": 2, "reason": "Not a bind: the '0.0.0.0' literal is only compared (host_names_for and mapping the printed address to 127.0.0.1)."},
-    {"test": "B108", "file": "serve/server.py", "count": 1, "reason": "Fixed /dev/shm directory for a short-lived image-embeddings file, used only when it exists and has enough free space."},
-    {"test": "B310", "file": "serve/mcp.py", "count": 2, "reason": "The user's configured MCP server URLs (their own local or remote MCP endpoints)."},
-    {"test": "B310", "file": "serve/server.py", "count": 1, "reason": "Image URLs a client sends in a request; callers only pass http(s) URLs and download() is capped at IMAGE_URL_MAX."},
-    {"test": "B602", "file": "serve/server.py", "count": 1, "reason": "The owner's configured before_load hook command; a string is run by the shell as documented in the run config."}
+    {
+      "test": "B104",
+      "file": "serve/server.py",
+      "count": 2,
+      "fingerprints": [
+        "102d69d076d3fc1a",
+        "375466a94086f7e0"
+      ],
+      "reason": "Not a bind: the '0.0.0.0' literal is only compared (host_names_for and mapping the printed address to 127.0.0.1)."
+    },
+    {
+      "test": "B108",
+      "file": "serve/server.py",
+      "count": 1,
+      "fingerprints": [
+        "5d923e15edef7b7f"
+      ],
+      "reason": "Fixed /dev/shm directory for a short-lived image-embeddings file, used only when it exists and has enough free space."
+    },
+    {
+      "test": "B310",
+      "file": "agent/agent.py",
+      "count": 3,
+      "fingerprints": [
+        "1d53972849217a11",
+        "5206c06fc71aa738",
+        "5206c06fc71aa738"
+      ],
+      "reason": "Fixed http://127.0.0.1 addresses of the local engines and the core itself."
+    },
+    {
+      "test": "B310",
+      "file": "agent/app_updates.py",
+      "count": 3,
+      "fingerprints": [
+        "0ed0f6bf9b53e793",
+        "8432deb34d99a02e",
+        "d1cbeff0b406cde7"
+      ],
+      "reason": "Fixed https URLs of the official GitHub releases (the release list, read conditionally with its ETag, and the assets); the manifest is then checked with Ed25519."
+    },
+    {
+      "test": "B310",
+      "file": "agent/browser_mcp.py",
+      "count": 2,
+      "fingerprints": [
+        "8fd5c5fc258409e4",
+        "933b978a6409188b"
+      ],
+      "reason": "DevTools endpoints of the bundled browser on 127.0.0.1."
+    },
+    {
+      "test": "B310",
+      "file": "agent/engine_manager.py",
+      "count": 3,
+      "fingerprints": [
+        "2e996e3ec236270c",
+        "365e402b433d5b1f",
+        "bbf4475a10e1f3ee"
+      ],
+      "reason": "The engine's own server on 127.0.0.1:19383 (health, slots, Project Maya API), with its private key."
+    },
+    {
+      "test": "B310",
+      "file": "agent/engine_updates.py",
+      "count": 2,
+      "fingerprints": [
+        "02da567994687726",
+        "9755bb29b01d82d1"
+      ],
+      "reason": "Fixed https URLs of the engines' official GitHub releases, checked against published digests."
+    },
+    {
+      "test": "B310",
+      "file": "agent/extensions.py",
+      "count": 3,
+      "fingerprints": [
+        "694ba4155a31edaa",
+        "b599e7234b96575a",
+        "cbabf9251741c250"
+      ],
+      "reason": "Fixed https registry URLs, and raw.githubusercontent.com URLs built only from validated owner/repo/path."
+    },
+    {
+      "test": "B310",
+      "file": "agent/maya_engine.py",
+      "count": 2,
+      "fingerprints": [
+        "a78161e0f3b8b14f",
+        "e4b81a6a0d702f71"
+      ],
+      "reason": "Fixed https://api.github.com URLs of the official Project Maya releases and tags."
+    },
+    {
+      "test": "B310",
+      "file": "agent/pc_mcp.py",
+      "count": 1,
+      "fingerprints": [
+        "933b978a6409188b"
+      ],
+      "reason": "The core's own API on http://127.0.0.1."
+    },
+    {
+      "test": "B310",
+      "file": "agent/render_check.py",
+      "count": 1,
+      "fingerprints": [
+        "c4edb27c69756243"
+      ],
+      "reason": "DevTools endpoint of the bundled browser on 127.0.0.1."
+    },
+    {
+      "test": "B310",
+      "file": "agent/scheduled.py",
+      "count": 1,
+      "fingerprints": [
+        "72891b33403e882a"
+      ],
+      "reason": "The core's own API on http://127.0.0.1, with the local port the scheduler was started with."
+    },
+    {
+      "test": "B310",
+      "file": "agent/templates.py",
+      "count": 2,
+      "fingerprints": [
+        "36f95d38f1737664",
+        "3e177e942e2ba1e4"
+      ],
+      "reason": "Fixed https://huggingface.co API URLs."
+    },
+    {
+      "test": "B310",
+      "file": "agent/vram_policy.py",
+      "count": 2,
+      "fingerprints": [
+        "5206c06fc71aa738",
+        "c255872ff32d954e"
+      ],
+      "reason": "The engine's own server on 127.0.0.1."
+    },
+    {
+      "test": "B310",
+      "file": "scripts/release.py",
+      "count": 2,
+      "fingerprints": [
+        "009a3f2ad846363d",
+        "794a280eae9fbd4c"
+      ],
+      "reason": "Maintainer script: https://api.github.com for the published `notifications` release, then the asset URL GitHub itself returns, read only for its revision number before signing locally."
+    },
+    {
+      "test": "B310",
+      "file": "serve/server.py",
+      "count": 1,
+      "fingerprints": [
+        "0d64a5ee7e2ad414"
+      ],
+      "reason": "Image URLs a client sends in a request; callers only pass http(s) URLs and download() is capped at IMAGE_URL_MAX."
+    },
+    {
+      "test": "B310",
+      "file": "web_mcp/busqueda_local.py",
+      "count": 1,
+      "fingerprints": [
+        "ce705fc4bbbb13e5"
+      ],
+      "reason": "Fixed http://127.0.0.1 address of the local engine."
+    },
+    {
+      "test": "B314",
+      "file": "agent/doc_extractor.py",
+      "count": 5,
+      "fingerprints": [
+        "2482d06baf6bca2b",
+        "2936db4ab73114be",
+        "43605e586025a9f6",
+        "66b3b8ffbd5640a3",
+        "ec3f18c3177fe62f"
+      ],
+      "reason": "ODF/EPUB XML read from a user-chosen document; ElementTree never resolves external entities and the bundled expat (Python 3.13) caps entity amplification."
+    },
+    {
+      "test": "B314",
+      "file": "agent/verify.py",
+      "count": 1,
+      "fingerprints": [
+        "d35b8619ed1fffb0"
+      ],
+      "reason": "Syntax check of the user's own XML/SVG; DTD and entity declarations are refused before parsing."
+    },
+    {
+      "test": "B324",
+      "file": "agent/tool_cost.py",
+      "count": 2,
+      "fingerprints": [
+        "9af6219f57eda4a7",
+        "eabc06b1857d996e"
+      ],
+      "reason": "SHA-1 is an in-memory cache key for token measurements, not for security."
+    },
+    {
+      "test": "B602",
+      "file": "serve/server.py",
+      "count": 1,
+      "fingerprints": [
+        "0eabadad9f5da565"
+      ],
+      "reason": "The owner's configured before_load hook command; a string is run by the shell as documented in the run config."
+    },
+    {
+      "test": "B604",
+      "file": "agent/admin_mcp.py",
+      "count": 1,
+      "fingerprints": [
+        "a6423000d6d27ced"
+      ],
+      "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."
+    },
+    {
+      "test": "B608",
+      "file": "agent/file_versions.py",
+      "count": 1,
+      "fingerprints": [
+        "5e29efc754c77b3b"
+      ],
+      "reason": "Only a fixed clause is concatenated; every value is a bound SQL parameter."
+    },
+    {
+      "test": "B615",
+      "file": "agent/hf_mcp.py",
+      "count": 2,
+      "fingerprints": [
+        "0f36bb0df8c4996f",
+        "0f36bb0df8c4996f"
+      ],
+      "reason": "Downloads the repository and file the user chose; integrity comes from Hugging Face's published hashes."
+    },
+    {
+      "test": "B701",
+      "file": "agent/thinking_policy.py",
+      "count": 1,
+      "fingerprints": [
+        "6208e5112ed936a4"
+      ],
+      "reason": "The Jinja environment only parses a template to list its variables; nothing is rendered into HTML."
+    }
   ]
 }

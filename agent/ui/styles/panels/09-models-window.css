@@ -207,8 +207,8 @@
 .compact-body{font-size:12px;}
 
 /* Combined models: the two ways of adding a model, and what a combined one is made of. */
-#addModelDialog .add-mode{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid var(--border);border-radius:calc(var(--radius) - 4px);background:color-mix(in srgb,var(--bg) 40%,transparent);}
-#addModelDialog .add-mode button{border:0;background:transparent;color:var(--muted);font-size:12px;padding:7px 10px;border-radius:calc(var(--radius) - 7px);transition:background .15s,color .15s;}
+#addModelDialog .add-mode{position:relative;display:flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:calc(var(--radius) - 4px);background:color-mix(in srgb,var(--bg) 40%,transparent);}
+#addModelDialog .add-mode button{position:relative;flex:1 1 0;min-width:0;border:0;background:transparent;color:var(--muted);font-size:12px;padding:7px 10px;border-radius:calc(var(--radius) - 7px);transition:background .15s,color .15s;}
 #addModelDialog .add-mode button:hover{color:var(--text);}
 #addModelDialog .add-mode button[aria-selected=true]{background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);}
 #addModelDialog .add-pane{display:grid;gap:12px;align-content:start;}
@@ -219,9 +219,18 @@
 .combine-file-info:empty{display:none;}
 #addModelDialog .combine-intro{margin:0;line-height:1.5;}
 .combine-toolbar{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;}
-.combine-folder-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;font-size:12px;border:1px solid var(--border);border-radius:var(--control-radius,8px);background:transparent;color:var(--text);cursor:pointer;transition:border-color .15s,color .15s,background .15s;}
+.combine-folder-btn{--combine-motion:calc(var(--motion-duration,620ms) * .24);display:inline-flex;align-items:center;gap:6px;padding:6px 11px;font-size:12px;border:1px solid var(--border);border-radius:var(--control-radius,8px);background:transparent;color:var(--text);cursor:pointer;transition:border-color var(--combine-motion),color var(--combine-motion),background var(--combine-motion),transform var(--combine-motion);}
 .combine-folder-btn:hover,.combine-folder-btn:focus-visible{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);}
 .combine-folder-btn svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
+.combine-pick-row{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;}
+.combine-pick-row .combine-file-info{flex:1 1 160px;}
+.combine-pick-btn{margin-inline-start:auto;padding:5px 10px;font-size:11px;border-color:color-mix(in srgb,var(--accent) 42%,var(--border));background:color-mix(in srgb,var(--accent) 6%,transparent);}
+.combine-pick-btn:active{transform:scale(.97);}
+.combine-pick-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+.combine-part-dialog{width:min(460px,calc(100vw - 32px));}
+.combine-part-dialog .combine-part-file{display:block;margin-top:4px;overflow-wrap:anywhere;font-size:13px;}
+.combine-part-dialog .combine-part-path{margin:2px 0 18px;overflow-wrap:anywhere;}
+.combine-part-dialog .val-confirm-actions{flex-wrap:wrap;}
 /* The two parts, numbered and joined by a centred "+", then the name; every field starts at the same edge. */
 .combine-stack{display:grid;gap:0;padding:12px 12px 10px;border:1px solid color-mix(in srgb,var(--accent) 22%,var(--border));border-radius:calc(var(--radius) - 4px);background:color-mix(in srgb,var(--accent) 4%,var(--panel));}
 .combine-label{display:flex;align-items:center;gap:8px;}
@@ -281,3 +290,31 @@
 #composerControls #modelCard .combined-card .combined-edit{min-height:0;height:auto;padding:2px 8px;font-size:10.5px;line-height:1.2;gap:4px;}
 #composerControls .model-card-actions .model-forget{margin-inline-start:auto;}
 #composerControls .model-card-actions .model-forget[hidden]{display:none;}
+
+/* API model manager */
+.api-models-dialog{width:min(620px,94vw);max-height:86dvh;}
+.api-models-dialog[open]{display:flex;flex-direction:column;}
+.api-models-dialog .dlg-body{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-height:0;padding:18px 20px 16px;}
+.api-models-intro{margin:0;line-height:1.5;}
+.api-models-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.api-models-toolbar input{flex:1 1 180px;min-width:0;}
+.api-models-toolbar button,.api-model-toggle,#apiModelsDone{border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));border-radius:9px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--text);padding:7px 11px;cursor:pointer;transition:border-color calc(var(--motion-duration,620ms) * .22) ease,background calc(var(--motion-duration,620ms) * .22) ease,color calc(var(--motion-duration,620ms) * .22) ease;}
+.api-models-toolbar button:hover:not(:disabled),.api-model-toggle:hover:not(:disabled),#apiModelsDone:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--panel));}
+.api-models-toolbar button:focus-visible,.api-model-toggle:focus-visible,#apiModelsDone:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+.api-models-toolbar button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--panel));color:var(--text);}
+.api-models-count{display:inline-grid;min-width:1.6em;margin-inline-start:5px;place-items:center;border-radius:999px;background:color-mix(in srgb,var(--accent) 22%,transparent);padding:0 5px;font-size:10px;font-weight:600;}
+.api-models-list{display:grid;gap:8px;min-height:0;max-height:min(48dvh,430px);overflow:auto;align-content:start;padding:2px 4px 2px 2px;}
+.api-model-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 11px;border:1px solid var(--border);border-radius:10px;background:color-mix(in srgb,var(--panel) 88%,transparent);transition:opacity calc(var(--motion-duration,620ms) * .22) ease,border-color calc(var(--motion-duration,620ms) * .22) ease;}
+.api-model-row[data-hidden=true]{border-style:dashed;opacity:.8;}
+.api-model-text{display:grid;gap:3px;min-width:0;}
+.api-model-text strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;}
+.api-model-text small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);}
+.api-model-state{padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--text) 8%,transparent);font-size:10px;color:var(--muted);white-space:nowrap;}
+.api-model-row[data-hidden=true] .api-model-state{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
+.api-model-toggle{white-space:nowrap;padding:6px 10px!important;}
+.api-model-toggle[data-hidden=true]{background:color-mix(in srgb,var(--accent) 16%,var(--panel));}
+.api-model-toggle:disabled{opacity:.45;cursor:default;}
+.api-models-empty{padding:26px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px;}
+.api-models-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--border);padding-top:10px;}
+@media(max-width:520px){.api-model-row{grid-template-columns:minmax(0,1fr) auto;}.api-model-text{grid-column:1/-1;}.api-model-state{justify-self:start;}.api-model-toggle{justify-self:end;}}
+@media(prefers-reduced-motion:reduce){.api-models-toolbar button,.api-model-toggle,#apiModelsDone,.api-model-row{transition:none!important;}}

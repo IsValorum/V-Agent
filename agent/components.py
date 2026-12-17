@@ -31,7 +31,7 @@ ROOT = DATA_ROOT / 'components'
 # (ui-patch.css / ui-patch.js) that the window loads on top of the bundled interface at startup.
 ALLOWED = {
     'pc_mcp.py', 'browser_mcp.py', 'computer_mcp.py', 'admin_mcp.py', 'hf_mcp.py', 'buscador_mcp.py',
-    'busqueda_local.py', 'http_tools_mcp.py', 'mcp_prompt.py', 'tool_budget.py', 'verify.py',
+    'busqueda_local.py', 'http_tools_mcp.py', 'mcp_prompt.py', 'tool_cost.py', 'verify.py',
     'render_check.py', 'scene_probe.js', 'ui-patch.css', 'ui-patch.js',
 }
 MAX_FILE = 2 * 2**20
@@ -65,8 +65,8 @@ def _active_file():
     return ROOT / 'active.json'
 
 
-def active_overlay():
-    """Folder with verified component files for this app version, or None. Called at every start."""
+def _verified_overlay():
+    """Manifest data and folder of the verified active component overlay, or (None, None)."""
     try:
         record = json.loads(_active_file().read_text(encoding='utf-8'))
         manifest = record['manifest'].encode('utf-8')
@@ -75,10 +75,15 @@ def active_overlay():
         for item in data['files']:
             path = folder / item['name']
             if hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
-                return None
-        return folder
+                return None, None
+        return data, folder
     except Exception:
-        return None
+        return None, None
+
+
+def active_overlay():
+    """Folder with verified component files for this app version, or None. Called at every start."""
+    return _verified_overlay()[1]
 
 
 def prune():
@@ -91,6 +96,12 @@ def prune():
     for old in ROOT.glob('r*'):
         if old.is_dir() and old != keep:
             shutil.rmtree(old, ignore_errors=True)
+    # The singleton may have been created before prune removed a tampered overlay.
+    updater = globals().get('COMPONENTS')
+    if updater is not None:
+        installed = Components.installed_manifest()
+        with updater.lock:
+            updater.state.update(revision=installed['revision'], notes=installed['notes'])
 
 
 def enable_overlay():
@@ -136,12 +147,10 @@ class Components:
 
     @staticmethod
     def installed_manifest():
-        try:
-            record = json.loads(_active_file().read_text(encoding='utf-8'))
-            data = validate(record['manifest'].encode('utf-8'), record['signature'])
-            return {'revision': data['revision'], 'notes': str(data.get('notes') or '')}
-        except Exception:
+        data, folder = _verified_overlay()
+        if folder is None:
             return {'revision': 0, 'notes': ''}
+        return {'revision': data['revision'], 'notes': str(data.get('notes') or '')}
 
     @staticmethod
     def installed_revision():

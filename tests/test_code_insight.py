@@ -178,5 +178,22 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(res['exit_code'], 0)
 
 
+class ConfinementRootTests(unittest.TestCase):
+    def test_policy_root_is_authoritative_over_a_broader_registered_project(self):
+        import projects
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'project'
+            sub = root / 'sub'
+            sub.mkdir(parents=True)
+            page = sub / 'page.html'
+            page.write_text('<script src="../outside.js"></script>', encoding='utf-8')
+            with mock.patch.object(projects.PROJECTS, 'snapshot', return_value={'projects': [{'path': str(root)}]}):
+                self.assertEqual(code_insight._confined_root(str(page), False), root.resolve())
+                self.assertEqual(code_insight._confined_root(str(page), False, sub), sub.resolve())
+                errors, warnings = code_insight.html(page.read_text(encoding='utf-8'), str(page), [], root=sub)
+            self.assertEqual(errors, [])
+            self.assertFalse(any('outside.js' in w for w in warnings), warnings)
+
+
 if __name__ == '__main__':
     unittest.main()

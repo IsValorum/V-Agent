@@ -63,7 +63,10 @@ def _existing(path, combination=False):
 def _path(value, extension):
     if not isinstance(value,str) or not value.strip():
         raise ValueError('Elige un archivo primero.')
-    path = Path(os.path.expandvars(os.path.expanduser(value.strip().strip('"')))).resolve()
+    # Keep the chosen name: a Hugging Face cache entry is a link such as model.gguf ->
+    # blobs/<hash>, and resolving it loses both the .gguf suffix and, for split models, the
+    # part names used to find the sibling shards.  is_file() and readers follow links.
+    path = Path(os.path.abspath(os.path.expandvars(os.path.expanduser(value.strip().strip('"')))))
     if not path.is_file() or path.suffix.lower() not in extension:
         raise ValueError('No se encontró un archivo ' + ' / '.join(extension) + ' en esa ruta.')
     return path
@@ -163,9 +166,17 @@ def strata_rejection(exe, model):
     cache = LOG_ROOT.parent / 'cache' / 'strata-support.json'
     if not _REJECTIONS:
         try:
-            _REJECTIONS.update({tuple(json.loads(k)): v for k, v in json.loads(cache.read_text(encoding='utf-8')).items()})
-        except (OSError, ValueError, TypeError):
-            pass
+            saved = json.loads(cache.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            saved = {}
+        if isinstance(saved, dict):
+            for encoded, reason in saved.items():
+                try:
+                    key_saved = json.loads(encoded)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(key_saved, list) and len(key_saved) == 4 and (reason is None or isinstance(reason, str)):
+                    _REJECTIONS[tuple(key_saved)] = reason
     if key in _REJECTIONS:
         return _REJECTIONS[key]
     reason = None
@@ -187,7 +198,7 @@ def strata_rejection(exe, model):
     _REJECTIONS[key] = reason
     try:  # a supported model costs a 2 s probe: once per engine build and model file, not per start
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({json.dumps(list(k)): v for k, v in list(_REJECTIONS.items())[-200:]}), encoding='utf-8')
+        _atomic_json(cache, {json.dumps(list(k)): v for k, v in list(_REJECTIONS.items())[-200:]})
     except OSError:
         pass
     return reason

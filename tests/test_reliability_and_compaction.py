@@ -78,10 +78,10 @@ class BrowserMcpReliabilityTests(unittest.TestCase):
                 browser_mcp._navigate("https://nonexistent.invalid/")
 
     def test_fill_file_input_uses_cdp_set_file_input_files(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tmp:
-            tmp.write("probe")
-            tmp_path = Path(tmp.name)
-        try:
+        from access_policy import AccessPolicy
+        with tempfile.TemporaryDirectory() as folder:
+            tmp_path = Path(folder) / "probe.txt"
+            tmp_path.write_text("probe", encoding="utf-8")
             calls = []
             fake_page = MagicMock()
             fake_page.evaluate.return_value = {"found": True, "tag": "INPUT", "type": "file"}
@@ -93,7 +93,8 @@ class BrowserMcpReliabilityTests(unittest.TestCase):
                 return {}
 
             fake_page.send.side_effect = fake_send
-            with patch.object(browser_mcp, "_page", return_value=fake_page):
+            with patch.object(browser_mcp, "_page", return_value=fake_page), \
+                 patch.object(browser_mcp, "_browser_access", return_value=(False, AccessPolicy(folder))):
                 res = json.loads(browser_mcp.fill("#file-upload", str(tmp_path)))
             self.assertTrue(res["ok"])
             self.assertEqual(res["files"], [str(tmp_path.resolve())])
@@ -102,14 +103,16 @@ class BrowserMcpReliabilityTests(unittest.TestCase):
             set_files_params = dict(calls)[("DOM.setFileInputFiles")]
             self.assertEqual(set_files_params["objectId"], "obj-42")
             self.assertEqual(set_files_params["files"], [str(tmp_path.resolve())])
-        finally:
-            tmp_path.unlink(missing_ok=True)
 
     def test_fill_file_input_rejects_missing_file_cleanly(self):
+        from access_policy import AccessPolicy
         fake_page = MagicMock()
         fake_page.evaluate.return_value = {"found": True, "tag": "INPUT", "type": "file"}
-        with patch.object(browser_mcp, "_page", return_value=fake_page):
-            res = json.loads(browser_mcp.fill("#file-upload", r"C:\__no_such_file_98765__.bin"))
+        with tempfile.TemporaryDirectory() as folder:
+            missing = Path(folder) / "no_such_file_98765.bin"
+            with patch.object(browser_mcp, "_page", return_value=fake_page), \
+                 patch.object(browser_mcp, "_browser_access", return_value=(False, AccessPolicy(folder))):
+                res = json.loads(browser_mcp.fill("#file-upload", str(missing)))
         self.assertFalse(res["ok"])
         self.assertIn("File not found", res["error"])
 

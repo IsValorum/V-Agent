@@ -93,7 +93,7 @@
 #apiOptions input,#apiOptions select,#apiOptions textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box;font-size:11px;}#apiOptions textarea{resize:vertical;min-height:46px;font:10.5px/1.4 Consolas,monospace;}#apiOptions .chk{display:flex;align-items:center;padding:8px 0;}#apiOptions input[type=checkbox]{width:auto;}
 #apiOptions #apiOpenAIFields,#apiOptions #apiClaudeFields,#apiOptions #apiAzureFields{display:grid;gap:6px;}.api-extra{margin-top:6px;border-top:1px solid var(--border);}.api-extra-grid{display:grid;gap:6px;padding-bottom:6px;}.api-connect-footer{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:6px;}.api-connect-footer .mini{font-size:9px;}
 #remoteModelInfo{padding:10px;margin-block:8px;border:1px solid var(--border);border-radius:9px;background:color-mix(in srgb,var(--accent) 4%,transparent);}
-.remote-context-stats{display:grid;grid-template-columns:1fr auto;gap:4px;font-size:11px;}.remote-context-stats strong{color:var(--accent);}.remote-context-stats small{grid-column:1/-1;color:var(--muted);font-size:10px;}#remoteModelInfo summary{font-size:10px;padding-top:10px;}#remoteModelInfo input{width:100%;min-width:0;}#remoteModelInfo button{font-size:10px;padding:6px;margin-top:7px;}
+.remote-context-stats{display:grid;grid-template-columns:1fr auto;gap:4px;font-size:11px;}.remote-context-stats strong{color:var(--accent);}.remote-context-stats small{grid-column:1/-1;color:var(--muted);font-size:10px;}#remoteModelInfo summary{font-size:10px;padding-top:10px;}#remoteModelInfo input{width:100%;min-width:0;}.remote-vision{display:grid;gap:4px;margin-top:8px;}.remote-vision label{font-size:11px;font-weight:600;}#remoteModelInfo select{width:100%;min-width:0;}#remoteVisionHint{margin:0;line-height:1.35;}#remoteModelInfo button{font-size:10px;padding:6px;}
 #modelResults.remote-models .model-option{padding:10px;border:1px solid var(--border);margin-bottom:5px;background:color-mix(in srgb,var(--panel) 85%,transparent);grid-template-columns:1fr auto;}
 #modelResults.remote-models .model-option[aria-selected=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);}
 #modelResults.remote-models .model-option-name{font-size:12px;}.remote-models .model-option-meta{font-size:10px;}
@@ -182,3 +182,11 @@ body[data-mark=on] #chatwrap[data-empty=true][data-raised=true] #chat{flex-basis
 :root[data-greeting=off] body[data-mark=on] #chatwrap[data-empty=true][data-raised=true] #chat{flex-basis:calc(var(--chat-logo-render-width)*.625 + 28px);}
 :root[data-greeting=off] body[data-mark=off] #chatwrap[data-empty=true][data-raised=true] #chat{flex-basis:0;min-height:0;padding-block:0;}
 :root[data-greeting=off] body[data-mark=off] .welcome{display:none;}
+
+/* API context slider: same range/output/ticks language as the local-engine selector. */
+.remote-context-setting{display:grid;gap:6px;}
+.remote-context-setting label{color:var(--text);font-size:12px;}
+#remoteContextOutput{display:block;color:var(--accent);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;text-align:end;}
+#remoteContextInput{display:block;width:100%;min-width:0;margin:0;accent-color:var(--accent);min-height:24px;border-radius:8px;cursor:ew-resize;}
+.remote-context-ticks{font-size:10px;}
+#remoteContextMax{margin:0;line-height:1.4;}

@@ -49,6 +49,7 @@ async def take(core, out, request):
             document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await w(300);""")
         await browser.run(W + "const i=$('input'); i.value=%r; i.dispatchEvent(new Event('input',{bubbles:true})); $('send').click();" % request)
         photographed = False
+        finished = False
         for _ in range(1500):
             state = await browser.run("""const d=document.querySelector('dialog.tool-approval[open]');
                 return {dialog:!!d, busy:!!document.querySelector('#chat [data-generating=true]')};""")
@@ -59,8 +60,11 @@ async def take(core, out, request):
                     photographed = True
                 await browser.run("document.querySelector('dialog.tool-approval[open] .primary')?.click();")
             elif not state['busy']:
+                finished = True
                 break
             await asyncio.sleep(.4)
+        if not finished:
+            browser.errors.append('the agent run did not finish within the screenshot window')
         await asyncio.sleep(1.5)
         await browser.run("const c=document.getElementById('chat'); c.scrollTop=c.scrollHeight;")
         await shot('01-agent-run')
@@ -98,6 +102,8 @@ def main():
         core.post('/api/load', {'model': model, 'context': args.context}, timeout=1800)
         errors = asyncio.run(take(core, out, args.request))
     print('Page errors:', errors or 'none', '· images in', out)
+    if errors:
+        sys.exit(1)
 
 
 if __name__ == '__main__':

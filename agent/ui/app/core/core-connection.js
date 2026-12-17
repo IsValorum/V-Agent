@@ -1,5 +1,5 @@
 (()=>{
-  const base=window.__TAURI__?'http://127.0.0.1:19380':'';
+  const base=window.VALDesktop?.isDesktop?'http://127.0.0.1:19380':'';
   window.VAL_CORE_BASE=base;
   if(!base)return;
   const nativeFetch=window.fetch.bind(window);
@@ -23,9 +23,13 @@ function loadUiPatch(force=false){
   style.href=base+'/assets/ui-patch.css?t='+stamp;
   const existing=document.getElementById('uiPatchJs');
   if(existing&&!force)return;
+  const request=(loadUiPatch.request=(loadUiPatch.request||0)+1);
   fetch('/assets/ui-patch.js?t='+stamp,{cache:'no-store'}).then(response=>response.ok?response.text():'').then(code=>{
-    if(existing&&force)existing.remove();
-    if(!code.trim()||(!force&&document.getElementById('uiPatchJs')))return;
+    if(request!==loadUiPatch.request)return;            // only the latest request may touch the patch
+    const current=document.getElementById('uiPatchJs');
+    if(!code.trim()){if(force&&current)current.remove();return;}
+    if(current&&!force)return;
+    if(current)current.remove();
     const script=document.createElement('script');script.id='uiPatchJs';script.src=base+'/assets/ui-patch.js?t='+stamp;document.body.append(script);
   }).catch(()=>{});
 }
@@ -224,7 +228,8 @@ async function watchNotices({requestJSON,uiText,note}){
   const KEY='valDismissedNotices';
   const read=()=>{try{return JSON.parse((typeof localStorage!=='undefined'&&localStorage.getItem(KEY))||'[]');}catch{return [];}};
   const write=list=>{try{if(typeof localStorage!=='undefined')localStorage.setItem(KEY,JSON.stringify(list.slice(-200)));}catch{}};
-  let dismissed=new Set(read()),last=null;
+  const stored=read();
+  let dismissed=new Set(Array.isArray(stored)?stored:[]),last=null;
   const stack=document.createElement('div');stack.id='noticeStack';stack.className='update-stack';stack.hidden=true;(typeof notificationDock==='function'&&notificationDock()||document.body).append(stack);
   const cards=new Map();
   const inLanguage=map=>map?.[window.VALI18n?.language]||map?.en||map?.es||Object.values(map||{})[0]||'';

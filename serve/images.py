@@ -31,6 +31,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -183,6 +184,7 @@ class ImageGen:
         self.model = self.cfg.get("model_name") or MODEL_NAME
         self.log = log
         out = self.cfg.get("out_dir")
+        self._owns_dir = not bool(out)
         self.dir = Path(out) if out else Path(tempfile.mkdtemp(prefix="strata-images-"))
         self.dir.mkdir(parents=True, exist_ok=True)
         self.keep_files = int(self.cfg.get("keep_files") or 64)
@@ -190,6 +192,17 @@ class ImageGen:
         self.totals = {"images": 0, "jobs": 0, "seconds": 0.0, "failed": 0}
         self.last = None                           # the last job's figures (/v1/status)
         self.progress = None                       # (step, steps) of the running job
+
+    def close(self):
+        """Close the log we opened and remove only the directory this instance created."""
+        if self.log is not None:
+            try:
+                self.log.close()
+            except OSError:
+                pass
+            self.log = None
+        if self._owns_dir:
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     def missing(self) -> list[str]:
         return [self.cfg[k] for k in ("exe", "diffusion_model", "vae", "llm") if not Path(self.cfg[k]).exists()]
@@ -203,12 +216,18 @@ class ImageGen:
             except (OSError, ValueError):
                 pass
 
-    def _prune(self) -> None:
+    def _prune(self, protected=()) -> None:
         """Keep the newest keep_files PNGs of response_format url (the oldest go)."""
         files = sorted((p for p in self.dir.glob("*.png") if FILE_NAME.match(p.name)), key=lambda p: p.stat().st_mtime)
-        for p in files[:max(0, len(files) - self.keep_files)]:
+        excess = len(files) - self.keep_files
+        for p in files:
+            if excess <= 0:
+                break
+            if p.name in protected:
+                continue
             with contextlib.suppress(OSError):
                 p.unlink()
+                excess -= 1
 
     def file(self, name: str) -> Path | None:
         """A stored image (response_format url) by its name, or None."""
@@ -309,18 +328,22 @@ class ImageGen:
         """Keep one PNG for response_format url -> its file name (32 random hex digits: the name is the access)."""
         name = secrets.token_hex(16) + ".png"
         (self.dir / name).write_bytes(data)
-        self._prune()
         return name
 
     def response(self, images: list[bytes], job: dict, figures: dict, base_url: str) -> dict:
         data = []
+        names = set()
         for i, png in enumerate(images):
             item = {"revised_prompt": job["prompt"], "seed": job["seed"] + i}
             if job["response_format"] == "url":
-                item["url"] = f"{base_url}/v1/images/files/{self.store(png)}"
+                name = self.store(png)
+                names.add(name)
+                item["url"] = f"{base_url}/v1/images/files/{name}"
             else:
                 item["b64_json"] = base64.b64encode(png).decode("ascii")
             data.append(item)
+        if names:
+            self._prune(protected=names)
         return {"created": int(time.time()), "data": data, "model": self.model,
                 "output_format": "png", "size": f"{job['width']}x{job['height']}", "strata": figures}
 
@@ -346,7 +369,15 @@ def resolve_policy(svc, gen: ImageGen, need: int) -> str:
         return gen.policy
     if gen.cfg.get("uma"):
         return "keep"                         # an APU: the image job and the engine share the RAM either way
-    free = svc.free_vram_mib()
+    raw_gpu = gen.cfg.get("gpu")
+    try:
+        gpu_index = int(raw_gpu) if raw_gpu is not None else None
+    except (TypeError, ValueError):
+        gpu_index = None
+    image_backend = str(gen.cfg.get("backend") or "").lower()
+    amd = image_backend == "hip" or (image_backend == "vulkan"
+                                     and str(getattr(svc, "backend", "") or "").lower() == "hip")
+    free = svc.free_vram_mib(gpu_index, amd)
     if free is None or free >= need:
         return "keep"
     if engine_elastic(eng):
@@ -448,7 +479,7 @@ def _give_back(svc, gen: ImageGen, policy: str, restore) -> None:
     eng = svc.engine
     if restore == "shrunk":
         try:
-            eng.vram(svc.vram_reserve)               # the reserve asked for last (None: the start's)
+            eng.vram(svc._engine_reserve())          # the reserve asked for last (0 if none was asked)
         except Exception as e:                       # noqa: BLE001
             gen._say(f"image job: the expert cache did not grow back ({e}); POST /v1/vram can retry")
     elif policy == "unload" and restore:

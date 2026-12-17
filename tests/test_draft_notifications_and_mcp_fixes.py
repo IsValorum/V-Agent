@@ -1,5 +1,6 @@
 """Regression tests for draft continuation recovery, MCP fixes, tool budget, and localized update notices."""
 import io
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,7 @@ import http_tools_mcp
 import mcp_prompt
 import pc_mcp
 import render_check
-import tool_budget
+import tool_cost
 from access_policy import AccessPolicy
 from draft_store import DraftStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -264,14 +265,12 @@ class ToolBudgetAndMcpAuditTests(unittest.TestCase):
                 'parameters': {'type': 'object', 'properties': {}},
             }},
         ]
-        budgeted, info = tool_budget.escalera(tools, [{'role': 'user', 'content': 'hi'}], None, limite=1)
-        self.assertEqual(info['nivel'], 0)
-        self.assertEqual(budgeted[0]['function']['description'], mcp_prompt.DESCRIPTIONS['pc__fs_edit'])
-        self.assertEqual(budgeted[0]['function']['parameters']['properties']['path']['examples'], ['app.py'])
-        self.assertIn('appear once', tool_budget.SHORT_DESCRIPTIONS['pc__fs_edit'])
-        self.assertIn('drafts/', tool_budget.SHORT_DESCRIPTIONS['pc__draft_resume'])
+        out = mcp_prompt.lean_tools(tools)
+        self.assertEqual(out[0]['function']['description'], mcp_prompt.DESCRIPTIONS['pc__fs_edit'])
+        self.assertEqual(out[0]['function']['parameters']['properties']['path']['examples'], ['app.py'])
+        self.assertIn('appear once', mcp_prompt.DESCRIPTIONS['pc__fs_edit'])
+        self.assertIn('drafts/', mcp_prompt.DESCRIPTIONS['pc__draft_resume'])
         self.assertIn('recuperados/', mcp_prompt.DESCRIPTIONS['pc__draft_resume'])
-        self.assertEqual(tool_budget.SHORT_DESCRIPTIONS['pc__fs_edit'], mcp_prompt.DESCRIPTIONS['pc__fs_edit'])
 
     def test_browser_mcp_scheme_validation_snapshot_value_and_tab_close_wait(self):
         with self.assertRaises(ValueError):
@@ -369,16 +368,20 @@ class ComponentsAndUpdateNotificationTests(unittest.TestCase):
     def test_components_state_tracks_installed_manifest_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            component_file = b'patched-ui'
             manifest = {
                 'product': 'V-Agent',
                 'channel': 'components',
                 'app_version': '1.0.9',
                 'revision': 3,
                 'notes': 'Draft continuation & notification fixes',
-                'files': [{'name': 'ui-patch.js', 'size': 10, 'sha256': 'a' * 64}],
+                'files': [{'name': 'ui-patch.js', 'size': len(component_file),
+                           'sha256': hashlib.sha256(component_file).hexdigest()}],
             }
             active = root / 'active.json'
             active.write_text(json.dumps({'manifest': json.dumps(manifest), 'signature': 'sig'}), encoding='utf-8')
+            (root / 'r3').mkdir()
+            (root / 'r3' / 'ui-patch.js').write_bytes(component_file)
             with patch.object(components, '_active_file', lambda: active), \
                  patch.object(components, 'ROOT', root), \
                  patch.object(components, 'validate', lambda b, s, **kw: json.loads(b.decode('utf-8'))):
@@ -461,9 +464,8 @@ class CrossModelAndProfileTests(unittest.TestCase):
                  patch.object(agent.ACCESS, 'snapshot', lambda f=full_pc: {'mode': 'full_pc' if f else 'sandbox', 'root': str(ROOT)}), \
                  patch('extensions.enabled_configs', return_value={}):
                 for profile in ('light', 'balanced', 'advanced'):
-                    offered = agent.tools_for(fn_all, tpath=None, agent_profile=profile)
+                    offered = agent.tools_for(fn_all, agent_profile=profile)
                     self.assertTrue(offered)
-                    self.assertEqual(agent.ULTIMO_PRESUPUESTO.get('nivel'), 0)
                     expected_same_set = {
                         t['function']['name']: t['function']
                         for t in mcp_prompt.compact_tools([json.loads(json.dumps(raw_by_name[i['function']['name']])) for i in offered])
@@ -497,19 +499,19 @@ class CrossModelAndProfileTests(unittest.TestCase):
             def encode(self, s, parse_special=True):
                 return list(s)
 
-        with patch.object(tool_budget, '_template_fingerprint', return_value='fp1'), \
-             patch.object(tool_budget, '_tokenizer', return_value=FakeTok()), \
-             patch.object(tool_budget, '_plantilla', return_value=FakeTpl()), \
+        with patch.object(tool_cost, '_template_fingerprint', return_value='fp1'), \
+             patch.object(tool_cost, '_tokenizer', return_value=FakeTok()), \
+             patch.object(tool_cost, '_plantilla', return_value=FakeTpl()), \
              patch('templates.formato_llamada', return_value='xml'):
-            tool_budget._MEMORIA.clear()
-            n = tool_budget.coste([{'role': 'user', 'content': 'hi'}], raw_tools[:2], ROOT)
+            tool_cost._MEMORIA.clear()
+            n = tool_cost.coste([{'role': 'user', 'content': 'hi'}], raw_tools[:2], ROOT)
         self.assertGreaterEqual(n, 0)
         self.assertIs(seen_kwargs.get('compact_tool_prompt'), False)
         self.assertEqual(agent_profiles.tools_for_profile(raw_tools, 'light'), raw_tools)
         self.assertEqual(agent_profiles.tools_for_profile(raw_tools, 'balanced'), raw_tools)
         self.assertEqual(agent_profiles.tools_for_profile(raw_tools, 'advanced'), raw_tools)
 
-    def test_tool_budget_wraps_gemma_and_dsml_and_accepts_openai_shaped_tools(self):
+    def test_tool_cost_wraps_gemma_and_dsml_and_accepts_openai_shaped_tools(self):
         seen = []
 
         class FakeTpl:
@@ -527,13 +529,13 @@ class CrossModelAndProfileTests(unittest.TestCase):
         msgs = [{'role': 'user', 'content': 'hi'}]
         for fmt in ('dsml', 'gemma'):
             seen.clear()
-            with patch.object(tool_budget, '_template_fingerprint', return_value='fp-' + fmt), \
-                 patch.object(tool_budget, '_tokenizer', return_value=FakeTok()), \
-                 patch.object(tool_budget, '_plantilla', return_value=FakeTpl()), \
+            with patch.object(tool_cost, '_template_fingerprint', return_value='fp-' + fmt), \
+                 patch.object(tool_cost, '_tokenizer', return_value=FakeTok()), \
+                 patch.object(tool_cost, '_plantilla', return_value=FakeTpl()), \
                  patch('templates.formato_llamada', return_value=fmt):
-                tool_budget._MEMORIA.clear()
-                n_flat = tool_budget.coste(msgs, flat, ROOT)
-                n_wrapped = tool_budget.coste(msgs, wrapped, ROOT)
+                tool_cost._MEMORIA.clear()
+                n_flat = tool_cost.coste(msgs, flat, ROOT)
+                n_wrapped = tool_cost.coste(msgs, wrapped, ROOT)
             self.assertEqual(n_flat, n_wrapped, fmt)
             self.assertEqual([t for t in seen if t is not None], [wrapped, wrapped], fmt)
             self.assertGreater(n_flat, 0, fmt)

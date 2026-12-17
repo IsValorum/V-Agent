@@ -16,6 +16,7 @@ if 'STRATA_AGENT_DATA' not in os.environ:
     atexit.register(shutil.rmtree, os.environ['STRATA_AGENT_DATA'], True)
 
 import agent  # noqa: E402
+import instructions  # noqa: E402
 import prompt_cache as pc  # noqa: E402
 from remote_protocols import claude_payload, openai_payload  # noqa: E402
 
@@ -50,6 +51,24 @@ class PromptCacheModuleTests(unittest.TestCase):
         self.assertIsNone(cache.get('chat-2'))
         cache.invalidate()
         self.assertEqual(len(cache), 0)
+
+    def test_frozen_snapshot_survives_a_core_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'prompt-snapshots.json'
+            first = pc.SystemPromptCache(4, path)
+            initial = first.get_or_build('persisted-chat', 'sig', lambda: ('SYSTEM BYTES', {'s': 'line'}, 'PREFIX'),
+                                         meta={'settings': 'S', 'instructions': 'I'})
+            self.assertEqual(initial['text'], 'SYSTEM BYTES')
+            self.assertTrue(path.is_file())
+            second = pc.SystemPromptCache(4, path)
+            loaded = second.get('persisted-chat')
+            self.assertEqual((loaded['text'], loaded['skills'], loaded['prefix'], loaded['meta']),
+                             ('SYSTEM BYTES', {'s': 'line'}, 'PREFIX', {'settings': 'S', 'instructions': 'I'}))
+            def fail():
+                raise AssertionError('a persisted snapshot must not be rebuilt')
+            self.assertIs(second.get_or_build('persisted-chat', 'sig', fail), loaded)
+            second.invalidate('persisted-chat')
+            self.assertIsNone(pc.SystemPromptCache(4, path).get('persisted-chat'))
 
     def test_skills_index_delta_notes_and_announcement_roundtrip(self):
         base = pc.parse_skills_index('## Skills\nGuide\n- deploy: Deploy the app\n')
@@ -236,7 +255,7 @@ class AgentLearningTests(unittest.TestCase):
         with patch.object(agent, 'HUB', Hub()), patch('mcp_options.OPTIONS', Options()), \
              patch.object(agent.memory_store, 'has_enabled', return_value=False):
             pick = lambda functions: [item['function']['name']
-                                      for item in agent.tools_for(functions, None, 'balanced')]
+                                      for item in agent.tools_for(functions, 'balanced')]
             memory_on = pick({'files': True, 'memory': True})
             memory_off = pick({'files': True, 'memory': False})
             history_on = pick({'files': True, 'memory': True, 'history': True})
@@ -251,6 +270,21 @@ class AgentLearningTests(unittest.TestCase):
 
 
 class ChatStreamCacheTests(unittest.TestCase):
+    def setUp(self):
+        # Each stream test owns its persistent snapshot file; the global cache otherwise shares
+        # DATA_ROOT and a previous test run could leave a frozen prompt for a reused chat id.
+        self.snapshots = tempfile.TemporaryDirectory()
+        self.addCleanup(self.snapshots.cleanup)
+        agent.prompt_cache.SYSTEM_PROMPTS.bind_file(Path(self.snapshots.name) / 'prompt-snapshots.json')
+        agent.invalidate_prompt_cache()
+
+    def tearDown(self):
+        agent.invalidate_prompt_cache()
+
+    @classmethod
+    def tearDownClass(cls):
+        agent.prompt_cache.SYSTEM_PROMPTS.bind_file(None)
+
     def _run(self, body, insights):
         """Run one _run_chat_stream turn with a scripted engine and return its events and payload."""
         captured = []
@@ -346,6 +380,46 @@ class ChatStreamCacheTests(unittest.TestCase):
         self.assertIn("skills__skill (action 'save'", payload['messages'][-1]['content'])
         suffix = next(e['text'] for e in events if e.get('type') == 'prompt_suffix')
         self.assertIn('reusable procedure', suffix)
+
+    def test_changed_stable_instructions_append_without_rewriting_the_cached_system(self):
+        chat_id = 'cache-instructions-chat'
+        self.addCleanup(agent.invalidate_prompt_cache, chat_id)
+        agent.invalidate_prompt_cache(chat_id)
+        insights = {'skills': '', 'memory': '', 'tools': []}
+        functions = {'skills': False, 'memory': False, 'date': False}
+        text = {'value': 'Project instructions (AGENTS.md):\nOLD RULE'}
+        with patch.object(instructions, 'prompt_section', lambda *a, **k: text['value']):
+            _, first = self._run({'model': 'test', 'conversation_id': chat_id, 'agent_profile': 'balanced',
+                                  'permission_mode': 'run', 'functions': functions, 'learning': False,
+                                  'messages': [{'role': 'user', 'content': 'first'}]}, insights)
+            system_first = first['messages'][0]['content']
+            self.assertIn('OLD RULE', system_first)
+            text['value'] = 'Project instructions (AGENTS.md):\nNEW RULE'
+            second_events, second = self._run({'model': 'test', 'conversation_id': chat_id,
+                                                'agent_profile': 'balanced', 'permission_mode': 'run',
+                                                'functions': functions, 'learning': False,
+                                                'messages': [{'role': 'user', 'content': 'first'},
+                                                             {'role': 'assistant', 'content': 'ok'},
+                                                             {'role': 'user', 'content': 'second'}]}, insights)
+            self.assertEqual(second['messages'][0]['content'], system_first, 'the provider prefix stays frozen')
+            suffix = next(e['text'] for e in second_events if e.get('type') == 'prompt_suffix')
+            self.assertIn('NEW RULE', suffix)
+            self.assertIn(agent.INSTRUCTIONS_CHANGED_PREFIX, suffix)
+            self.assertEqual(second['messages'][1], {'role': 'user', 'content': 'first'})
+            self.assertIn('NEW RULE', second['messages'][-1]['content'])
+            # The interface stores the suffix on the second user message; the next turn carries it and
+            # the updated signature, so the update is not staged again and the system prefix is stable.
+            third_events, third = self._run({'model': 'test', 'conversation_id': chat_id,
+                                              'agent_profile': 'balanced', 'permission_mode': 'run',
+                                              'functions': functions, 'learning': False,
+                                              'messages': [{'role': 'user', 'content': 'first'},
+                                                           {'role': 'assistant', 'content': 'ok'},
+                                                           {'role': 'user', 'content': 'second' + suffix},
+                                                           {'role': 'assistant', 'content': 'ok'},
+                                                           {'role': 'user', 'content': 'third'}]}, insights)
+            self.assertEqual(third['messages'][0]['content'], system_first)
+            self.assertEqual(third['messages'][-1]['content'], 'third')
+            self.assertFalse(any(e.get('type') == 'prompt_suffix' for e in third_events))
 
 
 if __name__ == '__main__':

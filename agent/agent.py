@@ -45,7 +45,7 @@ import templates
 import tool_contract
 from model_preferences import STORE as MODEL_PREFERENCES
 from local_store import SESSIONS, RunJournal, Conflict
-import tool_budget
+import tool_cost
 import draft_settings
 import context_limits
 import kv_settings
@@ -56,6 +56,7 @@ from mcp_prompt import compact_tools, check_search_arguments, validate_tool_argu
 import memory_store
 import skills_store
 import prompt_cache
+prompt_cache.SYSTEM_PROMPTS.bind_file(DATA_ROOT/'prompt-snapshots.json')
 from model_preparation import ModelPreparation
 from draft_store import DraftStore, read_draft
 from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversation_id, workspace_signature
@@ -411,7 +412,6 @@ def ui_origin_allowed(origin, port=None):
     return origin in (f'http://127.0.0.1:{target}', f'http://localhost:{target}', *TAURI_ORIGINS)
 HUB = None
 PLANTILLA_ULTIMA = {}         # veredicto de la plantilla jinja de la ultima carga, por modelo
-ULTIMO_PRESUPUESTO = {}       # informe del presupuesto de tools de la ultima tanda medida
 DIFERIDAS = {}                # con "herramientas bajo demanda": nombre -> función completa fuera del request
 
 
@@ -488,6 +488,24 @@ def system_volatile(functions, learning=False, agent_profile='balanced'):
     return index, memory
 
 
+def gate_local_features(functions, learning, agent_profile, template_dir):
+    """A local model gets the optional skills/memory/history blocks only when its template passes the tool protocol
+    check.  Remote APIs keep the client's switches.  The saved settings are never modified: this is per request."""
+    from agent_profiles import feature_flags
+    flags = feature_flags(functions, agent_profile)
+    extras = flags['skills'] or flags['memory'] or flags['history'] or learning
+    if extras and template_dir and not REMOTE_ENGINE():
+        try:
+            ok = bool(tool_contract.check_template(Path(template_dir) / 'chat_template.jinja').get('ok'))
+        except Exception:
+            ok = False
+        if not ok:
+            functions = {**functions, 'skills': False, 'memory': False, 'history': False}
+            learning = False
+            flags = feature_flags(functions, agent_profile)
+    return functions, learning, flags
+
+
 def system_tail(functions, learning=False, agent_profile='balanced'):
     """The volatile end of the system prompt: skills index first, then the assistant's notes."""
     return '\n\n'.join(part for part in system_volatile(functions, learning, agent_profile) if part)
@@ -520,6 +538,8 @@ LEARNING_MEMORY_NOTE = (
     "System note: review long-term memory. If this conversation has a durable preference or fact about the user "
     "that is not saved yet, save it with memory__save; otherwise ignore this note. Never save secrets or one-off "
     "task details.")
+
+INSTRUCTIONS_CHANGED_PREFIX = "System note: the conversation instructions changed after its first message."
 
 
 def learning_notes(messages, skills_on=True, memory_on=True):
@@ -1312,6 +1332,24 @@ def set_vram_reserve(reserve_mib):
 LANGUAGE_RULE = "Reply in the language of the user's latest message, even when tool results or web pages use another language."
 
 
+def _web_choice_rule(names):
+    """Say which available tool is for web search, without naming a disabled one."""
+    if names <= {'web_search', 'web_visit'}:
+        return ''
+    parts = []
+    if 'web_search' in names:
+        parts.append('For web lookups, use search__web_search first.')
+        if 'web_visit' in names:
+            parts.append('Read the chosen results with search__web_visit.')
+    elif 'browser' in names:
+        parts.append('For a web query, use pc__browser action="search" first (Google by default).')
+    if 'browser' in names and 'web_search' in names:
+        parts.append('Use pc__browser for interactive pages or when a search or HTTP request is blocked.')
+    if 'http_request' in names:
+        parts.append('web__http_request is for a known URL or API, not a web search engine; do not use it for a web search.')
+    return ' '.join(parts)
+
+
 def tool_rule(tools, full_access=False):
     """Say where the model works and that files are made with tools, not printed in the reply.
 
@@ -1322,7 +1360,9 @@ def tool_rule(tools, full_access=False):
     names = {t["function"]["name"].split("__")[-1] for t in tools or []}
     if not names:
         return ""
-    return _tool_rule(names, full_access) + " " + PROGRESS_RULE
+    rule = _tool_rule(names, full_access)
+    choice = _web_choice_rule(names)
+    return " ".join(part for part in (rule, choice, PROGRESS_RULE) if part)
 
 
 # The interface shows the reply as it happened (text, then the tools it ran, then more text): a sentence
@@ -1441,7 +1481,7 @@ def exact_tool_tokens(tools, tpath=None):
                 return max(0, with_tools - without)
             return None
         if tpath:
-            counted = tool_budget.coste(probe, tools, tpath)
+            counted = tool_cost.coste(probe, tools, tpath)
             return counted if counted > 0 else None   # (0: the template could not be rendered)
     except Exception:
         return None
@@ -1490,7 +1530,7 @@ def create_agent_hub():
         # Keep the full returned text for inspection. The model's cap is separate.
         hub.settings["max_result_chars"] = 0
         hub.settings["max_rounds"] = 50
-        for name in ('pc','hf'):
+        for name in ('pc','hf','web','autobrowser'):
             if name in hub.servers:hub.servers[name].cfg.setdefault('env', {})['STRATA_PC_ACCESS_KEY'] = PC_ACCESS_KEY
     return hub
 
@@ -1698,9 +1738,8 @@ def tokenizer_del_modelo(model):
     return ruta
 
 
-def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=None, learning=False):
+def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     deferred_store = {} if probe else DIFERIDAS
-    budget_target = budget_out if isinstance(budget_out, dict) else ({} if probe else ULTIMO_PRESUPUESTO)
     if not probe:
         # What a previous turn deferred must not stay callable after the switch (or a family) is turned off.
         DIFERIDAS.clear()
@@ -1736,9 +1775,6 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
         from extensions import enabled_configs
         external=set(enabled_configs())
     if not enabled and not external:
-        budget_target.clear()
-        budget_target.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0,
-                              "token_despues": 0, "recortes": "", "fuera": [], "aproximado": True})
         return []
     if not HUB:
         return []
@@ -1748,18 +1784,18 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
     tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external], learning=learning)
     tools = permitted_families(tools, fn)
     if not full_access:
-        # The shell's own description already says what limited access allows ("only CMD built-ins and
-        # python run, offline"); the path rule for files is said once in tool_rule.
+        # The shell's own description already says what limited access allows ("CMD built-ins plus
+        # Windows PowerShell and python, offline"); the path rule for files is said once in tool_rule.
         for tool in tools:
             fn = tool['function']
             if fn['name'] == 'pc__shell_run' and 'limited access' not in str(fn.get('description') or '').lower():
-                fn['description'] = str(fn.get('description') or '').rstrip() + ' (Sandbox: only CMD built-ins and python run, offline; no PowerShell or background jobs.)'
+                fn['description'] = str(fn.get('description') or '').rstrip() + ' (Sandbox: CMD built-ins, Windows PowerShell and python run inside the Windows process container, offline; no background jobs.)'
     from mcp_prompt import lean_tools
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
     tools=distinct_tools(tools_for_profile(tools,agent_profile))
     # "Herramientas bajo demanda" (Ajustes → Herramientas): two bridge tools replace the schemas and the
-    # model discovers the rest by itself; the schema budget does not apply to the tiny resident set.
+    # model discovers the rest by itself. No instruction is shortened.
     try:
         from mcp_options import OPTIONS
         tool_defer = bool((OPTIONS.get().get('tools') or {}).get('defer'))
@@ -1767,21 +1803,7 @@ def tools_for(fn, tpath=None, agent_profile="balanced", probe=False, budget_out=
         tool_defer = False
     if tool_defer and tools:
         tools = apply_deferred(tools, store=deferred_store)
-        budget_target.clear()
-        budget_target.update({"limite": tool_budget.LIMITE, "nivel": 0, "token_antes": 0, "token_despues": 0,
-                              "recortes": "", "fuera": [], "aproximado": True, "defer": True, "diferidas": len(deferred_store)})
         return tools
-    # Presupuesto duro del bloque de tools (ver agent/tool_budget.py): mientras quede lejos del
-    # limite no se mueve nada ni se carga el tokenizador; si se acerca, se recorta por niveles.
-    try:
-        tools, measured = tool_budget.escalera(tools, [{"role": "user", "content": "hola"}], tpath)
-        budget_target.clear()
-        budget_target.update(measured)
-        if not probe and budget_target.get("nivel"):
-            print("[presupuesto] %s" % tool_budget.resumen_informe(budget_target), flush=True)
-    except Exception as error:
-        if not probe:
-            print("[presupuesto] omitido: %s" % str(error)[:90], flush=True)
     return tools
 
 
@@ -2301,9 +2323,11 @@ def _run_chat_stream(body, control=None):
     custom_system = str(body.get("system_prompt") or "").strip()[:32000]
     functions = body.get('functions') or {}
     learning = body.get('learning') is True
-    from agent_profiles import normalize, PROFILES, feature_flags
+    model = body.get("model") or "any"
+    plantilla_del_modelo = tokenizer_del_modelo(model)
+    from agent_profiles import normalize, PROFILES
     agent_profile = normalize(body.get("agent_profile"))
-    flags = feature_flags(functions, agent_profile)
+    functions, learning, flags = gate_local_features(functions, learning, agent_profile, plantilla_del_modelo)
     skills_on = flags['skills']
     memory_on = flags['memory']
     history_on = flags['history']
@@ -2320,8 +2344,10 @@ def _run_chat_stream(body, control=None):
             and isinstance(messages[0].get('content'), str):
         client_system_text = messages[0]['content']
     learning_text = learning_rule(learning, skills_on, memory_on)
+    instruction_text = instructions.prompt_section(project_root)
+    plugin_text = prompt_block()
     stable_plugin = "\n\n".join(
-        x for x in (custom_system, language_rule(messages), prompt_block(), instructions.prompt_section(project_root),
+        x for x in (custom_system, language_rule(messages), plugin_text, instruction_text,
                     learning_text) if x
     )
     plugin_instructions = "\n\n".join(x for x in (stable_plugin, volatile_text) if x)
@@ -2332,14 +2358,12 @@ def _run_chat_stream(body, control=None):
             messages.insert(0, {'role': 'system', 'content': plugin_instructions})
     if (body.get("functions") or {}).get("date"):
         messages = with_date(messages)
-    model = body.get("model") or "any"
     profiles = json.loads(PROFILE_PATH.read_text(encoding="utf-8-sig"))
     model_profiles = profiles["models"].get(model, {}).get("profiles", profiles["profiles"])
     preset = model_profiles.get(body.get("profile") or "code", model_profiles["code"])
     effort = body.get("effort") or preset["effort"]
     sampling = {**preset["sampling"], **(body.get("sampling") or {})}
-    plantilla_del_modelo = tokenizer_del_modelo(model)
-    tools = tools_for(functions, plantilla_del_modelo, agent_profile, False, None, learning)
+    tools = tools_for(functions, agent_profile, False, learning)
     rule = tool_rule(tools, ACCESS.snapshot()["mode"] == "full_pc")
     if rule:
         if messages and messages[0].get('role') == 'system':
@@ -2361,12 +2385,40 @@ def _run_chat_stream(body, control=None):
             bool(memory_store.has_enabled()), learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
         ])
+        instruction_signature = prompt_cache.system_signature([instruction_text])
+        settings_signature = prompt_cache.system_signature([
+            rule or '', client_system_text, custom_system, language_rule(messages), plugin_text,
+            str(project_root or ''), agent_profile, bool(skills_on), bool(memory_on), bool(history_on),
+            bool(memory_store.has_enabled()), learning_text,
+            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
+        ])
+        snapshot_meta = {'instructions': instruction_signature, 'settings': settings_signature}
 
         def build_snapshot():
             baseline = prompt_cache.parse_skills_index(skills_index_text) if skills_on else {}
             return current_system, baseline, current_prefix
 
-        prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(chat_id, signature, build_snapshot)
+        existing_snapshot = prompt_cache.SYSTEM_PROMPTS.get(chat_id)
+        if existing_snapshot is not None and existing_snapshot.get('signature') != signature:
+            # DSH-style append-only prefix: a changed instruction file never rewrites the system
+            # message the provider already cached. Explicit settings changes still rebuild it.
+            previous_meta = existing_snapshot.get('meta') or {}
+            only_instructions = previous_meta.get('settings') == settings_signature
+            if only_instructions:
+                updated = current_system
+                if volatile_text and updated.endswith(volatile_text):
+                    updated = updated[:-len(volatile_text)].rstrip()
+                messages = attach_turn_note(
+                    messages, INSTRUCTIONS_CHANGED_PREFIX + ' The current instructions follow; they replace '
+                    'conflicting earlier instructions while the earlier conversation remains unchanged.\n\n' + updated)
+                prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.refresh_signature(
+                    chat_id, signature, meta=snapshot_meta) or existing_snapshot
+            else:
+                prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(
+                    chat_id, signature, build_snapshot, meta=snapshot_meta)
+        else:
+            prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(
+                chat_id, signature, build_snapshot, meta=snapshot_meta)
         if prompt_snapshot['text'] != current_system:
             messages[0] = {**messages[0], 'content': prompt_snapshot['text']}
         system_static_prefix = prompt_snapshot.get('prefix') or ''
@@ -3082,13 +3134,14 @@ def _run_chat_stream(body, control=None):
                     check_search_arguments(name, args, set(allowed) | set(DIFERIDAS))
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
-                    if name.startswith(('pc__','hf__')):
+                    if name.startswith(('pc__','hf__','web__')) or name == 'autobrowser__fill':
                         full_access = ACCESS.snapshot()['mode'] == 'full_pc'
                         if name.startswith('pc__'):workspace.check_tool(name.split('__', 1)[1], call_args, full_access)
+                        web = name.startswith(('web__','autobrowser__'))
                         if ticket is not None:
-                            call_args['_pc_workspace'] = ticket
+                            call_args['pc_workspace' if web else '_pc_workspace'] = ticket
                         if full_access:
-                            call_args['_pc_access_key'] = PC_ACCESS_KEY
+                            call_args['pc_access_key' if web else '_pc_access_key'] = PC_ACCESS_KEY
                     yield {"type": "tool_state", "id": trace_id, "name": name, "status": "running"}
                     if control.cancelled.is_set():
                         return
@@ -3260,20 +3313,24 @@ def _run_chat_stream(body, control=None):
     yield {"type": "done", "turn": turn_log, "finish_reason": finish_reason or "", "content": "".join(full), "reasoning_content": reasoning}
 
 
-def con_ejecucion(veredicto, ruta):
+def con_ejecucion(veredicto, ruta, full_access=False, root=None):
     """Meter la pagina en el navegador sin cabeza y mezclar eso con lo que dijo el estatico.
 
     El analizador estatico atrapa API mal escritas; esto atrapa lo que solo se ve al ejecutar
     (ReferenceError, import que falla, escena que no llega a montar). La evidencia son los errores
     de consola reales, con fichero y linea, para poder editar solo ese punto con fs_edit.
     """
+    if not full_access and not root:
+        # No Sandbox workspace was supplied: do not run a real page outside the isolated renderer.
+        veredicto["ejecucion"] = {"ok": None}
+        return veredicto
     try:
         import render_check
     except ImportError as error:
         veredicto["ejecucion"] = {"ok": None, "aviso": "sin comprobacion en navegador: %s" % str(error)[:110]}
         return veredicto
     try:
-        info = render_check.resumen(ruta)
+        info = render_check.resumen(ruta) if full_access else render_check.resumen_sandbox(ruta, root)
     except Exception as error:
         veredicto["ejecucion"] = {"ok": None, "aviso": "el navegador fallo: %s" % str(error)[:110]}
         return veredicto
@@ -3326,9 +3383,9 @@ def guardar_y_verificar(path, content, workspace, *, create_only=False):
         VERSIONS.capture(destino,workspace.root)
     write_workspace_text(destino, content, create_only=create_only)
     if destino.suffix.lower() in (".html", ".htm", ".js", ".mjs", ".cjs", ".py", ".json"):
-        veredicto = verify.verificar_archivo(str(destino))
+        veredicto = verify.verificar_archivo(str(destino), full_access=(ACCESS.mode == "full_pc"), root=workspace.root)
         if destino.suffix.lower() in (".html", ".htm"):
-            veredicto = con_ejecucion(veredicto, str(destino))   # y ejecutarla de verdad
+            veredicto = con_ejecucion(veredicto, str(destino), ACCESS.mode == "full_pc", workspace.root)   # y ejecutarla de verdad
     else:
         veredicto = {"ok": None, "checked": False, "errores": [], "avisos": ["No checker configured for this extension."], "info": {}}
     return {"status": "saved", "path": str(destino), "bytes": destino.stat().st_size,
@@ -3542,6 +3599,8 @@ class Handler(BaseHTTPRequestHandler):
             raw = guide.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -3558,6 +3617,8 @@ class Handler(BaseHTTPRequestHandler):
                               b'<script id="savedAppearance" type="application/json">' + appearance + b'</script>', 1)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -3578,19 +3639,19 @@ class Handler(BaseHTTPRequestHandler):
                 funciones = {k: (k in elegidas) for k in funciones}
             try:
                 # Cuanto cuesta el bloque de tools con lo que hay activado ahora mismo.
-                presupuesto_probe = {}
-                herramientas = tools_for(funciones, tokenizer_del_modelo((engine_health() or {}).get("model")), q.get("agent_profile",["balanced"])[0], probe=True, budget_out=presupuesto_probe)
-                info["presupuesto"] = presupuesto_probe
-                # The real cost: the prompt counted with and without the tools by the engine or provider
-                # (or this model's tokenizer and template); the estimate stays only where nothing can count.
-                exact = exact_tool_tokens(herramientas, tokenizer_del_modelo((engine_health() or {}).get("model")))
-                if exact is not None:
-                    info["presupuesto"].update(token_antes=exact, token_despues=exact, aproximado=False)
-                info["presupuesto"]["tools"] = len(herramientas)
-                info["presupuesto"]["limite_por_defecto"] = tool_budget.LIMITE
-                info["presupuesto"]["activadas"] = sorted(k for k, v in funciones.items() if v)
+                herramientas = tools_for(funciones, q.get("agent_profile", ["balanced"])[0], probe=True)
+                info["active_tools"] = len(herramientas)
+                tpath = tokenizer_del_modelo((engine_health() or {}).get("model"))
+                exact = exact_tool_tokens(herramientas, tpath)
+                info["tool_tokens"] = exact if exact is not None else tool_cost.estimacion(herramientas)
+                info["tool_tokens_approximate"] = exact is None
+                try:
+                    from mcp_options import OPTIONS as _MCP_OPTIONS
+                    info["tool_defer"] = bool((_MCP_OPTIONS.get().get("tools") or {}).get("defer"))
+                except Exception:
+                    info["tool_defer"] = False
             except Exception as error:
-                info["presupuesto"] = {"error": str(error)[:160]}
+                info["tool_tokens_error"] = str(error)[:160]
             self._json(200, info)
         elif self.path == "/api/access":
             from sandbox_exec import status as isolation_status
@@ -3682,7 +3743,13 @@ class Handler(BaseHTTPRequestHandler):
                         mod = json.loads(Path(config).read_text(encoding="utf-8-sig")).get("model_name") or target["id"]
                     except (OSError, ValueError):
                         mod = target["id"]
-                    self._json(200, templates.resumen_para_carga(mod, config))
+                    result = templates.resumen_para_carga(mod, config)
+                    try:
+                        template_path, _, _ = templates.config_plantilla(config)
+                        result["tools"] = tool_contract.check_template(template_path)
+                    except Exception as error:
+                        result["tools"] = {"ok": False, "error": str(error)[:200], "kind": "protocol_only"}
+                    self._json(200, result)
             except Exception as e:
                 self._json(500, {"error": str(e)[:300]})
         else:
@@ -3893,9 +3960,9 @@ class Handler(BaseHTTPRequestHandler):
                     destino = workspace.path(ruta, full_access=(ACCESS.mode == "full_pc"))
                     if not destino.is_file():
                         raise FileNotFoundError(destino)
-                    veredicto = verify.verificar_archivo(str(destino))
+                    veredicto = verify.verificar_archivo(str(destino), full_access=(ACCESS.mode == "full_pc"), root=workspace.root)
                     if destino.suffix.lower() in (".html", ".htm"):
-                        veredicto = con_ejecucion(veredicto, str(destino))
+                        veredicto = con_ejecucion(veredicto, str(destino), ACCESS.mode == "full_pc", workspace.root)
                     self._json(200, {"status": "verified", "path": str(destino),
                                      "verificacion": veredicto})
             except AccessDenied as error:
@@ -4157,7 +4224,7 @@ class Handler(BaseHTTPRequestHandler):
         if not ENGINE_LOCK.acquire(blocking=False):
             # The engine answers one request at a time: usually another chat is still replying.
             self._json(409, {"error": "Ya hay una respuesta en curso (puede ser en otra conversación) o el motor "
-                                      "está cargando. Espera a que termine o detenla."})
+                                      "está cargando. Espera a que termine o detenla.", "busy": True})
             return
         try:
             body["model"] = require_loaded_model(body.get("model"))

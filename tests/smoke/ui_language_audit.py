@@ -102,9 +102,14 @@ async def run(core, language):
         await asyncio.sleep(3)
         report['finished'] = await browser.run(
             "for(const d of document.querySelectorAll('#chat details'))d.open=true;await new Promise(r=>setTimeout(r,400));" + scan)
+        final_text = await browser.run('return document.getElementById("chat").innerText')
+        if 'Done with the island.' not in final_text:
+            report['finished'].append('the final answer is missing')
         await browser.run("document.getElementById('gear')?.click();return 1")
         await asyncio.sleep(1.5)
         report['settings'] = await browser.run(scan)
+        if browser.errors:
+            report['page errors'] = browser.errors[:5]
     return report
 
 

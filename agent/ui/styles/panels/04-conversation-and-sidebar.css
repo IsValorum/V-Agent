@@ -189,7 +189,7 @@
 #chat .tool-monogram-stack .tool-monogram{width:15px;height:15px;font-size:8px;margin-inline-start:-4px;border:1.5px solid var(--bg);}
 #chat .tool-monogram-stack .tool-monogram:first-child{margin-inline-start:0;}
 #chat .tool-monogram{position:relative;overflow:hidden;width:18px;height:18px;flex:0 0 18px;border-radius:50%;display:inline-grid;place-items:center;font-size:9px;font-weight:600;background:hsl(var(--mono-hue,210) 45% 42% / .22);color:hsl(var(--mono-hue,210) 70% 72%);border:1px solid hsl(var(--mono-hue,210) 50% 55% / .28);}
-:root[data-mode=day] #chat .tool-monogram{background:hsl(var(--mono-hue,210) 55% 45% / .14);color:hsl(var(--mono-hue,210) 55% 32%);border-color:hsl(var(--mono-hue,210) 45% 45% / .24);}
+body[data-theme-mode=day] #chat .tool-monogram{background:hsl(var(--mono-hue,210) 55% 45% / .14);color:hsl(var(--mono-hue,210) 55% 32%);border-color:hsl(var(--mono-hue,210) 45% 45% / .24);}
 #chat .tool-monogram .tool-favicon{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:2px;box-sizing:border-box;opacity:0;pointer-events:none;}
 #chat .tool-monogram.has-favicon{color:transparent!important;background:rgb(255 255 255 / .92)!important;border-color:color-mix(in srgb,var(--border) 80%,transparent)!important;}
 #chat .tool-monogram.has-favicon .tool-favicon{opacity:1;}
@@ -328,7 +328,9 @@ body.sidebar-collapsed #composerControls{max-width:calc(100vw - 24px);}
 .response-metrics .metrics-more{padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:10px/1.5 var(--ui-font);cursor:pointer;}
 .response-metrics .metrics-more:hover,.response-metrics .metrics-more:focus-visible,.response-metrics[data-open="true"] .metrics-more{color:var(--accent);border-color:var(--accent);}
 .metrics-detail{display:none;position:absolute;inset-inline-start:-8px;bottom:calc(100% + 8px);z-index:40;min-width:300px;max-width:min(380px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--text);font:11px/1.45 var(--ui-font);}
-.response-metrics[data-detail]:hover .metrics-detail,.response-metrics[data-detail]:focus-within .metrics-detail,.response-metrics[data-open="true"] .metrics-detail{display:block;}
+@keyframes metricsDetailIn{from{opacity:0;transform:translate3d(0,4px,0) scale(.98);}to{opacity:1;transform:translate3d(0,0,0) scale(1);}}
+.response-metrics[data-detail]:hover .metrics-detail,.response-metrics[data-detail]:focus-within .metrics-detail,.response-metrics[data-open="true"] .metrics-detail{display:block;animation:metricsDetailIn calc(var(--motion-duration,620ms) * .24) cubic-bezier(.22,1,.36,1);}
+@media(prefers-reduced-motion:reduce){.metrics-detail{animation:none!important;}}
 @media (hover:none){.response-metrics[data-detail]:hover .metrics-detail{display:none;}.response-metrics[data-open="true"] .metrics-detail{display:block;}}
 .metrics-detail dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;}
 .metrics-detail dt{color:var(--muted);white-space:nowrap;}
@@ -342,7 +344,7 @@ body.sidebar-collapsed #composerControls{max-width:calc(100vw - 24px);}
 .temp-badge{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:2px 8px;border:1px dashed var(--accent);border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent);font:11px/1.3 var(--ui-font);}
 .temp-badge[hidden]{display:none;}
 .temp-save-btn{padding:1px 7px;border:1px solid var(--accent);border-radius:999px;background:transparent;color:var(--accent);font:10px/1.4 var(--ui-font);cursor:pointer;}
-.temp-save-btn:hover,.temp-save-btn:focus-visible{background:var(--accent);color:var(--bg);}
+.temp-save-btn:hover,.temp-save-btn:focus-visible{background:var(--accent);color:var(--accent-ink,#101216);}
 .temp-save-btn[hidden]{display:none;}
 .turn-nav{display:inline-flex;align-items:center;gap:2px;height:28px;margin-inline-end:6px;padding:0 4px;border:1px solid var(--border);border-radius:999px;color:var(--muted);font:11px/1 var(--ui-font);font-variant-numeric:tabular-nums;}
 .turn-nav[hidden]{display:none;}

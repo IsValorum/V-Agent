@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import tempfile
 import threading
 import time
 from collections import OrderedDict
+from pathlib import Path
 from urllib.parse import urlsplit
 
 # ------------------------------------------------------------------ skills index deltas
@@ -131,24 +134,74 @@ def system_signature(parts) -> str:
 
 
 class SystemPromptCache:
-    """In-memory LRU of frozen system prompts, one per conversation id.
+    """LRU of frozen system prompts, one per conversation id, optionally backed by a local file.
 
-    The core keeps no long-lived agent object, so the cache lives beside it for as long as the
-    process runs.  A restarted core starts with an empty engine cache anyway; rebuilding after
-    a restart costs nothing that was still warm."""
+    A provider's prefix cache can outlive a core restart. Keeping the frozen text on disk means a
+    restart re-sends the same bytes instead of rebuilding (and invalidating) the whole prefix."""
 
-    def __init__(self, max_entries: int = 128):
+    def __init__(self, max_entries: int = 128, path=None):
         self.max_entries = int(max_entries)
         self._lock = threading.Lock()
         self._items: OrderedDict[str, dict] = OrderedDict()
+        self._file=Path(path) if path else None
+        if self._file:
+            self._load_locked()
 
-    def get_or_build(self, conversation_id, signature: str, build) -> dict:
+    def bind_file(self,path):
+        """Attach a local snapshot file and merge its entries (serialized under the cache lock)."""
+        with self._lock:
+            self._file=Path(path) if path else None
+            self._load_locked()
+
+    def _load_locked(self):
+        if self._file is None:return
+        try:
+            data=json.loads(self._file.read_text(encoding='utf-8'))
+        except (OSError,ValueError):return
+        rows=data.get('items') if isinstance(data,dict) else None
+        if not isinstance(rows,list):return
+        for row in rows:
+            if not isinstance(row,dict):continue
+            key,signature,text=row.get('id'),row.get('signature'),row.get('text')
+            if not isinstance(key,str) or not isinstance(signature,str) or not isinstance(text,str):continue
+            if key in self._items:continue
+            self._items[key]={'signature':signature,'text':text,
+                              'skills':dict(row['skills']) if isinstance(row.get('skills'),dict) else {},
+                              'prefix':str(row.get('prefix') or ''),
+                              'at':row['at'] if isinstance(row.get('at'),(int,float)) else time.time(),
+                              'meta':dict(row['meta']) if isinstance(row.get('meta'),dict) else {}}
+            self._items.move_to_end(key)
+        while len(self._items)>self.max_entries:self._items.popitem(last=False)
+
+    def _save_locked(self):
+        if self._file is None:return
+        temporary=None
+        try:
+            self._file.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self._file.parent,
+                                              prefix='.'+self._file.name,suffix='.tmp',delete=False) as stream:
+                temporary=Path(stream.name)
+                json.dump({'version':1,'items':[{'id':key,**entry} for key,entry in self._items.items()]},
+                          stream,ensure_ascii=False)
+                stream.write('\n');stream.flush();os.fsync(stream.fileno())
+            os.replace(temporary,self._file);temporary=None
+        except (OSError,TypeError,ValueError):
+            pass
+        finally:
+            if temporary is not None:
+                try:temporary.unlink(missing_ok=True)
+                except OSError:pass
+
+    def get_or_build(self, conversation_id, signature: str, build, meta=None) -> dict:
         """The entry for ``conversation_id``; ``build()`` -> (system text, skills baseline[, static prefix])."""
         key = str(conversation_id)
         with self._lock:
             entry = self._items.get(key)
             if entry is not None and entry["signature"] == signature:
                 self._items.move_to_end(key)
+                if meta is not None and entry.get('meta') != dict(meta):
+                    entry['meta']=dict(meta)
+                    self._save_locked()
                 return entry
         built = build()
         if len(built) == 2:
@@ -157,7 +210,7 @@ class SystemPromptCache:
         else:
             text, skills, prefix = built
         candidate = {"signature": signature, "text": text, "skills": dict(skills or {}),
-                     "prefix": str(prefix or ""), "at": time.time()}
+                     "prefix": str(prefix or ""), "at": time.time(), "meta": dict(meta or {})}
         with self._lock:
             current = self._items.get(key)
             if current is not None and current["signature"] == signature:
@@ -167,6 +220,7 @@ class SystemPromptCache:
             self._items.move_to_end(key)
             while len(self._items) > self.max_entries:
                 self._items.popitem(last=False)
+            self._save_locked()
         return candidate
 
     def get(self, conversation_id):
@@ -179,6 +233,18 @@ class SystemPromptCache:
                 self._items.clear()
             else:
                 self._items.pop(str(conversation_id), None)
+            self._save_locked()
+
+    def refresh_signature(self,conversation_id,signature,meta=None) -> dict | None:
+        """Mark a frozen snapshot as reconciled without replacing its original bytes."""
+        with self._lock:
+            entry=self._items.get(str(conversation_id))
+            if entry is None:return None
+            entry['signature']=signature
+            if meta is not None:entry['meta']=dict(meta)
+            self._items.move_to_end(str(conversation_id))
+            self._save_locked()
+            return entry
 
     def __len__(self) -> int:
         with self._lock:

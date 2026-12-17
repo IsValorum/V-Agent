@@ -7,7 +7,6 @@ other host (the CDN redirect is followed without it).
 """
 import hashlib
 import json
-import os
 import re
 import threading
 import time
@@ -83,6 +82,32 @@ def _part_relpath(part):
     if not value or value.startswith('/') or any(segment in ('', '.', '..') or ':' in segment for segment in segments):
         raise ValueError('Archivo no válido.')
     return Path(value)
+
+
+def _part_matches(path, part, cancelled=None):
+    """A finished file has the published size and, when known, its SHA-256.
+
+    Hashing a multi-GB file for every browser query would make the model list crawl, so this is
+    used at download time; `cancelled` lets a long verification be interrupted.
+    """
+    try:
+        if not path.is_file():
+            return False
+        size = part.get('size') or 0
+        if not size or path.stat().st_size != size:
+            return False
+        expected = str(part.get('sha256') or '').strip().lower()
+        if not expected:
+            return True
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            while chunk := stream.read(2**22):
+                if cancelled and cancelled():
+                    raise ValueError('Descarga cancelada.')
+                digest.update(chunk)
+        return digest.hexdigest() == expected
+    except OSError:
+        return False
 
 
 # Files allowed for direct repo downloads from Hugging Face (never Windows executables/scripts).
@@ -301,8 +326,9 @@ class Downloads:
                                 'swaps': chosen, 'single': bool(single),
                                 'sibling_parts': [p['name'] for p in (sibling_group or {}).get('parts', [])],
                                 'sibling_sizes': [p['size'] for p in (sibling_group or {}).get('parts', [])],
-                                'received': 0, 'state': 'queued', 'error': '', 'path': '', 'model': None, 'started': time.time(),
-                                'mmproj': is_mmproj, 'auxiliary': is_aux}
+                                 'received': 0, 'state': 'queued', 'error': '', 'path': '', 'model': None, 'started': time.time(),
+                                 'mmproj': is_mmproj, 'auxiliary': is_aux}
+            self.queue=[item for item in self.queue if item != ident]
             self.queue.append(ident)
             if not self.worker or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._run, daemon=True)
@@ -318,12 +344,15 @@ class Downloads:
                 job['state'] = 'cancelled'
             elif job['state'] in ('done', 'error', 'cancelled'):
                 self.jobs.pop(ident)
+            self.queue=[item for item in self.queue if item != ident]
         return self.snapshot()
 
     def _run(self):
         while True:
             with self.lock:
                 if not self.queue:
+                    if self.worker is threading.current_thread() or self.worker is None:
+                        self.worker = None
                     return
                 ident = self.queue.pop(0)
                 job = self.jobs.get(ident)
@@ -359,13 +388,17 @@ class Downloads:
                     elif can_register:
                         reg_path = target_dir / _part_relpath({'name': job['sibling_parts'][0]})
                 if can_register:
-                    model_id = self.register(reg_path, job)
+                    # Keep the lock across registration so cancel() cannot report a model as
+                    # cancelled while it is being added; it either cancels first or sees it done.
+                    with self.lock:
+                        if job['state'] == 'cancelled':
+                            continue
+                        job['model'] = self.register(reg_path, job)
+                        job['state'] = 'done'
+                else:
                     with self.lock:
                         if job['state'] != 'cancelled':
-                            job['model'] = model_id
-                with self.lock:
-                    if job['state'] != 'cancelled':
-                        job['state'] = 'done'
+                            job['state'] = 'done'
             except Exception as error:
                 with self.lock:
                     if job['state'] != 'cancelled':
@@ -383,18 +416,30 @@ class Downloads:
         import model_mover
         return self.folder() / model_mover._clean_segment(creator, 'local') / model_mover._clean_segment(model_name, 'model')
 
-    def _check_space(self, job, target_dir):
+    def _check_space(self, job, target_dir, verified=None):
         """A download that does not fit stops at once with what it needs, not halfway with a full disk."""
         import shutil
         needed = 0
-        for part in job['parts']:
+        cancelled = lambda: job.get('state') == 'cancelled'
+        for index, part in enumerate(job['parts']):
             if part.get('skip') or not part['size']:
                 continue
+            if cancelled():
+                raise ValueError('Descarga cancelada.')
             final = target_dir / _part_relpath(part)
-            if final.is_file() and final.stat().st_size == part['size']:
+            if _part_matches(final, part, cancelled):
+                if verified is not None:
+                    verified[index] = True
                 continue
+            if verified is not None:
+                verified[index] = False
             partial = final.with_name(final.name + '.part')
-            needed += part['size'] - (partial.stat().st_size if partial.is_file() else 0)
+            try:
+                have = partial.stat().st_size if partial.is_file() else 0
+            except OSError:
+                have = 0
+            # A partial larger than the remote file is discarded by _download and downloaded again.
+            needed += part['size'] if have > part['size'] else part['size'] - have
         free = shutil.disk_usage(target_dir).free
         margin = 512 * 2**20   # room left for the system
         if needed and free < needed + margin:
@@ -409,8 +454,10 @@ class Downloads:
         token = _token()
         done = 0
         files = []
-        self._check_space(job, target_dir)
-        for part in job['parts']:
+        verified = {}
+        self._check_space(job, target_dir, verified)
+        cancelled = lambda: job.get('state') == 'cancelled'
+        for index, part in enumerate(job['parts']):
             final = target_dir / _part_relpath(part)
             final.parent.mkdir(parents=True, exist_ok=True)
             if part.get('local'):
@@ -418,10 +465,10 @@ class Downloads:
                 continue
             if part.get('skip'):
                 # Not downloaded now; a copy downloaded earlier into the same folder still counts.
-                files.append(final if final.is_file() and part['size'] and final.stat().st_size == part['size'] else None)
+                files.append(final if _part_matches(final, part, cancelled) else None)
                 continue
             files.append(final)
-            if final.is_file() and part['size'] and final.stat().st_size == part['size']:
+            if verified.get(index):
                 done += part['size']
                 with self.lock:
                     job['received'] = done
@@ -435,6 +482,9 @@ class Downloads:
             if have:
                 with partial.open('rb') as stream:
                     while chunk := stream.read(2**22):
+                        with self.lock:
+                            if job['state'] == 'cancelled':
+                                raise ValueError('Descarga cancelada.')
                         digest.update(chunk)
             if part['size'] and have == part['size']:
                 size = have

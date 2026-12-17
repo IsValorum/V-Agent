@@ -19,9 +19,15 @@ from ui_preferences import atomic_json
 
 MIN_INTERVAL = 5
 TICK_SECONDS = 25
+BUSY_RETRY_SECONDS = 15
+BUSY_WAIT_SECONDS = 30 * 60
 FUNCTIONS = {'search': True, 'visit': True, 'files': True, 'browser': True, 'web': True, 'hf': True,
              # Unattended runs must not write the assistant's notes or create skills on their own.
              'memory': False, 'skills': False}
+
+
+class Busy(RuntimeError):
+    """The core is answering another request; this run can wait for its turn."""
 
 
 def _local(ts):
@@ -162,7 +168,23 @@ class ScheduledTasks:
         started = time.time()
         status, error = 'ok', ''
         try:
-            self._post_turn(job)
+            # The core serves one turn at a time. A task that falls due while the user is
+            # chatting, or together with another task, used to fail with HTTP 409. Wait for
+            # the turn slot, up to the same 30 minutes its own request may take.
+            deadline = time.monotonic() + BUSY_WAIT_SECONDS
+            while True:
+                try:
+                    self._post_turn(job)
+                    break
+                except Busy:
+                    with self.lock:
+                        alive = any(item.get('id') == ident for item in self._load())
+                    if not alive:
+                        raise RuntimeError('That task was deleted before it could run.') from None
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise
+                    time.sleep(min(BUSY_RETRY_SECONDS, remaining))
         except Exception as exc:  # the job's own error goes to its card, never to the app
             status, error = 'error', str(exc)[:300]
         finally:
@@ -201,6 +223,13 @@ class ScheduledTasks:
                         raise RuntimeError(message)
         except urllib.error.HTTPError as error:
             detail = error.read(600).decode('utf-8', 'replace')
+            if error.code == 409:
+                try:
+                    payload = json.loads(detail)
+                except ValueError:
+                    payload = {}
+                if isinstance(payload, dict) and payload.get('busy') is True:
+                    raise Busy(str(payload.get('error') or detail or 'The core is busy.')) from None
             raise RuntimeError(detail or ('HTTP %d' % error.code)) from None
 
     def start(self, port):

@@ -154,7 +154,7 @@ class CleanReleaseBuildTests(unittest.TestCase):
             with patch.object(crb, 'validate_and_stage_binaries', side_effect=RuntimeError('boom')):
                 with self.assertRaises(RuntimeError):
                     crb.build_from_clean_worktree(repo, Path(sys.executable))
-            self.assertFalse((repo / 'build' / 'release-worktree').exists())
+            self.assertEqual(list((repo / 'build').glob('release-worktree*')), [])
             wt_list = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list'], text=True)
             self.assertNotIn('release-worktree', wt_list)
 

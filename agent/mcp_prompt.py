@@ -6,7 +6,7 @@ DESCRIPTIONS = {
     'pc__file_history': 'List previous versions of a file, or restore one. Omit revision to list; pass revision to restore path in-place, or pass both revision and destination to save that revision as a separate file without losing current changes.',
     'pc__code_check': 'File: check syntax by default (structured JSON: ok:false when a real checker finds errors, ok:null when only a generic read was possible). Directory: list project checks without executing. Run a listed check ID with run=true (full-PC only). Report verification scope; passing syntax or one check does not prove the task is complete.',
     'pc__draft_resume': 'Resume the latest saved draft (drafts/) in this conversation. Takes no arguments; restores a readable file path (recuperados/...) plus tail preview without regenerating code. Finish it fast with fs_copy(source=..., destination=..., mode="new") + fs_edit. Do not read drafts/ directly with fs_read.',
-    'search__web_search': 'Search the web; returns titles, URLs and snippets. When results look relevant, visit the 1–3 most promising URLs with web_visit before answering; snippets may be stale or incomplete.',
+    'search__web_search': 'Use this first for a web search request. Returns a JSON list with title, link and snippet for each result. When results look relevant, read the 1–3 most promising URLs with search__web_visit before answering; snippets may be stale or incomplete.',
     'search__web_visit': 'Read a URL. Use it on relevant search results instead of answering from snippets alone. Continue only as needed: reuse page_id and set offset=next_offset.',
     'pc__fs_list': 'List a directory; "." is the working folder, or pass any relative or absolute directory path.',
     'pc__fs_read': 'Read a UTF-8 text file with numbered lines (relative or absolute path; for directories use fs_list). With only path you get the whole file. To look at just one block, for example the one you will edit, give line and end_line. Also reads saved outputs/ files.',
@@ -20,7 +20,7 @@ DESCRIPTIONS = {
     'admin__status': 'Report whether the elevated Administrator helper is running or on standby (ready to auto-start on admin__run or admin__start).',
     'admin__run': 'Run a PowerShell or CMD command with elevated Administrator privileges (auto-starts the UAC helper on first call if on standby).',
     'admin__stop': 'Stop the elevated Administrator helper session.',
-    'web__http_request': 'Call a URL/API directly, with explicit method, headers, cookies and body. Does not execute page JavaScript (use search__web_search, pc__browser or JSON APIs instead of JS-gated search pages). Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.',
+    'web__http_request': 'Fetch one known URL or call an API directly, with explicit method, headers, cookies and body. Not a web search engine: use the dedicated search tool or the visible browser for web searches. Does not execute page JavaScript. Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text. For large files use download.',
     'web__download': 'Stream a URL to a file atomically; returns path, bytes and sha256. No browser session cookies; use browser_download for authenticated browser downloads. Does not execute or validate the file.',
     'autobrowser__open': 'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). Use pc__browser or search__web_search if a site blocks headless browsers with a server-side CAPTCHA. Get selectors with snapshot before click/fill.',
     'autobrowser__snapshot': 'Return title, URL, text excerpt and compact interactive selectors (default max_items=50) from the autonomous browser.',
@@ -33,8 +33,8 @@ DESCRIPTIONS = {
     'computer__mouse_click': 'Click absolute screen coordinates.',
     'computer__keyboard_type': 'Type Unicode text into the focused control.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
-    'pc__web_render': 'Execute HTML in an isolated headless renderer and report runtime errors, log output, visible text and available scene diagnostics. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
-    'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access only CMD built-ins and python run, offline; use fs_list/fs_read for files. background=true starts a job for pc__job(action="wait|status|list|stop"). Environment is not kept between calls; use console for a persistent session.',
+    'pc__web_render': 'Execute HTML and report runtime errors, log output, visible text and available scene diagnostics. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
+    'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access it runs CMD built-ins plus Windows PowerShell (shell="powershell") and python inside the Windows process container, offline; background jobs need Full-PC access. Use fs_list/fs_read for files. background=true starts a job for pc__job(action="wait|status|list|stop"). Environment is not kept between calls; use console for a persistent session.',
     'pc__job': 'Manage background jobs from shell_run(background=true). action: wait (for finish or until="ready text"), status (new output), list (all jobs), stop (kill job).',
     'admin__admin': 'Manage or run commands in the elevated Administrator session (auto-starts Windows UAC once on first run/start). action: run (needs command), status, start, stop.',
     'computer__window': 'Manage desktop windows. action="list": list open windows; action="focus": bring window matching title_contains to foreground.',
@@ -42,7 +42,7 @@ DESCRIPTIONS = {
     'computer__keyboard': 'Type text or press keys in the focused window. action="type" (text) or action="key" (keys like Enter, Tab, Ctrl+L).',
     'skills__skill': 'List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" (needs name); action="save" (needs name, content, optional one-line description): use it when the user asks you to remember how to do something or teaches a process; never save on your own otherwise.',
     'pc__sys_info': 'Exact CPU model, OS, RAM, disks and GPU.',
-    'pc__browser': 'Control the V-Agent visible browser (open, navigate, snapshot, text, click, fill, press, eval, back, forward, reload, close). It runs in the background even while the browser panel is closed; the user can open it to watch without affecting the session. Use it for search engines or sites that block plain HTTP/search requests. Snapshot gives a short text excerpt and selectors; use action=text for the page, click/fill with those selectors, eval for advanced cases.',
+    'pc__browser': 'Control the V-Agent visible browser (open, navigate, search, snapshot, text, click, fill, press, eval, back, forward, reload, close). It runs in the background even while the browser panel is closed; the user can open it to watch without affecting the session. Use it for search engines or sites that block plain HTTP/search requests. To search, use action="search" with query (Google by default; engine bing or duckduckgo optional); it returns a results snapshot. Snapshot gives text and selectors; use action=text for the page, click/fill with those selectors. Search-result links can be redirects: click a result selector and its reply includes the final url; do not try to decode redirect hrefs with eval. Use eval only for specific advanced extraction.',
     'pc__console': 'Use the visible persistent shell session; cwd and environment survive between calls. Full-PC only; Light mode requires approval for each execution. For background jobs use shell_run. Exit 0 only confirms the command completed.',
 }
 
@@ -103,18 +103,20 @@ def _memory_save_description(learning):
 def _dynamic_description(name, enabled_names, learning=False):
     """Describe alternatives using only tools actually enabled in this request."""
     if name == 'web__http_request':
-        alts = []
-        if 'search__web_search' in enabled_names:
-            alts.append('search__web_search')
-        if 'pc__browser' in enabled_names:
-            alts.append('pc__browser')
-        alts.append('public JSON APIs')
-        alt_text = ', '.join(alts)
-        blocked = ('; if blocked on the server side, use pc__browser or suggest the user open it in a visible browser'
-                   if 'pc__browser' in enabled_names else '')
+        has_search = 'search__web_search' in enabled_names
+        has_browser = 'pc__browser' in enabled_names
+        if has_search:
+            priority = 'For a web search, use search__web_search first. '
+        elif has_browser:
+            priority = 'For a web search, use pc__browser action="search" first (Google by default). '
+        else:
+            priority = 'There is no web search tool available here. '
+        blocked = ('Use pc__browser for interactive pages or when a site blocks plain HTTP. '
+                   if has_browser else
+                   'Search-engine result pages need JavaScript and often block direct HTTP. ')
         return (
-            'Call a URL/API directly, with explicit method, headers, cookies and body. '
-            f'Does not execute page JavaScript (prefer {alt_text}{blocked}). '
+            'Fetch one known URL or call an API directly, with explicit method, headers, cookies and body. '
+            + priority + 'This tool is not a search engine and does not execute page JavaScript. ' + blocked +
             'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text.'
             + (' For large files use web__download.' if 'web__download' in enabled_names else '')
         )
@@ -130,11 +132,20 @@ def _dynamic_description(name, enabled_names, learning=False):
     if name == 'search__web_search':
         if 'search__web_visit' in enabled_names:
             return DESCRIPTIONS['search__web_search']
-        return 'Search the web; returns titles, URLs and snippets.'
+        return 'Use this first for a web search request. Returns a JSON list with title, link and snippet for each result.'
     if name == 'search__web_visit':
         return ('Read a public URL. Returns content, page_id, next_offset and has_more. Use it on relevant URLs '
                 'instead of answering from snippets alone. Continue only as needed: same url/page_id, '
                 'offset=next_offset. find_in_page focuses keywords.')
+    if name == 'pc__browser':
+        if 'search__web_search' in enabled_names:
+            lead = 'For a web search, use search__web_search first. '
+        else:
+            lead = ('When the user asks for a web search, use this browser FIRST: action="search" with query '
+                    '(Google by default; engine bing or duckduckgo optional). ')
+            if 'web__http_request' in enabled_names:
+                lead += 'Do not use web__http_request as a search engine. '
+        return lead + DESCRIPTIONS['pc__browser']
     if name == 'pc__console':
         bg = ' For background jobs use pc__shell_run.' if 'pc__shell_run' in enabled_names else ''
         return ('Use the visible persistent terminal session; cwd and environment survive between calls. '
@@ -158,8 +169,9 @@ def _dynamic_description(name, enabled_names, learning=False):
         parts = [
             'Run a Windows cmd command (default) or shell="powershell"; not bash: no ls/cat/grep/which, quote with "double '
             'quotes" (single quotes are literal in cmd), %VAR% not $VAR, & or && between commands. No interactive input: pass '
-            'flags such as -y. Several lines run as a batch script. Default time limit LIMIT s (timeout up to 300). With limited '
-            'access only CMD built-ins and python run, offlineFSHINT.'.replace('LIMIT', str(limit)).replace('FSHINT', fs_hint)
+            'flags such as -y. Several lines run as a script. Default time limit LIMIT s (timeout up to 300). With limited '
+            'access it runs CMD built-ins plus Windows PowerShell (shell="powershell") and python inside the Windows '
+            'process container, offline; background jobs need Full-PC accessFSHINT.'.replace('LIMIT', str(limit)).replace('FSHINT', fs_hint)
         ]
         if 'pc__job' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true, then pc__job(action="wait", job_id=..., until="ready text").')
@@ -193,7 +205,7 @@ def compact_tools(tools, learning=False):
             orig_desc = str(fn.get('description') or '').strip()
             dyn_desc = _dynamic_description(name, enabled_names, learning)
             # Never shorten an existing MCP description when no dynamic routing adjustment applies.
-            if name in ('web__http_request', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search',
+            if name in ('web__http_request', 'pc__browser', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search',
                         'search__web_visit', 'pc__console', 'pc__web_render'):
                 fn['description'] = dyn_desc
             else:

@@ -101,7 +101,7 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 #sidebar .sidebar-extra strong{font-size:12.5px;}
 #sidebar .side-head{font-size:10.5px;font-weight:600;letter-spacing:.06em;padding:4px 8px;margin-top:8px;}
 #sidebar .conv{padding:7px 10px;min-height:32px;font-size:12.5px;border-radius:var(--control-radius,9px);}
-#sidebar .conv-group-label{font-size:10.5px;margin:10px 8px 4px;}
+#sidebar .conv-group-title{font-size:10.5px;margin:10px 8px 4px;}
 #sidebar .engine-card{border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));background:var(--redesign-subtle-bg);padding:8px 10px;}
 #sidebar .sidebar-foot{padding-top:8px;gap:6px;}
 #sidebar #gear{min-height:32px;padding:6px 10px;border-radius:var(--control-radius,9px);font-size:12.5px;}
@@ -151,9 +151,6 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 }
 :root:not([data-ui-style=deco]) .compose-surface{
   border-radius:max(16px,var(--panel-radius,16px))!important;
-}
-.compose-surface:focus-within{
-  box-shadow:none!important;
 }
 #input{font-size:var(--chat-font);line-height:1.55;}
 .composer-tools{margin-top:8px;padding-top:6px;gap:6px;}

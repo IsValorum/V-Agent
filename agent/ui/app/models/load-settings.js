@@ -180,7 +180,7 @@ function setupLoadSettings(){
     }catch(error){document.getElementById('llamaDraftStatus').textContent=error.message;}
   };
   document.getElementById('composerControls').addEventListener('fw:open',()=>requestMemoryEstimate(true));
-  document.getElementById('composerControls').addEventListener('fw:close',()=>{clearTimeout(memoryTimer);memoryController?.abort();});
+  document.getElementById('composerControls').addEventListener('fw:close',()=>{clearTimeout(memoryTimer);memoryController?.abort();memoryController=null;memoryKey='';});
   syncLoadSettings();
   if(typeof attachLoadSettingsToPanel==='function')attachLoadSettingsToPanel();
   setupEngineOptions();
@@ -277,7 +277,7 @@ function showMemoryWarning(text){
 }
 function memoryGiB(value){return typeof value==='number'?'≈ '+(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:2})+' GB':uiText('No disponible');}
 function paintMemory(data,resync=true){
-  memoryLast=data;loadCapabilities=data.capabilities;
+  memoryLast=data;if(data.capabilities!==undefined)loadCapabilities=data.capabilities;
   if(!data.memory){
     const warning=document.getElementById('memoryWarning');
     document.getElementById('memoryHeadline').textContent=uiText('No disponible');
@@ -307,8 +307,20 @@ function requestMemoryEstimate(force=false){
   const draftPayload=(!draftCurrent.enabled||!!draftCurrent.path||draftCurrent.type==='draft-mtp')?{...draftCurrent}:{...DRAFT_DEFAULTS};
   const payload={model,context:Number(document.getElementById('ctxInput').value),kv:document.getElementById('kvCache').value,load:{...loadCurrent},draft:draftPayload};
   const key=JSON.stringify([activeEngine,engineSnapshot?.llama,payload]);if(!force&&key===memoryKey)return;
-  memoryController?.abort();const controller=new AbortController();memoryController=controller;
-  memoryTimer=setTimeout(async()=>{for(const id of ['memoryGpu','memoryTotal'])document.getElementById(id).textContent='—';document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';showMemoryWarning('');document.getElementById('memoryHeadline').textContent=uiText('Calculando…');try{const result=await requestJSON('/api/harness/memory-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});if(memoryController!==controller)return;memoryKey=key;paintMemory(result);}catch(error){if(error.name==='AbortError'||memoryController!==controller)return;paintMemory({memory:null,reason:error.message},false);}},240);
+  memoryController?.abort();const controller=new AbortController();memoryController=controller;memoryKey=key;
+  const engine=activeEngine;
+  memoryTimer=setTimeout(async()=>{
+    for(const id of ['memoryGpu','memoryTotal'])document.getElementById(id).textContent='—';
+    document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';showMemoryWarning('');document.getElementById('memoryHeadline').textContent=uiText('Calculando…');
+    try{
+      const result=await requestJSON('/api/harness/memory-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});
+      if(memoryController!==controller||activeEngine!==engine||document.getElementById('model')?.value!==model)return;
+      paintMemory(result);
+    }catch(error){
+      if(error.name==='AbortError'||memoryController!==controller)return;
+      memoryKey='';paintMemory({memory:null,reason:error.message},false);
+    }
+  },240);
 }
 
 /* Engine options: everything else llama.cpp, Strata, Strata Rust and Project Maya accept (Flash Attention,
@@ -341,46 +353,55 @@ function setupEngineOptions(){
     };
     bar.querySelector('#engineProfileSaveAs').onclick=async()=>{
       if(busy||engineBusy||isEngineAutoMode())return;
+      const engine=activeEngine,load={...loadCurrent,auto:false},options=cleanEngineValues(engineCurrent);
       const name=await valConfirm({title:'Añadir nuevo perfil',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
-      if(!name)return;
+      if(!name||engine!==activeEngine)return;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine:activeEngine,name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
-        engineProfilesByKind[activeEngine]=res.profiles||[];engineProfilesLoaded=true;
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,name,load,engine_options:options})});
+        engineProfilesByKind[engine]=res.profiles||[];engineProfilesLoaded=true;
+        if(engine!==activeEngine)return;
         engineProfileMode=res.profile.id;
         queueModelPreferences();syncLoadSettings();
         status.textContent=uiText('Perfil guardado.');
-      }catch(error){status.textContent=uiText(error.message);}
+      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
     };
     bar.querySelector('#engineProfileUpdate').onclick=async()=>{
       const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      const engine=activeEngine;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine:activeEngine,id:prof.id,name:prof.name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
-        engineProfilesByKind[activeEngine]=res.profiles||[];
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,id:prof.id,name:prof.name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
+        engineProfilesByKind[engine]=res.profiles||[];
+        if(engine!==activeEngine)return;
         renderEngineProfileBar();
         status.textContent=uiText('Perfil actualizado.');
-      }catch(error){status.textContent=uiText(error.message);}
+      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
     };
     bar.querySelector('#engineProfileRename').onclick=async()=>{
       const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      const engine=activeEngine;
       const name=await valConfirm({title:'Renombrar perfil',confirm:'Guardar',input:{label:'Nombre del perfil',value:prof.name,maxLength:80}});
-      if(!name||name===prof.name)return;
+      if(!name||name===prof.name||engine!==activeEngine)return;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rename',engine:activeEngine,id:prof.id,name})});
-        engineProfilesByKind[activeEngine]=res.profiles||[];
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rename',engine,id:prof.id,name})});
+        engineProfilesByKind[engine]=res.profiles||[];
+        if(engine!==activeEngine)return;
         renderEngineProfileBar();
         status.textContent=uiText('Perfil renombrado.');
-      }catch(error){status.textContent=uiText(error.message);}
+      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
     };
     bar.querySelector('#engineProfileDelete').onclick=async()=>{
       const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
+      const engine=activeEngine;
       if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Eliminar',danger:true}))return;
+      if(engine!==activeEngine)return;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine:activeEngine,id:prof.id})});
-        engineProfilesByKind[activeEngine]=res.profiles||[];
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine,id:prof.id})});
+        engineProfilesByKind[engine]=res.profiles||[];
+        if(engine!==activeEngine)return;
         engineProfileMode='custom';
         queueModelPreferences();syncLoadSettings();
         status.textContent=uiText('Perfil eliminado.');
-      }catch(error){status.textContent=uiText(error.message);}
+      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
     };
   }
   window.VALWindows?.register('engineOptions',win);
@@ -429,15 +450,15 @@ async function loadEngineOptions(){
   if(!ENGINE_OPTION_KINDS.includes(activeEngine))return;
   // Each Project Maya model runs its own binary, so its options are read per model.
   const model=document.getElementById('model')?.value||'';
-  const forModel=activeEngine==='maya'?model:'';
+  const forEngine=activeEngine,forModel=forEngine==='maya'?model:'';
   if(engineOptionsCatalog?.engine===activeEngine&&(engineOptionsCatalog.model||'')===forModel){renderEngineOptions();return;}
   const seq=++engineOptionsSeq;
   const status=document.getElementById('engineOptionsStatus');if(status)status.textContent=uiText('Leyendo las opciones del motor…');
   try{const catalog=await requestJSON('/api/harness/engine-options'+(forModel?'?model='+encodeURIComponent(forModel):''),{cache:'no-store',signal:AbortSignal.timeout(30000)});
-    if(seq!==engineOptionsSeq)return;
+    if(seq!==engineOptionsSeq||forEngine!==activeEngine||(forEngine==='maya'&&forModel!==(document.getElementById('model')?.value||'')))return;
     engineOptionsCatalog=catalog;
     engineOptionsCatalog.model=forModel;if(engineOptionsCatalog.draft_types)fillDraftTypes(engineOptionsCatalog.draft_types);if(engineOptionsCatalog.capabilities){loadCapabilities=engineOptionsCatalog.capabilities;syncLoadSettings(false);}}
-  catch(error){if(seq!==engineOptionsSeq)return;if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+uiText(error.message);return;}
+  catch(error){if(seq!==engineOptionsSeq||forEngine!==activeEngine||(forEngine==='maya'&&forModel!==(document.getElementById('model')?.value||'')))return;if(status)status.textContent=uiText('No se pudieron leer las opciones del motor.')+' '+uiText(error.message);return;}
   renderEngineOptions();
 }
 function engineOptionSet(option,value){

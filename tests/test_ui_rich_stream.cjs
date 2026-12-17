@@ -1,5 +1,5 @@
-const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const html=fs.readFileSync('agent/ui/dist/v-agent.html','utf8');
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
+const html=fs.readFileSync(path.join(__dirname,'..','agent/ui/dist/v-agent.html'),'utf8');
 class Element{
  constructor(){this.childNodes=[];this.classList={add(){}};this.className='';this.writes=0;this._html='';}
  set innerHTML(value){this._html=value;this.writes++;} get innerHTML(){return this._html;}
@@ -24,4 +24,9 @@ assert.match(tail.innerHTML,/<td>Second<\/td>/);
 scope.renderRich(root,prefix+table+'\n| Second | 2 |',{streaming:false});
 assert.strictEqual(prose.childNodes[0],stable);assert.equal(stable.writes,writes,'Finalizing keeps existing rendered blocks');
 const safe=scope.mdHTML('<img src=x onerror=alert(1)>\n[bad](javascript:alert(1))');assert(!safe.includes('<img'));assert(!safe.includes('href="javascript:'));
+const injected=scope.mdHTML('[x](https://e.test/`" autofocus onfocus="alert(1)//`)');assert(!injected.includes('<a '),'a code span inside a URL must not become link markup');
+const piped=scope.mdHTML('| A | B |\n| --- | --- |\n| `x|y` | z |\n| a \\| b | c |\n# Next | title');
+assert(piped.includes('<td><code>x|y</code></td>'),'a pipe inside a code span does not split the cell');
+assert(piped.includes('<td>a | b</td>'),'an escaped pipe stays in its cell');
+assert(piped.includes('<h2>Next | title</h2>'),'a following heading with a pipe is not swallowed by the table');
 console.log('Live Markdown tables/headings, stable completed blocks, safe HTML and finalization passed.');

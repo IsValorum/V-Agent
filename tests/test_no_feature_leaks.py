@@ -95,7 +95,7 @@ class NoFeatureLeakTests(unittest.TestCase):
         with patch.object(agent, 'HUB', Hub(self.raw)), patch('mcp_options.OPTIONS', options), \
              patch.object(agent.ACCESS, 'snapshot', return_value={'mode': 'full_pc' if full else 'sandbox'}), \
              patch('extensions.enabled_configs', return_value={}):
-            tools = agent.tools_for(functions, None, profile, False, None, learning)
+            tools = agent.tools_for(functions, profile, False, learning)
             rule = agent.tool_rule(tools, full)
             system = '\n\n'.join(x for x in (
                 rule, agent.system_tail(functions, learning, profile),

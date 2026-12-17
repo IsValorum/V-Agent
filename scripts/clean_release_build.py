@@ -102,7 +102,7 @@ def ensure_clean_git(repo_root: Path) -> str:
     return rev.stdout.strip()
 
 
-def _scan_browser_dir_clean(browser_dir: Path) -> list[str]:
+def _scan_browser_dir_clean(browser_dir: Path, *, include_logs: bool = True) -> list[str]:
     findings = []
     for item in browser_dir.rglob('*'):
         name = item.name.lower()
@@ -110,6 +110,8 @@ def _scan_browser_dir_clean(browser_dir: Path) -> list[str]:
             findings.append(f'forbidden browser directory: {item}')
         elif item.is_file() and name in _PROFILE_ARTIFACT_NAMES:
             findings.append(f'browser profile file: {item}')
+        elif include_logs and item.is_file() and name.endswith('.log'):
+            findings.append(f'browser log file: {item}')
     return findings
 
 
@@ -132,7 +134,7 @@ def validate_and_stage_binaries(src_root: Path, worktree: Path) -> None:
     browser_src = src_root / 'browser' / 'chrome-headless-shell-win64'
     if not browser_src.is_dir():
         raise SystemExit(f'Missing required headless browser directory: {browser_src}')
-    browser_findings = _scan_browser_dir_clean(browser_src)
+    browser_findings = _scan_browser_dir_clean(browser_src, include_logs=False)
     if browser_findings:
         raise SystemExit('Refusing release build; browser directory is not clean:\n  ' + '\n  '.join(browser_findings[:10]))
 
@@ -144,7 +146,8 @@ def validate_and_stage_binaries(src_root: Path, worktree: Path) -> None:
     shutil.copy2(node_src, worktree / 'runtime' / 'node.exe')
 
     (worktree / 'browser').mkdir(parents=True, exist_ok=True)
-    shutil.copytree(browser_src, worktree / 'browser' / 'chrome-headless-shell-win64')
+    shutil.copytree(browser_src, worktree / 'browser' / 'chrome-headless-shell-win64',
+                    ignore=shutil.ignore_patterns('*.log'))
 
 
 def _is_allowed_pem(path: Path) -> bool:
@@ -161,6 +164,9 @@ def verify_clean_release_output(core_dir: Path, exe_paths: list[Path], home_dir:
         raise SystemExit(f'Missing the core runtime folder (core/lib): {internal}')
 
     errors: list[str] = []
+    missing_exes = [str(path) for path in exe_paths if not path.is_file()]
+    if missing_exes:
+        raise SystemExit('Missing built executable(s) for verification:\n  ' + '\n  '.join(missing_exes))
     for base in (core_dir, internal, internal / 'agent'):
         for name in sorted(_FORBIDDEN_ROOT_DIRS):
             candidate = base / name
@@ -263,7 +269,7 @@ def _cleanup_worktree(repo_root: Path, worktree: Path) -> None:
 def build_from_clean_worktree(repo_root: Path, python_exe: Path) -> Path:
     """Create a clean detached worktree at HEAD, build the release installer, verify, and publish."""
     head_sha = ensure_clean_git(repo_root)
-    worktree = repo_root / 'build' / 'release-worktree'
+    worktree = repo_root / 'build' / f'release-worktree-{os.getpid()}'
     _cleanup_worktree(repo_root, worktree)
     worktree.parent.mkdir(parents=True, exist_ok=True)
 
@@ -337,10 +343,12 @@ def main() -> int:
     if args.verify_only:
         dist_core = ROOT / 'dist-release' / 'core'
         exes = [
-            ROOT / 'desktop' / 'src-tauri' / 'target' / 'release' / 'V-Agent.exe',
             dist_core / 'v-agent-core.exe',
             dist_core / 'lib' / 'runtime' / 'mxc' / 'wxc-exec.exe',
         ]
+        main_exe = ROOT / 'desktop' / 'src-tauri' / 'target' / 'release' / 'V-Agent.exe'
+        if main_exe.is_file():
+            exes.append(main_exe)
         verify_clean_release_output(dist_core, exes)
         print('Verified existing dist-release/core is clean.')
         return 0

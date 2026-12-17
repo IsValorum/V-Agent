@@ -38,7 +38,7 @@
 #composerControls #mayaQuickAdvanced>span:first-of-type{flex:1;}
 #composerControls #mayaQuickAdvanced .engine-advanced-go{width:14px;height:14px;stroke:var(--muted);}
 #composerControls .engine-advanced-badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;display:inline-grid;place-items:center;
-  background:var(--accent);color:var(--bg,#111);font-size:10.5px;font-weight:700;}
+  background:var(--accent);color:var(--accent-ink,#101216);font-size:10.5px;font-weight:700;}
 #composerControls .engine-advanced-badge[hidden]{display:none;}
 #composerControls #mayaQuickAdvanced[hidden]{display:none;}
 #mayaModelSettings .maya-disclosure>summary,#mayaPrepareDialog .maya-disclosure>summary{
@@ -80,6 +80,7 @@ h5.block-title{font-size:11px;color:var(--muted);margin:10px 0 4px;}
 a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 /* Folds anywhere in the windows: a comfortable title row, not a thin line of text. */
 #composerControls details>summary,#drawer details>summary,#toolsWindow details>summary,.mcp-option-server>summary{min-height:30px;display:flex;align-items:center;gap:6px;cursor:pointer;}
+#drawer :is(.skill-entry,.plugin-instructions-preview)>summary{display:list-item;}
 .mcp-option-server{border:1px solid var(--border);border-radius:var(--control-radius,8px);padding:0 10px;margin:8px 0;}
 .mcp-option-server>summary{font-size:12px;font-weight:600;color:var(--text);}
 /* Long names wrap to a second line instead of being cut. */
@@ -157,7 +158,7 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 #appUpdateNotice.update-card-major .update-install,#appUpdateNotice.update-card-major>button:not(.update-card-close):not(.update-notes-btn){font-weight:600;}
 #gear .update-pill,.update-tab-pill{display:inline-flex;align-items:center;margin-inline-start:auto;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:600;line-height:1.5;white-space:nowrap;}
 #gear .update-pill[hidden],.update-tab-pill[hidden]{display:none;}
-#gear .update-pill[data-level=app],.update-tab-pill[data-level=app]{background:var(--accent);color:var(--bg);}
+#gear .update-pill[data-level=app],.update-tab-pill[data-level=app]{background:var(--accent);color:var(--accent-ink,#101216);}
 #gear .update-pill[data-level=engine],.update-tab-pill[data-level=engine]{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);}
 #gear.has-update{color:var(--text);}
 .update-tab-pill{margin-inline-start:6px;}
@@ -200,7 +201,16 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 #composerControls #draftSettings .field-label{display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;}
 #composerControls #draftSettings .field-label label{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 #composerControls #draftSettings>.row select{width:auto;min-width:104px;max-width:140px;}
-#composerControls #draftSettings #draftBrowse{grid-column:1;justify-self:start;}
+#composerControls #draftSettings #draftBrowse{
+  grid-column:1;justify-self:start;padding:5px 10px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));
+  border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--accent) 6%,transparent);color:var(--text);
+  font-size:11px;line-height:1.25;transition:border-color calc(var(--motion-duration,620ms) * .24),color calc(var(--motion-duration,620ms) * .24),background calc(var(--motion-duration,620ms) * .24);
+}
+#composerControls #draftSettings #draftBrowse:hover,#composerControls #draftSettings #draftBrowse:focus-visible{
+  border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent);
+}
+#composerControls #draftSettings #draftBrowse:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+#composerControls #draftSettings #draftBrowse:disabled{opacity:.5;cursor:not-allowed;}
 #composerControls #draftSettings #draftStatus,#composerControls #draftSettings #draftReload{grid-column:1;}
 #composerControls #draftSettings #draftStatus{margin:0;}
 #controls-model>#visionSettings>summary{padding-top:0;}

@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,25 +27,52 @@ for stream in (sys.stdout, sys.stderr):
 PYTHON = ROOT / '.venv' / 'Scripts' / 'python.exe'
 
 
+def _free_port():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+def _port_available(port):
+    with socket.socket() as probe:
+        try:
+            probe.bind(('127.0.0.1', port))
+            return True
+        except OSError:
+            return False
+
+
+def _owner_dead(folder):
+    try:
+        owner = json.loads((folder / 'owner.json').read_text(encoding='utf-8'))
+        return not __import__('psutil').pid_exists(int(owner['pid']))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 class IsolatedCore:
     def __init__(self, port=19381, engines_from=None, data_parent=None):
         self.port, self.engines_from, self.data_parent = port, engines_from, data_parent
         self.base = f'http://127.0.0.1:{port}'
 
     def __enter__(self):
-        if self._alive():
-            raise SystemExit(f'Port {self.port} is already in use: stop that core first.')
+        if self._alive() or not _port_available(self.port):
+            requested = self.port
+            self.port = _free_port()
+            self.base = f'http://127.0.0.1:{self.port}'
+            print(f'Port {requested} is already in use; using {self.port}.', flush=True)
         if self.data_parent:
             Path(self.data_parent).mkdir(parents=True, exist_ok=True)
         # A core stopped by force (taskkill) never reaches __exit__: its folder stayed in %TEMP% for good.
-        # Folders of this kind older than six hours belong to no running core and are removed now.
+        # Only remove old folders with a recorded owner PID that no longer exists; never a live one.
         for old in Path(self.data_parent or tempfile.gettempdir()).glob('va-quality-*'):
             try:
-                if old.is_dir() and time.time() - old.stat().st_mtime > 6 * 3600:
+                if old.is_dir() and time.time() - old.stat().st_mtime > 6 * 3600 and _owner_dead(old):
                     shutil.rmtree(old, ignore_errors=True)
             except OSError:
                 pass
         self.data = Path(tempfile.mkdtemp(prefix='va-quality-', dir=self.data_parent))
+        (self.data / 'owner.json').write_text(json.dumps({'pid': os.getpid(), 'at': time.time()}), encoding='utf-8')
         if self.engines_from:
             source = Path(os.path.expandvars(self.engines_from)) / 'engine-updates' / 'active.json'
             if source.is_file():

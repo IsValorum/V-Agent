@@ -71,13 +71,16 @@ class StoreTests(unittest.TestCase):
             self.tasks.delete(job['id'])
 
     def test_a_new_task_does_not_run_on_creation(self):
-        before = time.time()
-        job = self.tasks.save({'name': 'Cada 15', 'prompt': 'x', 'every_minutes': 15})
-        self.assertGreaterEqual(job['last_at'], before)
-        self.assertFalse(scheduled.due(job, time.time()))
-        self.assertTrue(scheduled.due(job, job['last_at'] + 15 * 60))
-        daily = self.tasks.save({'name': 'Diaria', 'prompt': 'x', 'daily_at': '23:59'})
-        self.assertEqual(daily['last_at'], 0)  # still fires today at its hour if that hour is ahead
+        from unittest.mock import patch
+        # A fixed midday timestamp keeps the "23:59 is still ahead today" assertion true at any hour.
+        fixed = dt.datetime(2026, 12, 10, 12, 0).timestamp()
+        with patch.object(scheduled.time, 'time', return_value=fixed):
+            job = self.tasks.save({'name': 'Cada 15', 'prompt': 'x', 'every_minutes': 15})
+            self.assertGreaterEqual(job['last_at'], fixed)
+            self.assertFalse(scheduled.due(job, fixed))
+            self.assertTrue(scheduled.due(job, job['last_at'] + 15 * 60))
+            daily = self.tasks.save({'name': 'Diaria', 'prompt': 'x', 'daily_at': '23:59'})
+            self.assertEqual(daily['last_at'], 0)  # still fires today at its hour if that hour is ahead
         self.assertTrue(scheduled.FUNCTIONS.get('memory') is False and scheduled.FUNCTIONS.get('skills') is False)
 
     def test_a_run_without_the_server_records_its_error(self):

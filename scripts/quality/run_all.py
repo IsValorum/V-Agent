@@ -27,6 +27,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -47,6 +48,31 @@ LEVELS = {1: 'Automatic tests', 2: 'Static analysis', 3: 'Code checker', 4: 'Unt
 
 def _text(value) -> str:
     return value if isinstance(value, str) else (value or b'').decode('utf-8', 'replace')
+
+
+def _run_tree(argv, timeout, **kwargs):
+    """subprocess.run, but a timeout ends the whole tree too (Windows taskkill /T, POSIX process group)."""
+    if os.name != 'nt':
+        kwargs.setdefault('start_new_session', True)
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               encoding='utf-8', errors='replace', **kwargs)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True, timeout=30)
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                process.kill()
+        try:
+            out, err = process.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            out, err = process.communicate()
+        raise subprocess.TimeoutExpired(argv, timeout, output=out, stderr=err) from None
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
 class Run:
@@ -74,8 +100,8 @@ class Run:
         print(f'\n== [{level}] {name}', flush=True)
         started = time.time()
         try:
-            result = subprocess.run([PY, *argv, '--report', str(report)], cwd=ROOT, capture_output=True, text=True,
-                                    encoding='utf-8', errors='replace', timeout=timeout, env={**os.environ, **(env or {})})
+            result = _run_tree([PY, *argv, '--report', str(report)], timeout, cwd=ROOT,
+                               env={**os.environ, **(env or {})})
             output, code = result.stdout + result.stderr, result.returncode
         except subprocess.TimeoutExpired as error:
             output = _text(error.stdout) + _text(error.stderr) + f'\n[timed out after {timeout:g} s]'
@@ -83,7 +109,18 @@ class Run:
         (OUT / f'{name}.log').write_text(output, encoding='utf-8')
         print(output[-3000:], flush=True)
         if code is not None and report.is_file():
-            self.add(level, json.loads(report.read_text(encoding='utf-8')))
+            try:
+                rows = json.loads(report.read_text(encoding='utf-8'))
+                if not isinstance(rows, list):
+                    raise ValueError('the report is not a list')
+            except (OSError, ValueError) as error:
+                self.add(level, [{'engine': name, 'check': f'{name} report could not be read',
+                                  'status': 'fail', 'detail': str(error)}])
+            else:
+                if code != 0 and not any(row.get('status') == 'fail' for row in rows):
+                    rows.append({'engine': name, 'check': f'{name} exited with code {code}', 'status': 'fail',
+                                 'detail': output.strip().splitlines()[-1] if output.strip() else ''})
+                self.add(level, rows)
         else:
             self.add(level, [{'engine': name, 'check': f'{name} ran to the end', 'status': 'fail',
                               'detail': output.strip().splitlines()[-1:] or 'no output'}])
@@ -93,8 +130,7 @@ class Run:
         """Run a tool without a JSON report: its exit code is the result."""
         print(f'\n== [{level}] {name}', flush=True)
         try:
-            result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                                    timeout=timeout)
+            result = _run_tree(argv, timeout, cwd=ROOT)
             output, code = result.stdout + result.stderr, result.returncode
         except subprocess.TimeoutExpired as error:
             output = _text(error.stdout) + _text(error.stderr) + f'\n[timed out after {timeout:g} s]'
@@ -115,9 +151,12 @@ def unit_tests(run):
     suites = sorted((ROOT / 'tests').glob('*.cjs'))
     failed = []
     for suite in suites:
-        result = subprocess.run(['node', str(suite)], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        if result.returncode:
-            failed.append(suite.name)
+        try:
+            result = _run_tree(['node', str(suite)], 1800, cwd=ROOT)
+            if result.returncode:
+                failed.append(suite.name)
+        except subprocess.TimeoutExpired:
+            failed.append(suite.name + ' (timeout)')
     run.add(1, [{'engine': 'interface', 'check': f'Node interface suites ({len(suites)})', 'status': 'fail' if failed else 'pass',
                  'detail': failed or ', '.join(s.stem for s in suites)}])
 

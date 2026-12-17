@@ -15,7 +15,7 @@ class ProjectStore:
     def _read(self):
         if not self.path.exists():return {'version':1,'projects':[],'conversations':{}}
         data=json.loads(self.path.read_text(encoding='utf-8'))
-        if not isinstance(data.get('projects'),list) or not isinstance(data.get('conversations'),dict):
+        if not isinstance(data,dict) or not isinstance(data.get('projects'),list) or not isinstance(data.get('conversations'),dict):
             raise ValueError('El registro de proyectos no es válido; no se ha reemplazado.')
         return data
 

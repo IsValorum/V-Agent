@@ -21,7 +21,8 @@ INCLUDE = re.compile(r'^\s*/\*@include ([\w./-]+)\*/\s*$')
 # Files loaded on their own by the page (<link>/<script src>), published under /assets/ with the
 # names the page uses.
 ASSETS = {'ui-mcp.js': 'standalone/mcp.js',
-          'ui-motion.js': 'standalone/motion.js', 'ui-i18n.js': 'standalone/i18n.js', 'locales.json': 'locales.json'}
+          'ui-motion-engine.js': 'standalone/motion-engine.js', 'ui-motion.js': 'standalone/motion.js',
+          'ui-i18n.js': 'standalone/i18n.js', 'locales.json': 'locales.json'}
 LANGUAGES = ('en', 'pt', 'fr', 'de', 'ja', 'zh', 'ko', 'hi', 'id', 'vi', 'th', 'tr', 'ar')
 
 
@@ -62,6 +63,10 @@ def check_translations():
 def main():
     phrases = check_translations()
     page = assemble()
+    missing = [source for source in ASSETS.values() if not (UI / source).is_file()]
+    missing += [folder for folder in JOINED.values() if not any((UI / folder).glob('*.css'))]
+    if missing or not (ROOT / 'docs' / 'VAL-Agent-Guide.html').is_file() or not (ROOT / 'agent' / 'assets' / 'branding').is_dir():
+        raise SystemExit('Missing interface inputs: ' + ', '.join(missing or ['guide/branding']))
     if DIST.exists():
         shutil.rmtree(DIST)
     (DIST / 'assets').mkdir(parents=True)

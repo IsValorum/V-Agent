@@ -123,11 +123,15 @@ def main():
             shutil.which = original
         for name, text, tool in EXTERNAL:
             path = folder / name
-            path.write_text(text, encoding='utf-8')
-            result = verify.verificar_archivo(str(path))
-            if result.get('ok') is None:
-                check(f'{name}: without {tool} it says "not checked", not "fine"', not result.get('checked'), first(result))
-            else:
+        path.write_text(text, encoding='utf-8')
+        result = verify.verificar_archivo(str(path))
+        if result.get('ok') is None:
+            candidates = [program for program, _ in verify.EXTERNOS.get(Path(name).suffix, [])]
+            available = any((shutil.which(program) or '') and 'system32' not in (shutil.which(program) or '').lower()
+                            for program in candidates)
+            check(f'{name}: without {tool} it says "not checked", not "fine"',
+                  not result.get('checked') and not available, first(result) or tool)
+        else:
                 check(f'{name}: reported by {tool}', result.get('ok') is False, first(result))
         for name, text, expected in PREVIEW:
             path = folder / name

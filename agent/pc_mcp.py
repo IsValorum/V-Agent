@@ -32,12 +32,22 @@ import shutil
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from file_versions import VERSIONS
-from access_policy import AccessDenied, AccessPolicy, workspace_signature
+from access_policy import AccessDenied, AccessPolicy, unsafe_tree_entries, workspace_signature
 
 POLICY = AccessPolicy()
+
+# Search engines for the visible browser only (not search__web_search/web__* MCP).
+# The omnibox uses the same default in agent/ui/app/agent/tools.js.
+BROWSER_SEARCH_ENGINES = {
+    'google': 'https://www.google.com/search?q=',
+    'bing': 'https://www.bing.com/search?q=',
+    'duckduckgo': 'https://duckduckgo.com/?q=',
+}
+BROWSER_DEFAULT_SEARCH_ENGINE = 'google'
 
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -87,7 +97,7 @@ TOOLS = [
                        "old_text": {"type": "string"}, "new_text": {"type": "string"},
                        "all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}}},
          "required": ["path"]}},
-    {"name": "web_render", "description": "Render HTML; report console errors, console.log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
+    {"name": "web_render", "description": "Render HTML. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Reports runtime errors, log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. index.html), or an absolute PC path when Full-PC access is enabled."},
          "wait_ms": {"type": "integer", "minimum": 500, "maximum": 40000,
@@ -126,7 +136,7 @@ TOOLS = [
     {"name": "shell_run", "description": "Run a Windows cmd (default) or PowerShell command; not bash, so no ls/cat/grep/which. "
         "Each call starts in the working folder (cd does not persist). No keyboard input: pass flags such as -y. "
         "Several lines run as a batch script. "
-        "Returns exit code, stdout and stderr. With limited access only CMD built-ins and python run; use fs_list/fs_read for files.",
+        "Returns exit code, stdout and stderr. With limited access it runs CMD built-ins plus Windows PowerShell (shell='powershell') and python inside the Windows process container, offline; background jobs need Full-PC access. Use fs_list/fs_read for files.",
      "inputSchema": {"type": "object", "properties": {
          "command": {"type": "string", "description": "Command to run."},
          "shell": {"type": "string", "enum": ["cmd", "powershell"], "default": "cmd"},
@@ -149,10 +159,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
     {"name": "sys_info", "description": "Exact CPU, OS, RAM, disks and GPU.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "browser", "description": "Control the visible V-Agent browser. open/navigate load a URL; snapshot returns a short text excerpt plus selectors for interactive elements; text reads the page; click/fill use selectors; press sends a key; eval runs JavaScript. The user sees the same window.",
+    {"name": "browser", "description": "Control the visible V-Agent browser. open/navigate load a URL; search runs a query (Google by default; engine google, bing or duckduckgo) and returns a results snapshot; snapshot returns text plus selectors; text reads the page; click/fill use selectors; press sends a key; eval runs JavaScript. Search-result links can be redirects: click the result selector and the reply includes the final url; do not decode them with eval. The user sees the same window.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["open","navigate","snapshot","text","click","fill","press","eval","back","forward","reload","close"]},
+         "action": {"type": "string", "enum": ["open","navigate","search","snapshot","text","click","fill","press","eval","back","forward","reload","close"]},
          "url": {"type": "string", "description": "http or https URL for open/navigate."},
+         "query": {"type": "string", "description": "Search query for action=search (not a URL)."},
+         "engine": {"type": "string", "enum": list(BROWSER_SEARCH_ENGINES), "default": BROWSER_DEFAULT_SEARCH_ENGINE,
+                    "description": "Search engine for action=search; default google."},
          "selector": {"type": "string", "description": "CSS selector, usually from snapshot."},
          "text": {"type": "string", "description": "Text for fill."},
          "key": {"type": "string", "description": "Key for press, e.g. Enter."},
@@ -707,7 +720,7 @@ def pista_de_linea(errores):
     return "\nInspect: " + "; ".join(dict.fromkeys(pistas)) + "."
 
 
-def comprueba_ejecucion(path):
+def comprueba_ejecucion(path, full_access=False, root=None):
     """Tras escribir o editar una pagina, se abre de verdad y se trae lo que salio.
 
     Es la pieza que falta para poder 'editar solo lo errado': sin ejecutarla, el modelo solo puede
@@ -724,6 +737,9 @@ def comprueba_ejecucion(path):
     suf = os.path.splitext(str(path))[1].lower()
     if suf not in (".html", ".htm"):
         return ""
+    if not full_access and not root:
+        return ("\n(browser runtime check skipped: no Sandbox workspace root was supplied; "
+                "the file was still syntax-checked.)")
     if os.environ.get("STRATA_AGENT_WRITE_RENDER", "1") == "0":
         return ""
     espera = int(os.environ.get("STRATA_AGENT_WRITE_RENDER_MS", "1500"))
@@ -739,7 +755,8 @@ def comprueba_ejecucion(path):
         espera = max(espera, int(os.environ.get("STRATA_AGENT_WRITE_RENDER_3D_MS", "4500")))
     try:
         import render_check
-        informe = render_check.resumen(path, espera_ms=espera,diagnostics=escena)
+        informe = (render_check.resumen(path, espera_ms=espera, diagnostics=escena) if full_access
+                   else render_check.resumen_sandbox(path, root, espera_ms=espera, diagnostics=escena))
     except Exception as error:
         return "\n(browser check skipped: %s)" % str(error)[:90]
     if informe.get("error"):
@@ -918,6 +935,7 @@ def fs_copy(args, full_access, policy=None):
     si_mismo = os.path.abspath(str(origen)) == os.path.abspath(str(destino))
     if not os.path.exists(destino) and modo not in (None, "nuevo"):
         raise ValueError("%s does not exist; use mode='new' (or fs_write) to create it." % destino)
+    destino_existia = os.path.exists(destino)
     bom = ""
     if not os.path.exists(destino):
         texto = ""
@@ -980,11 +998,28 @@ def fs_copy(args, full_access, policy=None):
             i = max(0, min(i, len(resto)))
             candidato = une("".join(resto[:i]), trozo, "".join(resto[i:]))
         else:
-            _corta_escribe(origen, origen_bom + "".join(lineas_origen[:a - 1] + lineas_origen[b:]), ".strata-cut-", policy.root)
-    try:_corta_escribe(destino, (bom if modo != "nuevo" else "") + candidato, ".strata-copy-",policy.root)
-    except Exception:
-        if cortar_arg and not si_mismo:_corta_escribe(origen, origen_bom + ''.join(lineas_origen), '.strata-rollback-', policy.root)
-        raise
+            origen_recortado = origen_bom + "".join(lineas_origen[:a - 1] + lineas_origen[b:])
+    # Write the destination first: if that fails, the source still has all its lines.  (Cutting the source first
+    # lost lines when the destination failed and the rollback also failed.)
+    _corta_escribe(destino, (bom if modo != "nuevo" else "") + candidato, ".strata-copy-",policy.root)
+    if cortar_arg and not si_mismo:
+        try:
+            _corta_escribe(origen, origen_recortado, ".strata-cut-", policy.root)
+        except Exception as error:
+            # The destination was written before the source (never lose its lines if this first
+            # write fails).  If cutting the source fails now, undo the destination too so a
+            # failed cut is not left as a plain copy.
+            try:
+                if destino_existia:
+                    _corta_escribe(destino, bom + texto, ".strata-undo-copy-", policy.root)
+                else:
+                    try:
+                        os.unlink(destino)
+                    except FileNotFoundError:
+                        pass
+            except Exception as undo_error:
+                raise RuntimeError("%s The destination could also not be restored: %s" % (error, undo_error)) from error
+            raise ValueError("%s The destination was restored; no lines were moved." % error) from error
     delta = candidato.count("\n") - texto.count("\n")
     n = b - a + 1
     accion = ("moved" if cortar_arg else "copied")
@@ -1003,7 +1038,7 @@ def fs_copy(args, full_access, policy=None):
     _clear_resolved_drafts(policy, destino)
     recibo = recibo_diff(texto, candidato) if texto else "\nreceipt: new file (%d lines)." % (
         candidato.count(chr(10)) + 1)
-    return salida + recibo + comprueba_ejecucion(destino) + syntax_report(destino)
+    return salida + recibo + comprueba_ejecucion(destino, full_access, policy.root) + syntax_report(destino, full_access, policy.root)
 
 
 
@@ -1012,11 +1047,11 @@ def fs_copy(args, full_access, policy=None):
 DATE_NOTE = re.compile(r"\s*\[(?:System note, not part of the user's message: current date and time|Fecha y hora actual:) "
                        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} \([^)]*\)\]\s*$")
 
-def syntax_report(path):
+def syntax_report(path, full_access=False, root=None):
     # Every format verify.py can parse is reported on write, not only on an explicit code_check.
     import verify
     if pathlib.Path(path).suffix.lower() not in verify.COMPROBABLES:return ''
-    report=verify.verificar_archivo(str(path))
+    report=verify.verificar_archivo(str(path), full_access=full_access, root=root)
     if report.get('ok') is True:
         notes=' | '.join(report.get('avisos') or [])[:600]
         return '\nChecked (syntax and static analysis); program behavior was not tested.'+('\nWarnings: '+notes if notes else '')
@@ -1097,6 +1132,13 @@ def _clean_snapshot_href(raw):
         from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode, urlunparse
         import base64
         parsed = urlparse(value)
+        host = (parsed.hostname or '').lower()
+        def target_from(*names):
+            for name in names:
+                target_values = parse_qs(parsed.query).get(name) or []
+                if target_values and target_values[0].startswith(('http://', 'https://')):
+                    return target_values[0]
+            return ''
         if parsed.hostname and parsed.hostname.endswith('bing.com') and parsed.path.startswith('/ck/a'):
             u_vals = parse_qs(parsed.query).get('u') or []
             if u_vals and u_vals[0].startswith('a1') and len(u_vals[0]) > 2:
@@ -1106,6 +1148,17 @@ def _clean_snapshot_href(raw):
                 if decoded.lower().startswith(('http://', 'https://')):
                     return _clean_snapshot_href(decoded)
             return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        if host.endswith('google.com') and parsed.path.rstrip('/') in ('/url', '/goto'):
+            target = target_from('q', 'url')
+            if target:
+                return _clean_snapshot_href(target)
+            # Current Google result links carry an encrypted token. Showing it creates a
+            # truncated, unusable URL that invites pointless eval calls; click opens it.
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        if host.endswith('duckduckgo.com') and parsed.path.startswith('/l/'):
+            target = target_from('uddg')
+            if target:
+                return _clean_snapshot_href(target)
         kept = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
                 if k not in _TRACKING_PARAMS and not k.startswith('utm_')]
         cleaned = urlunparse(parsed._replace(query=urlencode(kept, doseq=True)))
@@ -1128,7 +1181,13 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
         lines.append('url: ' + url)
     items = result.get('items') if isinstance(result.get('items'), list) else []
     item_lines = []
+    has_search_redirect = False
     for item in items[:60]:
+        raw_href = str(item.get('href') or '')
+        raw_lower = raw_href.lower()
+        if '/goto?' in raw_lower or '/ck/a' in raw_lower or '/l/?uddg=' in raw_lower or (
+                '/url?' in raw_lower and 'google.' in raw_lower):
+            has_search_redirect = True
         label = item.get('text') or item.get('name') or item.get('type') or item.get('tag') or ''
         extra = []
         if item.get('type'):
@@ -1161,17 +1220,39 @@ def _format_browser_snapshot(result, max_chars, action='snapshot'):
         lines.extend(item_lines)
         if len(items) > len(item_lines):
             lines.append("[more elements omitted; filter with action='eval' or read content with action='text']")
+    if has_search_redirect:
+        lines.append('')
+        lines.append('Search-result links can be redirects. Use action="click" with a result selector to open it; '
+                     'the click reply includes the final url. Do not decode redirect hrefs with eval.')
     return '\n'.join(lines)
 
 
 def _browser_tool(args):
     action = args.get('action')
-    allowed = {'open','navigate','snapshot','text','click','fill','press','eval','back','forward','reload','close'}
+    allowed = {'open','navigate','search','snapshot','text','click','fill','press','eval','back','forward','reload','close'}
     if action not in allowed:
         raise ValueError('Unsupported browser action.')
+    timeout = max(5, min(int(args.get('timeout') or 40), 90))
+    if action == 'search':
+        query = str(args.get('query') or '').strip()
+        if not query:
+            raise ValueError('query is required for browser search.')
+        engine = str(args.get('engine') or BROWSER_DEFAULT_SEARCH_ENGINE).strip().lower()
+        search_base = BROWSER_SEARCH_ENGINES.get(engine)
+        if not search_base:
+            raise ValueError('Search engine must be one of: ' + ', '.join(BROWSER_SEARCH_ENGINES) + '.')
+        url = search_base + urllib.parse.quote_plus(query)
+        _local_json('/api/harness/browser',
+                    {'action': 'navigate', 'args': {'url': url}, 'timeout': max(1, timeout - 5)},
+                    timeout=timeout + 5)
+        max_chars = max(500, min(int(args.get('max_chars') or 12000), 20000))
+        data = _local_json('/api/harness/browser',
+                           {'action': 'snapshot', 'args': {'max_chars': max_chars}, 'timeout': max(1, timeout - 5)},
+                           timeout=timeout + 5)
+        return (f"search: {engine}\nquery: {query[:200]}\n\n"
+                + _format_browser_snapshot(data.get('result'), max_chars, action='snapshot'))
     payload = {key: args[key] for key in ('url','selector','text','key','script','max_chars')
                if args.get(key) is not None}
-    timeout = max(5, min(int(args.get('timeout') or 40), 90))
     data = _local_json('/api/harness/browser',
                        {'action': action, 'args': payload, 'timeout': max(1, timeout - 5)},
                        timeout=timeout + 5)
@@ -1441,7 +1522,7 @@ def call(name, args, *, full_access=False, policy=None):
             check_timeout = options('pc')['command_timeout'] if raw_t is None else raw_t
             result=diagnostics.inspect(path,run=bool(args.get('run')) and project_check,check=args.get('check'),full_access=full_access,timeout=check_timeout,root_limit=None if full_access else policy.root)
         else:
-            result=verify.verificar_archivo(str(path))
+            result=verify.verificar_archivo(str(path), full_access=full_access, root=policy.root)
             if not result.get('checked'):result['project_checks']=diagnostics.inspect(path,root_limit=None if full_access else policy.root)
             if 'errores' in result:result['errors']=result.pop('errores')
             if 'avisos' in result:result['warnings']=result.pop('avisos')
@@ -1625,7 +1706,7 @@ def call(name, args, *, full_access=False, policy=None):
             "\nThe file already existed and was replaced in full. For small follow-up changes, "
             "use fs_edit (exact, unique old_text) or fs_copy (move lines without retyping) instead of "
             "rewriting the whole file." if existia else "") + (
-            aviso_escritura(path, args["content"]) + comprueba_ejecucion(path) + syntax_report(path))
+        aviso_escritura(path, args["content"]) + comprueba_ejecucion(path, full_access, policy.root) + syntax_report(path, full_access, policy.root))
     if name == "fs_copy":
         return fs_copy(args, full_access, policy)
     if name == "fs_edit":
@@ -1729,8 +1810,8 @@ def call(name, args, *, full_access=False, policy=None):
             aviso = " | (check skipped: missing agent/verify.py)"
         if verificable:
             try:
-                antes = verify.verificar_contenido(texto, path)
-                despues = verify.verificar_contenido(candidato, path)
+                antes = verify.verificar_contenido(texto, path, full_access=full_access, root=policy.root)
+                despues = verify.verificar_contenido(candidato, path, full_access=full_access, root=policy.root)
                 nuevos = _errores_nuevos(antes, despues)
                 if nuevos:
                     # SWE-agent: if the edit introduces errors, reject it and pinpoint where to fix.
@@ -1765,7 +1846,7 @@ def call(name, args, *, full_access=False, policy=None):
             except Exception as error:
                 aviso = " | (check could not run: %s)" % str(error)[:120]
         prueba = ""
-        if extension in (".html", ".htm") and os.environ.get("STRATA_AGENT_EDIT_BROWSER", "0") == "1":
+        if extension in (".html", ".htm") and full_access and os.environ.get("STRATA_AGENT_EDIT_BROWSER", "0") == "1":
             try:
                 informe = ejecuta_contenido(candidato, path)
             except Exception as error:
@@ -1820,7 +1901,7 @@ def call(name, args, *, full_access=False, policy=None):
         return ("edited: %s (%d replacement(s)%s, matched via %s, %+d lines, %d chars)%s%s%s"
                 % (path, aplicadas, "" if len(detalles) == 1 else " across %d edits" % len(detalles),
                    " and ".join(sorted({d[1] for d in detalles})), delta, len(candidato), aviso,
-                   recibo_diff(texto, candidato), prueba or comprueba_ejecucion(path)))
+                   recibo_diff(texto, candidato), prueba or comprueba_ejecucion(path, full_access, policy.root)))
     if name == "web_render":
         if not isinstance(args.get("path"), str) or not args["path"].strip():
             raise ValueError("path must contain a file path")
@@ -1835,10 +1916,11 @@ def call(name, args, *, full_access=False, policy=None):
         except ImportError as error:
             raise ValueError("test environment is unavailable: %s" % str(error)[:120])
         raw_wait = args.get("espera_ms")
-        informe = render_check.resumen(path,
-                                       espera_ms=int(2200 if raw_wait is None else raw_wait),
-                                       pintura=bool(args.get("pintura")),diagnostics=args.get('diagnostics',True) is not False,
-                                       page_output=True)
+        info_args = dict(espera_ms=int(2200 if raw_wait is None else raw_wait),
+                         pintura=bool(args.get("pintura")), diagnostics=args.get('diagnostics', True) is not False,
+                         page_output=True)
+        informe = (render_check.resumen(path, **info_args) if full_access
+                   else render_check.resumen_sandbox(path, policy.root, **info_args))
         texto = informe.get("resumen") or json.dumps(informe, ensure_ascii=False)[:600]
         if informe.get("error"):
             # NO es un fallo de la pagina: es el entorno, que no llego a verla terminar. Una escena
@@ -1994,6 +2076,15 @@ def call(name, args, *, full_access=False, policy=None):
                 raise ValueError("A folder cannot be copied or moved into itself; nothing was changed.")
             if action == "copy" and source.is_dir() and any(source.iterdir()) and not bool(args.get("recursive")):
                 raise ValueError("Directory copy requires recursive=true for non-empty directories.")
+            if not full_access and action in ("move", "copy") and source.is_dir() and not source.is_symlink():
+                # copytree/move would follow a link inside the directory; the Sandbox must never do that.
+                try:
+                    unsafe = unsafe_tree_entries(source)
+                except ValueError as error:
+                    raise AccessDenied(str(error)) from None
+                if unsafe:
+                    raise AccessDenied("Sandbox: the folder contains symbolic links, junctions or hard-linked "
+                                       "files, so it cannot be copied or moved: " + unsafe[0][0])
             overwrite = bool(args.get("overwrite"))
             if not case_only_rename and (destination.exists() or destination.is_symlink()) and not overwrite:
                 raise ValueError("Destination exists; pass overwrite=true to replace it.")

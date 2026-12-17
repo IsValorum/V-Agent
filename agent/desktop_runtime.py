@@ -79,7 +79,8 @@ def _read_json(path, default):
 def inspect_llama_import(value, template_path=None):
     from engram import display_stem,first_part,split_summary,total_size
     # Any part of a split model may be picked: the model is its first part, when that one is beside it.
-    file=first_part(Path(value).expanduser().resolve())
+    # Keep a cache link's own name: resolving it would point at blobs/<hash> and lose .gguf.
+    file=first_part(Path(os.path.abspath(Path(value).expanduser())))
     if not file.is_file() or file.suffix.lower()!='.gguf':raise ValueError('Elige un GGUF instalado.')
     from gguf_reader import GGUFFile
     meta=GGUFFile(file,skip_tokenizer=True).metadata
@@ -391,6 +392,35 @@ def install(a):
         return {'models':entries,'data':entries,'loaded':bool(manager.loaded),'loaded_model':manager.loaded,'engine_online':manager.online or manager.kind in ('llama','rust'),
                 'manual_loading':True,'current':manager.loaded,'profiles':default_profiles,'profile_version':1,'preparation':a.PREPARATION.snapshot()}
 
+    def api_model_visibility():
+        """Every API model, including the hidden ones, for the model manager."""
+        profile=_read_json(a.PROFILE_PATH,{})
+        hidden=set(profile.get('ignored_models',[])) if isinstance(profile.get('ignored_models',[]),list) else set()
+        rows=[]
+        for item in manager.remote_models:
+            identifier=manager.remote_identifier(item)
+            rows.append({'id':identifier,'model_id':item.get('id'),'name':item.get('display_name') or item.get('id'),
+                         'hidden':identifier in hidden,'context':item.get('context'),'reported_context':item.get('reported_context'),
+                         'max_output_tokens':item.get('max_output_tokens'),'vision':item.get('vision',True),
+                         'vision_mode':item.get('vision_mode','auto'),'vision_reported':item.get('vision_reported'),
+                         'in_use':manager.loaded==identifier})
+        return {'models':rows,'hidden_count':sum(1 for row in rows if row['hidden']),'total':len(rows)}
+
+    def set_api_model_visibility(model_id,hidden):
+        """Hide an API model from the ordinary picker (or bring it back), per connection and device."""
+        if manager.kind!='api':raise ValueError('Conecta una API para administrar sus modelos.')
+        item=next((model for model in manager.remote_models if manager.remote_identifier(model)==model_id),None)
+        if not item:raise ValueError('Ese modelo no está en la conexión API actual.')
+        if hidden and manager.loaded==model_id:raise ValueError('Ese modelo está en uso. Deja de usarlo antes de ocultarlo.')
+        profile=_read_json(a.PROFILE_PATH,{})
+        ignored=list(profile.get('ignored_models',[])) if isinstance(profile.get('ignored_models',[]),list) else []
+        if hidden and model_id not in ignored:ignored.append(model_id)
+        if not hidden:ignored=[identifier for identifier in ignored if identifier!=model_id]
+        profile['ignored_models']=ignored
+        from ui_preferences import atomic_json
+        atomic_json(a.PROFILE_PATH,profile)
+        return api_model_visibility()
+
     def maya_model_executable(model):
         """The Maya binary a model's config runs, or None (not prepared yet)."""
         import maya_engine
@@ -502,6 +532,11 @@ def install(a):
         # The engine's other options (threads, expert placement, caches…): what V-Agent applied last
         # time is taken out first, so going back to the engine default really removes the flag.
         options=dict((a.MODEL_PREFERENCES.records.get(name) or {}).get('engine') or {})
+        # Older versions also kept draft --window as an engine option.  The draft panel owns it now;
+        # migrate an old value into a config that has none, then ignore the stale preference.
+        legacy_window=options.pop('window',None)
+        if type(legacy_window) is int and legacy_window>0 and '--window' not in (cfg.get('args') or []):
+            cfg['args']=[*(cfg.get('args') or []),'--window',str(legacy_window)];dirty=True
         previous=cfg.get('_val_engine_options') or []
         applied=list(previous)
         # On hybrid-GPU / dedicated-compute PCs (NVIDIA, AMD, or Intel) where the primary GPU drives no display
@@ -602,6 +637,7 @@ def install(a):
         # A context asked for is checked by /api/load; the one saved for the model (an import can save any size up to
         # the sanity ceiling) reaches the engine as it is, so it is held to what the model says it has.
         wanted=context if context is not None else context_limits.fit(model,model['preferences']['context'])
+        from model_preparation import LoadCancelled
         try:
             try:manager.load(model,wanted,a.PREPARATION)
             except ValueError as error:
@@ -615,6 +651,9 @@ def install(a):
                 model=selected(name)
                 manager.load(model,wanted,a.PREPARATION)
                 notice='llama.cpp no admite la caché KV {} con este modelo; se ha cargado con {}.'.format(str(current).upper(),fallback.upper())
+        except LoadCancelled:
+            return {'status':'cancelled','loaded':False,'loaded_model':None,'engine_online':False,
+                    'preparation':a.PREPARATION.snapshot()}
         finally:_clear_hw_cache()
         return {'status':'loaded','model':model,'loaded':True,'loaded_model':name,'engine_online':True,'preparation':a.PREPARATION.snapshot(),
                 **({'notice':notice} if notice else {})}
@@ -655,12 +694,12 @@ def install(a):
 
     def stats():
         if manager.kind=='strata':return system_metrics(original['stats']())
-        import psutil
         metrics=manager.metrics();usage=a.context_usage(metrics,bool(manager.loaded))
         # Each engine's own figures (EngineManager.metrics): nothing here is computed from text sizes.
         last=metrics.get('last') or {}
         return a.apply_turn_last_metrics(system_metrics({'engine_online':manager.online or manager.kind in ('llama','rust','maya'),'loaded':bool(manager.loaded),'model':manager.loaded,'preparation':a.PREPARATION.snapshot(),
                 'live':metrics['live'],'last':{'decode':last.get('decode'),'prefill':last.get('prefill'),'prompt_ms':last.get('prompt_ms'),'prompt_read':last.get('prompt_read')},'context_usage':usage,
+                'last_usage':dict(manager.last_usage or {}),
                 **a.hardware_stats.snapshot()}))
 
     import psutil
@@ -919,6 +958,7 @@ def install(a):
                 else:self._json(404,{'error':'Logo not found.'})
                 return
             assets={'/assets/ui-mcp.js':('ui-mcp.js','text/javascript; charset=utf-8'),
+                    '/assets/ui-motion-engine.js':('ui-motion-engine.js','text/javascript; charset=utf-8'),
                     '/assets/ui-motion.js':('ui-motion.js','text/javascript; charset=utf-8'),
                     '/assets/ui-i18n.js':('ui-i18n.js','text/javascript; charset=utf-8'),
                     '/assets/ui-panels.css':('ui-panels.css','text/css; charset=utf-8'),
@@ -1007,6 +1047,7 @@ def install(a):
                 except Exception as error:self._json(400,{'error':str(error)[:300]})
                 return
             if self.path=='/api/harness/state':self._json(200,manager.snapshot());return
+            if self.path=='/api/harness/api-models':self._json(200,api_model_visibility());return
             if self.path.split('?',1)[0]=='/api/harness/engine-profiles':
                 import engine_profiles
                 from urllib.parse import parse_qs,urlsplit
@@ -1066,7 +1107,8 @@ def install(a):
                 elif manager.kind=='maya':
                     enabled=bool((manager.maya_health() or {}).get('images',selected(manager.loaded).get('maya_config',{}).get('images',False))) if manager.loaded else False
                 elif manager.kind=='api':
-                    enabled=bool(manager.settings.get('api',{}).get('vision',False))
+                    model=manager.selected_remote() or {}
+                    enabled=bool(model.get('vision',True)) if model else False
                 else:
                     enabled=False
                 self._json(200,{'model':manager.loaded,'vision':{'enabled':enabled}});return
@@ -1128,7 +1170,7 @@ def install(a):
                     # engine's answer at load, not a reason to refuse the numbers here.
                     from load_settings import validate,capabilities,gpu_layers
                     from memory_estimate import estimate,estimate_facts,inspect
-                    from draft_models import validate as validate_draft,weight_bytes
+                    from draft_models import weight_bytes
                     load=validate(body.get('load',model.get('preferences',{}).get('load',{})))
                     caps=capabilities(manager.executable()) if manager.kind in ('llama','strata') and manager.executable().is_file() else {}
                     if manager.kind=='strata':
@@ -1200,10 +1242,14 @@ def install(a):
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
-            if self.path in ('/api/harness/browser','/api/harness/browser/result'):
+            if self.path in ('/api/harness/browser','/api/harness/browser/result','/api/harness/browser/stop'):
                 try:
                     limit=131072 if self.path.endswith('/result') else 65536
                     body=self._read_json_dict(limit,'Solicitud de navegador no válida.')
+                    if self.path.endswith('/stop'):
+                        stopped=browser.stop_for_user()
+                        self._json(200,{'ok':True,'stopped':stopped})
+                        return
                     if self.path.endswith('/result'):
                         ok=browser.resolve(str(body.get('id') or ''),body.get('result'),body.get('error'))
                         self._json(200,{'ok':ok})
@@ -1412,7 +1458,7 @@ def install(a):
                         try:
                             if local_model_loaded() or local_preparing():
                                 raise ValueError('Expulsa el modelo antes de eliminar motores.' if action=='uninstall' else 'Expulsa el modelo antes de actualizar motores.')
-                            a.stop_engine()
+                            if manager.kind!='api':a.stop_engine()
                             result=updates.install(body.get('engine')) if action=='install' else updates.rollback(body.get('engine')) if action=='rollback' else updates.uninstall(body.get('engine'))
                             if action=='uninstall' and body.get('engine')=='maya':
                                 manager.settings['maya']={'root':'','backend':'auto'}
@@ -1605,7 +1651,7 @@ def install(a):
                         self._json(200,{'build':maya_engine.cancel_setup()})
                     elif act=='uninstall':
                         if local_model_loaded() or local_preparing():raise ValueError('Expulsa el modelo actual antes de eliminar motores.')
-                        a.stop_engine()
+                        if manager.kind!='api':a.stop_engine()
                         res=maya_engine.uninstall_installation(maya_cfg.get('root'))
                         manager.settings['maya']={'root':'','backend':'auto'};manager.save()
                         with updates.lock:
@@ -1635,6 +1681,8 @@ def install(a):
                              else str(reason)[:160])
                         raise ValueError('No se pudo conectar con '+(base or 'la API')+': '+why+'.') from None
                 elif self.path=='/api/harness/model-context':self._json(200,manager.remote_context(body.get('model'),body.get('context')))
+                elif self.path=='/api/harness/model-vision':self._json(200,manager.remote_vision(body.get('model'),body.get('mode')))
+                elif self.path=='/api/harness/api-models':self._json(200,set_api_model_visibility(body.get('model'),bool(body.get('hidden'))))
                 elif self.path=='/api/models/vision':
                     model=selected(body.get('model'))
                     if not isinstance(model,dict) or not model.get('config'):raise ValueError('Elige un modelo válido.')

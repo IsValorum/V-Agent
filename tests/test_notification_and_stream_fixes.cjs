@@ -24,12 +24,13 @@ const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
   const controls=read('agent/ui/app/models/engine-controls.js');
   assert.match(hub,/const apiOptions=engineOptions\.querySelector\('#apiOptions'\);if\(apiOptions\)quick\.after\(apiOptions\);/,'the API form is placed under the engine card of the model window');
   assert.match(controls,/const quickBtn=\$\('#engineQuickSettings'\);if\(quickBtn\)quickBtn\.hidden=kind==='api';/,'the button that opens the engine window is hidden while the API form is on screen');
-  // The tabs, run for real: "APIs" keeps everything here and closes an open engine window; "En este equipo"
-  // still opens it, because that is where a local engine is chosen.
+  // The tabs, run for real: "APIs" keeps everything here and closes an open engine window; "En este
+  // equipo" only switches the view and never opens the engine window. After API is active it restores
+  // the local engine that was active before.
   const handler=controls.slice(controls.indexOf("$('#modelSourceTabs').querySelectorAll('button')"),controls.indexOf("$('#engineKind').addEventListener('change',"));
-  const state={kind:{value:'strata'},opened:0,closed:0,open:false};
+  const state={kind:{value:'strata'},opened:0,closed:0,open:false,engineSnapshot:{last_local:'llama'}};
   const buttons=[{dataset:{source:'local'}},{dataset:{source:'api'}}];
-  const tabContext={$:sel=>sel==='#engineKind'?state.kind:{querySelectorAll:()=>buttons},activeEngine:'llama',form(){},syncSettingsSummary(){},
+  const tabContext={$:sel=>sel==='#engineKind'?state.kind:{querySelectorAll:()=>buttons},activeEngine:'llama',engineSnapshot:state.engineSnapshot,form(){},syncSettingsSummary(){},
     window:{openEngineConfigWindow:()=>{state.opened++},VALWindows:{isOpen:()=>state.open,close:()=>{state.closed++;state.open=false;}}}};
   vm.createContext(tabContext);vm.runInContext(handler,tabContext);
   state.open=true;
@@ -37,9 +38,10 @@ const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
   assert.equal(state.kind.value,'api','"APIs" selects the API engine');
   assert.equal(state.opened,0,'"APIs" must not open the engine window');
   assert.equal(state.closed,1,'an open engine window is closed when "APIs" is chosen');
+  tabContext.activeEngine='api';
   buttons[0].onclick();
-  assert.equal(state.kind.value,'llama','the local tab goes back to the active local engine');
-  assert.equal(state.opened,1,'the local tab still opens the engine window');
+  assert.equal(state.kind.value,'llama','the local tab restores the engine selected before switching to API');
+  assert.equal(state.opened,0,'the local tab must not open the engine window');
   const open=hub.slice(hub.indexOf('window.openEngineConfigWindow='),hub.indexOf('if(engineConfigWin){'));
   assert.match(open,/if\(\$\('#engineKind'\)\?\.value==='api'\)\{if\(window\.VALWindows\?\.isOpen\('engineConfig'\)\)window\.VALWindows\.close\('engineConfig'\);syncEngineConfigBtn\(\);return;\}/,'the engine window does not open while the API engine is chosen');
   // What the model window hides when "APIs" is chosen must not include the form itself, or the window stays blank.

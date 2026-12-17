@@ -457,7 +457,7 @@ function toolState(call) {
 }
 async function downloadToolDraft(filename,text,mime='text/plain;charset=utf-8',options={}) {
   const content=String(text??'');
-  const invoke=window.__TAURI__?.core?.invoke;
+  const invoke=window.VALDesktop?.invoke;
   if(invoke){
     const savedPath=await invoke('save_export_file',{filename,content});
     if(!savedPath)return null;
@@ -665,7 +665,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
       const rawDraft = readableDraft(call);
       const shownDraft = revealFn ? revealFn('tool-' + id, rawDraft) : rawDraft;
       const follow = preview._followDraft && !chatHasSelection(preview) && !selectingChat;
-      setLiveText(preview, shownDraft || 'Esperando argumentos…');
+  setLiveText(preview, shownDraft || uiText('Esperando argumentos…'));
       if (follow) preview.scrollTop = preview.scrollHeight;
       return;
     }
@@ -693,7 +693,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
       if(kv){kv.classList.add('tool-kv-standalone');body.append(kv);}
       if(failed&&fileFromDraft(call)){const head=document.createElement('div');head.className='tool-block-head';draftActions(head,call,JSON.stringify(args,null,2));body.append(head);}
     }
-    if(call.draft_warning){const warning=document.createElement('p');warning.className='tool-note';warning.textContent=call.draft_warning;body.append(warning);}
+    if(call.draft_warning){const warning=document.createElement('p');warning.className='tool-note';warning.textContent=uiText(call.draft_warning);body.append(warning);}
     if(Object.hasOwn(call,'result')) {
       const result=String(call.result??'');
       const pretty=result?renderPrettyToolResult(call,result):null;
@@ -720,7 +720,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
         const copy=document.createElement('button');copy.type='button';copy.className='tool-mini-btn';copy.textContent=uiText('Copiar');copy.setAttribute('aria-label',uiText('Copiar resultado de ')+toolTitle(call));copy.onclick=()=>navigator.clipboard.writeText(result).then(()=>note('Resultado copiado.')).catch(()=>note('No se pudo copiar. Selecciona el resultado y pulsa Ctrl+C.'));
         actions.append(copy);head.append(sub,actions);wrap.append(head,rawPre);body.append(wrap);
       }
-      if(call.recovery){const recovered=document.createElement('p');recovered.className='tool-note';recovered.textContent=call.recovery.result;body.append(recovered);}
+    if(call.recovery){const recovered=document.createElement('p');recovered.className='tool-note';recovered.textContent=uiText(call.recovery.result);body.append(recovered);}
       if(!result){const empty=document.createElement('p');empty.className='tool-note';empty.textContent=uiText('La herramienta devolvió un resultado vacío.');body.append(empty);}
       if(call.source_truncated){const note=document.createElement('p');note.className='tool-note';note.textContent=uiText('El servidor MCP entregó este resultado recortado')+(call.source_chars?' ('+formatTokens(call.source_chars)+' '+uiText('caracteres originales')+').':'.');body.append(note);}
       if(call.truncated&&typeof call.model_result==='string') {
@@ -844,7 +844,8 @@ function recordToolEvent(trace,event,textAt,thinkAt) {
   return call;
 }
 
-let renderedMessages=new WeakMap();
+let renderedMessages=new WeakMap(),pendingMessageEntry=null;
+function markMessageEntry(message){pendingMessageEntry=message;}
 function refreshChatTranslations(){if(!busy){renderedMessages=new WeakMap();renderChat();}}
 window.refreshChatTranslations=refreshChatTranslations;
 function formatResponseTime(iso){
@@ -1114,13 +1115,14 @@ function updateComposerPosition(empty){
 function renderChat(skipIndex=-1) {
   syncContextMeter();
   updateComposerPosition(!messages.length);
+  const enteredMessage=pendingMessageEntry;pendingMessageEntry=null;
   const chat=$('#chat'),views=new Map(),traceGroups=new Map(),thinkOpen=new Map();
   for(const row of chat.querySelectorAll('.msg[data-index]')){
     const th=row.querySelector(':scope > details.think');if(th?.open)thinkOpen.set(row.dataset.index,true);
     const grp=row.querySelector('.tool-trace-group');if(grp?.open)traceGroups.set(row.dataset.index,true);
     for(const card of row.querySelectorAll('details.tool[open]'))views.set(row.dataset.index+':'+card.dataset.traceId,{sent:!!card.querySelector('.model-result[open]'),scroll:[...card.querySelectorAll('pre')].map(pre=>pre.scrollTop)});
   }
-  if(!messages.length){renderWelcome();return;}
+  if(!messages.length){renderWelcome();window.refreshChatFind?.();return;}
   let position = 0;
   messages.forEach((message,index)=>{
     if(index===skipIndex)return;
@@ -1185,6 +1187,7 @@ function renderChat(skipIndex=-1) {
     }
     const current = chat.childNodes[position++];
     if (current !== row) chat.insertBefore(row, current || null);
+    if(!cached && message===enteredMessage)window.VALMotion?.enter(row,{y:12,base:420,bounce:.2});
     const th=row.querySelector(':scope > details.think');if(th&&thinkOpen.get(String(index)))th.open=true;
     const grp=row.querySelector('.tool-trace-group');if(grp&&traceGroups.get(String(index)))grp.open=true;
     for(const card of row.querySelectorAll('details.tool')){const view=views.get(index+':'+card.dataset.traceId);if(view){card.open=true;const sent=card.querySelector('.model-result');if(sent)sent.open=view.sent;card.querySelectorAll('pre').forEach((pre,i)=>pre.scrollTop=view.scroll[i]||0);}}
@@ -1196,6 +1199,7 @@ function renderChat(skipIndex=-1) {
   scrollDown();
   syncFollowButton();
   syncTurnNav();
+  window.refreshChatFind?.();
 }
 function turnNodes(){return [...chatView.querySelectorAll(':scope > .msg.user')];}
 function currentTurnIndex(nodes){
@@ -1226,7 +1230,9 @@ function jumpTurn(step){
 function addAssistantBox() {
   const row=document.createElement('div');row.className='msg assistant';
   row.innerHTML='<details class="think" hidden><summary>Razonamiento</summary><div class="think-body"></div></details><div class="bubble"></div><div class="response-metrics" hidden><span><small></small><strong class="rm-decode">—</strong><em>tok/s</em></span><span><small></small><strong class="rm-prefill">—</strong><em>tok/s</em></span></div>';
-  const thinkSummary=row.querySelector('.think summary');if(thinkSummary)thinkSummary.textContent=uiText('Pensamiento');$('#chat').append(row);scrollDown();return row;
+  const thinkSummary=row.querySelector('.think summary');if(thinkSummary)thinkSummary.textContent=uiText('Pensamiento');$('#chat').append(row);scrollDown();
+  window.VALMotion?.enter(row,{y:10,base:380,bounce:.2});
+  return row;
 }
 let editingMessageIndex=null;
 function openMessageEditor(index) {
@@ -1240,14 +1246,19 @@ $('#saveMessageEdit').onclick=()=>{
   if(!text){$('#editMessageInput').focus();return;}
   if(!requireModelForChat())return;
   const original=messages[index],rawOriginal=userMessageRawText(original),suffix=rawOriginal.includes('\n\n[Adjuntos]\n')?'\n\n[Adjuntos]\n'+rawOriginal.split('\n\n[Adjuntos]\n').slice(1).join('\n\n[Adjuntos]\n'):'';
-  messages=JSON.parse(JSON.stringify(messages.slice(0,index)));messages.push({role:'user',content:text+suffix,...(original.images?{images:structuredClone(original.images)}:{})});currentId=null;
+  messages=JSON.parse(JSON.stringify(messages.slice(0,index)));
+  const edited={role:'user',content:text+suffix,...(original.images?{images:structuredClone(original.images)}:{})};
+  messages.push(edited);if(typeof markMessageEntry==='function')markMessageEntry(edited);currentId=null;
   $('#editMessageDialog').close();persistConv();const branch=convs.find(c=>c.id===currentId);if(branch){branch.title+=' · '+uiText('edición');saveConvsLS();renderConvs();}
   setFollow(true);generateResponse();
 };
 
 function dismissToast() {
   clearTimeout(toastTimer);
-  $("#toast").hidden = true;
+  const toast=$("#toast");
+  if(toast.hidden||toast.dataset.motionClosing==='true')return;
+  if(window.VALMotion?.toastOut)window.VALMotion.toastOut(toast,()=>{toast.hidden=true;});
+  else toast.hidden=true;
 }
 $("#dismissToast").onclick = dismissToast;
 document.addEventListener("keydown", event => {
@@ -1256,6 +1267,8 @@ document.addEventListener("keydown", event => {
   }
 }, true);
 function note(text) {
-  $("#toastText").textContent = uiText(text); $("#toast").hidden = false;
+  const toast=$("#toast");
+  $("#toastText").textContent = uiText(text); toast.hidden = false;
+  window.VALMotion?.toastIn?.(toast);
   clearTimeout(toastTimer); toastTimer = setTimeout(dismissToast, 6500);
 }

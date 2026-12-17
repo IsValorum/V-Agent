@@ -10,10 +10,14 @@ function setupAgentProfilesAndUpdates(){
   $('#settings-system').append(updates);
   const stack=document.createElement('div');stack.id='updateStack';stack.className='update-stack';stack.hidden=true;(typeof notificationDock==='function'&&notificationDock()||document.body).append(stack);
   const dismissed=new Set();
+  const updateActionBusy={};
   async function action(which,body={}){
+    if(updateActionBusy[which])return;
+    updateActionBusy[which]=true;
     const btn=$('#checkEngineUpdates');if(btn)btn.disabled=true;
     try{const state=await requestJSON('/api/harness/updates/'+which,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintUpdates(state);clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,state.installing?400:state.busy?2000:10000);}
     catch(error){const msg=uiText(error.message);$('#engineUpdateStatus').textContent=msg;note(msg);if(btn)btn.disabled=false;}
+    finally{updateActionBusy[which]=false;}
   }
   $('#checkEngineUpdates').onclick=()=>action('check');
   let hardwareSignature='';
@@ -140,7 +144,8 @@ function setupAgentProfilesAndUpdates(){
     const lang=window.VALI18n?.language||'es';
     const progress=state.progress?{engine:state.progress.engine,phase:state.progress.phase,total:state.progress.total||0}:null;
     const mayaDiskInstalled=Boolean(engineSnapshot?.builds?.maya?.root);
-    const current=JSON.stringify({...state,progress,lang,mayaDiskInstalled});if(current===signature){lastUpdateInstalling=!!state.installing;paintDownloadProgress(state.progress);paintStackProgress(state.progress);return;}signature=current;
+    const loaded=typeof localModelLoaded==='function'&&localModelLoaded();
+    const current=JSON.stringify({...state,busy:!!state.busy,loaded,progress,lang,mayaDiskInstalled});if(current===signature){lastUpdateInstalling=!!state.installing;paintDownloadProgress(state.progress);paintStackProgress(state.progress);return;}signature=current;
     const installed=JSON.stringify(state.installed||{});if((installed!==installedSignature||(lastUpdateInstalling&&!state.installing))&&!state.busy){installedSignature=installed;requestJSON('/api/harness/state').then(snapshot=>{engineSnapshot=snapshot;syncEngineVersions();syncSettingsSummary();}).catch(()=>{});}
     $('#engineUpdateStatus').textContent=(state.error?uiText(state.error):'')||(state.operation?uiText(state.operation):'')||(state.busy?uiText('Comprobando…'):'');$('#checkEngineUpdates').disabled=state.busy;
     lastUpdateInstalling=!!state.installing;paintDownloadProgress(state.progress);
@@ -311,7 +316,7 @@ function setupAgentProfilesAndUpdates(){
     requestAnimationFrame(positionUpdateStack);
   }
   let lastUpdateInstalling=false,updatePollTimer,paintedUpdates=false;
-  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?400:lastUpdateState?.busy?2000:10000);}  // 400 ms only for an install's progress bar: a release check has none, and polled 37 times at start-up
+  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?400:lastUpdateState?.busy?2000:10000);}  // 400 ms only for an install's progress bar: a release check has none, and polled 37 times at start-up
   pollUpdates();
 }
 

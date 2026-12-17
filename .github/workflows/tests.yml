@@ -48,3 +48,27 @@ jobs:
           python -m pip install ruff==0.17.4 bandit==1.9.4
           npm install --no-fund --no-audit --prefix build/eslint eslint@9.39.1 globals@15.15.0
           python scripts/quality/static_analysis.py
+
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Build the interface (agent/ui → agent/ui/dist)
+        run: python scripts/build-ui.py
+
+      - name: Desktop check and tests (Rust)
+        run: |
+          cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml
+          cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml

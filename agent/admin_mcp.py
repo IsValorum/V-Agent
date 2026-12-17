@@ -3,7 +3,8 @@
 The helper is a separate elevated copy of the core (admin_helper.py). UAC appears
 once when the mode starts; afterwards admin_run executes arbitrary PowerShell/CMD
 with the elevated token until admin_stop or application exit. The transport is a
-private named pipe with a random authkey, not TCP.
+private named pipe; its client is verified by the kernel-supplied process id of the
+helper we launched, not by a secret passed on the command line. It is not TCP.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
-import secrets
 import subprocess
 import sys
 import threading
@@ -31,26 +31,94 @@ READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=F
 LOCK = threading.RLock()
 START_LOCK = threading.Lock()
 REQ_LOCK = threading.Lock()
-STATE = {"client": None, "listener": None, "process": None, "pipe": None, "key": None, "status": None}
+STATE = {"client": None, "listener": None, "process": None, "pipe": None, "status": None}
 
 
-def _helper_argv(pipe: str, key: str) -> list[str]:
+def _helper_argv(pipe: str) -> list[str]:
     if getattr(sys, "frozen", False):
         base = [sys.executable, "--role", "admin-helper", "--"]
     else:
         base = [sys.executable, str(SOURCE_ROOT / "backend.py"), "--role", "admin-helper", "--"]
-    return base + ["--pipe", pipe, "--authkey", key]
+    return base + ["--pipe", pipe]
 
 
 def _address(pipe: str) -> str:
     return r"\\.\pipe" + "\\" + pipe
 
 
+def _named_pipe_peer_pid(connection) -> int:
+    """The kernel's pid for the process holding the client end of this named pipe."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    getter = kernel32.GetNamedPipeClientProcessId
+    getter.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
+    getter.restype = wintypes.BOOL
+    pid = wintypes.ULONG()
+    if not getter(int(connection.fileno()), ctypes.byref(pid)):
+        raise OSError(ctypes.get_last_error(), "GetNamedPipeClientProcessId failed")
+    return int(pid.value)
+
+
+def _helper_process_ids(root_pid: int) -> set[int]:
+    """The launched process and the child its Python launcher may have created."""
+    if not root_pid:
+        return set()
+    import psutil
+    try:
+        return {root_pid, *(child.pid for child in psutil.Process(root_pid).children(recursive=True))}
+    except psutil.Error:
+        return {root_pid}
+
+
+def _shell_execute_runas(argv: list[str], directory: str | None) -> int:
+    """Start the elevated helper and return its process id (kept alive by the returned handle)."""
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG), ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", ctypes.c_void_p),
+            ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", ctypes.c_void_p),
+            ("dwHotKey", wintypes.DWORD), ("hIconOrMonitor", ctypes.c_void_p), ("hProcess", wintypes.HANDLE),
+        ]
+    hwnd = None
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow() or None
+    except Exception:
+        hwnd = None
+    info = ShellExecuteInfo()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x40 | 0x100  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    info.hwnd = hwnd
+    info.lpVerb = "runas"
+    info.lpFile = argv[0]
+    info.lpParameters = subprocess.list2cmdline(argv[1:])
+    info.lpDirectory = directory
+    info.nShow = 0  # SW_HIDE
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
+    if not shell32.ShellExecuteExW(ctypes.byref(info)):
+        raise RuntimeError("Windows cancelled or could not open the UAC elevation prompt.")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetProcessId.argtypes = [wintypes.HANDLE]
+    kernel32.GetProcessId.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    try:
+        pid = int(kernel32.GetProcessId(info.hProcess))
+        if not pid:
+            raise RuntimeError("Could not identify the elevated helper process.")
+        return pid
+    finally:
+        kernel32.CloseHandle(info.hProcess)
+
+
 def _reset():
     with LOCK:
         client = STATE.get("client")
         listener = STATE.get("listener")
-        STATE.update({"client": None, "listener": None, "pipe": None, "key": None, "status": None})
+        STATE.update({"client": None, "listener": None, "pipe": None, "status": None})
     for handle in (client, listener):
         if handle is not None:
             try:
@@ -67,15 +135,27 @@ def _start() -> dict:
                 return STATE.get("status") or {"ok": True, "admin": True}
         _reset()
         pipe = "val-admin-" + uuid.uuid4().hex
-        key = secrets.token_hex(24)
-        argv = _helper_argv(pipe, key)
-        listener = Listener(_address(pipe), family="AF_PIPE", authkey=key.encode("utf-8"))
+        argv = _helper_argv(pipe)
+        # No authkey is passed on the command line (another process could read argv).
+        # Instead, every accepted client's pid must belong to the helper process we started.
+        listener = Listener(_address(pipe), family="AF_PIPE", authkey=None)
         accepted = []
         accept_error = []
+        root_pid = 0
 
         def _accept():
             try:
-                accepted.append(listener.accept())
+                while True:
+                    candidate = listener.accept()
+                    try:
+                        peer = _named_pipe_peer_pid(candidate)
+                    except OSError:
+                        candidate.close()
+                        continue
+                    if peer in _helper_process_ids(root_pid):
+                        accepted.append(candidate)
+                        return
+                    candidate.close()
             except Exception as exc:
                 accept_error.append(exc)
 
@@ -88,22 +168,10 @@ def _start() -> dict:
                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 with LOCK:
                     STATE["process"] = process
+                root_pid = process.pid
             else:
-                params = subprocess.list2cmdline(argv[1:])
-                hwnd = None
-                try:
-                    user32 = ctypes.windll.user32
-                    user32.GetForegroundWindow.restype = wintypes.HWND
-                    hwnd = user32.GetForegroundWindow() or None
-                except Exception:
-                    hwnd = None
-                # SW_HIDE (0) prevents opening an empty console window for the elevated helper process.
-                shell32 = ctypes.windll.shell32
-                shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
-                shell32.ShellExecuteW.restype = ctypes.c_void_p
-                result = shell32.ShellExecuteW(hwnd, "runas", argv[0], params, str(DATA_ROOT) if DATA_ROOT.exists() else None, 0)
-                if (result or 0) <= 32:
-                    raise RuntimeError("Windows cancelled or could not open the UAC elevation prompt.")
+                directory = str(DATA_ROOT) if DATA_ROOT.exists() else None
+                root_pid = _shell_execute_runas(argv, directory)
             waiter.join(timeout=45)
             if not accepted:
                 detail = str(accept_error[0]) if accept_error else "timed out waiting for elevated helper connection"
@@ -112,7 +180,6 @@ def _start() -> dict:
                 STATE["listener"] = listener
                 STATE["client"] = accepted[0]
                 STATE["pipe"] = pipe
-                STATE["key"] = key
             reply = _request({"action": "status"}, timeout=10, auto_start=False)
             with LOCK:
                 STATE["status"] = reply

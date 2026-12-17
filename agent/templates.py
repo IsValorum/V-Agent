@@ -34,6 +34,7 @@ FICHERO = "chat_template.jinja"
 LT, GT = chr(60), chr(62)      # los angulos se construyen: los literales de marca se pierden al editar
 CACHE_HORA_S = 6 * 3600
 USER_AGENT = "strata-agent-templates/1.0"
+MAX_TEMPLATE_BYTES = 2 * 1024 * 1024
 
 
 def sha256_bytes(b):
@@ -57,7 +58,7 @@ def config_plantilla(config_path):
 def leer_registro():
     try:
         datos = json.loads(REGISTRO.read_text(encoding="utf-8"))
-        return datos if isinstance(datos, list) else []
+        return [item for item in datos if isinstance(item, dict)] if isinstance(datos, list) else []
     except (OSError, ValueError):
         return []
 
@@ -105,7 +106,10 @@ def repo_de(modelo, config_path=None, registro=None):
         return None
     gguf = ""
     try:
-        args = json.loads(Path(config_path).read_text(encoding="utf-8-sig")).get("args") or []
+        config = json.loads(Path(config_path).read_text(encoding="utf-8-sig"))
+        if not isinstance(config, dict):
+            return None
+        args = config.get("args") or []
         for i, a in enumerate(args):
             if a in ("--model", "--native") and i + 1 < len(args):
                 gguf = args[i + 1]
@@ -131,7 +135,8 @@ def repo_de(modelo, config_path=None, registro=None):
 
 def _cache():
     try:
-        return json.loads(CACHE.read_text(encoding="utf-8"))
+        data = json.loads(CACHE.read_text(encoding="utf-8"))
+        return {key: value for key, value in data.items() if isinstance(value, dict)} if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -177,7 +182,7 @@ def plantilla_del_repo(repo, revision=None, forzar=False):
     try:
         req = urllib.request.Request(ruta, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=30) as r:
-            cuerpo = r.read()
+            cuerpo = r.read(MAX_TEMPLATE_BYTES + 1)
             commit = r.headers.get("X-Repo-Commit") or ""
     except urllib.error.HTTPError as e:
         resultado = {"motivo": "sin_fichero" if e.code == 404 else "sin_red", "sha256": None,
@@ -186,7 +191,8 @@ def plantilla_del_repo(repo, revision=None, forzar=False):
         resultado = {"motivo": "sin_red", "sha256": None, "revision": None}
     else:
         empieza = cuerpo[:60].lstrip().lower()
-        if len(cuerpo) < 200 or empieza.startswith((b"<!doctype", b"<html", b"{\"error")):
+        if (len(cuerpo) < 200 or len(cuerpo) > MAX_TEMPLATE_BYTES
+                or empieza.startswith((b"<!doctype", b"<html", b"{\"error"))):
             resultado = {"motivo": "sin_fichero", "sha256": None, "revision": None}
         else:
             resultado = {"motivo": "ok", "sha256": sha256_bytes(cuerpo), "cuerpo": cuerpo,

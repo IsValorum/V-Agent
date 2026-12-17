@@ -8,7 +8,7 @@
 .tour-card{position:fixed;width:min(380px,calc(100vw - 32px));padding:18px 18px 14px;color:var(--text);border-radius:var(--panel-radius,16px);
   background:color-mix(in srgb,var(--panel) 90%,transparent);-webkit-backdrop-filter:saturate(180%) blur(22px);backdrop-filter:saturate(180%) blur(22px);
   border:1px solid color-mix(in srgb,var(--text) 14%,transparent);
-  transition:left .35s cubic-bezier(.3,.8,.25,1),top .35s cubic-bezier(.3,.8,.25,1);}
+  transition:left .35s cubic-bezier(.3,.8,.25,1),top .35s cubic-bezier(.3,.8,.25,1);max-height:calc((100dvh - 24px) * var(--ui-css-inv-zoom,1));overflow-y:auto;}
 .tour-card h3{margin:0 0 6px;font-size:15px;font-weight:600;}
 .tour-card p{margin:0 0 10px;font-size:13px;line-height:1.5;color:color-mix(in srgb,var(--text) 82%,transparent);}
 .tour-card .tour-status{color:var(--accent);min-height:1.2em;}

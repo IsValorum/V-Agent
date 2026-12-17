@@ -1,8 +1,9 @@
 """Elevated one-shot command helper for V-Agent.
 
 Started by admin_mcp.py through ShellExecuteW("runas"), so Windows shows UAC once.
-It listens on a private named pipe with an ephemeral authkey and executes commands
-with the elevated token. It never listens on TCP and stops when the pipe closes.
+It listens on a private named pipe and executes commands with the elevated token. The
+parent verifies this process's PID on the pipe before sending anything; no secret is
+passed on the command line. It never listens on TCP and stops when the pipe closes.
 """
 from __future__ import annotations
 
@@ -83,14 +84,13 @@ def execute(command: str, shell: str, timeout: int, cwd: str | None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pipe", required=True)
-    parser.add_argument("--authkey", required=True)
     args = parser.parse_args()
     address = r"\\.\pipe" + "\\" + args.pipe
     connection = None
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         try:
-            connection = Client(address, family="AF_PIPE", authkey=args.authkey.encode("utf-8"))
+            connection = Client(address, family="AF_PIPE", authkey=None)
             break
         except (OSError, EOFError):
             time.sleep(0.1)

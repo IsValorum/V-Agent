@@ -39,7 +39,7 @@ vm.runInContext(source.slice(begin,end),context);
   assert.equal(stack.id,'noticeStack');
   assert.equal(stack.hidden,false,'notices show');
   assert.deepEqual(stack.children.map(card=>card.dataset.severity),['warning','critical'],'the dismissed one is not shown');
-  const [first,second]=stack.children;
+  let [first,second]=stack.children;
   assert.equal(first.find(kid=>kid.tag==='h4').textContent,'Aviso','the text is shown in the chosen language');
   assert.equal(first.find(kid=>kid.className==='update-card-notes').textContent,'Texto');
   assert.equal(second.find(kid=>kid.tag==='h4').textContent,'Only English','a language the notice lacks falls back');
@@ -49,14 +49,19 @@ vm.runInContext(source.slice(begin,end),context);
   link.onclick();
   for(let i=0;i<5;i++)await Promise.resolve();
   assert.deepEqual(posted,[{url:'/api/harness/notices',body:{action:'open',id:'qwen4-strata'}}]);
+  // the language can change while they are shown: they are drawn again in the new one
+  context.window.VALI18n.language='en';
+  context.onLanguage();
+  assert.equal(stack.children.length,2,'notices are redrawn, not only removed');
+  [first,second]=stack.children;
+  assert.equal(first.find(kid=>kid.tag==='h4').textContent,'Notice','the card uses the new language');
+  assert.equal(second.find(kid=>kid.tag==='h4').textContent,'Only English');
   // dismissing keeps it away
   first.find(kid=>kid.className==='update-card-close').onclick();
   assert.deepEqual(stack.children.map(card=>card.dataset.severity),['critical']);
   assert.deepEqual(JSON.parse(store.valDismissedNotices),['already-seen','qwen4-strata']);
   second.find(kid=>kid.className==='update-card-close').onclick();
   assert.equal(stack.hidden,true,'no notices left: the stack is hidden');
-  // the language can change while they are shown: they are drawn again in the new one
-  context.onLanguage();
   assert.equal(stack.children.length,0,'dismissed notices stay dismissed');
   console.log('Signed notices show in the chosen language, open their link through the core and stay dismissed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

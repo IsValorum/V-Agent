@@ -20,17 +20,26 @@ from pathlib import Path
 
 from runtime_paths import DATA_ROOT, SETTINGS_ROOT, SOURCE_ROOT
 
-# Source files of the built-in MCP servers and the helpers that decide what they do (repository-relative).
-CORE_FILES = (
-    'agent/pc_mcp.py', 'agent/hf_mcp.py', 'agent/browser_mcp.py', 'agent/computer_mcp.py', 'agent/admin_mcp.py',
-    'web_mcp/buscador_mcp.py', 'web_mcp/busqueda_local.py', 'web_mcp/http_tools_mcp.py',
-    'agent/mcp_options.py', 'agent/mcp_prompt.py', 'agent/shell_hygiene.py', 'agent/sandbox_exec.py',
-    'agent/file_versions.py', 'agent/doc_extractor.py', 'agent/access_policy.py', 'agent/verify.py',
-    'agent/render_check.py', 'agent/scene_probe.js', 'agent/tool_budget.py', 'agent/core_lock.py',
-    'agent/memory_mcp.py', 'agent/memory_store.py', 'agent/session_search.py', 'agent/stdio_worker.py',
-    'agent/skills_mcp.py', 'agent/skills_store.py',
-    'serve/mcp.py',
-)
+# Every runtime source file under these roots (and the entry point) can change what the
+# built-in tools, the local interface or the core do.  Protecting only the import closure of
+# the MCP servers left writable helpers such as agent.py, verify.py or runtime_paths.py; the
+# whole runtime tree is cheap to list and does not go stale when a new helper is imported.
+CORE_ROOTS = ('agent', 'serve', 'web_mcp', 'tools')
+CORE_ENTRY_FILES = ('backend.py',)
+
+
+def _runtime_source_files():
+    files = set(CORE_ENTRY_FILES)
+    for name in CORE_ROOTS:
+        folder = SOURCE_ROOT / name
+        if folder.is_dir():
+            for path in folder.rglob('*'):
+                if path.is_file() and '__pycache__' not in path.parts:
+                    files.add(path.relative_to(SOURCE_ROOT).as_posix())
+    return tuple(sorted(files))
+
+
+CORE_FILES = _runtime_source_files()
 UNLOCK = SETTINGS_ROOT / 'core-unlock.json'
 PURPOSE = 'core-mcp-unlock'
 KEY_FOLDER = Path.home() / '.v-agent'

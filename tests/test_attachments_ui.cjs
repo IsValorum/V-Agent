@@ -9,7 +9,7 @@ assert.doesNotMatch(composer,/25\*1024\*1024|f\.size>|Máximo 4 imágenes|2 MB/,
 assert.doesNotMatch(composer,/vision\.vision|activa imágenes|Activa imágenes|OCR/i,'images are not pre-screened or replaced by OCR: the model/engine decides');
 assert.match(composer,/\/\^image\\\//,'any image MIME type is attached as an image');
 assert.match(composer,/IMAGE_ATTACHMENT_NAME/,'image extensions are also recognized by name');
-assert.match(composer,/attachments\.push\(\{name:f\.name,image:data\}\)/,'images are attached directly for the engine/model');
+assert.match(composer,/item=\{name:f\.name,image:data\}/,'images are attached directly for the engine/model');
 assert.match(composer,/a\.extracted\?a\.name\+'\.txt':a\.name/,'extracted documents travel as readable .txt working copies');
 assert.match(composer,/uiText\(error\?\.message/,'the actual extraction/engine error text is shown');
 const agentSource=read('agent/agent.py');

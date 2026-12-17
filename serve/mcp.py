@@ -29,12 +29,14 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from serve.winjob import contain
 
 PROTOCOL = "2025-06-18"               # the MCP revision PolyStrata asks for; the server's answer is used as given
 DEFAULTS = {"timeout_s": 60.0, "max_result_chars": 20000, "max_rounds": 8, "start_timeout_s": 120.0}
+MAX_HTTP_RESPONSE = 16 * 1024 * 1024  # a configured remote server must not be able to exhaust memory with one answer
 
 
 class McpError(RuntimeError):
@@ -47,6 +49,17 @@ class McpTimeout(McpError):
 
 class McpCancelled(McpError):
     """The chat was stopped while the call ran."""
+
+
+def _tools_changed_notice(transport, message) -> None:
+    """Forward an MCP list-changed notification without letting a listener break the reader."""
+    if isinstance(message, dict) and message.get("method") == "notifications/tools/list_changed":
+        callback = getattr(transport, "on_tools_changed", None)
+        if callback is not None:
+            try:
+                callback()
+            except Exception:
+                pass
 
 
 class _Slot:
@@ -69,6 +82,8 @@ def _wait(slot: _Slot, timeout: float, cancel: threading.Event | None, what: str
     if slot.error:
         raise slot.error
     msg = slot.msg
+    if not isinstance(msg, dict):
+        raise McpError(f"{what} returned no valid response")
     if "error" in msg:
         err = msg["error"] if isinstance(msg["error"], dict) else {"message": str(msg["error"])}
         raise McpError(f"{err.get('message') or 'error'} (code {err.get('code')})")
@@ -89,6 +104,7 @@ class StdioTransport:
         self.next_id = 0
         self.stderr = collections.deque(maxlen=40)       # its last log lines, for the error message when it fails
         self.protocol = PROTOCOL
+        self.on_tools_changed = None
 
     def start(self):
         env = dict(os.environ)
@@ -170,7 +186,9 @@ class StdioTransport:
                                     "error": {"code": -32601, "message": f"method not supported: {m['method']}"}})
                 except McpError:
                     pass
-            return                                       # notifications (log messages, list changes): not used
+            else:
+                _tools_changed_notice(self, m)
+            return                                       # other notifications (log messages) are not used
         with self.lock:
             slot = self.pending.pop(m.get("id"), None)
         if slot is not None:                             # an answer to a call that timed out is simply dropped
@@ -248,6 +266,26 @@ class StdioTransport:
             pass
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Drop configured credentials when a redirect changes host, scheme or port."""
+
+    def __init__(self, headers):
+        super().__init__()
+        self.drop = {name.lower() for name in headers} | {
+            'authorization', 'proxy-authorization', 'cookie', 'mcp-session-id', 'mcp-protocol-version'}
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(redirected.full_url)
+        if (old.scheme, old.hostname, old.port) != (new.scheme, new.hostname, new.port):
+            for name in list(redirected.headers):
+                if name.lower() in self.drop:
+                    del redirected.headers[name]
+        return redirected
+
+
 class HttpTransport:
     """A server at an address (Streamable HTTP): every message is a POST; the answer is JSON or an event stream that
     carries it.  The session id the server hands out at `initialize` rides on every later request."""
@@ -256,11 +294,13 @@ class HttpTransport:
     def __init__(self, name: str, cfg: dict):
         self.name, self.url = name, str(cfg["url"])
         self.headers = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
+        self.opener = urllib.request.build_opener(_SafeRedirectHandler(self.headers))
         self.session = None
         self.protocol = None                             # sent as MCP-Protocol-Version once negotiated
         self.next_id = 0
         self.lock = threading.Lock()
         self.broken = None
+        self.on_tools_changed = None
 
     def start(self):
         pass
@@ -281,7 +321,7 @@ class HttpTransport:
         try:
             req = urllib.request.Request(self.url, data=json.dumps(msg, ensure_ascii=False).encode("utf-8"),
                                          headers=self._headers(), method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with self.opener.open(req, timeout=timeout) as r:
                 if r.headers.get("Mcp-Session-Id"):
                     self.session = r.headers["Mcp-Session-Id"]
                 if slot is None:                         # a notification: 202, nothing to read
@@ -290,10 +330,13 @@ class HttpTransport:
                 if "text/event-stream" in ctype:
                     found = self._from_events(r, rid)
                 else:
-                    body = r.read()
+                    body = r.read(MAX_HTTP_RESPONSE + 1)
+                    if len(body) > MAX_HTTP_RESPONSE:
+                        raise McpError(f"the server's answer exceeds {MAX_HTTP_RESPONSE // (1024 * 1024)} MiB")
                     found = None
                     parsed = json.loads(body) if body.strip() else None
                     for m in parsed if isinstance(parsed, list) else [parsed]:
+                        _tools_changed_notice(self, m)
                         if isinstance(m, dict) and m.get("id") == rid and "method" not in m:
                             found = m
                 if found is None:
@@ -316,15 +359,23 @@ class HttpTransport:
             if slot is None:
                 raise err from None
             slot.error = err
+        except Exception as e:
+            err = McpError(f"could not read the response from {self.url}: {e}")
+            if slot is None:
+                raise err from None
+            slot.error = err
         finally:
             if slot is not None:
                 slot.done.set()
 
-    @staticmethod
-    def _from_events(r, rid):
+    def _from_events(self, r, rid):
         """Read the event stream until the event that answers `rid` (it may carry notifications first)."""
         data = []
+        total = 0
         for raw in r:
+            total += len(raw)
+            if total > MAX_HTTP_RESPONSE:
+                raise McpError(f"the server's answer exceeds {MAX_HTTP_RESPONSE // (1024 * 1024)} MiB")
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
             if line.startswith("data:"):
                 data.append(line[5:].lstrip(" "))
@@ -335,6 +386,7 @@ class HttpTransport:
                     m = None
                 data = []
                 for x in m if isinstance(m, list) else [m]:
+                    _tools_changed_notice(self, x)
                     if isinstance(x, dict) and x.get("id") == rid and "method" not in x:
                         return x
         return None
@@ -371,7 +423,7 @@ class HttpTransport:
             return
         try:                                             # end the session on the server (it may not allow that)
             req = urllib.request.Request(self.url, headers=self._headers(), method="DELETE")
-            urllib.request.urlopen(req, timeout=3).close()
+            self.opener.open(req, timeout=3).close()
         except (OSError, ValueError):
             pass
 
@@ -390,6 +442,65 @@ class McpServer:
         self.transport = None
         self.lock = threading.Lock()
         self.last_start = 0.0
+        self._refresh_lock = threading.Lock()
+        self._tools_refreshing = False
+        self._tools_stale = False
+
+    def _list_tools(self, transport, timeout: float) -> list[dict]:
+        tools, cursor = [], None
+        for _ in range(100):                         # pages; a server that never stops paging is cut off
+            try:
+                page = transport.request("tools/list", {"cursor": cursor} if cursor else {}, timeout)
+            except McpError as e:
+                if "code -32601" in str(e) and not tools:   # a server without tools (prompts/resources only)
+                    break
+                raise
+            if not isinstance(page, dict):
+                raise McpError("tools/list returned an invalid result")
+            listed = page.get("tools")
+            if listed is not None and not isinstance(listed, list):
+                raise McpError("tools/list returned an invalid tools field")
+            tools += [x for x in listed or [] if isinstance(x, dict) and x.get("name")]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                break
+        return tools
+
+    def _tools_changed(self, transport=None) -> None:
+        """Re-list a ready server after it announced that its tools changed."""
+        transport = transport or self.transport
+        if transport is not self.transport:
+            return
+        if self.status != "ready":
+            self._tools_stale = True
+            return
+        with self._refresh_lock:
+            if self._tools_refreshing:
+                self._tools_stale = True
+                return
+            self._tools_refreshing = True
+
+        def refresh():
+            try:
+                while True:
+                    self._tools_stale = False
+                    try:
+                        tools = self._list_tools(transport, float(self.settings["start_timeout_s"]))
+                    except Exception:
+                        tools = None
+                    if transport is not self.transport or self.status != "ready":
+                        return
+                    if tools is not None:
+                        self.tools = tools
+                    if not self._tools_stale:
+                        return
+            finally:
+                with self._refresh_lock:
+                    self._tools_refreshing = False
+                if self._tools_stale:
+                    self._tools_changed(self.transport)
+
+        threading.Thread(target=refresh, daemon=True, name=f"mcp-tools-{self.name}").start()
 
     def start(self) -> bool:
         with self.lock:
@@ -401,29 +512,26 @@ class McpServer:
         self.status, self.error, self.last_start = "starting", None, time.monotonic()
         t = HttpTransport(self.name, self.cfg) if self.kind == "http" else StdioTransport(self.name, self.cfg)
         self.transport = t
+        t.on_tools_changed = lambda: self._tools_changed(t)
         timeout = float(self.settings["start_timeout_s"])
         try:
             t.start()
             res = t.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
                                            "clientInfo": {"name": "strata", "title": "PolyStrata", "version": "1"}},
                             timeout)
+            if not isinstance(res, dict):
+                raise McpError("initialize returned an invalid result")
             t.protocol = str(res.get("protocolVersion") or PROTOCOL)
-            self.info = {k: v for k, v in (res.get("serverInfo") or {}).items() if k in ("name", "title", "version")}
+            server_info = res.get("serverInfo")
+            if not isinstance(server_info, dict):
+                server_info = {}
+            self.info = {k: v for k, v in server_info.items() if k in ("name", "title", "version")}
             self.info["protocol"] = t.protocol
             t.notify("notifications/initialized")
-            tools, cursor = [], None
-            for _ in range(100):                         # pages; a server that never stops paging is cut off
-                try:
-                    page = t.request("tools/list", {"cursor": cursor} if cursor else {}, timeout)
-                except McpError as e:
-                    if "code -32601" in str(e) and not tools:   # a server without tools (prompts/resources only)
-                        break
-                    raise
-                tools += [x for x in page.get("tools") or [] if isinstance(x, dict) and x.get("name")]
-                cursor = page.get("nextCursor")
-                if not cursor:
-                    break
+            tools = self._list_tools(t, timeout)
             self.tools, self.status = tools, "ready"
+            if self._tools_stale:
+                self._tools_changed(t)
             names = ", ".join(x["name"] for x in tools[:8]) + (", ..." if len(tools) > 8 else "")
             print(f"[strata] MCP server {self.name!r}: {len(tools)} tool{'s' * (len(tools) != 1)}"
                   f"{' (' + names + ')' if tools else ''}", flush=True)
@@ -433,6 +541,15 @@ class McpServer:
             t.close()
             print(f"[strata] MCP server {self.name!r} did not start: {e}. Its tools are left out; the chat works "
                   "without them.", flush=True)
+            return False
+        except Exception as e:
+            self.status, self.error, self.tools = "failed", f"{type(e).__name__}: {e}"[:300], []
+            try:
+                t.close()
+            except Exception:
+                pass
+            print(f"[strata] MCP server {self.name!r} did not start: {self.error}. Its tools are left out; the chat "
+                  "works without them.", flush=True)
             return False
 
     def call(self, tool: str, arguments: dict, timeout: float, cancel=None) -> dict:

@@ -16,6 +16,7 @@ them) and `npm install --prefix build\\eslint eslint@9.39.1 globals@15.15.0` (or
 V_AGENT_ESLINT_DIR). A tool that is missing is reported as skipped, never as passed.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -71,12 +72,45 @@ def bandit():
         return record('bandit', 'skip', 'bandit not installed')
     result = subprocess.run([exe, '-q', '-r', 'agent', 'backend.py', 'serve', 'tools', 'web_mcp', 'scripts', '-ll',
                              '-f', 'json', '-x', 'agent/ui'], cwd=ROOT, capture_output=True, text=True)
-    found = Counter((r['test_id'], r['filename'].replace('\\', '/')) for r in json.loads(result.stdout)['results'])
-    reviewed = {(r['test'], r['file']): r['count'] for r in json.loads((HERE / 'bandit-reviewed.json').read_text(encoding='utf-8'))['reviewed']}
-    new = {f'{test} {file}': count - reviewed.get((test, file), 0) for (test, file), count in found.items()
-           if count > reviewed.get((test, file), 0)}
-    record(f'bandit (medium and high) on the core: {sum(found.values())} findings, all reviewed', 'fail' if new else 'pass',
-           f'not reviewed: {new}' if new else f'{len(reviewed)} reviewed groups in bandit-reviewed.json')
+    try:
+        report = json.loads(result.stdout)
+    except (TypeError, ValueError) as error:
+        record('bandit (medium and high) on the core', 'fail', f'bandit did not return JSON (exit {result.returncode}): {error}')
+        return
+    errors = report.get('errors') or []
+    if result.returncode not in (0, 1) or errors:
+        first = errors[0].get('filename', '?') if errors and isinstance(errors[0], dict) else (errors[:1] or ['?'])[0]
+        record('bandit (medium and high) on the core', 'fail',
+               f'bandit exit {result.returncode}, {len(errors)} file error(s): {str(first)[:160]}')
+        return
+    found = Counter(bandit_fingerprint(r) for r in report['results'])
+    rows = json.loads((HERE / 'bandit-reviewed.json').read_text(encoding='utf-8'))['reviewed']
+    reviewed = Counter((r['test'], r['file'], fp) for r in rows for fp in r.get('fingerprints') or [])
+    missing = found - reviewed
+    obsolete = reviewed - found
+    record(f'bandit (medium and high) on the core: {sum(found.values())} findings, all reviewed', 'fail' if (missing or obsolete) else 'pass',
+           f'not reviewed: {dict(missing)}; no longer seen: {dict(obsolete)}' if (missing or obsolete)
+           else f'{sum(reviewed.values())} reviewed fingerprints in bandit-reviewed.json')
+
+
+def bandit_fingerprint(result):
+    """A finding's identity independent of line numbers: test + file + normalized source lines."""
+    filename = str(result.get('filename') or '').replace('\\', '/')
+    rel = filename
+    try:
+        rel = Path(filename).resolve().relative_to(ROOT).as_posix()
+    except (OSError, ValueError):
+        pass
+    lines = result.get('line_range') or [result.get('line_number') or 1]
+    start = int(lines[0] or 1)
+    end = int(lines[-1] or start)
+    try:
+        source = (ROOT / rel).read_text(encoding='utf-8').splitlines()
+        snippet = ' '.join('\n'.join(source[start - 1:end]).split())
+    except OSError:
+        snippet = ' '.join(str(result.get('code') or '').split())
+    digest = hashlib.sha256(snippet.encode('utf-8')).hexdigest()[:16]
+    return (str(result.get('test_id') or ''), rel, digest)
 
 
 def eslint():
@@ -86,15 +120,19 @@ def eslint():
     if not (cli.is_file() and node):
         return record('ESLint', 'skip', 'ESLint not installed (see this file\'s help)')
     dist = ROOT / 'agent' / 'ui' / 'dist'
-    work = folder / 'v-agent-input'
+    work = folder / f'v-agent-input-{os.getpid()}'
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    page = (dist / 'v-agent.html').read_text(encoding='utf-8')
-    inline = [m.group(2) for m in re.finditer(r'<script(\s[^>]*)?>(.*?)</script>', page, re.S)
-              if 'src=' not in (m.group(1) or '') and 'json' not in (m.group(1) or '')]
+    inline = []
+    for page in sorted(dist.rglob('*.html')):
+        html = page.read_text(encoding='utf-8')
+        inline.extend(m.group(2) for m in re.finditer(r'<script(\s[^>]*)?>(.*?)</script>', html, re.S)
+                      if 'src=' not in (m.group(1) or '') and 'json' not in (m.group(1) or ''))
     (work / 'v-agent-inline.js').write_text('\n;\n'.join(inline), encoding='utf-8')
-    for asset in (dist / 'assets').glob('*.js'):
-        shutil.copy2(asset, work / asset.name)
+    for asset in dist.rglob('*.js'):
+        target = work / asset.relative_to(dist)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(asset, target)
     shutil.copy2(HERE / 'eslint-seeded.js', folder / 'eslint-seeded.js')
     shutil.copy2(HERE / 'eslint.config.mjs', folder / 'v-agent.eslint.config.mjs')
 
@@ -108,14 +146,18 @@ def eslint():
     seeded = {rule for _, _, rule, _ in lint('eslint-seeded.js')}
     expected = {'no-undef', 'valid-typeof', 'no-cond-assign'}
     record('ESLint rules fire on deliberate faults', 'pass' if expected <= seeded else 'fail', f'reported {sorted(seeded)}')
-    errors = lint('v-agent-input')
+    errors = lint(str(work))
     record(f'ESLint ({version}) on the assembled interface ({len(inline)} inline scripts + assets)',
            'fail' if errors else 'pass', f'{len(errors)} errors' + (': ' + ' | '.join(f'{f}:{l} {r}' for f, l, r, _ in errors[:5]) if errors else ''))
 
 
 def control_characters():
-    files = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
-    files += subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+    tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True)
+    others = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True)
+    if tracked.returncode or others.returncode:
+        record('no stray control characters', 'fail', 'git ls-files failed: ' + (tracked.stderr or others.stderr).strip()[:200])
+        return
+    files = tracked.stdout.splitlines() + others.stdout.splitlines()
     bad, checked = [], 0
     for name in files:
         path = ROOT / name
@@ -128,6 +170,8 @@ def control_characters():
                 bad.append(f'{name}:{number}')
                 break
     record(f'no stray control characters in {checked} text files', 'fail' if bad else 'pass', bad[:8] or '')
+    if not checked:
+        record('no stray control characters', 'fail', 'no text files were checked')
 
 
 def main():

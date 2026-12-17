@@ -54,16 +54,74 @@ def positive_int(value):
     except (TypeError,ValueError,OverflowError):return None
 
 
+def usage_cached_tokens(usage):
+    """Prompt tokens served from the provider's cache, whichever documented field it used."""
+    if not isinstance(usage,dict):return 0
+    details=usage.get('prompt_tokens_details') if isinstance(usage.get('prompt_tokens_details'),dict) else {}
+    indetails=usage.get('input_tokens_details') if isinstance(usage.get('input_tokens_details'),dict) else {}
+    for value in (details.get('cached_tokens'),indetails.get('cached_tokens'),usage.get('prompt_cache_hit_tokens'),
+                  usage.get('cached_tokens'),usage.get('cache_read_input_tokens')):
+        if isinstance(value,int) and not isinstance(value,bool) and value>=0:return value
+    return 0
+
+
+def _vision_flag(value):
+    """A provider capability flag as a tri-state: True, False, or None when not stated."""
+    if isinstance(value,bool):return value
+    if isinstance(value,(int,float)) and value in (0,1):return bool(value)
+    if isinstance(value,str):
+        text=value.strip().lower()
+        if text in ('true','yes','1','on','supported','allow','allowed'):return True
+        if text in ('false','no','0','off','unsupported','disabled','deny'):return False
+    return None
+
+
+def vision_capability(item):
+    """Whether the provider says this model accepts images. Never guessed from its name."""
+    if not isinstance(item,dict):return None
+    caps=item.get('capabilities')
+    caps=caps if isinstance(caps,dict) else {}
+    for source in (caps,item):
+        for key in ('vision','images','image_input','image_inputs','supports_vision','supports_images','supports_image_input','supports_image_url'):
+            if key in source:
+                value=_vision_flag(source[key])
+                if value is not None:return value
+    for source in (item,item.get('architecture'),item.get('top_provider')):
+        if not isinstance(source,dict):continue
+        modalities=next((source[key] for key in ('input_modalities','inputModalities','modalities') if source.get(key) is not None),None)
+        if modalities is not None:
+            if isinstance(modalities,str):modalities=re.split(r',|\+|\s+',modalities)
+            if isinstance(modalities,(list,tuple,set)):
+                values=[str(value).strip().lower() for value in modalities]
+                if any('image' in value or 'vision' in value for value in values):return True
+                # A real modality list that names text only is an explicit answer.
+                if values:return False
+        modality=source.get('modality')
+        if isinstance(modality,str) and ('->' in modality or '→' in modality):
+            inputs=re.split(r'->|→',modality,maxsplit=1)[0].lower()
+            return 'image' in inputs or 'vision' in inputs
+    return None
+
+
 def model_info(item,overrides):
     identifier=str(item['id'])
     limits=item.get('limits') if isinstance(item.get('limits'),dict) else {};architecture=item.get('top_provider') if isinstance(item.get('top_provider'),dict) else {}
     context=next((n for n in (positive_int(item.get(k)) for k in ('context_length','context_window','max_input_tokens','max_model_len')) if n),None)
     context=context or positive_int(limits.get('context')) or positive_int(architecture.get('context_length'))
-    manual=overrides.get(identifier,{})
+    manual=overrides.get(identifier,{}) if isinstance(overrides,dict) else {}
+    manual=manual if isinstance(manual,dict) else {}
+    reported_vision=vision_capability(item)
+    mode=manual.get('vision')
+    if mode is True or mode=='on':mode='on'
+    elif mode is False or mode=='off':mode='off'
+    else:mode='auto'
+    vision=True if mode=='on' else False if mode=='off' else reported_vision is not False
     return {'id':identifier,'display_name':str(item.get('display_name') or item.get('name') or identifier),
             'context':positive_int(manual.get('context')) or context,
             'reported_context':context,'context_source':'manual' if positive_int(manual.get('context')) else 'provider' if context else 'unknown',
             'max_output_tokens':positive_int(item.get('max_tokens')) or positive_int(item.get('max_output_tokens')) or positive_int(item.get('max_completion_tokens')) or positive_int(architecture.get('max_completion_tokens')) or positive_int(limits.get('output')),
+            'vision':vision,'vision_reported':reported_vision,'vision_mode':mode,
+            'vision_source':'manual' if mode!='auto' else 'provider' if reported_vision is not None else 'default',
             'capabilities':item.get('capabilities') if isinstance(item.get('capabilities'),dict) else {}}
 
 
@@ -591,28 +649,29 @@ def build_provider_headers(cfg, api_key='', *, stream=False, session_id=None, de
 
     auth_mode = resolve_auth_mode(cfg, preset)
     if api_key:
+        key = _clean_header_value(api_key)
         if auth_mode == 'x-api-key':
-            headers['x-api-key'] = api_key
+            headers['x-api-key'] = key
         elif auth_mode == 'api-key':
-            headers['api-key'] = api_key
+            headers['api-key'] = key
         elif auth_mode == 'bearer':
-            headers['Authorization'] = 'Bearer ' + api_key
+            headers['Authorization'] = 'Bearer ' + key
 
     if protocol == 'anthropic':
-        headers['anthropic-version'] = str(cfg.get('api_version') or DEFAULT_ANTHROPIC_VERSION).strip() or DEFAULT_ANTHROPIC_VERSION
-        merged_beta = _merge_csv_tokens(cfg.get('anthropic_beta'))
+        headers['anthropic-version'] = _clean_header_value(cfg.get('api_version') or DEFAULT_ANTHROPIC_VERSION) or DEFAULT_ANTHROPIC_VERSION
+        merged_beta = _clean_header_value(_merge_csv_tokens(cfg.get('anthropic_beta')))
         if merged_beta:
             headers['anthropic-beta'] = merged_beta
     else:
         for field, header in (('organization', 'OpenAI-Organization'), ('project', 'OpenAI-Project')):
             if cfg.get(field):
-                headers[header] = str(cfg[field]).strip()
+                headers[header] = _clean_header_value(cfg[field])
 
     send_session = cfg.get('send_session_id')
     if send_session is None:
         send_session = (preset == 'opencode')
     if send_session and session_id:
-        headers['x-opencode-session'] = str(session_id)
+        headers['x-opencode-session'] = _clean_header_value(session_id)
 
     referer = _clean_header_value(cfg.get('http_referer') or (DEFAULT_OPENROUTER_REFERER if preset == 'openrouter' else ''))
     x_title = _clean_header_value(cfg.get('x_title') or (DEFAULT_OPENROUTER_TITLE if preset == 'openrouter' else ''))
@@ -634,4 +693,3 @@ def build_provider_headers(cfg, api_key='', *, stream=False, session_id=None, de
         _set_header_ci(headers, 'Accept-Encoding', 'identity')
 
     return headers
-

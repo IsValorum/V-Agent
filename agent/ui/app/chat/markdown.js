@@ -1,10 +1,15 @@
 /* ---------- markdown + código ---------- */
-function escHTML(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function escHTML(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 
 function inlineMD(s) {
   const codes = [], links = [];
   let text = escHTML(s).replace(/`([^`]+)`/g, (_, code) => "\u0000" + (codes.push(code)-1) + "\u0000");
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => "\u0001" + (links.push('<a target="_blank" rel="noopener noreferrer" href="' + url.replace(/"/g, "&quot;").replace(/'/g, "&#39;") + '">' + label + '</a>')-1) + "\u0001")
+  text = text.replace(/\[([^\[\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (whole, label, url) => {
+    // A code span inside a URL is still a NUL marker here; restoring its <code> later would put markup
+    // inside href and could break out of the attribute. Leave such a link as plain text.
+    if(url.includes("\u0000"))return whole;
+    return "\u0001" + (links.push('<a target="_blank" rel="noopener noreferrer" href="' + url.replace(/"/g, "&quot;").replace(/'/g, "&#39;") + '">' + label + '</a>')-1) + "\u0001";
+  })
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
   return text.replace(/\u0001(\d+)\u0001/g, (_, i) => links[+i]).replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
@@ -14,14 +19,29 @@ function mdHTML(text) {
   const closeList = () => { if (list) { html += "</"+list+">"; list = ""; lastWasBlock = true; } };
   const closeQuote = () => { if (quoteLines.length) { html += "<blockquote>"+quoteLines.map(inlineMD).join("<br>")+"</blockquote>"; quoteLines = []; lastWasBlock = true; } };
   const flushBreak = () => { if (pendingBreak && !lastWasBlock && html) html += "<br>"; pendingBreak = false; };
-  const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  const cells = line => {
+    let s=line.trim();
+    if(s.startsWith("|"))s=s.slice(1);
+    if(s.endsWith("|")&&!s.endsWith("\\|"))s=s.slice(0,-1);
+    const out=[];let cell="",code=false;
+    for(let i=0;i<s.length;i++){
+      const ch=s[i];
+      if(ch==="\\"&&s[i+1]==="|"){cell+="|";i++;continue;}
+      if(ch==="`"){code=!code;cell+=ch;continue;}
+      if(ch==="|"&&!code){out.push(cell.trim());cell="";continue;}
+      cell+=ch;
+    }
+    out.push(cell.trim());
+    return out;
+  };
   for (let i=0; i<lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) { closeQuote(); closeList(); pendingBreak = true; continue; }
     if (line.includes("|") && i+1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*\|/.test(lines[i+1])) {
       closeQuote(); closeList(); pendingBreak = false;
       html += '<div class="table-wrap"><table><thead><tr>'+cells(line).map(c => "<th>"+inlineMD(c)+"</th>").join("")+"</tr></thead><tbody>"; i++;
-      while (i+1<lines.length && lines[i+1].includes("|") && lines[i+1].trim()) { i++; html += "<tr>"+cells(lines[i]).map(c => "<td>"+inlineMD(c)+"</td>").join("")+"</tr>"; }
+      while (i+1<lines.length && lines[i+1].includes("|") && lines[i+1].trim()
+             && !/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~)/.test(lines[i+1])) { i++; html += "<tr>"+cells(lines[i]).map(c => "<td>"+inlineMD(c)+"</td>").join("")+"</tr>"; }
       html += "</tbody></table></div>"; lastWasBlock = true; continue;
     }
     if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {

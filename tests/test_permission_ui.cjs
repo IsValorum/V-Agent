@@ -7,7 +7,7 @@ const context={AGENT_MODES:{light:{},balanced:{},advanced:{}},busy:false,engineB
  S:{agentProfile:'balanced',permissionMode:'ask',functions:{shell:false,computer:false,admin:true}},
  pcAccess:{mode:'sandbox'},showAgentModeWarning:async()=>true,saveSettings(){},syncFunctionControls(){},
  syncServerSwitches(){},syncAgentControls(){},syncAgentModeSeat(){},syncAccessControls(){},
- presupuestoFirmado:'',consultarPresupuesto(){},note(){},AbortSignal:{timeout(){return null;}},requestJSON:async(url)=>{calls.push(url);return{};},
+ toolCostRequestKey:'',consultarToolCost(){},note(){},AbortSignal:{timeout(){return null;}},requestJSON:async(url)=>{calls.push(url);return{};},
  currentAgentMode:()=>context.S.agentProfile||'balanced',switchModeTools:(from,to)=>{switches.push([from,to]);}};
 vm.createContext(context);vm.runInContext(source.slice(begin,end),context);
 (async()=>{
@@ -21,18 +21,23 @@ vm.createContext(context);vm.runInContext(source.slice(begin,end),context);
  assert.deepEqual(switches,[['balanced','advanced'],['advanced','light']]);
  assert.equal(context.pcAccess.mode,'full_pc');assert.equal(context.S.permissionMode,'auto');
  assert.equal(JSON.stringify(context.S.functions),original);
+ const beforeFail=context.S.agentProfile;
+ context.requestJSON=async()=>{throw new Error('network down');};
+ assert.equal(await context.setAgentMode('balanced',{silent:true}),false,'a failed save is not reported as a mode change');
+ assert.equal(context.S.agentProfile,beforeFail,'the local mode stays as it was before the failed save');
+ assert.equal(switches.length,2,'no local tool policy changes on failure');
  const settingsSource=fs.readFileSync('agent/ui/app/settings/settings.js','utf8');
- const uBegin=settingsSource.indexOf('function updateToolCount()'),uEnd=settingsSource.indexOf('function pintarPresupuesto(',uBegin);
+ const uBegin=settingsSource.indexOf('function updateToolCount()'),uEnd=settingsSource.indexOf('function pintarToolCost(',uBegin);
  assert(uBegin>=0&&uEnd>uBegin);
  let displayedCount='';
  const sCtx={S:{agentProfile:'advanced',functions:{files:true,search:true,visit:true,sys:true,shell:true,hf:false,browser:true,console:true,web:true,computer:true,admin:true}},
-  pcAccess:{mode:'full_pc',isolation:{available:true}},presupuestoFirmado:'',lastToolBudget:null,presupuestoTimer:null,
+  pcAccess:{mode:'full_pc',isolation:{available:true}},toolCostRequestKey:'',lastToolCost:null,toolCostTimer:null,
   currentAgentMode:()=>'advanced',modeAllowsFunc:()=>true,funcAccessReady:()=>true,
   $:sel=>({set textContent(v){if(sel==='#toolCount')displayedCount=String(v);}}),uiText:s=>s,clearTimeout(){},setTimeout(){}};
  vm.createContext(sCtx);vm.runInContext(settingsSource.slice(uBegin,uEnd),sCtx);
  sCtx.updateToolCount();
  assert.equal(displayedCount,'38');
- sCtx.lastToolBudget={tools:38};
+ sCtx.lastToolCost={active_tools:38};
  sCtx.updateToolCount();
  assert.equal(displayedCount,'38');
  console.log('Profiles preserve access, approvals and use the per-mode tool policy.');

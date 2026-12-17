@@ -304,6 +304,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     appearance:base-select;
   }
   select:not(.model-native-hidden){
+    --picker-motion:min(var(--motion-duration,620ms),200ms);
     align-items:center;
     gap:6px;
   }
@@ -313,7 +314,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     font-size:12px;
     line-height:1;
     margin-inline-start:auto;
-    transition:transform .16s ease,color .16s ease;
+    transition:transform var(--picker-motion) ease,color var(--picker-motion) ease;
   }
   select:not(.model-native-hidden):open::picker-icon{
     transform:rotate(180deg);
@@ -332,13 +333,17 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     box-shadow:none;
     opacity:1;
     transform:translateY(0) scale(1);
-    transition:opacity .15s ease,transform .15s cubic-bezier(.2,.8,.2,1),overlay .15s allow-discrete,display .15s allow-discrete;
+    transition:opacity var(--picker-motion) ease,transform var(--picker-motion) cubic-bezier(.2,.8,.2,1),overlay var(--picker-motion) allow-discrete,display var(--picker-motion) allow-discrete;
   }
   @starting-style{
     select:not(.model-native-hidden):open::picker(select){
       opacity:0;
       transform:translateY(-4px) scale(.98);
     }
+  }
+  @media(prefers-reduced-motion:reduce){
+    select:not(.model-native-hidden)::picker(select),
+    select:not(.model-native-hidden)::picker-icon{transition:none!important;}
   }
   :root[data-ui-style=glass] select:not(.model-native-hidden)::picker(select){
     background:color-mix(in srgb,var(--panel) 96%,var(--bg));
@@ -787,7 +792,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 }
 :root[data-ui-style=deco] .fw-head #deferToolsBtn{border-radius:var(--control-radius,3px)!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:6px!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
-:root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-pressed=true]{border-color:var(--accent)!important;}
+:root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-checked=true]{border-color:var(--accent)!important;}
 /* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
 :root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
 :root:not([data-ui-style=deco]):not([data-ui-style=liquid]) :is(.compose-surface,.compose-surface:focus-within){
@@ -830,3 +835,8 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 @media(prefers-reduced-motion:reduce){
   .settings-page:not([hidden]),.add-pane:not([hidden]),.controls-pane:not([hidden]){animation:none!important;}
 }
+/* Day themes: the semantic inks above are tuned for dark panels; use readable inks on light surfaces. */
+body[data-theme-mode=day] :is(.err,.saverow .saveout[data-badge="1"],.saverow .saveout[data-bad="1"],.tool[data-status=error] .tool-status,.tool[data-status=blocked] .tool-status,#templateTxt[data-bad="1"],#mcpTokens[data-bad="1"],#vstatus[data-error=true],#agentModeBtn[data-mode=advanced],.ext-status[data-error="1"],.ext-meta[data-error="1"],.ext-card-actions .ext-danger,#pluginStatus[data-error="1"],#chat .tool-overview-detail[data-error=true],#chat .tool-exit-pill[data-ok=false],.model-fit[data-level="no"],.conv-menu button[data-action=delete],.project-remove:hover,.combine-action.remove,.combine-action.remove:hover){color:#8f2c24;}
+body[data-theme-mode=day] :is(#chat details.tool[data-status=error],#chat details.tool[data-status=blocked],#chat details.tool[data-status=interrupted])>summary::before{color:#8f2c24;}
+body[data-theme-mode=day] :is(#creatorNotice[data-custom="true"],#composerControls .context-memory-warning,.combine-missing,.combined-parts li.missing .combined-part-size,.model-fit[data-level="mixed"],.tool-approval-card .tool-approval-icon[data-kind=shell]){color:#76510f;}
+body[data-theme-mode=day] :is(.model-fit[data-level="gpu"],#chat .tool-exit-pill[data-ok=true]){color:#1e6438;}

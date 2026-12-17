@@ -165,7 +165,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
                     "web": {
                         "command": runtime_paths.command("webtools")[0],
                         "args": runtime_paths.command("webtools")[1:],
-                        "env": {"STRATA_AGENT_DATA": env_data},
+                        "env": {"STRATA_AGENT_DATA": env_data, "STRATA_PC_ACCESS_KEY": cls.pc_key},
                     },
                     "autobrowser": {
                         "command": runtime_paths.command("autobrowser")[0],
@@ -201,6 +201,9 @@ class McpSevenServerAuditTests(unittest.TestCase):
         if name.startswith(("pc__", "hf__")):
             payload["_pc_workspace"] = self.ticket
             payload["_pc_access_key"] = self.pc_key
+        elif name.startswith("web__"):
+            payload["pc_workspace"] = self.ticket
+            payload["pc_access_key"] = self.pc_key
         return self.hub.call(name, payload)
 
     def test_tool_exposure_and_small_model_schema_coercion(self):
@@ -622,8 +625,12 @@ class ServeAndAgentAuditTests(unittest.TestCase):
             "consola": [],
             "errores": [],
         }
-        with patch.object(render_check, "_navega", return_value=fake), patch.object(render_check._SESION, "vivo", return_value=True):
+        with patch.object(render_check, "_navega", return_value=fake) as navega, patch.object(render_check._SESION, "vivo", return_value=True):
             out = render_check.render("http://127.0.0.1/test.html", pintura=True, diagnostics=True, mantener=True)
+        navega.assert_called_once()
+        args, kwargs = navega.call_args
+        self.assertTrue(args[3], "pintura is passed to the browser pass")
+        self.assertTrue(kwargs.get("diagnostics"), "scene diagnostics are requested")
         self.assertEqual(out["pixeles_pintados"], 8)
         self.assertTrue(out["scene_diagnostics"]["available"])
 

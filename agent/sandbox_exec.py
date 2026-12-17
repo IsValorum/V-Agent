@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import stat
 import subprocess
 import tempfile
 import threading
@@ -21,18 +20,44 @@ _NO_WINDOW=getattr(subprocess,'CREATE_NO_WINDOW',0)
 
 def _scan(root):
     """Reject links and oversized trees rather than granting an unchecked project."""
-    pending=[Path(root)];seen=0
-    while pending:
-        directory=pending.pop()
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                seen+=1
-                if seen>50000:raise ValueError('Project is too large to verify for isolated execution (50,000 entries).')
-                info=entry.stat(follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0)&0x400:
-                    raise ValueError('Isolated execution requires a workspace without symbolic links or junctions: '+entry.path)
-                if entry.is_dir(follow_symlinks=False):pending.append(Path(entry.path))
-                elif os.stat(entry.path,follow_symlinks=False).st_nlink>1:raise ValueError('Isolated execution cannot use a workspace containing hard-linked files: '+entry.path)
+    from access_policy import unsafe_tree_entries
+    try:
+        unsafe = unsafe_tree_entries(root)
+    except ValueError:
+        raise ValueError('Project is too large to verify for isolated execution (50,000 entries).') from None
+    for path, reason in unsafe:
+        if reason == 'hardlink':
+            raise ValueError('Isolated execution cannot use a workspace containing hard-linked files: ' + path)
+        raise ValueError('Isolated execution requires a workspace without symbolic links or junctions: ' + path)
+
+
+def _cleanup_links(root):
+    """Remove links/hardlinks a command just created; return (removed, failures).
+
+    The isolated runner requires a link-free workspace before starting (see _scan).  A command can
+    still create one; leaving it there would let the host file tools follow it later, so the link
+    entries themselves are removed (their targets are never touched) and the command is reported as
+    failed by run().
+    """
+    from access_policy import unsafe_tree_entries
+    try:
+        unsafe = unsafe_tree_entries(root)
+    except (OSError, ValueError) as error:
+        return [], ['could not inspect the workspace: ' + str(error)[:200]]
+    removed, failures = [], []
+    for path, reason in unsafe:
+        try:
+            if reason == 'link':
+                try:
+                    os.unlink(path)
+                except OSError:
+                    os.rmdir(path)
+            else:
+                os.unlink(path)
+            removed.append(path)
+        except OSError as error:
+            failures.append(path + ': ' + str(error)[:160])
+    return removed, failures
 
 
 _RUNTIMES=None
@@ -107,39 +132,82 @@ def _hint(code,err):
     if code==3221225794 or 'no se reconoce' in text or 'not recognized' in text or 'acceso denegado' in text or 'access is denied' in text:
         tools=', '.join(runtimes()) or 'none'
         return ('\n[hint] Isolated mode runs CMD built-ins (echo, type, set, cd, mkdir, copy) plus: '+tools+
-                '. where, node, git and the drive root are unavailable here. List or read files with fs_list/fs_read; '
+                ', CMD and Windows PowerShell (shell="powershell"). where, node, git and the drive root are unavailable here. '
+                'List or read files with fs_list/fs_read; '
                 'do not guess other commands. Programs outside this list need the user to switch to Full PC access.')
     return ''
 
 
-def _config(root,script,timeout):
+def _config(root,script,timeout, *, allow_ui=False, extra_readonly=(), extra_env=None):
     windows=Path(os.environ.get('SystemRoot',r'C:\Windows')).resolve()
     executable=windows/'System32'/'cmd.exe'
     extra=list(runtimes().values())
+    try:
+        from core_lock import protected_places
+        # The isolated shell must not write V-Agent's own MCP files even when the workspace happens
+        # to contain them (a source checkout used as a project).  File entries are exact paths;
+        # whole folders (the installed program) are not denied to avoid starving the container.
+        denied=[str(path) for path,is_folder in protected_places() if not is_folder and Path(path).exists()]
+    except Exception:
+        denied=[]
     environment={'SystemRoot':str(windows),'WINDIR':str(windows),'PATH':';'.join([str(windows/'System32'),*extra]),
                  'TEMP':str(root),'TMP':str(root),'USERPROFILE':str(root),'LOCALAPPDATA':str(root),
                  'PYTHONIOENCODING':'utf-8','PYTHONDONTWRITEBYTECODE':'1',
                  # No colours, unbuffered and UTF-8 output, no pip prompts (see shell_hygiene).
                  'NO_COLOR':'1','FORCE_COLOR':'0','PY_COLORS':'0','TERM':'dumb','PYTHONUNBUFFERED':'1',
                  'PIP_NO_INPUT':'1','PIP_DISABLE_PIP_VERSION_CHECK':'1'}
-    return {'version':'0.8.0-alpha','containerId':'val-'+uuid.uuid4().hex,'containment':'processcontainer',
+    env=[f'{k}={v}' for k,v in environment.items()]
+    if extra_env:
+        env=[item for item in env if item.split('=',1)[0] not in extra_env]
+        env.extend(f'{k}={v}' for k,v in extra_env.items())
+    config={'version':'0.8.0-alpha','containerId':'val-'+uuid.uuid4().hex,'containment':'processcontainer',
       'lifecycle':{'destroyOnExit':True,'preservePolicy':False},
       'process':{'commandLine':subprocess.list2cmdline([str(executable),'/d','/c',script.name]),
-                 'cwd':str(root),'env':[f'{k}={v}' for k,v in environment.items()],'timeout':timeout*1000},
-      'filesystem':{'readwritePaths':[str(root)],'readonlyPaths':[str(windows),*extra],'deniedPaths':[]},
+                 'cwd':str(root),'env':env,'timeout':timeout*1000},
+      'filesystem':{'readwritePaths':[str(root)],'readonlyPaths':[str(windows),*extra],'deniedPaths':denied},
       'network':{'defaultPolicy':'block','allowLocalNetwork':False,'allowedHosts':[],'blockedHosts':[],'enforcementMode':'capabilities'},
       'processContainer':{'leastPrivilege':True,'capabilities':[]},'fallback':{'allowDaclMutation':False}}
+    if extra_readonly:config['filesystem']['readonlyPaths'].extend(str(path) for path in extra_readonly)
+    # Chromium needs Win32k for --headless=new; only the trusted renderer enables this.  Its
+    # filesystem grants are the MXC policy above (workspace read/write, no host network).
+    if allow_ui:config['ui']={'disable':False}
+    return config
 
 
-def _launch(root,command,timeout):
+def _powershell_script(command):
+    """The same UTF-8/exit-code wrapper as Full-PC PowerShell, suitable for a temporary .ps1."""
+    newline='\n'
+    return ("$ProgressPreference = 'SilentlyContinue'; "
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+            "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+            "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + newline +
+            "try { & {" + newline + command + newline + "}" + newline +
+            "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + newline +
+            "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
+
+
+def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_readonly=(), extra_env=None):
     root=Path(root).resolve()
-    fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix='.cmd',dir=root)
+    suffix='.ps1' if interpreter=='powershell' else '.cmd'
+    fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix=suffix,dir=root)
     try:
-        with os.fdopen(fd,'w',encoding='utf-8',newline='\r\n') as file:
-            # The same batch file as Full PC: loops typed as at the prompt (for %i) work, and the exit code is kept.
-            from shell_hygiene import batch_script
-            file.write(batch_script(command).replace('\r\n','\n'))
-        config=_config(root,Path(name),timeout)
+        if interpreter=='powershell':
+            with os.fdopen(fd,'w',encoding='utf-8-sig',newline='\r\n') as file:
+                file.write(_powershell_script(command).replace('\r\n','\n'))
+        else:
+            with os.fdopen(fd,'w',encoding='utf-8',newline='\r\n') as file:
+                # The same batch file as Full PC: loops typed as at the prompt (for %i) work, and the exit code is kept.
+                from shell_hygiene import batch_script
+                file.write(batch_script(command).replace('\r\n','\n'))
+        # Windows PowerShell needs Win32k during initialization (MXC reports DLL_INIT_FAILED without it).
+        # UI access is also what the isolated renderer uses; filesystem and network policy stay the same.
+        config=_config(root,Path(name),timeout,allow_ui=allow_ui or interpreter=='powershell',extra_readonly=extra_readonly,extra_env=extra_env)
+        if interpreter=='powershell':
+            windows=Path(os.environ.get('SystemRoot',r'C:\Windows')).resolve()
+            executable=windows/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+            config['process']['commandLine']=subprocess.list2cmdline([
+                str(executable),'-NoLogo','-NoProfile','-NonInteractive','-OutputFormat','Text',
+                '-ExecutionPolicy','Bypass','-File',name])
         payload=base64.b64encode(json.dumps(config,ensure_ascii=False).encode('utf-8')).decode('ascii')
         with tempfile.TemporaryFile() as stdout_file,tempfile.TemporaryFile() as stderr_file:
             proc=subprocess.Popen([str(_BINARY),'--config-base64',payload],stdin=subprocess.DEVNULL,
@@ -187,10 +255,11 @@ def status():
         return dict(_STATUS)
 
 
-def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None):
+def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
+        allow_ui=False,extra_readonly=(),extra_env=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
     if background:raise ValueError('Background jobs are not supported in isolated mode.')
-    if shell!='cmd':raise ValueError('Only CMD is available in isolated mode; PowerShell requires Full PC access.')
+    if shell not in ('cmd','powershell'):raise ValueError('shell must be cmd or powershell.')
     capability=status()
     if not capability['available']:raise RuntimeError('Isolated execution unavailable; command was not run. '+capability.get('reason',''))
     if hashlib.sha256(_BINARY.read_bytes()).hexdigest()!=_EXPECTED:raise RuntimeError('The isolated runtime changed; command was not run.')
@@ -199,9 +268,22 @@ def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None):
     _scan(root)
     import shell_hygiene
     effective_timeout=60 if timeout is None else int(timeout)
-    try:code,out,err=_launch(root,command,max(5,min(effective_timeout,300)))
+    try:
+        code,out,err=_launch(root,command,max(5,min(effective_timeout,300)),interpreter=shell,
+                             allow_ui=allow_ui,extra_readonly=extra_readonly,extra_env=extra_env)
     except TimeoutError as error:
+        _cleanup_links(root)
         raise TimeoutError(str(error)+shell_hygiene.failure_hint(command,'',timed_out=True,sandboxed=True)) from None
+    except Exception:
+        _cleanup_links(root)
+        raise
+    removed, failed = _cleanup_links(root)
+    if removed or failed:
+        detail = ('removed: ' + ', '.join(removed[:4])) if removed else ''
+        if failed:
+            detail += ('; ' if detail else '') + 'could not remove: ' + ', '.join(failed[:4])
+        raise RuntimeError('The isolated command created symbolic links or hard links in the workspace, '
+                           'which the Sandbox does not allow; ' + detail + '.')
     out,err=shell_hygiene.clean(out),shell_hygiene.clean(err)
     result=f'exit={code}\nshell={shell}\nisolation=Windows process container (preview); network blocked\n[stdout]\n'+(out.strip() or '(empty)')
     if err.strip():result+='\n[stderr]\n'+err.strip()
@@ -217,6 +299,6 @@ def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None):
             max_chars=int(options('pc').get('max_result_chars') or 8000)
         except Exception:
             max_chars=8000
-    result=shell_hygiene.fit_output(result,int(max_chars),save)+shell_hygiene.command_notes(command,'cmd')
+    result=shell_hygiene.fit_output(result,int(max_chars),save)+shell_hygiene.command_notes(command,shell)
     if code:raise RuntimeError(shell_hygiene.add_hint(result,_hint(code,err) or shell_hygiene.failure_hint(command,out+'\n'+err,sandboxed=True)))
     return result

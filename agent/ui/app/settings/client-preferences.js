@@ -4,7 +4,7 @@ async function restoreClientPreferences(){
     pcAccess=await requestJSON('/api/access');
     if((S.pcAccessMode==='full_pc'||S.pcAccessMode==='sandbox')&&pcAccess.mode!==S.pcAccessMode){
       pcAccess=await requestJSON('/api/access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:S.pcAccessMode})});
-      presupuestoFirmado='';
+      toolCostRequestKey='';
     }
   }catch{}
   S.agentProfile=uiPreferences.agent_profile||S.agentProfile||'balanced';if($('#agentProfile')){$('#agentProfile').value=S.agentProfile;$('#agentProfile').dispatchEvent(new Event('val-profile-restored'));}syncAgentModeSeat();
@@ -12,6 +12,7 @@ async function restoreClientPreferences(){
   if(!['ask','auto','run'].includes(S.permissionMode)){S.permissionMode='ask';saveSettings();}
   syncFunctionControls();if(typeof syncAccessControls==='function')syncAccessControls();
   if(typeof pollMCP==='function')pollMCP();
+  window.VALPalette?.resetBootBaseline?.();
   applyDecoration(uiPreferences.decoration);
   window.VALSystemPrompts?.syncFromPreferences?.(uiPreferences);
   const duration=uiPreferences.animation_ms??620;window.VALMotion?.setDuration(duration);$('#animationSpeed').value=duration;$('#animationSpeedValue').textContent=duration+' ms';
@@ -20,7 +21,7 @@ async function restoreClientPreferences(){
   const selectors=['#thinkingMenu','#permissionMenu','#searchToggle','#mobileMenu','.top-actions','#drawer','#composerControls','#composerAddMenu','#queuedMessage','#helpCard','#addModelDialog','#projectDialog','#viewer .dlg-head','#editMessageDialog','#engineCard','#gear','#newchat','.side-head','.sidebar-local','#sidebarExtras','#sidebarResizer','#sidebarReopen','#sidebar .sidebar-chrome','#convSearch','#projectsNav','.composer-foot','#agentModeBtn','#agentModeMenu','#agentModeSegments','#convMenu','#projectMenu','#updateStack','#browserDock','#consoleWindow','#toolsWindow','#engineOptionsWindow','#engineConfigWindow','#transferWindow','#viewer','#vframe','#scopeBtn','#responseBtn','#modelBtn','#mcpBtn','#ctxBtn','#input','#attach','#projectBtn','#send','#themeBtn','#followBtn','.help-trigger','#chatActions','#attachments','#st-ram-meter','#st-vram-meter','#preparationProgress','#modelPreparation','#browserTabs','#browserNewTab','#browserDockFullscreen','#browserDockClose','#browserBack','#browserUrl','#browserBookmark','#browserListClose','#toast','#dismissToast','#editMessageInput','.welcome','.history-empty','#toastText'];
   for(const selector of selectors)document.querySelectorAll(selector).forEach(el=>window.VALI18n.observe(el));
   translateRegionLabels();
-  window.VALI18n.onChange(()=>{document.querySelectorAll('.welcome,.history-empty').forEach(el=>window.VALI18n.observe(el));syncComposerLabels();syncPreparationView();syncContextMeter();if(lastToolBudget)pintarPresupuesto(lastToolBudget);if(!currentId&&!temporaryChat)$('#chatTitle').textContent=uiText('Nuevo chat');if(!loadedModel&&$('#loadedTxt'))$('#loadedTxt').textContent=uiText(modelStateKnown?'Ninguno':'Comprobando…');for(const el of document.querySelectorAll('[data-ui-label]'))el.textContent=uiText(el.dataset.uiLabel);translateRegionLabels();window.refreshChatTranslations?.();window.refreshModelPanelTranslations?.();window.refreshLoadSettingsTranslations?.();window.VALI18n.refresh();});
+  window.VALI18n.onChange(()=>{document.querySelectorAll('.welcome,.history-empty').forEach(el=>window.VALI18n.observe(el));syncComposerLabels();syncPreparationView();syncContextMeter();if(lastToolCost)pintarToolCost(lastToolCost);if(!currentId&&!temporaryChat)$('#chatTitle').textContent=uiText('Nuevo chat');if(!loadedModel&&$('#loadedTxt'))$('#loadedTxt').textContent=uiText(modelStateKnown?'Ninguno':'Comprobando…');for(const el of document.querySelectorAll('[data-ui-label]'))el.textContent=uiText(el.dataset.uiLabel);translateRegionLabels();window.refreshChatTranslations?.();window.refreshModelPanelTranslations?.();window.refreshLoadSettingsTranslations?.();window.VALI18n.refresh();});
   syncSettingsSummary();window.VALI18n.refresh();
 }
 

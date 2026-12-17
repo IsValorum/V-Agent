@@ -16,7 +16,8 @@ app/                the program — one shared scope, assembled in the order lis
   models/           model selection and loading, engines and their updates, the Models window
   settings/         the settings window, client preferences, palettes
   agent/            agent modes, thinking/access menus, approvals, tools and plugins
-standalone/         scripts loaded on their own: i18n.js (translations), motion.js, mcp.js
+standalone/         scripts loaded on their own: i18n.js (translations), motion-engine.js (the vendored
+                    Motion runtime), motion.js (motion policy), mcp.js
 locales.json        every visible text in all 14 interface languages (Spanish is the source)
 dist/               BUILT by scripts/build-ui.py — not in git, never edit
 ```
@@ -63,6 +64,12 @@ separate `<script>` files, and why the include order in `v-agent.html` matters m
 1. Edit the files here.
 2. Run `python scripts/build-ui.py` (it also checks that every text has all its translations).
 3. Reload `http://127.0.0.1:19381` if you run the core from source, or rebuild the desktop app.
+
+`standalone/motion-engine.js` is a generated browser subset of Motion 15.0.3
+(`animate` and `stagger`, MIT). It is bundled locally on purpose: no request leaves the machine at
+runtime. The hand-written policy and helpers live in `standalone/motion.js`; regenerate the engine
+with esbuild from `motion@15.0.3` if it is ever updated, and keep its licence header and
+`eslint-disable no-sparse-arrays` comment.
 
 Tests read interface files by name through `tests/ui_sources.py` (`ui_source('composer.js')`,
 `ui_stylesheet('panels.css')`), so moving a file between folders does not break them.

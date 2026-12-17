@@ -452,9 +452,14 @@ class Console:
             if os.sep in norm:
                 head, needle = norm.rsplit(os.sep, 1)
                 dir_prefix = token[:len(token) - len(needle)]
-                parent_dir = head if os.path.isabs(head) else os.path.join(base_cwd, head)
                 if not head and token.startswith(('\\', '/')):
                     parent_dir = os.path.splitdrive(base_cwd)[0] + os.sep
+                elif re.fullmatch(r'[A-Za-z]:', head):
+                    # "C:\..." is absolute; on Windows os.path.isabs("C:") is false (it means
+                    # "relative to the current folder of drive C"), which sent completion elsewhere.
+                    parent_dir = head + os.sep
+                else:
+                    parent_dir = head if os.path.isabs(head) else os.path.join(base_cwd, head)
             else:
                 parent_dir = base_cwd
                 needle = norm

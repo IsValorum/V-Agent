@@ -31,8 +31,14 @@ def project_file(project_root):
     if not project_root:
         return None
     try:
-        candidate = Path(project_root) / FILENAME
-        return candidate if candidate.is_file() else None
+        root = Path(project_root).resolve()
+        candidate = root / FILENAME
+        # A project can be someone else's repository: an AGENTS.md symlink may not lead the
+        # instructions outside the project the user selected. Links to another project file are fine.
+        resolved = candidate.resolve()
+        if resolved != root and root not in resolved.parents:
+            return None
+        return resolved if resolved.is_file() else None
     except OSError:
         return None
 

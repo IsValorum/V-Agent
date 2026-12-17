@@ -85,6 +85,7 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                                       env=env, creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertFalse((root / 'installed').exists())
             helper.wait(timeout=25)
+            self.assertEqual(helper.returncode, 0)
             for process in sleepers:
                 process.wait(timeout=5)
             for _ in range(50):
@@ -92,6 +93,7 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                     break
                 time.sleep(.1)
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
+            self.assertIn('Installed 9.0.0', log)
             self.assertTrue((root / 'installed').exists(), log)
             self.assertEqual((root / 'installed').read_text(), '/S /UPDATE')
             self.assertTrue((root / 'started').exists(), log)
@@ -134,6 +136,7 @@ class UpdateHelperWindowsTests(unittest.TestCase):
             helper = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                                       env=env, creationflags=subprocess.CREATE_NO_WINDOW)
             helper.wait(timeout=25)
+            self.assertEqual(helper.returncode, 0)
             for process in sleepers:
                 process.wait(timeout=5)
             for _ in range(50):
@@ -141,6 +144,7 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                     break
                 time.sleep(.1)
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
+            self.assertIn('Installed 9.0.0', log)
             self.assertTrue((root / 'installed').exists(), log)
             self.assertTrue((root / 'started').exists(), log)
 
@@ -168,8 +172,9 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                 "try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($message, 'V-Agent', 'OK', 'Error') | Out-Null } catch {}", '')
             encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
             try:
-                subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                               env=env, creationflags=subprocess.CREATE_NO_WINDOW, timeout=60)
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                                        env=env, creationflags=subprocess.CREATE_NO_WINDOW, timeout=60)
+                self.assertEqual(result.returncode, 0)
                 self.assertIsNotNone(orphan.wait(timeout=10))
             finally:
                 if orphan.poll() is None:
@@ -180,4 +185,5 @@ class UpdateHelperWindowsTests(unittest.TestCase):
                 time.sleep(.1)
             log = (root / 'update.log').read_text() if (root / 'update.log').exists() else 'No update log.'
             self.assertIn('Stopping v-agent-core', log)
+            self.assertIn('Installed 9.0.0', log)
             self.assertTrue((root / 'installed').exists(), log)

@@ -17,6 +17,10 @@ if str(_AGENT_DIR) not in sys.path:
 
 import requests
 import trafilatura
+import urllib3
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from requests.adapters import HTTPAdapter
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from mcp_options import options
@@ -36,17 +40,52 @@ _REAL_SESSION = requests.Session
 _http_local = threading.local()
 
 
+class _PublicHTTPConnection(HTTPConnection):
+    """Refuse a socket whose actual peer is private/loopback, even after DNS rebinding."""
+    def _new_conn(self):
+        sock = super()._new_conn()
+        try:
+            peer = ipaddress.ip_address(sock.getpeername()[0].split('%', 1)[0])
+            public = peer.is_global
+        except (OSError, ValueError):
+            public = False
+        if not public:
+            sock.close()
+            raise urllib3.exceptions.NewConnectionError(self, 'connection to a non-public address is not allowed')
+        return sock
+
+
+class _PublicHTTPSConnection(_PublicHTTPConnection, HTTPSConnection):
+    pass
+
+
+class _PublicHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _PublicHTTPConnection
+
+
+class _PublicHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _PublicHTTPSConnection
+
+
+class _PublicHTTPAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {'http': _PublicHTTPConnectionPool,
+                                                   'https': _PublicHTTPSConnectionPool}
+
+
 def _http_session():
     if requests.Session is not _REAL_SESSION:
         session = requests.Session()
+        session.trust_env = False
         if hasattr(session, 'headers') and hasattr(session.headers, 'update'):
             session.headers.update(BROWSER_HEADERS)
         return session
     session = getattr(_http_local, 'session', None)
     if session is None:
-        from requests.adapters import HTTPAdapter
         session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        session.trust_env = False
+        adapter = _PublicHTTPAdapter(pool_connections=16, pool_maxsize=16)
         session.mount('http://', adapter)
         session.mount('https://', adapter)
         session.headers.update(BROWSER_HEADERS)
@@ -206,7 +245,7 @@ def read_public_page(url, find_in_page=None):
 def web_search(query: str | None = None, url: str | None = None,
                find_in_page: str | None = None, offset: int = 0,
                page_id: str | None = None) -> str:
-    """Search titles, links and snippets using the user's configured search settings. Use search__web_visit (if enabled) to read URLs."""
+    """Search the web with the configured provider. Use this first for a web search request. Returns a JSON list with title, link and snippet for each result; use search__web_visit (if enabled) to read chosen URLs."""
     if url:
         return web_visit(url, find_in_page, offset, page_id)
     if not isinstance(query, str) or not query.strip():

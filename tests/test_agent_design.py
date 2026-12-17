@@ -28,9 +28,16 @@ class AgentDesignTests(unittest.TestCase):
   result=compact_tools([tool])[0]['function']
   self.assertIn('24-31',result['parameters']['properties']['ancla']['description'])
   self.assertIn('selected text',result['description'])
-  from tool_budget import _sin_ruido,SHORT_DESCRIPTIONS
-  self.assertIn('description',_sin_ruido(result['parameters'])['properties']['ancla'])
-  self.assertIn('appear once',SHORT_DESCRIPTIONS['pc__fs_edit'])
+  self.assertIn('appear once',compact_tools([{'function':{'name':'pc__fs_edit','description':DESCRIPTIONS['pc__fs_edit'],'parameters':{'type':'object','properties':{}}}}])[0]['function']['description'])
+ def test_compact_tool_json_keeps_exactly_the_same_content(self):
+  from serve.frontend import ChatTemplate
+  template=ChatTemplate(Path('serve/chat_template.jinja'))
+  tool={'type':'function','function':{'name':'demo','description':'Same text, same fields.','parameters':{'type':'object','properties':{'path':{'type':'string'}}}}}
+  rendered=template.render([{'role':'system','content':'sys'},{'role':'user','content':'hi'}],tools=[tool],add_generation_prompt=True,strata_native_tools=True,no_date=True,enable_thinking=False)
+  self.assertIn('{"type":"function","function":{"name":"demo","description":"Same text, same fields."',rendered)
+  self.assertNotIn('{"type": "function", "function": {"name": "demo"',rendered)
+  tojson=template.template.environment.filters['tojson']
+  self.assertEqual(json.loads(tojson(tool)),tool)
  def test_verification_never_claims_task_success(self):
   cases=[({'checked':True,'ok':True},'syntax','passed'),({'checked':False,'ok':None},'syntax','not_run'),({'executed':False},'project','not_run'),({'executed':True,'exit_code':0},'project','passed'),({'executed':True,'exit_code':None,'timed_out':True},'project','inconclusive'),({'ok':True},'runtime','passed'),({'error':'timeout'},'runtime','inconclusive')]
   for report,kind,status in cases:

@@ -124,7 +124,8 @@
   #composerBox { flex-shrink:0;  } .compose-inner {  margin:auto; } .compose-surface { border:1px solid color-mix(in srgb,var(--text) 18%,var(--panel));    }
 
   #input { display:block; background:none; width:100%; resize:none; border:0; outline:0;   max-height:190px; line-height:1.6;  box-shadow:none; }
-  #input::placeholder { color:var(--muted); opacity:.8; } .composer-tools { display:flex;    }
+  #input::placeholder { color:var(--muted); opacity:.8; }
+  #input:focus-visible { outline:0; } .composer-tools { display:flex;    }
   .composer-tools .icon-btn { color:var(--muted); } .composer-tools .divider { height:16px; width:1px; background:var(--border); margin:0 4px; }
   .composer-tools select { font-size:11px; background:transparent; border:0; border-radius:5px; padding:5px; color:var(--muted); max-width:240px; min-width:0; }
   select option { background:var(--panel); color:var(--text); } #model { flex-shrink:1; } #effort { width:100px; }
@@ -151,14 +152,18 @@
   #scrim { position:fixed; inset:0; z-index:50;   } #sidebarScrim { display:none; }
   dialog { color:var(--text); background:var(--panel); padding:0; border:1px solid var(--border); border-radius:16px; width:min(940px,94vw); max-height:90dvh; }
   dialog::backdrop { background:#0008; backdrop-filter:blur(5px); } .dlg-head { display:flex; gap:8px; align-items:center; border-bottom:1px solid var(--border); padding:14px 18px; } .dlg-head .t { flex:1; font-size:13px; font-weight:600; } .dlg-head button { font-size:11px; }
+  @keyframes valBackdropIn { from { opacity:0; } to { opacity:1; } }
+  dialog[open]::backdrop { animation:valBackdropIn calc(var(--motion-duration,620ms) * .28) ease-out; }
+  @media(prefers-reduced-motion:reduce) { dialog[open]::backdrop { animation:none!important; } }
   .dlg-body { padding:22px; } #ctxdlg { max-width:520px; } #ctxApply { background:var(--accent); color:var(--accent-ink); border:0; font-weight:600; font-size:12px; } #ctxStatus { display:block; }
   #vcode { margin:0; padding:20px; overflow:auto;  font:12px/1.8 Consolas,monospace; } #vframe { width:100%;  border:0; background:#fff; display:none; } .ctx-quick { display:flex; gap:6px; flex-wrap:wrap; margin:15px 0; } .ctx-quick button { font-size:11px; }
-  #toast { position:fixed; inset-inline-start:50%; bottom:24px; transform:translateX(-50%); background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:10px; font-size:12px;  z-index:100; max-width:min(540px,90vw); }
+  #toast { position:fixed; inset-inline-start:50%; bottom:24px; transform:translateX(var(--toast-shift,-50%)); background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:10px; font-size:12px;  z-index:100; max-width:min(540px,90vw); }
+  [dir=rtl] #toast { --toast-shift:50%; }
   * { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--text) 15%,var(--panel)) transparent; }
   @media(min-width:1600px) { #sidebar { width:280px; flex-basis:280px; padding:28px 20px 18px; } }
   @media(max-width:1100px) { #sidebar { width:226px; flex-basis:226px; padding-inline:12px; } .topbar { padding-inline:24px; } #chat { padding-inline:25px; } .connection { margin-inline-end:5px; }   }
-  @media(max-width:760px) { #sidebar { position:fixed; inset:0 auto 0 0;  transform:translateX(-100%); transition:transform .2s; visibility:hidden; } body.sidebar-open #sidebar { transform:translateX(0); visibility:visible; } body.sidebar-open #sidebarScrim { display:block; position:fixed; inset:0; background:#0006; z-index:35; }
-    #mobileMenu { display:inline-flex; } .topbar {  padding:0 13px; gap:6px; } .breadcrumb>span:first-child,.breadcrumb>svg { display:none; } .breadcrumb { font-size:12px; } #chatTitle { max-width:42vw; } .connection { display:none; }
+  @media(max-width:760px) { #sidebar { position:fixed; inset-block:0; inset-inline-start:0;  transform:translateX(-100%); transition:transform .2s; visibility:hidden; } body.sidebar-open #sidebar { transform:translateX(0); visibility:visible; } [dir=rtl] #sidebar { transform:translateX(100%); } [dir=rtl] body.sidebar-open #sidebar { transform:translateX(0); } body.sidebar-open #sidebarScrim { display:block; position:fixed; inset:0; background:#0006; z-index:35; }
+    #mobileMenu { display:inline-flex; } .topbar {  padding:0 13px; gap:6px; } .breadcrumb>svg { display:none; } .breadcrumb { font-size:12px; } #chatTitle { max-width:42vw; } .connection { display:none; }
       .welcome h2 { letter-spacing:-1px; font-size:31px; }  .welcome>p { font-size:12px; }
       #model {  font-size:10px; } #effort {  font-size:10px; } .composer-tools .divider { margin:0 2px; } .composer-foot { flex-wrap:wrap; padding-block:7px; row-gap:4px; } .composer-foot { font-size:9px;  } #modeNote { display:none; }
      .msg .bubble { font-size:13px; } .user .bubble { max-width:95%; } }

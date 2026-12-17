@@ -1,0 +1,27 @@
+// While a reply is streaming, Send queues the typed prompt; Send with an empty composer still stops it.
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict'), path = require('node:path');
+const root = path.join(__dirname, '..');
+const composer = fs.readFileSync(path.join(root, 'agent/ui/app/chat/composer.js'), 'utf8');
+const events = fs.readFileSync(path.join(root, 'agent/ui/app/core/events.js'), 'utf8');
+assert(events.includes('bind("send", "click", ()=>!busy?sendMsg():$("#input").value.trim()?queueFollowUp():stopGeneration());'));
+assert(events.includes('bind("input", "input", ()=>{if(typeof syncSendButton===\'function\')syncSendButton();});'));
+assert(composer.includes("const queue=!!(busy&&$('#input').value.trim());"));
+const start = composer.indexOf("const SEND_ICON"), end = composer.indexOf('function updateControls()', start);
+assert(start >= 0 && end > start);
+const send = {dataset: {}, innerHTML: '', setAttribute(k, v) { this[k] = v; }};
+const input = {value: ''};
+const context = {busy: false, '$'(id) { return id === '#send' ? send : input; }, uiText: s => s};
+vm.createContext(context);
+vm.runInContext(composer.slice(start, end), context);
+context.busy = true; input.value = 'otro prompt';
+context.syncSendButton();
+assert.equal(send.dataset.action, 'queue');
+assert.equal(send['aria-label'], 'Enviar mensaje');
+input.value = '';
+context.syncSendButton();
+assert.equal(send.dataset.action, 'stop');
+assert.equal(send['aria-label'], 'Detener respuesta');
+context.busy = false;
+context.syncSendButton();
+assert.equal(send.dataset.action, 'send');
+console.log('Send while generating: queue with text, stop while empty, send when idle.');

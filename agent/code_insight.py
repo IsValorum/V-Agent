@@ -27,6 +27,74 @@ _LINE_PREFIX = re.compile(r'^line (\d+)\b')
 _LOCAL_IGNORES = {'__all__', '__doc__', '__name__', '__file__', '__package__', '__spec__', '__loader__', '__cached__'}
 
 
+def _checker_env():
+    """Checker subprocesses do not need the worker's PC access key (or any inherited key)."""
+    return {name: value for name, value in os.environ.items() if name != 'STRATA_PC_ACCESS_KEY'}
+
+
+def _within(target, root):
+    """True when target (after resolving links) is inside root; no restriction when root is None."""
+    if root is None:
+        return True
+    try:
+        Path(target).resolve().relative_to(root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _confined_root(path, full_access=False, root=None):
+    """The chat workspace or registered project that contains `path` (or its own folder when none is known).
+
+    A page in a chat can reference relative files outside it; linked scripts are read and parsed,
+    so those paths must stay inside the known workspace.  With Full-PC access the caller passes
+    full_access and references outside the known roots are checked too.
+    """
+    if full_access:
+        return None
+    if root is not None:
+        try:
+            Path(path).resolve()
+            return Path(root).resolve()
+        except Exception:
+            return Path(path).parent
+    try:
+        from runtime_paths import DATA_ROOT
+        from projects import PROJECTS
+        target = Path(path).resolve()
+    except Exception:
+        return Path(path).parent
+    for folder in ('conversations', 'conversaciones'):
+        workspaces = (Path(DATA_ROOT) / 'workspaces' / folder).resolve()
+        try:
+            relative = target.relative_to(workspaces)
+            if relative.parts:
+                return workspaces / relative.parts[0]
+        except (OSError, ValueError):
+            pass
+    found = None
+    try:
+        projects = PROJECTS.snapshot(None).get('projects', [])
+    except Exception:
+        projects = []
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        raw = str(project.get('path') or '').strip()
+        if not raw:
+            continue
+        try:
+            root = Path(raw).resolve()
+        except OSError:
+            continue
+        if target == root or root in target.parents:
+            if found is None or len(root.parts) > len(found.parts):
+                found = root
+    # A path outside every known workspace/project still gets a safe Sandbox boundary: its own
+    # folder.  Returning None here would let such a page read references to arbitrary local files.
+    return found or target.parent
+
+
 def _snippet(text, line, column=None):
     """The failing source line (and a ^ caret when column is known), matching verify._snippet."""
     lines = text.splitlines()
@@ -54,7 +122,7 @@ _PY_ERRORS = {
 }
 
 
-def python(text, path):
+def python(text, path, full_access=False, root=None):
     """pyflakes + missing modules. The text already compiled."""
     errors, warnings = [], []
     try:
@@ -69,12 +137,12 @@ def python(text, path):
             (errors if type(message).__name__ in _PY_ERRORS else warnings).append(line)
     except ImportError:
         warnings.append('Static analysis (pyflakes) is not available; only syntax was checked.')
-    missing = missing_modules(tree, path)
+    missing = missing_modules(tree, path, full_access=full_access, root=root)
     for name, line in missing:
         warnings.append('line %d: module %r is not in the standard library, not a file of the project and not '
                         'installed in the Python on this PC (pip install %s), so this import would fail.'
                         % (line, name, name))
-    errors.extend(_missing_local_symbols(tree, path))
+    errors.extend(_missing_local_symbols(tree, path, full_access=full_access, root=root))
     return errors[:MAX_LINES], warnings[:MAX_LINES]
 
 
@@ -97,7 +165,7 @@ def _user_python():
     return None
 
 
-def missing_modules(tree, path):
+def missing_modules(tree, path, full_access=False, root=None):
     """[(module, line)] of absolute imports that cannot be found. Empty when it cannot be decided."""
     wanted = {}
     for node in ast.walk(tree):
@@ -109,6 +177,9 @@ def missing_modules(tree, path):
     stdlib = set(getattr(sys, 'stdlib_module_names', ())) | {'__future__'}
     folder = Path(path).resolve().parent if path else None
     roots = [folder, *list(folder.parents)[:3]] if folder else []
+    confined = _confined_root(path, full_access, root) if path else None
+    if confined is not None:
+        roots = [root for root in roots if _within(root, confined)]
 
     def local(name):
         return any((root / (name + '.py')).is_file() or (root / name).is_dir() or (root / (name + '.pyd')).is_file()
@@ -116,7 +187,15 @@ def missing_modules(tree, path):
     candidates = {name: line for name, line in wanted.items() if name not in stdlib and not local(name)}
     if not candidates:
         return []
-    exe = _project_python(roots) or _user_python()
+    exe = (_project_python(roots) if full_access else None) or _user_python()
+    if exe and not full_access:
+        # A project interpreter must not run in Sandbox even when PATH happens to point at it.
+        try:
+            exe_path = Path(exe).resolve()
+            if (confined is not None and _within(exe_path, confined)) or any(_within(exe_path, root) for root in roots):
+                exe = None
+        except OSError:
+            pass
     if not exe:
         return []
     probe = ('import importlib.util,sys\n'
@@ -129,6 +208,7 @@ def missing_modules(tree, path):
     try:
         result = subprocess.run([exe, '-I', '-c', probe, *sorted(candidates)], capture_output=True, text=True,
                                 encoding='utf-8', errors='replace', timeout=20,
+                                env=_checker_env(),
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -225,12 +305,15 @@ def _walk_module_scope(stmts, bound):
     return True
 
 
-def _missing_local_symbols(tree, path):
+def _missing_local_symbols(tree, path, full_access=False, root=None):
     """Check `from <local_module> import <name>` against statically defined symbols in that local file."""
     if not path:
         return []
     folder = Path(path).resolve().parent
     roots = [folder, *list(folder.parents)[:3]]
+    confined = _confined_root(path, full_access, root)
+    if confined is not None:
+        roots = [root for root in roots if _within(root, confined)]
     stdlib = set(getattr(sys, 'stdlib_module_names', ())) | {'__future__'}
     cache = {}
     errors = []
@@ -241,12 +324,14 @@ def _missing_local_symbols(tree, path):
             base = folder
             for _ in range(node.level - 1):
                 base = base.parent
+            if not _within(base, confined):
+                continue
             for alias in node.names:
                 sub_ok = (base / (alias.name + '.py')).is_file() or (base / alias.name).is_dir()
                 if sub_ok:
                     continue
                 init_py = base / '__init__.py'
-                if not init_py.is_file():
+                if not init_py.is_file() or not _within(init_py, confined):
                     continue
                 info = cache.get(init_py)
                 if info is None:
@@ -256,7 +341,7 @@ def _missing_local_symbols(tree, path):
                     errors.append(_format_missing_import(node.lineno, alias.name, init_py, folder, info))
             continue
         target_py, pkg_dir = _resolve_local_module(folder, roots, node.level, node.module, stdlib)
-        if target_py is None or target_py.resolve() == Path(path).resolve():
+        if target_py is None or not _within(target_py, confined) or target_py.resolve() == Path(path).resolve():
             continue
         info = cache.get(target_py)
         if info is None and target_py not in cache:
@@ -342,9 +427,9 @@ def _id_lookups(code):
         set(re.findall(r'querySelector(?:All)?\(\s*[\'"]#([A-Za-z_][\w-]*)[\'"]\s*\)', code))
 
 
-def _check_linked_js(script_text, target, is_module):
+def _check_linked_js(script_text, target, is_module, full_access=False, root=None):
     """Run static syntax + import checks on a local <script src> file; return [(line_num, message)]."""
-    js_errors, _ = javascript(script_text, str(target))
+    js_errors, _ = javascript(script_text, str(target), full_access=full_access, root=root)
     out = []
     node = shutil.which('node')
     if node:
@@ -352,7 +437,7 @@ def _check_linked_js(script_text, target, is_module):
         stdin_text = script_text if '--input-type=module' in cmd else None
         try:
             res = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, encoding='utf-8',
-                                 errors='replace', timeout=10,
+                                 errors='replace', timeout=10, env=_checker_env(),
                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if res.returncode != 0:
                 raw = (res.stderr or '').splitlines()
@@ -373,7 +458,7 @@ def _check_linked_js(script_text, target, is_module):
     return out
 
 
-def html(text, path, scripts):
+def html(text, path, scripts, full_access=False, root=None):
     """Missing local files, broken linked JS files, duplicate ids and id lookups with no element."""
     errors, warnings = [], []
     page = _Page()
@@ -383,12 +468,13 @@ def html(text, path, scripts):
     except Exception:
         return errors, warnings
     base = Path(path).resolve().parent if path and Path(path).resolve().parent.is_dir() else None
+    confined = _confined_root(path, full_access, root) if path else None
     code = '\n'.join(scripts)
     checked_scripts = set()
     if base is not None:
         for tag, attribute, value, line in page.refs:
             target = _local_target(value, base)
-            if target is None:
+            if target is None or not _within(target, confined):
                 continue
             if not target.exists():
                 message = ('line %d: <%s %s="%s"> points to a file that does not exist (%s next to the page)%s'
@@ -406,7 +492,7 @@ def html(text, path, scripts):
                     checked_scripts.add(key)
                     script_path = (str(target.resolve()) if (path and Path(path).is_absolute())
                                    else Path(os.path.normpath(str(Path(path).parent / value))).as_posix() if path else value)
-                    for js_line, js_detail in _check_linked_js(ext_text, target, is_module):
+                    for js_line, js_detail in _check_linked_js(ext_text, target, is_module, full_access=full_access, root=root):
                         read_start, read_end = max(1, js_line - 6), js_line + 12
                         errors.append(
                             'line %d: linked script "%s" failed (%s): %s\n'
@@ -432,14 +518,15 @@ def html(text, path, scripts):
     return errors[:MAX_LINES], warnings[:MAX_LINES]
 
 
-def css(text, path):
+def css(text, path, full_access=False, root=None):
     warnings = []
     base = Path(path).resolve().parent if path and Path(path).resolve().parent.is_dir() else None
+    confined = _confined_root(path, full_access, root) if path else None
     if base is None:
         return [], []
     for match in re.finditer(r'url\(\s*([\'"]?)([^\'")]+)\1\s*\)', text):
         target = _local_target(match.group(2), base)
-        if target is not None and not target.exists():
+        if target is not None and _within(target, confined) and not target.exists():
             line = text.count('\n', 0, match.start()) + 1
             warnings.append('line %d: url(%s) points to a file that does not exist' % (line, match.group(2)))
     return [], warnings[:MAX_LINES]
@@ -449,20 +536,25 @@ _IMPORT = re.compile(r'''(?:\bimport\s*(?:[\w*{}\s,$]+\s*from\s*)?|\bexport\s+[\
 _REQUIRE = re.compile(r'''\brequire\(\s*['"](\.{1,2}/[^'"\s]+)['"]\s*\)''')
 
 
-def javascript(text, path):
+def javascript(text, path, full_access=False, root=None):
     """Relative imports that point nowhere. ES modules need the exact file name; require() tries the usual ones."""
     errors, warnings = [], []
     base = Path(path).resolve().parent if path and Path(path).resolve().parent.is_dir() else None
+    confined = _confined_root(path, full_access, root) if path else None
     if base is None:
         return errors, warnings
     for match in _IMPORT.finditer(text):
         target = base / match.group(1)
+        if not _within(target, confined):
+            continue
         if not target.is_file():
             line = text.count('\n', 0, match.start()) + 1
             errors.append('line %d: imports "%s", which does not exist as a file (ES modules need the exact file name, '
                           'including .js)%s' % (line, match.group(1), _snippet(text, line)))
     for match in _REQUIRE.finditer(text):
         target = base / match.group(1)
+        if not _within(target, confined):
+            continue
         options = [target, Path(str(target) + '.js'), Path(str(target) + '.json'), Path(str(target) + '.cjs'),
                    target / 'index.js']
         if not any(option.is_file() for option in options):

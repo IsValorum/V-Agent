@@ -49,6 +49,8 @@ def _skip(path):
 
 
 def _value(field):
+    if not isinstance(field, dict):
+        return None
     value = field.get('value')
     if isinstance(value, dict) and 'checked' in value:
         return value.get('value') if value.get('checked') else None
@@ -57,9 +59,11 @@ def _value(field):
 
 # ---------------------------------------------------------------- LM Studio
 def lmstudio_root():
-    settings = _json(LMSTUDIO / 'settings.json') or {}
+    settings = _json(LMSTUDIO / 'settings.json')
+    if not isinstance(settings, dict):
+        settings = {}
     folder = settings.get('downloadsFolder')
-    return Path(folder) if folder else LMSTUDIO / 'models'
+    return Path(folder) if isinstance(folder, str) and folder else LMSTUDIO / 'models'
 
 
 def _lm_config_path(root, gguf):
@@ -68,8 +72,15 @@ def _lm_config_path(root, gguf):
 
 
 def _lm_settings(config):
+    if not isinstance(config, dict):
+        return {}
     out, sampling = {}, {}
-    fields = [*(config.get('operation') or {}).get('fields', []), *(config.get('load') or {}).get('fields', [])]
+    fields = []
+    for section in ('operation', 'load'):
+        block = config.get(section)
+        items = block.get('fields') if isinstance(block, dict) else None
+        if isinstance(items, list):
+            fields.extend(item for item in items if isinstance(item, dict))
     names = {'llm.prediction.temperature': 'temperature', 'llm.prediction.topPSampling': 'top_p',
              'llm.prediction.topKSampling': 'top_k', 'llm.prediction.minPSampling': 'min_p',
              'llm.prediction.repeatPenalty': 'repetition_penalty', 'llm.prediction.presencePenalty': 'presence_penalty',
@@ -85,7 +96,8 @@ def _lm_settings(config):
         elif key == 'llm.load.llama.kCacheQuantizationType' and isinstance(value, str):
             out['kv'] = KV_FROM.get(value.lower())
         elif key == 'llm.prediction.promptTemplate' and isinstance(value, dict):
-            template = ((value.get('jinjaPromptTemplate') or {}).get('template') or '') if value.get('type') == 'jinja' else ''
+            jinja = value.get('jinjaPromptTemplate')
+            template = ((jinja.get('template') or '') if isinstance(jinja, dict) else '') if value.get('type') == 'jinja' else ''
             if template.strip():
                 out['template'] = template
         elif key == 'llm.prediction.systemPrompt' and isinstance(value, str) and value.strip():
@@ -122,7 +134,19 @@ def export_lmstudio(path, settings):
     except ValueError:
         raise ValueError('LM Studio solo ve los modelos que están dentro de su carpeta (%s).' % root) from None
     target = _lm_config_path(root, gguf)
-    config = _json(target) or {'preset': '', 'operation': {'fields': []}, 'load': {'fields': []}}
+    config = _json(target)
+    if config is None:
+        config = {'preset': '', 'operation': {'fields': []}, 'load': {'fields': []}}
+    if not isinstance(config, dict):
+        raise ValueError('La configuración de LM Studio no tiene el formato esperado.')
+    for section in ('operation', 'load'):
+        block = config.get(section)
+        if not isinstance(block, dict):
+            block = {}; config[section] = block
+        fields = block.get('fields')
+        if not isinstance(fields, list):
+            fields = []; block['fields'] = fields
+        block['fields'] = [field for field in fields if isinstance(field, dict)]
     def put(section, key, value):
         fields = config.setdefault(section, {}).setdefault('fields', [])
         fields[:] = [f for f in fields if f.get('key') != key]
@@ -184,10 +208,11 @@ def scan_unsloth():
             with db:
                 folders = [(Path(p), bool(r)) for p, r in db.execute('select path, recursive from scan_folders')]
                 for key, value in db.execute("select key, value_json from chat_settings where key='inferenceParamsByModel'"):
-                    by_model = json.loads(value) or {}
+                    saved = json.loads(value)
+                    by_model = saved if isinstance(saved, dict) else {}
                 for key, value in db.execute("select key, value_json from app_settings where key like 'last_local_model_load:%'"):
-                    item = json.loads(value) or {}
-                    if item.get('kind') == 'gguf' and item.get('id'):
+                    item = json.loads(value)
+                    if isinstance(item, dict) and item.get('kind') == 'gguf' and isinstance(item.get('id'), str) and item['id']:
                         loaded.append(Path(item['id']))
     except (sqlite3.Error, ValueError, OSError):
         pass
@@ -230,7 +255,11 @@ def export_unsloth(name, settings):
     folder = UNSLOTH / 'presets'
     if not UNSLOTH.is_dir():
         raise ValueError('No se encontró Unsloth Studio en este equipo.')
-    sampling = settings.get('sampling') or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    sampling = settings.get('sampling')
+    if not isinstance(sampling, dict):
+        sampling = {}
     params = {'temperature': sampling.get('temperature', 0.7), 'topP': sampling.get('top_p', 0.95),
               'topK': float(sampling.get('top_k', 20)), 'minP': sampling.get('min_p', 0.0),
               'repetitionPenalty': sampling.get('repetition_penalty', 1.0), 'presencePenalty': sampling.get('presence_penalty', 0.0),
@@ -354,7 +383,7 @@ def scan():
                           ('folder', scan_folders)):
         try:
             found = function()
-        except OSError as error:
+        except Exception as error:
             errors[key] = str(error)
             continue
         for item in found:

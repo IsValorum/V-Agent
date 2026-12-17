@@ -56,6 +56,29 @@ class StrataDraftFileTests(unittest.TestCase):
         self.assertEqual(self.saved_draft(), str(drafter))
         self.assertIn({'path': str(drafter), 'name': 'Qwen4-35B-A3B-Dflash2 (DFlash2)'}, info['files'])
 
+    def test_a_dmtp_drafter_uses_the_dmtp_flag_and_folder(self):
+        drafter = self.dir / 'Qwen4-35B-A3B-dmtp'
+        drafter.mkdir()
+        (drafter / 'config.json').write_text(json.dumps({'hidden_size': 2048, 'dflash_config': {
+            'mtp_t1_residual': True, 'mtp_t1_residual_type': 'frozen_t1_lowrank_rmsnorm'}}), encoding='utf-8')
+        weights = drafter / 'model.safetensors'
+        weights.write_bytes(b'x')
+        info, _before, _changed = draft_settings.save(self.cfg, str(weights), 3)
+        args = json.loads(self.cfg.read_text(encoding='utf-8'))['args']
+        self.assertEqual(args[args.index('--dmtp') + 1], str(drafter))
+        self.assertNotIn('--draft-model', args)
+        self.assertEqual(info['source'], str(drafter))
+        self.assertIn({'path': str(drafter), 'name': 'Qwen4-35B-A3B-dmtp (DMTP)'}, info['files'])
+        # A normal DFlash2 replaces the DMTP flag instead of leaving both behind.
+        dflash = self.dir / 'DFlash2'
+        dflash.mkdir()
+        (dflash / 'config.json').write_text(json.dumps({'dflash_config': {}}), encoding='utf-8')
+        (dflash / 'model.safetensors').write_bytes(b'x')
+        draft_settings.save(self.cfg, str(dflash / 'model.safetensors'), 3)
+        args = json.loads(self.cfg.read_text(encoding='utf-8'))['args']
+        self.assertIn('--draft-model', args)
+        self.assertNotIn('--dmtp', args)
+
     def test_only_a_missing_file_is_refused(self):
         with self.assertRaises(ValueError):
             draft_settings.save(self.cfg, str(self.dir / 'gone.gguf'), 3)

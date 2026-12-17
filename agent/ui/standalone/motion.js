@@ -17,6 +17,7 @@
     if(visible&&!closing)return;
     const current=visible?getComputedStyle(el):null;
     cancelVisibility(el);delete el.dataset.motionClosing;
+    if(el.inert)el.inert=false;
     if(!visible)el.showPopover();
     if(typeof position==='function')position();
     if(reduce.matches||!el.animate)return;
@@ -27,13 +28,14 @@
     settle(el,motion);
   }
   function hidePopover(el,finished=()=>{},immediate=false){
-    if(!el.matches(':popover-open')){cancelVisibility(el);delete el.dataset.motionClosing;finished();return;}
+    if(!el.matches(':popover-open')){cancelVisibility(el);delete el.dataset.motionClosing;if(el.inert)el.inert=false;finished();return;}
     if(el.dataset.motionClosing==='true'&&!immediate)return;
     const current=getComputedStyle(el),from={opacity:current.opacity,transform:current.transform};
     cancelVisibility(el);
-    const finish=()=>{delete el.dataset.motionClosing;if(el.matches(':popover-open'))el.hidePopover();finished();};
+    const finish=()=>{delete el.dataset.motionClosing;if(el.inert)el.inert=false;if(el.matches(':popover-open'))el.hidePopover();finished();};
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
+    el.inert=true;
     const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)'}],{...snappy(180),fill:'forwards'});visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();try{motion.cancel();}catch{}};
   }
@@ -52,7 +54,9 @@
   }
   document.addEventListener('click',event=>{
     const summary=event.target.closest('summary');
-    if(summary&&summary.parentElement.matches('#drawer details,#composerControls details,#chat details,#engineMetrics,#engineMetrics details')&&!reduce.matches){
+    // Every disclosure (settings, dialogs, library, sidebar and live chat) uses the same height animation.
+    // A thinking block that is still streaming updates on its own; leave that one alone.
+    if(summary&&summary.parentElement.matches('details:not(.think[data-streaming="true"])')&&!reduce.matches){
       if(event.defaultPrevented)return;
       event.preventDefault();
       const details=summary.parentElement,start=details.getBoundingClientRect().height;
@@ -62,6 +66,118 @@
       resize(details,start,end,()=>{details.open=next;targets.delete(details);});return;
     }
   },true);
+})();
+
+/* Richer entrances use the vendored Motion runtime (motion-engine.js). Motion is optional on purpose:
+   without it, or with reduced motion, elements simply stay visible. Durations follow the same
+   --motion-duration preference as the CSS and Web Animations policy above. */
+(()=>{
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)'),entries=new WeakMap(),toasts=new WeakMap(),toastCleanups=new WeakMap();
+  function factor(){
+    const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
+    return Number.isFinite(raw)&&raw>0?Math.max(.16,Math.min(2.6,raw/620)):1;
+  }
+  function milliseconds(value){
+    if(!(value>0))return 0;
+    return Math.max(40,scaled(value));
+  }
+  function scaled(value){return Math.max(0,Math.round(value*factor()));}
+  function enabled(){return !reduce.matches&&!!window.Motion?.animate;}
+  function stop(animation){
+    if(!animation)return;
+    try{animation.stop();}catch{try{animation.cancel?.();}catch{}}
+  }
+  function runAnimate(target,keyframes,options){
+    try{return window.Motion.animate(target,keyframes,options);}catch{return null;}
+  }
+  function spring(base,bounce){return {type:'spring',visualDuration:milliseconds(base)/1000,bounce};}
+  function release(el,animation){
+    if(!animation?.finished)return;
+    animation.finished.then(()=>{if(entries.get(el)===animation)entries.delete(el);},()=>{});
+  }
+  function enter(el,{y=10,x=0,scale=1,delay=0,base=380,bounce=.22}={}){
+    if(!el||!enabled())return null;
+    stop(entries.get(el));entries.delete(el);
+    const start=`translate3d(${x}px,${y}px,0)`+(scale===1?'':` scale(${scale})`);
+    const end='translate3d(0px,0px,0px)'+(scale===1?'':' scale(1)');
+    const animation=runAnimate(el,{opacity:[0,1],transform:[start,end]},{...spring(base,bounce),delay:scaled(delay)/1000});
+    if(!animation)return null;
+    entries.set(el,animation);release(el,animation);
+    return animation;
+  }
+  function staggerIn(elements,{y=8,scale=1,base=330,bounce=.22,each=.026,limit=18,delay=0}={}){
+    if(!enabled())return null;
+    const all=Array.from(elements||[]).filter(el=>el&&el.isConnected);
+    if(!all.length)return null;
+    const targets=all.slice(0,limit);
+    for(const el of targets){stop(entries.get(el));entries.delete(el);}
+    const start=`translate3d(0px,${y}px,0px)`+(scale===1?'':` scale(${scale})`);
+    const end='translate3d(0px,0px,0px)'+(scale===1?'':' scale(1)');
+    const step=scaled(each*1000)/1000;
+    let staggerDelay=0;
+    try{if(window.Motion.stagger)staggerDelay=window.Motion.stagger(step,{startDelay:scaled(delay)/1000});}catch{}
+    const animation=runAnimate(targets,{opacity:[0,1],transform:[start,end]},
+      {...spring(base,bounce),delay:staggerDelay});
+    if(!animation)return null;
+    for(const el of targets)entries.set(el,animation);
+    if(animation.finished)animation.finished.then(()=>{for(const el of targets)if(entries.get(el)===animation)entries.delete(el);},()=>{});
+    return animation;
+  }
+  function releaseToast(el){
+    const timer=toastCleanups.get(el);
+    if(timer){clearTimeout(timer);toastCleanups.delete(el);}
+    const current=toasts.get(el);
+    if(current){stop(current.animation);toasts.delete(el);}
+    if(el)delete el.dataset.motionClosing;
+  }
+  function clearToastStyles(el){
+    if(!el?.style)return;
+    el.style.opacity='';el.style.transform='';
+  }
+  function scheduleToastCleanup(el){
+    const timer=setTimeout(()=>{
+      toastCleanups.delete(el);
+      if(!toasts.has(el))clearToastStyles(el);
+    },0);
+    toastCleanups.set(el,timer);
+  }
+  function toastIn(el){
+    if(!el)return null;
+    const previous=getComputedStyle(el);
+    const visibleOpacity=parseFloat(previous.opacity), visibleTransform=previous.transform;
+    const from=visibleOpacity>0.05&&visibleTransform&&visibleTransform!=='none'
+      ?{opacity:previous.opacity,transform:visibleTransform}
+      :{opacity:0,transform:`translate3d(${getComputedStyle(el).getPropertyValue('--toast-shift').trim()||'-50%'},16px,0)`};
+    releaseToast(el);
+    if(!enabled()){clearToastStyles(el);return null;}
+    const shift=getComputedStyle(el).getPropertyValue('--toast-shift').trim()||'-50%';
+    const animation=runAnimate(el,{opacity:[from.opacity,1],transform:[from.transform,`translate3d(${shift},0,0)`]},spring(340,.24));
+    if(!animation){clearToastStyles(el);return null;}
+    toasts.set(el,{animation,closing:false});
+    if(animation.finished)animation.finished.then(()=>{
+      const current=toasts.get(el);if(current?.animation===animation&&!current.closing)toasts.delete(el);
+    },()=>{});
+    return animation;
+  }
+  function toastOut(el,finished){
+    if(!el){finished?.();return null;}
+    if(el.dataset.motionClosing==='true')return null;
+    releaseToast(el);
+    if(!enabled()){clearToastStyles(el);finished?.();return null;}
+    el.dataset.motionClosing='true';
+    const shift=getComputedStyle(el).getPropertyValue('--toast-shift').trim()||'-50%';
+    const animation=runAnimate(el,{opacity:0,transform:`translate3d(${shift},12px,0)`},
+      {type:'tween',duration:milliseconds(170)/1000,ease:[.32,0,.67,0]});
+    if(!animation){delete el.dataset.motionClosing;clearToastStyles(el);finished?.();return null;}
+    toasts.set(el,{animation,closing:true});
+    animation.finished.then(()=>{
+      if(toasts.get(el)?.animation!==animation)return;
+      toasts.delete(el);delete el.dataset.motionClosing;clearToastStyles(el);finished?.();
+      scheduleToastCleanup(el);
+    },()=>{});
+    return animation;
+  }
+  window.VALMotion={...(window.VALMotion||{}),enter,staggerIn,toastIn,toastOut};
 })();
 
 /* A section the user unfolds is brought into view: opening "Execution limits" or "Connections" at the bottom of a

@@ -53,7 +53,7 @@ async function promoteTemporaryChat() {
 async function openConversationSandbox(){
   if(temporaryChat){note(uiText('El chat temporal no crea una carpeta permanente.'));return;}
   if(!currentId){note(uiText('Envía un mensaje para crear la conversación y su carpeta.'));return;}
-  try{await flushSessionSaves();const native=!!window.__TAURI__?.core?.invoke;const id=currentId;await requestJSON('/api/workspace/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:id,prepare_only:native})});if(native)await window.__TAURI__.core.invoke('open_sandbox_folder',{conversationId:id});}
+  try{await flushSessionSaves();const native=!!window.VALDesktop?.invoke;const id=currentId;await requestJSON('/api/workspace/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:id,prepare_only:native})});if(native)await window.VALDesktop.invoke('open_sandbox_folder',{conversationId:id});}
   catch(error){note(uiText(typeof error==='string'?error:(error?.message||String(error))));}
 }
 $('#openSandbox').onclick=openConversationSandbox;
@@ -85,8 +85,10 @@ function scheduleContentSearch(raw){
   },220);
 }
 document.addEventListener('input',event=>{if(event.target?.id==='convSearch'){renderConvs();scheduleContentSearch(event.target.value);}});
+const seenConvs=new Set();let convsSeeded=false;
 function renderConvs() {
   const box = $("#convs"), current = selectedConversation();
+  const entering = [];
   const wasOpen = $("#archivedChats")?.open;
   // Title filter plus full-text results from the local index; accents and case are ignored in titles.
   const fold=text=>String(text||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase();
@@ -96,6 +98,7 @@ function renderConvs() {
   const active = sorted.filter(chat => !chat.archived);
   const archived = sorted.filter(chat => chat.archived);
   const row = chat => {
+    const fresh=convsSeeded&&!seenConvs.has(chat.id);seenConvs.add(chat.id);
     const el = document.createElement("div");
     el.className = "conv" + (chat.id === currentId ? " active" : "") + (chat.pinned ? " pinned" : "");
     el.innerHTML = (chat.pinned ? '<span class="conv-pin" aria-hidden="true">★</span>' : '') + '<span class="t"></span><button class="conv-more" type="button" aria-haspopup="menu" aria-label="Opciones de la conversación">⋯</button>';
@@ -112,6 +115,7 @@ function renderConvs() {
       }
     };
     const more=el.querySelector('.conv-more');more.setAttribute('aria-label',uiText('Opciones de la conversación'));more.onclick = event => { event.stopPropagation(); showConvMenu(event.currentTarget,chat); };
+    if(fresh)entering.push(el);
     return el;
   };
   const groups=new Map(),normal=[];
@@ -175,10 +179,11 @@ function renderConvs() {
     for(const match of contentMatches){
       if(!match||!match.id||seen.has(match.id))continue;seen.add(match.id);
       const el=document.createElement('div');el.className='conv conv-content'+(match.id===currentId?' active':'');
-      const title=document.createElement('span');title.className='t';title.textContent=match.title||uiText('Sin título');
+      const titleText=match.title==='Nuevo chat'?uiText('Nuevo chat'):(match.title||uiText('Sin título'));
+      const title=document.createElement('span');title.className='t';title.textContent=titleText;
       const snippet=document.createElement('span');snippet.className='conv-snippet';snippet.textContent=match.snippet||'';
       el.append(title,snippet);el.tabIndex=0;el.setAttribute('role','button');
-      el.setAttribute('aria-label',(match.title||uiText('Sin título'))+(match.snippet?' · '+match.snippet:''));
+      el.setAttribute('aria-label',titleText+(match.snippet?' · '+match.snippet:''));
       el.onclick=()=>openConv(match.id);
       el.onkeydown=event=>{if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openConv(match.id);}};
       listNodes.push(el);
@@ -201,6 +206,9 @@ function renderConvs() {
     folder.append(title, ...archived.map(row));
     box.append(folder);
   }
+  if(convsSeeded&&entering.length)window.VALMotion?.staggerIn?.(entering,{y:6,base:300,each:.024,limit:16});
+  // Restored chats are seeded on the first render; only conversations created afterwards animate.
+  if(!convsSeeded){for(const chat of convs)seenConvs.add(chat.id);convsSeeded=true;}
   syncWorkspacePath();
 }
 async function exportConversation(chat){
@@ -255,7 +263,7 @@ function setupConvMenus(){
   const projectMenu=document.createElement('div');projectMenu.id='projectMenu';projectMenu.className='agent-small-menu conv-menu';projectMenu.setAttribute('popover','manual');projectMenu.setAttribute('role','menu');
   const projectRemove=document.createElement('button');projectRemove.type='button';projectRemove.setAttribute('role','menuitem');projectRemove.textContent=uiText('Quitar proyecto');projectMenu.append(projectRemove);document.body.append(projectMenu);
   document.addEventListener('pointerdown',event=>{for(const id of ['convMenu','projectMenu']){const item=document.getElementById(id);if(item?.matches(':popover-open')&&!event.target.closest('#'+id+',.conv-more,.conv-project-more'))window.VALMotion.hidePopover(item);}});
-  document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;for(const id of ['convMenu','projectMenu']){const item=document.getElementById(id);if(item?.matches(':popover-open'))window.VALMotion.hidePopover(item);}});
+  document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;for(const id of ['convMenu','projectMenu']){const item=document.getElementById(id);if(item?.matches(':popover-open')){const anchor=item._anchor;window.VALMotion.hidePopover(item,()=>anchor?.focus?.({preventScroll:true}));}}});
   menu.querySelector('[data-action=pin]').onclick=()=>{window.VALMotion.hidePopover(menu);if(convMenuChat)pinConversation(convMenuChat);};
   menu.querySelector('[data-action=delete]').onclick=()=>{window.VALMotion.hidePopover(menu);if(convMenuChat)delConv(convMenuChat.id);};
   menu.querySelector('[data-action=rename]').onclick=()=>{window.VALMotion.hidePopover(menu);if(convMenuChat)renameConversation(convMenuChat);};
@@ -315,8 +323,8 @@ async function openConv(id,remember=true) {
 async function delConv(id) {
   if (busy) { note(uiText("Espera a que termine la respuesta para borrar una conversación.")); return; }
   if (!await valConfirm({title:'¿Borrar esta conversación?',message:'Se eliminará de este equipo y no se puede deshacer. Si solo quieres ocultarla, usa Archivar.',confirm:'Borrar',danger:true})) return;
-  if(sessionsReady){try{await flushSessionSaves();const chat=convs.find(c=>c.id===id);if(chat)await requestJSON('/api/v1/sessions/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,revision:chat.revision??0})});}catch(error){note(error.message);return;}}
-  pendingSessionSaves.delete(id);savedSessionBodies.delete(id);
+  if(sessionsReady){try{await flushSessionSaves();const chat=convs.find(c=>c.id===id);if(chat){await requestJSON('/api/v1/sessions/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,revision:chat.revision??0})});deletedSessionIds.add(id);}}catch(error){note(error.message);return;}}
+  pendingSessionSaves.delete(id);savedSessionBodies.delete(id);inFlightSessionSaves.delete(id);
   convs = convs.filter((c) => c.id !== id);delete projectAssignments[id];
   if(currentId===id){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
   else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}

@@ -198,7 +198,8 @@ function setupPolishUI() {
       el.classList.remove('msg-find-hit', 'msg-find-active');
     }
   }
-  function updateChatFind() {
+  function updateChatFind(reset=true) {
+    const previous=findMatches[findCursor];
     clearFindHighlights();
     const fold = s => String(s || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase();
     const q = fold(findInput.value.trim());
@@ -211,7 +212,7 @@ function setupPolishUI() {
         }
       }
     }
-    findCursor = 0;
+    findCursor = reset ? 0 : Math.max(0, findMatches.indexOf(previous));
     syncChatFindCursor();
   }
   function syncChatFindCursor() {
@@ -239,7 +240,7 @@ function setupPolishUI() {
     findBar.hidden = false;
     findInput.focus();
     findInput.select();
-    updateChatFind();
+    updateChatFind(true);
   }
   function closeChatFind() {
     if (findBar.hidden) return;
@@ -249,9 +250,10 @@ function setupPolishUI() {
     clearFindHighlights();
   }
   window.openChatFind = openChatFind;
-  findInput.addEventListener('input', updateChatFind);
+  window.refreshChatFind = () => { if (!findBar.hidden) updateChatFind(false); };
+  findInput.addEventListener('input', () => updateChatFind(true));
   findInput.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); closeChatFind(); }
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeChatFind(); }
     else if (event.key === 'Enter') { event.preventDefault(); findCursor += event.shiftKey ? -1 : 1; syncChatFindCursor(); }
   });
   findBar.querySelector('#chatFindPrev').onclick = () => { findCursor--; syncChatFindCursor(); };
@@ -752,6 +754,7 @@ function setupPolishUI() {
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
+      if (document.querySelector('dialog[open]')) return;
       const open = [...document.querySelectorAll('.val-sheet:popover-open')];
       if (open.length) { event.preventDefault(); open.forEach(hideSheet); }
       else if (!findBar.hidden) { event.preventDefault(); closeChatFind(); }
@@ -768,7 +771,12 @@ function setupPolishUI() {
   document.addEventListener('keydown', event => {
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (document.querySelector('.val-sheet:popover-open:not(#commandPalette):not(#shortcutsDialog)')) return;
+    const editing = event.target?.closest?.('input,textarea,select,[contenteditable]');
+    if (editing && editing.id !== 'input' && editing.id !== 'cmdInput') return;
     const key = event.key.toLowerCase();
+    if (isSheetOpen(palette) && key !== 'k') return;
     if (key === 'k') { event.preventDefault(); isSheetOpen(palette) ? closeCommandPalette() : openCommandPalette(); }
     else if (key === 'f' && !event.shiftKey && messages.length > 0 && !document.querySelector('dialog[open]')) { event.preventDefault(); openChatFind(); }
     else if (event.key === '/') { event.preventDefault(); isSheetOpen(shortcutsDlg) ? hideSheet(shortcutsDlg) : openShortcutsDialog(); }

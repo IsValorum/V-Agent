@@ -72,7 +72,7 @@ function setupMarket() {
     '</div>' +
     '<div id="marketItems" class="ext-catalog-list"></div>';
 
-  let items = [], editingName = '', fastPollTimer = 0, fastPollLeft = 0, catalogPollTimer = 0;
+let items = [], editingName = '', fastPollTimer = 0, fastPollLeft = 0, catalogPollTimer = 0, loadSeq = 0, prepareSeq = 0;
 
   const statusEl = document.getElementById('marketStatus');
   const status = (text, err = false, reveal = false) => {
@@ -217,17 +217,19 @@ function setupMarket() {
       button.className = 'soft-btn';
       button.textContent = uiText('Revisar configuración');
       button.onclick = async () => {
+        const request = ++prepareSeq, editor = document.getElementById('customMCPJson'), before = editor.value;
         button.disabled = true;
         try {
           const result = await action({ action: 'prepare', item: { name: item.name, source: item.source } });
+          if (request !== prepareSeq || editor.value !== before) return;   // stale answer or user edits since
           setMode('json');
-          document.getElementById('customMCPJson').value = JSON.stringify(result.manifest, null, 2);
+          editor.value = JSON.stringify(result.manifest, null, 2);
           const boxEl = document.getElementById('mcpEditorBox');
           boxEl.open = true;
           boxEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
           status(result.message);
         } catch (error) {
-          status(error.message, true);
+          if (request === prepareSeq) status(error.message, true);
         } finally {
           button.disabled = false;
         }
@@ -294,8 +296,8 @@ function setupMarket() {
         status('');
         try {
           await action({ action: 'toggle', name: entry.name, enabled: check.checked });
-          presupuestoFirmado = '';
-          consultarPresupuesto();
+          toolCostRequestKey = '';
+          consultarToolCost();
           await load();
           if (typeof pollMCP === 'function') pollMCP();
           if (check.checked) scheduleFastPoll(10);
@@ -374,8 +376,8 @@ function setupMarket() {
         try {
           await action({ action: 'remove', name: entry.name });
           if (editingName === entry.name) resetForm();
-          presupuestoFirmado = '';
-          consultarPresupuesto();
+          toolCostRequestKey = '';
+          consultarToolCost();
           status(uiText('MCP eliminado.'));
           await load();
           if (typeof pollMCP === 'function') pollMCP();
@@ -391,8 +393,10 @@ function setupMarket() {
   }
 
   async function load(fromFastPoll = false) {
+    const request = ++loadSeq;
     try {
       const data = await requestJSON('/api/harness/market', { cache: 'no-store' });
+      if (request !== loadSeq) return;
       items = data.catalog.items || [];
       if (!fromFastPoll) {
         catalogStatus(
@@ -410,7 +414,10 @@ function setupMarket() {
         catalogPollTimer = setTimeout(() => load(false), 2000);
       }
     } catch (error) {
-      status(error.message, true);
+      if (request === loadSeq) {
+        status(error.message, true);
+        if (fastPollLeft > 0) scheduleFastPoll(fastPollLeft);
+      }
     }
   }
 
@@ -484,8 +491,8 @@ function setupMarket() {
       await action({ action: 'save', name, config, previous_name: editingName || undefined });
       resetForm();
       document.getElementById('mcpEditorBox').open = false;
-      presupuestoFirmado = '';
-      consultarPresupuesto();
+      toolCostRequestKey = '';
+      consultarToolCost();
       status(uiText(wasEditing ? 'MCP actualizado.' : 'Añadido y desactivado. Actívalo cuando lo necesites.'));
       await load();
       if (typeof pollMCP === 'function') pollMCP();

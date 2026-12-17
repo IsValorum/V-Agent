@@ -7,19 +7,15 @@ use tauri::webview::{PageLoadEvent,WebviewBuilder};
 
 #[derive(serde::Serialize)]
 struct BrowserState{open:bool,url:String}
+static BROWSER_TAB_LOCK:Mutex<()> = Mutex::new(());
+struct CoreState{child:Option<Child>,exiting:bool,startup:Option<std::thread::JoinHandle<()>>}
 
 #[link(name="dwmapi")]
 extern "system" {
  fn DwmSetWindowAttribute(hwnd:*mut std::ffi::c_void,attribute:u32,value:*const std::ffi::c_void,size:u32)->i32;
 }
-// Suppress only the small caption icon; keep the taskbar icon and native controls.
 #[link(name="user32")]
 extern "system" {
- fn GetWindowLongPtrW(hwnd:*mut std::ffi::c_void,index:i32)->isize;
- fn SetWindowLongPtrW(hwnd:*mut std::ffi::c_void,index:i32,value:isize)->isize;
- fn SetWindowPos(hwnd:*mut std::ffi::c_void,after:*mut std::ffi::c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
- fn CreateIcon(instance:*mut std::ffi::c_void,width:i32,height:i32,planes:u8,bits:u8,and_bits:*const u8,xor_bits:*const u8)->*mut std::ffi::c_void;
- fn SendMessageW(hwnd:*mut std::ffi::c_void,message:u32,wparam:usize,lparam:isize)->isize;
  fn FindWindowW(class:*const u16,name:*const u16)->*mut std::ffi::c_void;
  fn GetWindowThreadProcessId(hwnd:*mut std::ffi::c_void,pid:*mut u32)->u32;
  fn AllowSetForegroundWindow(pid:u32)->i32;
@@ -166,18 +162,19 @@ fn web_url(value:&str)->Result<Url,String>{
  let text=if text.contains("://"){text.to_string()}else{format!("https://{text}")};
  let url=Url::parse(&text).map_err(|_|"Dirección web no válida.".to_string())?;
  if !matches!(url.scheme(),"http"|"https"){return Err("Solo se permiten direcciones http o https.".into());}
- if url.port()==Some(19380)&&matches!(url.host_str(),Some("127.0.0.1")|Some("localhost")){
+ if app_origin(&url) {
   return Err("La propia interfaz de VAL no se abre dentro del navegador.".into());
  }
  Ok(url)
 }
-fn internal_navigation(url:&Url)->bool{
- !(url.port()==Some(19380)&&matches!(url.host_str(),Some("127.0.0.1")|Some("localhost")))
+fn app_origin(url:&Url)->bool{
+ url.port()==Some(19380)||matches!(url.host_str(),Some("tauri.localhost")|Some("asset.localhost"))
 }
+fn internal_navigation(url:&Url)->bool{!app_origin(url)}
 fn valid_label(label:&str)->bool{
  label.len()>=7&&label.len()<=64&&label.starts_with("browser")&&label.chars().all(|value|value.is_ascii_alphanumeric()||value=='-'||value=='_')
 }
-fn tab(app:&AppHandle,label:&str)->Option<Webview>{app.get_webview(label)}
+fn tab(app:&AppHandle,label:&str)->Option<Webview>{if !valid_label(label){return None;}app.get_webview(label)}
 fn tab_state(app:&AppHandle,label:&str)->BrowserState{
  if let Some(view)=tab(app,label){
   BrowserState{open:true,url:view.url().map(|url|url.to_string()).unwrap_or_default()}
@@ -192,6 +189,7 @@ fn set_bounds(view:&Webview,x:f64,y:f64,w:f64,h:f64)->Result<(),String>{
 
 #[tauri::command]
 async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f64,h:f64,visible:Option<bool>)->Result<BrowserState,String>{
+ let _open_guard=BROWSER_TAB_LOCK.lock().unwrap_or_else(|error|error.into_inner());
  if !valid_label(&label){return Err("Identificador de pestaña no válido.".into());}
  if ![x,y,w,h].iter().all(|value|value.is_finite()){return Err("Medidas de navegador no válidas.".into());}
  let target=web_url(&url)?;
@@ -239,6 +237,7 @@ fn browser_tab_hide(app:AppHandle,label:String)->Result<(),String>{
 }
 #[tauri::command]
 fn browser_tab_close(app:AppHandle,label:String)->Result<BrowserState,String>{
+ let _close_guard=BROWSER_TAB_LOCK.lock().unwrap_or_else(|error|error.into_inner());
  if let Some(view)=tab(&app,&label){view.close().map_err(|error|error.to_string())?;}
  Ok(BrowserState{open:false,url:String::new()})
 }
@@ -248,7 +247,7 @@ fn browser_tab_state(app:AppHandle,label:String)->BrowserState{tab_state(&app,&l
 fn browser_tab_navigate(app:AppHandle,label:String,url:String,visible:Option<bool>)->Result<BrowserState,String>{
  let view=tab(&app,&label).ok_or("La pestaña del navegador no existe.")?;
  view.navigate(web_url(&url)?).map_err(|error|error.to_string())?;
- if visible.unwrap_or(true){let _=view.show();let _=view.set_focus();}
+ if visible.unwrap_or(true){let _=view.show();let _=view.set_focus();}else{let _=view.hide();}
  Ok(tab_state(&app,&label))
 }
 #[tauri::command]
@@ -408,11 +407,12 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
       const code = pressed.length === 1 && /[a-z]/i.test(pressed) ? ('Key' + pressed.toUpperCase()) : pressed;
       const keyCode = keyCodes[pressed] ?? (pressed.length === 1 ? pressed.toUpperCase().charCodeAt(0) : 0);
       const options = {key: pressed, code, keyCode, which: keyCode, bubbles: true, cancelable: true};
-      el.dispatchEvent(new KeyboardEvent('keydown', options));
+      const notPrevented = el.dispatchEvent(new KeyboardEvent('keydown', options));
       el.dispatchEvent(new KeyboardEvent('keypress', options));
       el.dispatchEvent(new KeyboardEvent('keyup', options));
       let submitted = false;
-      if (pressed === 'Enter') {
+      const textEntry = el.tagName === 'TEXTAREA' || el.isContentEditable === true;
+      if (pressed === 'Enter' && notPrevented && !textEntry) {
         const form = el.form || el.closest('form');
         if (form) {
           try { form.requestSubmit(); submitted = true; } catch (error) {}
@@ -429,7 +429,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
     return {ok: false, error: String(error && error.stack || error)};
   }
 })(__ARGS__)"#
- .replace("__ARGS__",&args);
+ .replacen("__ARGS__",&args,1);
  let (sender,receiver)=std::sync::mpsc::channel::<String>();
  view.eval_with_callback(js,move|value|{let _=sender.send(value);}).map_err(|error|error.to_string())?;
  let value=tauri::async_runtime::spawn_blocking(move||receiver.recv_timeout(Duration::from_secs(15))).await
@@ -580,7 +580,7 @@ fn open_uninstaller()->Result<(),String>{
 }
 fn main(){
  unsafe{let _=windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("local.valharness.preview"));}
- let owned:Arc<Mutex<Option<Child>>>=Arc::new(Mutex::new(None));
+ let owned:Arc<Mutex<CoreState>>=Arc::new(Mutex::new(CoreState{child:None,exiting:false,startup:None}));
  let setup_child=owned.clone();
  let app=tauri::Builder::default()
  .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(window)=app.get_window("main"){let _=window.show();let _=window.unminimize();let _=window.set_focus();}}))
@@ -619,7 +619,7 @@ fn main(){
    }
   }
   let child=setup_child.clone();
-  std::thread::spawn(move||{
+  let startup=std::thread::spawn(move||{
    let port=19380u16;
    if status(port).is_none(){
     let result=if let Some(core)=core_path(){
@@ -628,15 +628,47 @@ fn main(){
      let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
      Command::new(root.join(".venv/Scripts/python.exe")).arg(root.join("backend.py")).args(["--port",&port.to_string()]).current_dir(&root).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
     }else{Err(std::io::Error::new(std::io::ErrorKind::NotFound,"No se encontró core/v-agent-core.exe junto a la aplicación."))};
-    match result{Ok(process)=>{*child.lock().unwrap()=Some(process);},Err(error)=>{let logs=user_data().join("logs");let _=std::fs::create_dir_all(&logs);let _=std::fs::write(logs.join("desktop-error.log"),format!("No se pudo iniciar el servicio local: {error}\n"));}}
+    match result{Ok(mut process)=>{
+     let mut state=child.lock().unwrap_or_else(|error|error.into_inner());
+     if state.exiting{drop(state);let _=process.kill();let _=process.wait();}
+     else{state.child=Some(process);}
+    },Err(error)=>{let logs=user_data().join("logs");let _=std::fs::create_dir_all(&logs);let _=std::fs::write(logs.join("desktop-error.log"),format!("No se pudo iniciar el servicio local: {error}\n"));}}
    }
-  });Ok(())
+  });
+  setup_child.lock().unwrap_or_else(|error|error.into_inner()).startup=Some(startup);Ok(())
  }).build(tauri::generate_context!()).expect("No se pudo iniciar V-Agent");
  app.run(move|_,event|{if matches!(event,tauri::RunEvent::Exit){
-  if let Some(mut process)=owned.lock().unwrap().take(){
+  let (mut process,startup)={
+   let mut state=owned.lock().unwrap_or_else(|error|error.into_inner());
+   state.exiting=true;
+   (state.child.take(),state.startup.take())
+  };
+  if let Some(startup)=startup{let _=startup.join();}
+  if process.is_none(){process=owned.lock().unwrap_or_else(|error|error.into_inner()).child.take();}
+  if let Some(mut process)=process{
    // Allow disconnected streams to save their final draft before closing our tree.
    std::thread::sleep(Duration::from_millis(700));
    if matches!(process.try_wait(),Ok(None)){let killed=Command::new("taskkill").args(["/F","/T","/PID",&process.id().to_string()]).creation_flags(0x08000000).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s|s.success()).unwrap_or(false);if !killed{let _=process.kill();}let _=process.wait();}
   }
  }});
+}
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ #[test]
+ fn own_origins_are_not_navigable(){
+  for target in ["http://127.0.0.1:19380/","http://localhost:19380/","http://tauri.localhost/","https://tauri.localhost/","http://asset.localhost/","http://example.com:19380/"]{
+   let url=Url::parse(target).unwrap();
+   assert!(app_origin(&url),"{target} should be blocked");
+   assert!(!internal_navigation(&url),"{target} should not navigate");
+   assert!(web_url(target).is_err(),"{target} should not be accepted as a browser URL");
+  }
+  assert!(internal_navigation(&Url::parse("https://example.com/").unwrap()));
+ }
+ #[test]
+ fn browser_labels_are_restricted(){
+  assert!(valid_label("browser12"));assert!(valid_label("browser-tab_2"));
+  for label in ["main","browser/../main","browser 1","x".repeat(65).as_str()] {assert!(!valid_label(label),"{label} should be rejected");}
+ }
 }

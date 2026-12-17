@@ -99,6 +99,23 @@ function renderModelList(selected){
   if(selectedRow)box.scrollTop=Math.max(0,selectedRow.offsetTop-box.clientHeight/2+selectedRow.offsetHeight/2);
   syncModelSelectionSummary();
 }
+function updateRemoteContextSlider(){
+  const input=$('#remoteContextInput');if(!input)return;
+  const label=formatTokens(Number(input.value)||0)+' tokens';
+  if($('#remoteContextOutput'))$('#remoteContextOutput').textContent=label;
+  input.setAttribute('aria-valuetext',label);
+}
+function syncRemoteContextSlider(model){
+  const input=$('#remoteContextInput');if(!input)return;
+  const native=Number(model?.max_context||model?.reported_context)||0,top=native>=2048?native:262144;
+  input.max=String(top);
+  const ticks=[2048,top/4,top/2,top*3/4,top].map(value=>{const span=document.createElement('span');span.textContent=shortTokens(Math.round(value));return span;});
+  $('#remoteContextTicks').replaceChildren(...ticks);
+  $('#remoteContextMax').textContent=native?uiText('Máximo del modelo')+': '+formatTokens(native)+' tokens':uiText('La API no informa del máximo; se usa el de V-Agent')+': '+formatTokens(262144)+' tokens';
+  const current=Number(model?.context)||top;
+  if(document.activeElement!==input)input.value=String(Math.max(2048,Math.min(top,current)));
+  updateRemoteContextSlider();
+}
 function syncModelSelectionSummary(){
   const model=modelCatalog.find(item=>item.id===$('#model')?.value);
   const name=$('#modelSelectedName'),meta=$('#modelSelectedMeta'),state=$('#modelLoadState')||$('#modelSelectedState');
@@ -110,7 +127,13 @@ function syncModelSelectionSummary(){
     state.textContent=!model?'':loading?uiText('Cargando…'):inMemory?uiText(model.remote?'En uso':'En memoria'):uiText('Sin cargar');
     state.title=loadedModel&&!inMemory?uiText('En memoria:')+' '+(modelNames[loadedModel]||loadedModel):'';
   }
-  if($('#remoteContextValue')){$('#remoteContextValue').textContent=model?.context?model.context.toLocaleString()+' tokens':uiText('No informado');$('#remoteContextOrigin').textContent=model?.context_source==='manual'?uiText('Límite indicado por ti'):model?.context_source==='provider'?uiText('Declarado por la API'):uiText('La API no publica este dato');if(document.activeElement!==$('#remoteContextInput'))$('#remoteContextInput').value=model?.context||'';}
+  if($('#remoteContextValue')){$('#remoteContextValue').textContent=model?.context?model.context.toLocaleString()+' tokens':uiText('No informado');$('#remoteContextOrigin').textContent=model?.context_source==='manual'?uiText('Límite indicado por ti'):model?.context_source==='provider'?uiText('Declarado por la API'):uiText('La API no publica este dato');}
+  syncRemoteContextSlider(model);
+  if($('#remoteVisionMode')){
+    const mode=model?.vision_mode||'auto',reported=model?.vision_reported;
+    $('#remoteVisionMode').value=mode;
+    $('#remoteVisionHint').textContent=mode==='on'?uiText(reported===false?'Permitir imágenes aunque la API diga que este modelo no las admite.':'Se permiten imágenes para este modelo.'):mode==='off'?uiText('No se envían imágenes a este modelo.'):reported===true?uiText('La API declara que este modelo admite imágenes.'):reported===false?uiText('La API declara que este modelo no admite imágenes.'):uiText('La API no informa de imágenes para este modelo; se permiten por defecto.');
+  }
   const action=$('#modelSummaryAction');if(action){const loaded=!!model&&model.id===loadedModel;action.hidden=!model;action.textContent=model?.remote?(loaded?uiText('Dejar de usar'):uiText('Usar modelo')):(loaded?uiText('Expulsar'):uiText('Cargar'));const switching=!!model&&!!loadedModel&&!loaded;if(switching)action.textContent=uiText('Cambiar a este modelo');action.dataset.primary=String(!loaded);action.disabled=!model||model.status==='unavailable'||busy||engineBusy||engineFormDirty();action.title=model?.remote?uiText('Seleccionar o dejar de usar este modelo de la API'):loaded?uiText('Expulsar el modelo de memoria'):uiText('Cargar el modelo seleccionado');action.onclick=async()=>{if(switching){await unloadModel();if(!loadedModel)await loadModel();return;}if(loaded)await unloadModel();else await loadModel();};}
 }
 
@@ -143,6 +166,7 @@ async function loadModels() {
     const preferred=available.some(m=>m.id===selected)?selected:(available.find(m=>m.id===d.default_model)||available[0])?.id||'';
     renderModelOptions(preferred);$('#modelStatus').textContent='';
     syncModelPicker();
+    if(typeof applyApiResponseMaximum==='function')applyApiResponseMaximum();
     syncContextSelection();
     syncKVSettings();syncVisionSettings();syncEngineCapabilities();
     if(!draftSaving)syncDraftSettings();
@@ -163,8 +187,8 @@ async function powerEngine() {
   if (refuseWhileBusy()) return;
   if (engineOnline === null) { note('Comprobando el estado del motor… inténtalo en un momento.'); return; }
   {const reason=await modelActionBlocker();if(reason){note(reason);return;}}
-  const starting = !engineOnline; modelStateRevision++; setEngineBusy(true);
-  const status=$("#modelStatus"); status.textContent=starting?"Iniciando el motor…":"Apagando el motor y liberando memoria…";
+  const starting = !engineOnline, api = activeEngine === 'api'; modelStateRevision++; setEngineBusy(true);
+  const status=$("#modelStatus"); status.textContent=api?(starting?'Conectando la API…':'Desconectando la API…'):(starting?"Iniciando el motor…":"Apagando el motor y liberando memoria…");
   syncComposerLabels();
   try {
     const d=await requestJSON(starting?"/api/engine/start":"/api/engine/stop", {
@@ -172,8 +196,13 @@ async function powerEngine() {
     });
     setEngineState(d.engine_online ?? starting);
     await loadModels();
-    status.textContent=uiText(starting?"Motor encendido. Pulsa Cargar modelo para preparar el modelo seleccionado.":"Motor apagado. Puedes encenderlo cuando lo necesites.");
-    note(starting?"Motor encendido.":"Motor apagado y memoria del modelo liberada.");
+    if(api){
+      const doneText=uiText(starting?'API conectada. Elige un modelo.':'API desconectada.');
+      status.textContent=doneText; note(doneText);
+    }else{
+      status.textContent=uiText(starting?"Motor encendido. Pulsa Cargar modelo para preparar el modelo seleccionado.":"Motor apagado. Puedes encenderlo cuando lo necesites.");
+      note(starting?"Motor encendido.":"Motor apagado y memoria del modelo liberada.");
+    }
   } catch(e) { status.textContent=uiText(starting?"No se pudo encender el motor:":"No se pudo apagar el motor:")+" "+uiText(e.message); note(status.textContent); }
   finally { modelStateRevision++; setEngineBusy(false); pollStats(); }
 }
@@ -204,12 +233,13 @@ async function unloadModel() {
   }catch(error){$('#modelStatus').textContent=uiText('No se pudo expulsar:')+' '+uiText(error.message);note($('#modelStatus').textContent);await loadModels();}
   finally{modelStateRevision++;setEngineBusy(false);syncEngineCapabilities();pollStats();}
 }
-async function loadModel() {
-  if(busy){note('Espera a que termine la respuesta en curso o detenla.');return;}
-  {const reason=await modelActionBlocker();if(reason){note(reason);return;}}
-  if(!$('#model').value){note('Selecciona un modelo disponible.');return;}
-  if(loadedModel){note('Expulsa primero el modelo en memoria.');return;}
-  const selected=$('#model').value,name=modelNames[selected]||selected;
+async function loadModel(requestedModel=null) {
+  if(busy){note('Espera a que termine la respuesta en curso o detenla.');return false;}
+  {const reason=await modelActionBlocker();if(reason){note(reason);return false;}}
+  const selected=requestedModel||$('#model').value;
+  if(!selected){note('Selecciona un modelo disponible.');return false;}
+  if(loadedModel){note('Expulsa primero el modelo en memoria.');return false;}
+  const name=modelNames[selected]||selected;
   // Saving the model's settings must never swallow the click: if it fails, say so and load anyway
   // (a refused setting used to stop "Use model" silently on every click).
   try{await flushModelPreferences();}catch(error){note(uiText('No se pudieron guardar los ajustes del modelo:')+' '+uiText(error.message));}
@@ -218,27 +248,38 @@ async function loadModel() {
   const button=$('#load');button.textContent=uiText('Cargando…');const started=Date.now();
   $('#modelStatus').textContent=uiText('Cargando')+' '+name+'…';
   const timer=setInterval(()=>{syncPreparationView();$('#modelStatus').textContent=preparationState?.cancel_requested?uiText('Cancelando la carga…'):uiText('Preparando')+' '+name+' · '+Math.floor((Date.now()-started)/1000)+' s';},1000);
+  let loaded=false;
   try {
     const result=await requestJSON('/api/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:selected,context}),signal:AbortSignal.timeout(activeEngine==='maya'?1810000:910000)});
     if(result.status==='cancelled'){
-      updatePreparation(result.preparation);setLoadedModel(null);setEngineState(result.engine_online===true);await loadModels();$('#modelStatus').textContent=uiText('Carga cancelada.');note('Carga cancelada.');return;
+      updatePreparation(result.preparation);setLoadedModel(null);setEngineState(result.engine_online===true);await loadModels();$('#modelStatus').textContent=uiText('Carga cancelada.');note('Carga cancelada.');return false;
     }
     const actual=result.loaded_model||result.model?.id;
     if(actual!==selected)throw new Error(uiText('El motor no confirmó el modelo seleccionado.'));
     pendingModelContexts.delete(selected);
     clearModelReloadNeeded(selected);
     updatePreparation(result.preparation);setEngineState(true);setLoadedModel(actual,true,result.context??null);await loadModels();$('#modelStatus').textContent=result.preparation?.mode==='on_demand'?uiText(result.preparation.message):uiText('Modelo listo.');note(result.preparation?.mode==='on_demand'?'Modelo cargado con lectura bajo demanda.':'Modelo listo.');
-    pintarPlantilla(result.template);
+    plantillaRequest++;pintarPlantilla(result.template);plantillaConsultada=actual;
+    if(typeof syncAgentControls==='function')syncAgentControls();
     if(result.notice)note(uiText(result.notice));
     else if(result.warning)note(uiText('Plantilla jinja:')+' '+uiText(result.warning));
     else if(result.template&&result.template.reaplicacion)note(uiText('Plantilla jinja:')+' '+uiText(result.template.reaplicacion));
+    loaded=true;
   }catch(error){await loadModels();$('#modelStatus').textContent=uiText('No se pudo cargar:')+' '+uiText(error.message);note($('#modelStatus').textContent);}
   finally{clearInterval(timer);loadingModelId=null;syncModelSelectionSummary();clearTimeout(preparationTimer);preparationTimer=null;modelStateRevision++;syncModelPicker();setEngineBusy(false);syncEngineCapabilities();pollStats();}
+  return loaded;
 }
 
 /* ---------- plantilla jinja del modelo cargado ---------- */
 const PLANTILLA_MAL=['sin_plantilla','correccion_no_aplicada','desactualizada','error','sin_comprobacion'];
-let plantillaEstado=null,plantillaConsultada='';
+let plantillaEstado=null,plantillaConsultada='',plantillaRequest=0;
+// A local model whose template fails the tool-protocol check cannot call any of the optional assistant tools.
+function localToolsUsable(){
+  if(activeEngine==='api')return true;
+  if(!loadedModel||plantillaConsultada!==loadedModel)return true;
+  const check=plantillaEstado&&plantillaEstado.tools;
+  return Boolean(check&&check.ok===true);
+}
 function pintarPlantilla(t){
   const fila=$('#templateRow'),txt=$('#templateTxt');if(!fila||!txt)return;
   if(!t){fila.hidden=true;plantillaEstado=null;return;}
@@ -253,11 +294,22 @@ function pintarPlantilla(t){
 }
 async function consultarPlantilla(modelo,aplicar){
   if(!modelo)return;
+  const request=++plantillaRequest;
   const url=aplicar?'/api/template':'/api/template?model='+encodeURIComponent(modelo);
   try{
     const d=await requestJSON(url,{cache:'no-store',...(aplicar?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:modelo})}:{}),signal:AbortSignal.timeout(aplicar?180000:30000)});
-    pintarPlantilla(d);plantillaConsultada=modelo;if(aplicar)note('Plantilla jinja: '+(d.linea||d.estado));
-  }catch(error){pintarPlantilla({estado:'error',linea:'No se pudo comprobar la plantilla: '+error.message});}
+    if(request!==plantillaRequest)return;
+    pintarPlantilla(d);plantillaConsultada=modelo;
+    if(typeof syncFunctionControls==='function')syncFunctionControls();
+    if(typeof syncAgentControls==='function')syncAgentControls();
+    if(aplicar)note('Plantilla jinja: '+(d.linea||d.estado));
+  }catch(error){
+    if(request!==plantillaRequest)return;
+    pintarPlantilla({estado:'error',linea:'No se pudo comprobar la plantilla: '+error.message});
+    plantillaConsultada=modelo;
+    if(typeof syncFunctionControls==='function')syncFunctionControls();
+    if(typeof syncAgentControls==='function')syncAgentControls();
+  }
 }
 $('#templateFix').onclick=async()=>{
   const modelo=loadedModel||$('#model').value;if(!modelo){note('Selecciona un modelo.');return;}
@@ -280,7 +332,8 @@ function syncDraftSettings() {
   if(![...tokens.options].some(option=>option.value===saved))tokens.add(new Option(saved,saved));
   tokens.value=saved;
   const dflash2=(info.files||[]).some(file=>file.path===info.source&&/\(DFlash2\)$/.test(file.name));
-  $('#draftStatus').textContent=info.pending?'Guardado. Se aplicará al recargar.':info.source==='integrated'?'MTP integrado':dflash2?'Borrador DFlash2 externo':info.source?'Cabeza MTP externa':info.integrated?'MTP integrado':'Sin MTP integrado';
+  const dmtp=(info.files||[]).some(file=>file.path===info.source&&/\(DMTP\)$/.test(file.name));
+  $('#draftStatus').textContent=info.pending?'Guardado. Se aplicará al recargar.':info.source==='integrated'?'MTP integrado':dmtp?'Borrador DMTP externo':dflash2?'Borrador DFlash2 externo':info.source?'Cabeza MTP externa':info.integrated?'MTP integrado':'Sin MTP integrado';
   updateControls();
 }
 async function saveDraftSettings(reload=false) {
@@ -421,33 +474,36 @@ async function applyAndReloadModel() {
   if (busy || engineBusy || draftSaving || !model) return;
   const isLoaded = loadedModel === model;
   const status = $('#ctxStatus');
+  // The user may change the selection while these requests are in flight. Keep the values that
+  // belong to the captured model and do not let later UI reads save another model's settings.
+  const visionValues=typeof visionDirty==='boolean'&&visionDirty&&$('#visionSettings')?{enabled:$('#visionEnabled').checked,mmproj:$('#visionPath').value,encoder:$('#visionEncoder').value}:null;
+  const draftBox=document.getElementById('draftSettings');
+  const draftValues=draftBox&&!draftBox.hidden&&$('#draftSource')&&$('#draftTokens')?{source:$('#draftSource').value,tokens:Number($('#draftTokens').value)}:null;
+  const tokens=$('#ctxInput')?.valueAsNumber;
   if (status) status.textContent = isLoaded ? uiText('Aplicando y recargando el modelo…') : uiText('Guardando ajustes…');
   try {
     // 1. Flush all model preferences (context, KV cache, load settings, engine options, profiles, llama/rust draft)
     queueModelPreferences();
     await flushModelPreferences();
     // 2. Save pending Vision / mmproj edits if modified
-    if (typeof visionDirty === 'boolean' && visionDirty && $('#visionSettings')) {
+    if (visionValues) {
       const vRes = await requestJSON('/api/models/vision', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({model, enabled: $('#visionEnabled').checked, mmproj: $('#visionPath').value, encoder: $('#visionEncoder').value})
+        body: JSON.stringify({model, ...visionValues})
       });
       modelVision[model] = vRes.vision;
-      visionDirty = false;
-      syncVisionSettings();
+      if($('#model').value===model){visionDirty = false;syncVisionSettings();}
     }
     // 3. Save Strata MTP / draft selection (without separate partial reload)
-    const draftBox = document.getElementById('draftSettings');
-    if (draftBox && !draftBox.hidden && $('#draftSource') && $('#draftTokens')) {
+    if (draftValues) {
       const dRes = await requestJSON('/api/models/draft', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({model, source: $('#draftSource').value, tokens: Number($('#draftTokens').value), reload: false}),
+        body: JSON.stringify({model, ...draftValues, reload: false}),
         signal: AbortSignal.timeout(15000)
       });
       modelDrafts[model] = {...dRes.draft, pending: dRes.pending};
     }
     // 4. Persist context explicitly to backend config (even if not loaded yet)
-    const tokens = $('#ctxInput')?.valueAsNumber;
     if (!isLoaded) {
       if (Number.isFinite(tokens) && tokens > 0) {
         await requestJSON('/api/context', {
@@ -458,7 +514,7 @@ async function applyAndReloadModel() {
       pendingModelContexts.delete(model);
       clearModelReloadNeeded(model);
       await loadModels();
-      if (status) status.textContent = uiText('Ajustes guardados para la próxima carga.');
+      if (status && $('#model').value===model) status.textContent = uiText('Ajustes guardados para la próxima carga.');
       note(uiText('Ajustes guardados para la próxima carga.'));
       return;
     }
@@ -472,10 +528,11 @@ async function applyAndReloadModel() {
       modelStateRevision++;
       setEngineBusy(false);
     }
-    await loadModel();
+    const reloaded=await loadModel(model);
+    if(!reloaded)return;
     pendingModelContexts.delete(model);
     clearModelReloadNeeded(model);
-    if (status) status.textContent = uiText('Contexto aplicado.');
+    if (status && $('#model').value===model) status.textContent = uiText('Contexto aplicado.');
   } catch (error) {
     if (status) status.textContent = uiText('Error: ') + error.message;
     note(uiText('Error: ') + error.message);
@@ -563,8 +620,81 @@ function updateContextMeter(usage) {
   $('#contextUsage').title=title;
 }
 
+function apiUsageNumber(value){
+  if(typeof value==='number'&&Number.isFinite(value)&&value>=0)return value;
+  if(typeof value==='string'&&value.trim()!==''&&Number.isFinite(Number(value)))return Number(value);
+  return null;
+}
+function apiUsageCached(usage){
+  if(!usage||typeof usage!=='object')return null;
+  const details=usage.prompt_tokens_details||{},inputDetails=usage.input_tokens_details||{};
+  for(const value of [details.cached_tokens,inputDetails.cached_tokens,usage.prompt_cache_hit_tokens,usage.cached_tokens,usage.cache_read_input_tokens]){
+    const number=apiUsageNumber(value);if(number!==null)return number;
+  }
+  return null;
+}
+function apiUsageLeaves(usage){
+  const rows=[];const walk=(value,prefix,depth)=>{
+    if(!value||typeof value!=='object'||Array.isArray(value)||depth>3)return;
+    for(const [key,item] of Object.entries(value)){
+      const path=prefix?prefix+'.'+key:key;
+      if(typeof item==='number'&&Number.isFinite(item))rows.push([path,item]);
+      else if(typeof item==='boolean')rows.push([path,item]);
+      else if(item&&typeof item==='object'&&!Array.isArray(item))walk(item,path,depth+1);
+    }
+  };
+  walk(usage,'',0);return rows;
+}
+function renderApiTelemetry(s){
+  const api=activeEngine==='api',panel=$('#apiTelemetry');if(!panel)return;
+  const localBlocks=[...document.querySelectorAll('.telemetry>.telemetry-memory,.telemetry>.metrics-more')];
+  for(const block of localBlocks)block.hidden=api;
+  panel.hidden=!api;if(!api)return;
+  const usage=s?.last_usage&&typeof s.last_usage==='object'?s.last_usage:null;
+  const number=value=>apiUsageNumber(value);
+  const show=(id,text)=>{const node=$('#'+id);if(node)node.textContent=text;};
+  const prompt=number(usage?.prompt_tokens),completion=number(usage?.completion_tokens),cached=apiUsageCached(usage);
+  const hit=prompt>0&&cached!==null?Math.round(cached/prompt*100):null;
+  show('st-api-prompt',prompt===null?'—':formatTokens(prompt));
+  show('st-api-completion',completion===null?'—':formatTokens(completion));
+  show('st-api-cached',cached===null?'—':formatTokens(cached));
+  show('st-api-hit',hit===null?'—':hit+' %');
+  show('st-api-last-note',usage?formatTokens(prompt===null?0:prompt+(completion||0))+' tokens':'—');
+  const hitNode=$('#st-api-hit');if(hitNode){hitNode.dataset.level=hit===null?'unknown':hit>=90?'good':hit>=50?'medium':'low';hitNode.title=uiText('Porcentaje de tokens de entrada servidos por la caché de la API. Objetivo: 90 % o más.');}
+  const reasoning=number(usage?.completion_tokens_details?.reasoning_tokens);
+  if($('#st-api-reasoning-row'))$('#st-api-reasoning-row').hidden=reasoning===null;
+  show('st-api-reasoning',reasoning===null?'—':formatTokens(reasoning));
+  const cost=number(usage?.cost);
+  if($('#st-api-cost-row'))$('#st-api-cost-row').hidden=cost===null;
+  show('st-api-cost',cost===null?'—':cost.toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:6}));
+  const leaves=usage?apiUsageLeaves(usage):[],details=$('#apiUsageDetails'),leafBox=$('#apiUsageLeaves');
+  if(details&&leafBox){details.hidden=!leaves.length;leafBox.replaceChildren();for(const [key,value] of leaves){const line=document.createElement('div');const dt=document.createElement('dt');dt.textContent=key;const dd=document.createElement('dd');dd.textContent=String(value);line.append(dt,dd);leafBox.append(line);}}
+  let promptTotal=0,completionTotal=0,cachedTotal=0,requests=0;
+  for(const message of Array.isArray(messages)?messages:[]){
+    if(!message||message.pre_compaction||message.role!=='assistant')continue;
+    const detail=message.performance?.detail;
+    if(detail&&(detail.promptNew!=null||detail.cached!=null||detail.generated!=null)){
+      const fresh=number(detail.promptNew)||0,cached=number(detail.cached)||0;
+      promptTotal+=fresh+cached;cachedTotal+=cached;completionTotal+=number(detail.generated)||0;
+      requests+=Math.max(1,number(detail.rounds)||1);continue;
+    }
+    const item=message.usage;if(!item||typeof item!=='object')continue;
+    const p=number(item.prompt_tokens)||0,c=number(item.completion_tokens)||0;
+    if(!p&&!c)continue;
+    promptTotal+=p;completionTotal+=c;cachedTotal+=apiUsageCached(item)||0;requests++;
+  }
+  const sessionHit=promptTotal>0?Math.round(cachedTotal/promptTotal*100):null;
+  show('st-api-session-requests',requests?requests+' '+uiText('peticiones'):'—');
+  show('st-api-session-prompt',requests?formatTokens(promptTotal):'—');
+  show('st-api-session-completion',requests?formatTokens(completionTotal):'—');
+  show('st-api-session-total',requests?formatTokens(promptTotal+completionTotal):'—');
+  show('st-api-session-cached',requests?formatTokens(cachedTotal):'—');
+  show('st-api-session-hit',sessionHit===null?'—':sessionHit+' %');
+  const sessionHitNode=$('#st-api-session-hit');if(sessionHitNode)sessionHitNode.dataset.level=sessionHit===null?'unknown':sessionHit>=90?'good':sessionHit>=50?'medium':'low';
+}
 function renderHardwareStats(s) {
   lastHardwareState=s;if(!$('#drawer')?.classList.contains('closed'))renderSystemMetrics(s);
+  renderApiTelemetry(s);
   const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
   const g=s?.gpu||{}, ram=s?.ram||{}, live=s?.live||{}, last=s?.last||{}, ex=s?.expert||{}, disk=s?.disk||{};
   const active=!!s?.loaded&&['reading','generating','decoding'].includes(live.state);
@@ -667,4 +797,65 @@ async function pollStats() {
     if(stateRevision!==modelStateRevision||engineBusy)return;
     applyStatsOffline();
   } finally { statsPending=false; }
+}
+
+/* ---------- administrador de modelos de la API ---------- */
+let apiModelsManagerRows=[],apiModelsHiddenOnly=false;
+function paintApiModelsManager(){
+  const box=$('#apiModelsList');if(!box)return;
+  const query=($('#apiModelsSearch')?.value||'').trim().toLocaleLowerCase();
+  const rows=apiModelsManagerRows.filter(row=>{
+    if(apiModelsHiddenOnly&&!row.hidden)return false;
+    return !query||((row.name||'')+' '+(row.model_id||'')+' '+(row.id||'')).toLocaleLowerCase().includes(query);
+  });
+  const hiddenTotal=apiModelsManagerRows.filter(row=>row.hidden).length;
+  if($('#apiModelsHiddenCount'))$('#apiModelsHiddenCount').textContent=String(hiddenTotal);
+  if($('#apiModelsCount'))$('#apiModelsCount').textContent=rows.length+' / '+apiModelsManagerRows.length+' '+uiText('modelos');
+  $('#apiModelsHiddenOnly')?.setAttribute('aria-pressed',String(apiModelsHiddenOnly));
+  box.replaceChildren();
+  if(!rows.length){
+    const empty=document.createElement('div');empty.className='api-models-empty';
+    empty.textContent=query?uiText('Ningún modelo coincide.'):apiModelsHiddenOnly?uiText('No hay modelos ocultados.'):uiText('La conexión API no devolvió modelos.');
+    box.append(empty);return;
+  }
+  for(const model of rows){
+    const row=document.createElement('div');row.className='api-model-row';row.setAttribute('role','listitem');row.dataset.hidden=String(!!model.hidden);
+    const text=document.createElement('div');text.className='api-model-text';
+    const name=document.createElement('strong');name.textContent=model.name||model.model_id||model.id;
+    const meta=document.createElement('small');meta.className='mini';
+    meta.textContent=[model.model_id||'',model.context?uiNumber(model.context)+' '+uiText('tokens de contexto'):'',model.max_output_tokens?uiText('Salida máxima')+' '+uiNumber(model.max_output_tokens):''].filter(Boolean).join(' · ');
+    text.append(name,meta);
+    const badge=document.createElement('span');badge.className='api-model-state';badge.textContent=uiText(model.hidden?'Oculto':'Visible');
+    const toggle=document.createElement('button');toggle.type='button';toggle.className='api-model-toggle';toggle.dataset.hidden=String(!!model.hidden);
+    toggle.textContent=uiText(model.hidden?'Mostrar':'Ocultar');
+    toggle.disabled=!!model.in_use&&!model.hidden;
+    if(toggle.disabled)toggle.title=uiText('Está en uso. Deja de usarlo para poder ocultarlo.');
+    toggle.onclick=async()=>{
+      toggle.disabled=true;const status=$('#apiModelsStatus');status.textContent=uiText('Guardando…');
+      try{
+        const data=await requestJSON('/api/harness/api-models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:model.id,hidden:!model.hidden})});
+        apiModelsManagerRows=Array.isArray(data.models)?data.models:[];
+        paintApiModelsManager();await loadModels();
+        $('#apiModelsStatus').textContent=uiText(model.hidden?'El modelo vuelve a estar disponible.':'El modelo queda oculto del selector rápido.');
+      }catch(error){$('#apiModelsStatus').textContent=error.message;paintApiModelsManager();}
+    };
+    row.append(text,badge,toggle);box.append(row);
+  }
+}
+async function openApiModelsManager(){
+  const dialog=$('#apiModelsDialog');if(!dialog)return;
+  $('#apiModelsSearch').value='';apiModelsHiddenOnly=false;apiModelsManagerRows=[];
+  $('#apiModelsStatus').textContent=uiText('Leyendo modelos de la API…');paintApiModelsManager();
+  if(!dialog.open)dialog.showModal();window.VALI18n?.observe?.(dialog);
+  try{const data=await requestJSON('/api/harness/api-models',{cache:'no-store'});apiModelsManagerRows=Array.isArray(data.models)?data.models:[];$('#apiModelsStatus').textContent='';}
+  catch(error){$('#apiModelsStatus').textContent=error.message;}
+  paintApiModelsManager();
+}
+if($('#apiModelsDialog')){
+  const apiModelsDialog=$('#apiModelsDialog');
+  $('#closeApiModels').onclick=()=>apiModelsDialog.close();
+  $('#apiModelsDone').onclick=()=>apiModelsDialog.close();
+  apiModelsDialog.addEventListener('click',event=>{if(event.target===apiModelsDialog)apiModelsDialog.close();});
+  $('#apiModelsSearch').addEventListener('input',paintApiModelsManager);
+  $('#apiModelsHiddenOnly').onclick=()=>{apiModelsHiddenOnly=!apiModelsHiddenOnly;paintApiModelsManager();};
 }

@@ -32,14 +32,18 @@ function modeAllowsFunc(key, mode){
   if (key === 'learning') return mode !== 'text';
   return (MODE_ALLOWED_FUNCS[mode] || MODE_ALLOWED_FUNCS.balanced).includes(key);
 }
+function extrasAccessReady(){
+  return activeEngine === 'api' || typeof localToolsUsable !== 'function' || localToolsUsable();
+}
 function funcAccessReady(key){
+  if ((key === 'memory' || key === 'skills' || key === 'history') && !extrasAccessReady()) return false;
   if (key === 'console' || key === 'computer' || key === 'admin') return pcAccess.mode === 'full_pc';
   if (key === 'shell') return pcAccess.mode === 'full_pc' || !!pcAccess.isolation?.available;
   return true;
 }
 function effectiveFunc(key, mode){
   mode = mode || currentAgentMode();
-  if (key === 'learning') return S.learning === true && modeAllowsFunc(key, mode);
+  if (key === 'learning') return S.learning === true && modeAllowsFunc(key, mode) && extrasAccessReady();
   return !!S.functions[key] && modeAllowsFunc(key, mode) && funcAccessReady(key);
 }
 function modeDefaultFunctions(mode){
@@ -97,15 +101,15 @@ function resetModeTools(mode){
   if (typeof syncServerSwitches === 'function') syncServerSwitches();
   if (typeof syncAgentControls === 'function') syncAgentControls();
   if (typeof syncAccessControls === 'function') syncAccessControls();
-  presupuestoFirmado = '';
-  if (typeof consultarPresupuesto === 'function') consultarPresupuesto();
+  toolCostRequestKey = '';
+  if (typeof consultarToolCost === 'function') consultarToolCost();
 }
-// Presupuesto del bloque de tools. Declarado aqui arriba porque en la carga se llega a el desde
-// syncServerSwitches() (linea 1585 mas o menos) -> updateToolCount() -> consultarPresupuesto().
+// Última medición del coste del bloque de tools. Declarado aquí arriba porque en la carga se llega
+// desde syncServerSwitches() -> updateToolCount() -> consultarToolCost().
 // Con el let cerca de esas funciones la variable estaba en zona muerta y el panel de MCP reventaba
-// con "Cannot access 'presupuestoFirmado' before initialization"; lo pillo abriendo la UI en el
+// con "Cannot access 'toolCostRequestKey' before initialization"; lo pillo abriendo la UI en el
 // navegador sin cabeza el 2026-11-04, el analizador estatico no lo ve.
-let presupuestoTimer=null,presupuestoFirmado='',lastToolBudget=null;
+let toolCostTimer=null,toolCostRequestKey='',lastToolCost=null;
 
 const THEME_COLORS = ['accent','bg','panel','text','g1','g2','g3','codeBg','userBg'];
 const THEME_RANGES = {messageRadius:[0,36],composerRadius:[0,40],lineHeight:[130,210],blur:[0,48],alpha:[40,100],composerAlpha:[40,100],drawerAlpha:[60,100],radius:[0,28],strength:[0,100],angle:[0,360],backgroundBlur:[0,100],outsideOpacity:[0,100],textShadow:[0,100],responseOpacity:[0,100],responseBlur:[0,32],responseRadius:[0,36],grain:[0,30],border:[0,35],sidebarWidth:[200,340],chatWidth:[560,1800],fontSize:[11,24],uiScale:[75,130]};
@@ -198,10 +202,10 @@ function saveSettings() {
   writeStorage(LS.set, S); updateToolCount();
   // Every place that changes a setting saves it: keep the composer's own switches in step here
   // (turning web search off in the Tools window left the composer's search button lit).
-  document.getElementById('searchToggle')?.setAttribute('aria-pressed', String(!!S.functions.search));
+  document.getElementById('searchToggle')?.setAttribute('aria-pressed', String(!!effectiveFunc('search')&&!!effectiveFunc('visit')));
   if (typeof syncComposerMenu === 'function') syncComposerMenu();
 }
-function saveConvsLS() { if(!sessionsReady)writeStorage(LS.convs, convs); queueSessionSaves(); }
+function saveConvsLS() { if(!sessionsReady){writeStorage(LS.convs, convs);writeStorage('strataSessionsPendingV1',true);} queueSessionSaves(); }
 /* Bake ambient effects on theme/viewport changes. Hover only repaints controls,
    never live SVG filters, backdrop filters or a transformed full-screen blur. */
 let ambientPaintFrame=0,ambientPaintKey='',ambientPaintRevision=0;
@@ -263,18 +267,20 @@ function applyCssUiScale(scale){
   const root=document.documentElement.style;
   window.__valCssZoom=scale;
   root.zoom=scale===1?'':String(scale);
-  root.setProperty('--ui-css-zoom',String(scale));
+root.setProperty('--ui-css-zoom',String(scale));
+root.setProperty('--ui-css-inv-zoom',String(1/scale));
 }
 function applyUiScale(percent) {
   const scale=Math.min(1.3,Math.max(0.75,(Number(percent)||100)/100));
   if(scale===appliedUiZoom)return;
   appliedUiZoom=scale;
   const after=()=>{if(typeof updateComposerMetrics==='function')updateComposerMetrics();dispatchEvent(new Event('resize'));};
-  if(window.__TAURI__?.core?.invoke&&!nativeZoomFailed){
-    window.__TAURI__.core.invoke('set_ui_zoom',{scale}).then(()=>{
+  if(window.VALDesktop?.invoke&&!nativeZoomFailed){
+    window.VALDesktop.invoke('set_ui_zoom',{scale}).then(()=>{
       if(appliedUiZoom!==scale)return;
       window.__valNativeZoom=scale;applyCssUiScale(1);after();
     }).catch(()=>{
+      if(appliedUiZoom!==scale)return;   // an older failed request must not re-apply a newer (native) zoom
       nativeZoomFailed=true;window.__valNativeZoom=1;
       applyCssUiScale(appliedUiZoom);after();
     });
@@ -312,7 +318,7 @@ const SUN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy
 const MOON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>';
 const THEME_PENDING_KEY='strataThemePendingV1';
 const themeClientId=crypto.randomUUID();
-let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSavePromise=null,themeSaveTimer,themeRendered=null,themeSaveError=false;
+let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSavePromise=null,themeSaveTimer,themeRendered=null,themeSaveError=false,themeExternalPending=false;
 const THEME_PATHS=['mode','name','composerLayout',...['night','day'].flatMap(mode=>[...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS),'showMark'].map(field=>mode+'.'+field))];
 const themePathValue=(theme,path)=>path.includes('.')?theme[path.split('.')[0]][path.split('.')[1]]:theme[path];
 function setThemePath(theme,path,value){if(path.includes('.')){const [mode,field]=path.split('.');theme[mode][field]=value;}else theme[path]=value;}
@@ -331,8 +337,14 @@ function mergeServerTheme(data){
   if(!data?.theme||Number(data.revision)<themeSeenRevision)return;
   themeSeenRevision=Number(data.revision)||0;
   const latest=normalizeTheme(data.theme);
-  for(const path of themePending)setThemePath(latest,path,themePathValue(TH,path));
+  for(const path of new Set([...themePending,...themeInFlight]))setThemePath(latest,path,themePathValue(TH,path));
   TH=latest;applyTheme(false);syncThemeControls();
+}
+async function reloadThemeAfterExternalChange(){
+  try{
+    const response=await fetch('/api/ui/theme',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+    const data=await response.json();if(response.ok&&!data.error)mergeServerTheme(data);
+  }catch{}
 }
 async function flushThemeSave(){
   clearTimeout(themeSaveTimer);
@@ -340,15 +352,20 @@ async function flushThemeSave(){
   if(themeSaving||(!themePending.size&&!themeSeed))return;
   themeSaving=true;themeSaveError=false;const paths=[...themePending];themePending.clear();themeInFlight=paths;
   const seed=themeSeed&&!paths.length;themeSequence++;updateThemePendingStorage();
+  const sequence=themeSequence;
   const run=(async()=>{
     try{
-      const response=await fetch('/api/ui/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:TH,changed:paths,seed,client_id:themeClientId,sequence:themeSequence}),keepalive:true,signal:AbortSignal.timeout(5000)});
+      const response=await fetch('/api/ui/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:TH,changed:paths,seed,client_id:themeClientId,sequence}),keepalive:true,signal:AbortSignal.timeout(5000)});
       const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||'No se pudo guardar.');
+      if(sequence!==themeSequence)return;             // a later save (or the pagehide beacon) owns the theme now
       themeSeed=false;themeInFlight=[];mergeServerTheme(data);setThemeSaveState(themePending.size?'Guardando…':'Guardado en este equipo');
     }catch{
+      if(sequence!==themeSequence)return;
       for(const path of paths)themePending.add(path);themeInFlight=[];themeSaveError=true;setThemeSaveState('Pendiente de guardar',true);
     }finally{
-      themeSaving=false;themeSavePromise=null;updateThemePendingStorage();if(!themeSaveError&&(themePending.size||themeSeed))themeSaveTimer=setTimeout(flushThemeSave,40);
+      themeSaving=false;themeSavePromise=null;updateThemePendingStorage();
+      if(sequence===themeSequence&&!themeSaveError&&(themePending.size||themeSeed))themeSaveTimer=setTimeout(flushThemeSave,40);
+      if(themeExternalPending){themeExternalPending=false;reloadThemeAfterExternalChange();}
     }
   })();
   themeSavePromise=run;
@@ -384,9 +401,13 @@ function flushThemeOnClose(){
 window.addEventListener('pagehide',flushThemeOnClose);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushThemeOnClose();else if(themePending.size||themeSeed)flushThemeSave();});
 window.addEventListener('online',()=>flushThemeSave());
+function applyExternalTheme(raw){
+  try{const next=normalizeTheme(JSON.parse(raw));for(const path of new Set([...themePending,...themeInFlight]))setThemePath(next,path,themePathValue(TH,path));TH=next;applyTheme(false);syncThemeControls();}catch{}
+}
 window.addEventListener('storage',event=>{
-  if(event.key!==LS.theme||!event.newValue||themeSaving)return;
-  try{const next=normalizeTheme(JSON.parse(event.newValue));for(const path of themePending)setThemePath(next,path,themePathValue(TH,path));TH=next;applyTheme(false);syncThemeControls();}catch{}
+  if(event.key!==LS.theme||!event.newValue)return;
+  if(themeSaving){themeExternalPending=true;return;}
+  applyExternalTheme(event.newValue);
 });
 $('#retryThemeSave').onclick=()=>{themeSaveError=false;if(!themePending.size&&!themeSeed)for(const path of THEME_PATHS)themePending.add(path);flushThemeSave();};
 

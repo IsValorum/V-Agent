@@ -2,7 +2,7 @@
 // its n-gram table, or the other half of any model published in two files), under a name of their own.  The server
 // links the two files without copying or renaming them (combined_models.py); here they are chosen and listed.
 const combined={items:[],first:[],second:[],editing:'',named:false,busy:false};
-const PICK_OTHER='__pick__';
+let combinedPicking=false;
 function combinedSize(value){return typeof value==='number'&&value>0?memoryGiB(value):'';}
 // The folder of a file; for a file at the root of a drive that is 'C:\', not 'C:' (the current folder of drive C).
 function combinedFolderOf(path){const folder=String(path||'').replace(/[\\/][^\\/]*$/,'');return /^[A-Za-z]:$/.test(folder)?folder+'\\':folder;}
@@ -20,15 +20,21 @@ function combinedFill(select,list,chosen,preferFolder){
   }
   // A file picked by hand that is not a part by its header still goes to the engine as it is.
   if(chosen&&!list.some(item=>item.path===chosen)){const option=new Option(chosen.split(/[\\/]/).pop(),chosen);option.title=chosen;nodes.push(option);}
-  nodes.push(new Option(uiText('Elegir otro archivo…'),PICK_OTHER));
   select.replaceChildren(...nodes);select.value=chosen||'';
 }
 function combinedEntry(path){return [...combined.first,...combined.second].find(item=>item.path===path);}
+function combinedPartStem(item){
+  const file=String(item?.file||item?.path||'').split(/[\\/]/).pop().replace(/\.gguf(_file)?$/i,'').replace(/-\d{5}-of-\d{5}$/i,'');
+  const name=String(item?.name||'').trim();
+  // Some GGUF metadata writers leave placeholders such as Hf_Model in general.name.
+  const placeholder=/^(?:hf[_\s-]?model|src_[0-9a-f]+|df2_hf|model|llm|gguf|ggml(?:[-_\s]?model)?|unknown|unnamed)$/i.test(name);
+  return name&&!placeholder?name:file;
+}
 function combinedSuggestName(){
   if(combined.named)return;
   const main=combinedEntry($('#combineMain').value),second=$('#combineSecond').value;
   if(!main||!second){$('#combineName').value='';return;}
-  const left=main.name||main.file.replace(/\.gguf(_file)?$/i,'').replace(/-\d{5}-of-\d{5}$/i,'');
+  const left=combinedPartStem(main);
   $('#combineName').value=(left+' + '+second.split(/[\\/]/).pop().replace(/\.gguf(_file)?$/i,'').replace(/-\d{5}-of-\d{5}$/i,'')).slice(0,120);
 }
 function combinedSummary(){
@@ -38,8 +44,8 @@ function combinedSummary(){
   // Under each list, always visible: its size and the folder it is in (nothing hidden behind the pointer).
   for(const [id,entry] of [['#combineMainInfo',main],['#combineSecondInfo',second]]){
     const path=$(id.replace('Info','')).value,info=$(id);if(!info)continue;
-    const folder=entry?.folder||(path&&path!==PICK_OTHER?combinedFolderOf(path):'');
-    info.textContent=path&&path!==PICK_OTHER?[entry?.size?combinedSize(entry.size):'',folder].filter(Boolean).join('  ·  '):'';
+    const folder=entry?.folder||(path?combinedFolderOf(path):'');
+    info.textContent=path?[entry?.size?combinedSize(entry.size):'',folder].filter(Boolean).join('  ·  '):'';
   }
   $('#combineSave').disabled=combined.busy||!$('#combineMain').value||!$('#combineSecond').value||!$('#combineName').value.trim();
 }
@@ -98,8 +104,8 @@ function setAddMode(mode){
 async function openCombined(editId=''){
   if(refuseWhileBusy())return;
   if(activeEngine==='maya'||activeEngine==='api'){note(uiText('Los modelos combinados se cargan con llama.cpp, Strata o Strata Rust.'));return;}
-  combined.editing='';combined.named=false;$('#combineName').value='';
   if(!$('#addModelDialog').hidden&&!$('#combinePane').hidden&&!editId){setAddMode('combine');return;}
+  combined.editing='';combined.named=false;$('#combineName').value='';
   $('#addModel').click();setAddMode('combine');
   combinedDraw();await combinedLoad();
   if(editId)combinedEdit(editId);else combinedDraw();
@@ -110,18 +116,42 @@ function combinedEdit(id){
   combinedDraw(item.parts?.[0]||'',item.parts?.[1]||'');
   $('#combineStatus').textContent=uiText('Cambia las partes o el nombre y guarda.');
 }
-async function combinedPick(select){
-  const keep=select.dataset.last||'';
+function combinedPickName(path){return String(path||'').split(/[\\/]/).pop()||String(path||'');}
+function combinedAskPart(path){
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog');dialog.className='val-confirm combine-part-dialog';
+    const opener=document.activeElement;
+    const heading=document.createElement('h3');heading.id='combinePartHeading';heading.textContent=uiText('¿Cómo quieres añadir este archivo?');dialog.setAttribute('aria-labelledby',heading.id);
+    const file=document.createElement('strong');file.className='combine-part-file';file.textContent=combinedPickName(path);
+    const where=document.createElement('p');where.className='mini combine-part-path';where.textContent=path;
+    const actions=document.createElement('div');actions.className='val-confirm-actions';
+    const cancel=document.createElement('button');cancel.type='button';cancel.className='soft-btn';cancel.textContent=uiText('Cancelar');
+    const main=document.createElement('button');main.type='button';main.className='soft-btn primary';main.textContent=uiText('Parte principal')+' (1)';
+    const second=document.createElement('button');second.type='button';second.className='soft-btn primary';second.textContent=uiText('Segunda parte')+' (2)';
+    let answered=false;
+    const finish=slot=>{if(answered)return;answered=true;resolve(slot);dialog.close();dialog.remove();opener?.focus?.({preventScroll:true});};
+    cancel.onclick=()=>finish(null);main.onclick=()=>finish('first');second.onclick=()=>finish('second');
+    dialog.addEventListener('cancel',event=>{event.preventDefault();finish(null);});
+    dialog.addEventListener('click',event=>{if(event.target===dialog)finish(null);});
+    actions.append(cancel,main,second);dialog.append(heading,file,where,actions);
+    document.body.append(dialog);dialog.showModal();main.focus();
+  });
+}
+async function combinedPick(slot=''){
+  if(combinedPicking)return;
+  const beforeMain=$('#combineMain').value,beforeSecond=$('#combineSecond').value;
+  combinedPicking=true;
   try{
     const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'shard'}),signal:AbortSignal.timeout(310000)});
-    if(!picked.path){select.value=keep;return;}
-    const slot=select.id==='combineMain'?'first':'second';
-    const main=select.id==='combineMain'?picked.path:$('#combineMain').value,second=select.id==='combineSecond'?picked.path:$('#combineSecond').value;
-    const data=await requestJSON('/api/harness/external/combined',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remember',slot,path:picked.path}),signal:AbortSignal.timeout(30000)});
+    if(!picked.path)return;
+    const chosen=slot||await combinedAskPart(picked.path);
+    if(!chosen)return;
+    const data=await requestJSON('/api/harness/external/combined',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remember',slot:chosen,path:picked.path}),signal:AbortSignal.timeout(30000)});
     combined.items=data.items||combined.items;combined.first=data.first||combined.first;combined.second=data.second||combined.second;
     $('#combineStatus').textContent='';
-    combinedDraw(main,second);
-  }catch(error){select.value=keep;$('#combineStatus').textContent=uiText(error.message);}
+    combinedDraw(chosen==='first'?picked.path:beforeMain,chosen==='second'?picked.path:beforeSecond);
+  }catch(error){$('#combineStatus').textContent=uiText(error.message);}
+  finally{combinedPicking=false;}
 }
 async function combinedSave(){
   if(combined.busy||refuseWhileBusy())return;
@@ -213,29 +243,19 @@ function markCombinedOptions(){
     else badge?.remove();
   }
 }
-async function openCombinedModelsFolder(){
-  try{
-    const invoke=window.__TAURI__?.core?.invoke;
-    if(invoke)await invoke('open_engine_folder',{folder:'models'});
-    else await requestJSON('/api/harness/hub/open-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
-  }catch(error){
-    const message=uiText(typeof error==='string'?error:(error?.message||String(error)));
-    $('#combineStatus').textContent=message;note(message);
-  }
-}
 function setupCombinedModels(){
   if(!$('#combinePane'))return;
   $('#addModeFile').onclick=()=>setAddMode('file');
   $('#addModeCombine').onclick=()=>openCombined();
   $('#combineModel').onclick=()=>openCombined();
-  const openFolder=$('#combineOpenModelsFolder');if(openFolder)openFolder.onclick=openCombinedModelsFolder;
+  const pickFile=$('#combinePickFile');if(pickFile)pickFile.onclick=()=>combinedPick();
+  for(const [id,slot] of [['#combineMainPick','first'],['#combineSecondPick','second']]){
+    const button=$(id);if(button)button.onclick=()=>combinedPick(slot);
+  }
   // «+ Añadir modelo» always opens on a single file.
   $('#addModel').addEventListener('click',()=>setAddMode('file'));
   for(const select of [$('#combineMain'),$('#combineSecond')]){
-    select.onfocus=()=>{select.dataset.last=select.value;};
     select.onchange=()=>{
-      if(select.value===PICK_OTHER){combinedPick(select);return;}
-      select.dataset.last=select.value;
       if(select.id==='combineMain')combinedDraw(select.value,$('#combineSecond').value);else{combinedSuggestName();combinedSummary();}
     };
   }

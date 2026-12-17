@@ -11,7 +11,7 @@ flowchart LR
     end
     subgraph Core["Core — backend.py → agent/ (Python)"]
         API["Local API :19380<br/>agent.py + desktop_runtime.py"]
-        LOOP["Agent loop<br/>templates · tool budget · approvals"]
+LOOP["Agent loop<br/>templates · tool cost · approvals"]
         ENG["engine_manager.py"]
         HUB["MCP hub<br/>serve/mcp.py"]
         UPD["Updates<br/>app_updates · components · engine_updates"]
@@ -39,7 +39,8 @@ flowchart LR
 
 1. The interface posts the conversation to `POST /api/chat` and reads the answer as a stream.
 2. `agent/agent.py` builds the prompt with the model's own chat template (`templates.py`,
-   `thinking_policy.py`), trims tool descriptions to fit (`tool_budget.py`, `mcp_prompt.py`) and keeps
+   `thinking_policy.py`), compacts tool descriptions (`mcp_prompt.py`), measures their cost
+   (`tool_cost.py`) and keeps
    long history within the context window (`context_policy.py`).
 3. `engine_manager.py` sends it to the active engine (local llama.cpp/Strata process or a remote API;
    `remote_protocols.py` translates wire formats).

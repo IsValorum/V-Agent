@@ -755,14 +755,33 @@ def click(selector: str) -> str:
     return _result(value)
 
 
-def _fill_file_input(page: CdpPage, selector: str, text: str) -> dict:
+def _browser_access(access_key, workspace):
+    """Validate the signed chat ticket the same way as web tools; return (full_access, AccessPolicy)."""
+    import hmac
+    expected = os.environ.get('STRATA_PC_ACCESS_KEY', '')
+    full_access = bool(expected and isinstance(access_key, str) and hmac.compare_digest(access_key, expected))
+    policy = None
+    if workspace is not None:
+        if not expected or not isinstance(workspace, dict) or not isinstance(workspace.get('signature'), str):
+            raise PermissionError('Unauthorized conversation workspace.')
+        from access_policy import AccessPolicy, workspace_signature
+        if not hmac.compare_digest(workspace['signature'], workspace_signature(expected, workspace.get('id'))):
+            raise PermissionError('Unauthorized conversation workspace.')
+        from projects import PROJECTS
+        policy = PROJECTS.workspace(AccessPolicy(), workspace.get('id'))
+    return full_access, policy
+
+
+def _fill_file_input(page: CdpPage, selector: str, text: str, policy=None, full_access=False) -> dict:
     raw = str(text or "").strip()
     if not raw:
         raise ValueError("File path is required for <input type=\"file\">.")
+    if policy is None:
+        raise ValueError("File input requires a signed conversation workspace.")
     candidates = [p.strip() for p in raw.splitlines() if p.strip()] if "\n" in raw else [raw]
     resolved: list[str] = []
     for item in candidates:
-        candidate = Path(item).expanduser()
+        candidate = policy.path(item, full_access, 'file')
         if not candidate.is_file():
             return {"ok": False, "error": f"File not found: {item}"}
         resolved.append(str(candidate.resolve()))
@@ -787,12 +806,13 @@ def _fill_file_input(page: CdpPage, selector: str, text: str) -> dict:
 
 
 @mcp.tool(annotations=WRITE)
-def fill(selector: str, text: str) -> str:
+def fill(selector: str, text: str, pc_access_key: str = "", pc_workspace: dict | None = None) -> str:
     """Fill an input, textarea, select, contenteditable or file (<input type="file">) element."""
     page = _page()
     probe = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {found:false}; return {found:true,tag:el.tagName,type:(el.type||'').toLowerCase()}; })()""" % (_FIND_EL_JS, json.dumps(selector)))
     if isinstance(probe, dict) and probe.get("found") and probe.get("tag") == "INPUT" and probe.get("type") == "file":
-        return _result(_fill_file_input(page, selector, text))
+        full_access, policy = _browser_access(pc_access_key, pc_workspace)
+        return _result(_fill_file_input(page, selector, text, policy, full_access))
     value = page.evaluate("""(() => { %s const el=findEl(%s); if(!el) return {ok:false,error:'selector not found on the current page; call autobrowser__snapshot for current selectors'}; el.focus({preventScroll:true});
       if(el.isContentEditable){el.textContent=%s;el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:%s}));}
       else {const w=el.ownerDocument.defaultView||window;

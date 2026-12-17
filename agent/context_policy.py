@@ -73,16 +73,19 @@ def project_map(workspace, relative='.', full_access=False):
     def visit(directory,depth=0):
         nonlocal scanned
         if depth>4:return
-        for item in sorted(directory.iterdir(),key=lambda p:p.name)[:250]:
+        try:items=sorted(directory.iterdir(),key=lambda p:p.name)[:250]
+        except OSError:return
+        for item in items:
             if scanned>=1000 or len(rows)>=60:return
             scanned+=1
-            if item.name in skip or item.is_symlink():continue
-            try:path=workspace.path(str(item),full_access)
-            except PermissionError:continue
-            if path.is_dir():visit(path,depth+1)
-            elif path.suffix.lower() in ('.py','.js','.ts','.tsx','.jsx','.html','.json','.md') and path.stat().st_size<=1024*1024:
-                text=path.read_text(encoding='utf-8',errors='replace')
-                symbols=re.findall(r'(?m)^\s*(?:export\s+)?(?:async\s+)?(?:def|class|function)\s+([\w$]+)',text)[:12]
-                rows.append(str(path.relative_to(root))+(': '+', '.join(symbols) if symbols else ''))
+            try:
+                if item.name in skip or item.is_symlink():continue
+                path=workspace.path(str(item),full_access)
+                if path.is_dir():visit(path,depth+1)
+                elif path.suffix.lower() in ('.py','.js','.ts','.tsx','.jsx','.html','.json','.md') and path.stat().st_size<=1024*1024:
+                    text=path.read_text(encoding='utf-8',errors='replace')
+                    symbols=re.findall(r'(?m)^\s*(?:export\s+)?(?:async\s+)?(?:def|class|function)\s+([\w$]+)',text)[:12]
+                    rows.append(str(path.relative_to(root))+(': '+', '.join(symbols) if symbols else ''))
+            except (OSError,ValueError):continue
     visit(root)
     return '\n'.join(rows)[:6000] or '(No supported files.)'

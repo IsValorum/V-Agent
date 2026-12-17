@@ -1,7 +1,7 @@
 """Syntax checks only. Browser execution reports runtime errors separately."""
-import ast
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +12,14 @@ import syntax_fallback
 
 JAVASCRIPT_TYPES = {'', 'module', 'text/javascript', 'application/javascript',
                     'text/ecmascript', 'application/ecmascript', 'text/jscript', 'text/livescript'}
+
+
+def _checker_env(extra=None):
+    """Syntax checkers must not inherit the MCP worker's PC access key."""
+    env = {name: value for name, value in os.environ.items() if name != 'STRATA_PC_ACCESS_KEY'}
+    if extra:
+        env.update(extra)
+    return env
 
 
 class _Scripts(HTMLParser):
@@ -111,6 +119,7 @@ def _sintaxis(cuerpo, module=None, mantener=False):
         try:
             result = subprocess.run([node, '--check', str(path)], capture_output=True,
                 text=True, encoding='utf-8', errors='replace', timeout=30,
+                env=_checker_env(),
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.TimeoutExpired) as error:
             return 'Syntax checker could not run: '+str(error)[:160]
@@ -132,7 +141,7 @@ def _sintaxis(cuerpo, module=None, mantener=False):
 _NO_COMPROBADO = 'NOT CHECKED: '
 
 
-def verificar_html(html, ruta=None):
+def verificar_html(html, ruta=None, full_access=False, root=None):
     parsed = _parse_scripts(html)
     blocks = parsed.blocks
     starts = {id(body): line for (_, body), line in zip(blocks, parsed.lines)}
@@ -159,14 +168,14 @@ def verificar_html(html, ruta=None):
             except Exception:
                 pass
     import code_insight
-    extra_errors, extra_warnings = code_insight.html(html, ruta, [body for _, body in executable])
+    extra_errors, extra_warnings = code_insight.html(html, ruta, [body for _, body in executable], full_access=full_access, root=root)
     errors += extra_errors
     if unchecked and not errors:
         return {'ok':None,'checked':False,'errores':[],'avisos':unchecked + extra_warnings,'info':info}
     return {'ok':not errors,'checked':True,'errores':errors,'avisos':unchecked + extra_warnings, 'info':info}
 
 
-def verificar_contenido(texto, ruta):
+def verificar_contenido(texto, ruta, full_access=False, root=None):
     extension = Path(ruta).suffix.lower()
     info = {'language':extension, 'runtime_checked':False}
     if extension in ('.py', '.json'):
@@ -178,7 +187,7 @@ def verificar_contenido(texto, ruta):
                     compile(texto, str(ruta), 'exec', dont_inherit=True)
                 # It compiles; now what fails only when it runs (undefined names, missing modules...).
                 import code_insight
-                errores, avisos = code_insight.python(texto, ruta)
+                errores, avisos = code_insight.python(texto, ruta, full_access=full_access, root=root)
                 errores = [_placed(error, texto) for error in errores]
                 info['checker'] = 'compile+pyflakes'
                 return {'ok':not errores,'checked':True,'errores':errores,'avisos':avisos,'info':info}
@@ -210,11 +219,11 @@ def verificar_contenido(texto, ruta):
             return {'ok':True,'checked':True,'errores':[],'avisos':[],'info':info}
         except Exception as error:return {'ok':False,'checked':True,'errores':[str(error)[:600]],'avisos':[],'info':info}
     if extension in ('.html', '.htm'):
-        return verificar_html(texto, ruta)
+        return verificar_html(texto, ruta, full_access=full_access, root=root)
     if extension in ('.js', '.mjs', '.cjs'):
         import code_insight
         error = _sintaxis(texto, module=True if extension == '.mjs' else False if extension == '.cjs' else None)
-        extra_errors, extra_warnings = code_insight.javascript(texto, ruta)
+        extra_errors, extra_warnings = code_insight.javascript(texto, ruta, full_access=full_access, root=root)
         if error and error.startswith(_NO_COMPROBADO):
             return {'ok':False if extra_errors else None,'checked':bool(extra_errors),'errores':extra_errors,
                     'avisos':[error[len(_NO_COMPROBADO):]] + extra_warnings,'info':info}
@@ -225,7 +234,7 @@ def verificar_contenido(texto, ruta):
     if extension == '.css':
         result = _css(texto, info)
         import code_insight
-        result['avisos'] = result['avisos'] + code_insight.css(texto, ruta)[1]
+        result['avisos'] = result['avisos'] + code_insight.css(texto, ruta, full_access=full_access, root=root)[1]
         if result.get('ok'):
             lectura = syntax_fallback.check(texto, ruta)
             if lectura and lectura.get('available') and lectura['notes']:
@@ -317,7 +326,7 @@ def _powershell(texto, info):
         try:
             result = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-Command', orden], capture_output=True,
                                     text=True, encoding='utf-8', errors='replace', timeout=60,
-                                    env=dict(__import__('os').environ, VAL_PS_FILE=str(source)),
+                                    env=_checker_env({'VAL_PS_FILE': str(source)}),
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.TimeoutExpired) as error:
             return {'ok':None,'checked':False,'errores':[],'avisos':['PowerShell parser did not finish: %s' % error],'info':info}
@@ -377,7 +386,8 @@ def _externo(texto, ruta, info):
                 orden[orden.index('lib')] = 'bin'
             try:
                 result = subprocess.run(orden, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                                        timeout=60, cwd=folder, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                        timeout=60, cwd=folder, env=_checker_env(),
+                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             except (OSError, subprocess.TimeoutExpired) as error:
                 return {'ok':None,'checked':False,'errores':[],'avisos':['%s did not finish: %s' % (programa, error)],'info':info}
             salida = _sin_carpeta((result.stderr or '') + (result.stdout or ''), source, folder, ruta)
@@ -410,6 +420,7 @@ def _java(texto, ruta, info):
         try:
             result = subprocess.run([javac, '-encoding', 'UTF-8', '-Xlint:none', '-d', folder, str(source)],
                                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
+                                    env=_checker_env(),
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.TimeoutExpired) as error:
             return {'ok':None,'checked':False,'errores':[],'avisos':['javac did not finish: %s' % error],'info':info}
@@ -417,7 +428,7 @@ def _java(texto, ruta, info):
     return {'ok':result.returncode == 0,'checked':True,'errores':[] if result.returncode == 0 else [output[:1200]],'avisos':[],'info':info}
 
 
-def verificar_archivo(ruta):
+def verificar_archivo(ruta, full_access=False, root=None):
     try:
         text = Path(ruta).read_text(encoding='utf-8-sig', errors='strict')
     except FileNotFoundError:
@@ -430,7 +441,7 @@ def verificar_archivo(ruta):
         return {'ok':False,'checked':False,'errores':[f'File is not valid UTF-8 text: {error.reason}'],'avisos':[],'info':{}}
     except (OSError, UnicodeError) as error:
         return {'ok':False,'checked':False,'errores':[type(error).__name__],'avisos':[],'info':{}}
-    result = verificar_contenido(text, ruta)
+    result = verificar_contenido(text, ruta, full_access=full_access, root=root)
     result['info'].update(ruta=str(ruta), chars=len(text))
     from verification_evidence import evidence
     return evidence(result,'syntax')
@@ -439,4 +450,4 @@ def verificar_archivo(ruta):
 if __name__ == '__main__':
     import sys
     for path in sys.argv[1:]:
-        print(json.dumps(verificar_archivo(path), ensure_ascii=False, indent=2))
+        print(json.dumps(verificar_archivo(path, full_access=True), ensure_ascii=False, indent=2))

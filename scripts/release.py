@@ -33,8 +33,10 @@
 """
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -100,7 +102,7 @@ def sign(installer, notes):
 
 def sign_components(folder, revision, notes):
     sys.path[:0] = [str(ROOT / 'agent'), str(ROOT)]
-    from components import ALLOWED
+    from components import ALLOWED, validate
     source = UPDATES.read_text(encoding='utf-8')
     version = re.search(r"VERSION = '([^']+)'", source)[1]
     private = load_private()
@@ -111,11 +113,16 @@ def sign_components(folder, revision, notes):
     bad = [p.name for p in files if p.name not in ALLOWED]
     if bad or not files:
         sys.exit('Only these files can be shipped as components: %s. Not allowed: %s' % (', '.join(sorted(ALLOWED)), ', '.join(bad) or 'none given'))
-    manifest = {'product': 'V-Agent', 'channel': 'components', 'app_version': version, 'revision': int(revision), 'notes': notes or '',
+    revision = int(revision)
+    if revision < 1:
+        sys.exit('--revision must be a positive integer (higher than the last published one).')
+    manifest = {'product': 'V-Agent', 'channel': 'components', 'app_version': version, 'revision': revision, 'notes': notes or '',
                 'files': [{'name': p.name, 'size': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]}
     body = json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8')
+    signature = base64.b64encode(private.sign(body)).decode('ascii')
+    validate(body, signature, version)
     (folder / 'v-agent-components.json').write_bytes(body)
-    (folder / 'v-agent-components.json.sig').write_text(base64.b64encode(private.sign(body)).decode('ascii'), encoding='ascii')
+    (folder / 'v-agent-components.json.sig').write_text(signature, encoding='ascii')
     print('Signed %d component(s), revision %s for V-Agent %s. Tag the release: components-%s-r%s' % (len(files), revision, version, version, revision))
 
 
@@ -132,7 +139,50 @@ def published_revision(repository):
         return None
 
 
+@contextlib.contextmanager
+def _publication_lock(path):
+    """One local publisher at a time (the cross-machine compare is the read-back check after upload)."""
+    handle = open(path, 'a+b')
+    try:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b'0')
+            handle.flush()
+        handle.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError:
+                sys.exit('Another notice publication is running in this folder; wait for it and try again.')
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        if os.name == 'nt':
+            import msvcrt
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        else:
+            import fcntl
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        handle.close()
+
+
 def sign_notices(source, revision, upload):
+    source = Path(source).resolve()
+    with _publication_lock(source.parent / '.notices-publish.lock'):
+        return _sign_notices_locked(source, revision, upload)
+
+
+def _sign_notices_locked(source, revision, upload):
     """Write v-agent-notifications.json and .sig for the notices in `source` (a JSON list of notices, or
     {"notices": [...]}), and optionally publish them to the `notifications` release."""
     sys.path[:0] = [str(ROOT / 'agent'), str(ROOT)]
@@ -150,11 +200,17 @@ def sign_notices(source, revision, upload):
     private = load_private()
     if public_b64(private) not in text:
         sys.exit('The embedded public key does not match your private key. Run --init-key.')
+    published = published_revision(repository)
     if revision is None:
-        revision = published_revision(repository)
-        if revision is None:
+        if published is None:
             sys.exit('Could not read the published revision: pass --revision N (higher than the published one).')
-        revision += 1
+        revision = published + 1
+    else:
+        revision = int(revision)
+        if revision < 1:
+            sys.exit('--revision must be a positive integer.')
+        if published is not None and revision <= published:
+            sys.exit('--revision must be higher than the published revision %d.' % published)
     manifest = {'product': 'V-Agent', 'channel': 'notifications', 'revision': int(revision),
                 'updated': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'notices': notices}
     body = json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8')
@@ -181,6 +237,10 @@ def sign_notices(source, revision, upload):
                               capture_output=True, text=True)
     if uploaded.returncode:
         sys.exit('Could not upload: ' + uploaded.stderr.strip())
+    final = published_revision(repository)
+    if final is not None and final != revision:
+        sys.exit(f'Publication race: revision {revision} was uploaded but {final} is now published. '
+                 'Re-read the notices and publish a higher revision.')
     print('Published revision %s to the "notifications" release of %s.' % (revision, repository))
 
 

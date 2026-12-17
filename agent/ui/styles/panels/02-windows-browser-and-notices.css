@@ -31,7 +31,7 @@
 .fw#projectDialog,.fw#addModelDialog{padding:0;max-height:none;overflow:hidden;width:auto;}
 #projectDialog .fw-body{padding:10px 12px;}
 #addModelDialog .dlg-body{flex:1 1 auto;min-height:0;overflow:auto;display:grid;align-content:start;grid-auto-rows:max-content;gap:10px;padding:12px;}
-.console-body{display:flex;flex-direction:column;gap:6px;overflow:hidden;}
+.console-body{display:flex;flex-direction:column;gap:6px;overflow:auto;}
 .console-head-tools{display:inline-flex;align-items:center;gap:2px;margin-inline-start:auto;}
 .console-head-tools .icon-btn{font-size:11.5px;min-width:26px;height:26px;padding:0 5px;}
 .console-head-tools .icon-btn[aria-pressed="true"]{color:var(--accent);}
@@ -120,6 +120,15 @@ body.browser-open.browser-overlay #notificationDock{inset-inline-end:16px;}
 .browser-state{flex:none;}
 .browser-dock-resize{position:absolute;inset-inline-start:-3px;top:0;bottom:0;width:7px;cursor:ew-resize;touch-action:none;z-index:2;}
 body.browser-resizing{cursor:ew-resize;user-select:none;}
+.browser-agent-lock{position:absolute;inset:0;z-index:80;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:color-mix(in srgb,var(--bg) 94%,transparent);}
+.browser-agent-lock[hidden]{display:none!important;}
+.browser-agent-lock-card{display:flex;flex-direction:column;align-items:flex-start;gap:9px;width:min(360px,100%);box-sizing:border-box;padding:22px;border:1px solid var(--border);border-radius:16px;background:var(--panel);}
+.browser-agent-lock-dot{width:10px;height:10px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 4px color-mix(in srgb,#22c55e 22%,transparent);}
+.browser-agent-lock-card h2{font-size:17px;line-height:1.3;margin:2px 0 0;font-weight:600;color:var(--text);}
+.browser-agent-lock-card p{margin:0;color:var(--muted);font-size:12px;line-height:1.55;}
+#browserAgentStop{width:100%;margin-top:5px;padding:9px 12px;border:1px solid var(--accent);border-radius:9px;background:var(--accent);color:var(--accent-ink,#101216);font:inherit;font-size:12px;font-weight:600;cursor:pointer;}
+#browserAgentStop:hover{filter:brightness(1.06);}
+#browserAgentStop:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 @keyframes browserAgentPulse{0%,100%{color:#22c55e;background:color-mix(in srgb,#22c55e 16%,var(--panel));border-color:#22c55e;filter:brightness(1);}50%{color:#052e16;background:#22c55e;border-color:#22c55e;filter:brightness(1.15);}}
 #openBrowser.agent-active{color:#22c55e!important;border-color:#22c55e!important;background:color-mix(in srgb,#22c55e 16%,var(--panel))!important;animation:browserAgentPulse .85s ease-in-out infinite;}
 #openBrowser.agent-active svg{stroke:currentColor!important;filter:drop-shadow(0 0 3px #22c55e);}
@@ -196,9 +205,10 @@ body[data-theme-mode=day] .update-card-error{color:#b4413a;}
 .draft-recovery-info code{font-size:11px;padding:1px 5px;border-radius:4px;background:color-mix(in srgb,var(--text) 8%,transparent);}
 .draft-recovery-buttons{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
 .draft-recovery-buttons .soft-btn{padding:3px 9px;font-size:11px;line-height:1.25;border-radius:5px;min-height:0;}
-.update-install{background:var(--accent);color:var(--bg);border-color:transparent;font-size:10px;font-weight:600;padding:4px 8px;white-space:nowrap;}
+.update-install{background:var(--accent);color:var(--accent-ink,#101216);border-color:transparent;font-size:10px;font-weight:600;padding:4px 8px;white-space:nowrap;}
 .update-install:disabled{opacity:.5;}
 .update-more-row{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:2px double var(--double-line);border-radius:8px;background:color-mix(in srgb,var(--panel) 88%,transparent);font-size:9px;color:var(--muted);animation:updateToastIn calc(var(--motion-duration) * .28) ease-out both;}
 .update-more-row button{padding:2px 6px;border:2px double var(--border);border-radius:6px;background:transparent;color:var(--accent);font-size:9px;cursor:pointer;}
 @media(prefers-reduced-motion:reduce){.update-card,.update-more-row{animation:none;}}
 @media(max-width:760px){#notificationDock{inset-inline-end:10px;top:56px;width:min(320px,calc(100vw - 20px));}body.browser-open #notificationDock{inset-inline-end:10px;}}
+[dir=rtl] .browser-agent-toggle input:checked::after{inset-inline-start:auto;inset-inline-end:3px;transform:none;}

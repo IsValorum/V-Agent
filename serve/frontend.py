@@ -126,6 +126,9 @@ class ChatTemplate:
             raise TemplateRequestError(message)
 
         def tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False):
+            # Compact JSON is the same schema with fewer tokens: whitespace after ':' and ',' is noise.
+            if separators is None and indent is None:
+                separators = (',', ':')
             return json.dumps(x, ensure_ascii=ensure_ascii, indent=indent, separators=separators, sort_keys=sort_keys)
 
         env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=["jinja2.ext.loopcontrols"])
@@ -543,8 +546,13 @@ def _late_system_to_user(messages: list[dict]) -> list[dict]:
     """The chat template takes a system message only at the start ("System message must be at the beginning").
     Clients also send them mid-conversation - Claude Code's hook context as {"role": "system"} after the first user
     turn, some OpenAI clients a late "developer" message (issue #56) - so those become user messages, in place:
-    merging them into the first one would change the prompt's start and cost the conversation cache every turn."""
-    return [dict(m, role="user") if m.get("role") == "system" and i > 0 else m for i, m in enumerate(messages)]
+    merging them into the first one would change the prompt's start and cost the conversation cache every turn.
+    The leading block of system/developer messages is still "at the start": those keep their role."""
+    leading = 0
+    while leading < len(messages) and messages[leading].get("role") in ("system", "developer"):
+        leading += 1
+    return [dict(m, role="user") if m.get("role") == "system" and i >= leading else m
+            for i, m in enumerate(messages)]
 
 
 def _object_list(value, name: str) -> list[dict]:
@@ -921,7 +929,7 @@ def tool_choice_of(tool_choice) -> tuple[str, str | None]:
     return "unknown", None
 
 
-def forced_call(tool_choice, tools: list[dict] | None) -> str | None:
+def forced_call(tool_choice, tools: list[dict] | None, call_format: str = "function") -> str | None:
     """`tool_choice` -> the text that opens the call the reply must make, or None (the model decides).
     There is no grammar here: the server writes this opening itself, so the model can only go on with a call.
     "required" / Anthropic "any": any of the tools; a named function: that one.  A value it cannot honour (an
@@ -930,6 +938,10 @@ def forced_call(tool_choice, tools: list[dict] | None) -> str | None:
     kind, name = tool_choice_of(tool_choice)
     names = {t.get("name") for t in tools or [] if isinstance(t, dict)}
     if kind in ("auto", "none"):
+        return None
+    if call_format != "function":
+        print(f"[strata] tool_choice needs the function dialect; this model uses {call_format!r}: the model decides, "
+              "as with \"auto\"", flush=True)
         return None
     if kind == "required" and len(names) == 1:     # one tool to call: name it, the model cannot invent another
         kind, name = "named", next(iter(names))
@@ -1042,7 +1054,9 @@ def json_tool_call(body: str, schemas: dict, *, aliases: bool = True) -> ToolCal
     if "arguments" not in obj and "parameters" not in obj and "args" not in obj:
         flat = {key: value for key, value in obj.items() if key not in ("name", "function_name")}
         schema = schemas[name]
-        schema = schema.get("parameters", schema) if isinstance(schema, dict) else {}
+        schema = schema.get("parameters", schema) if isinstance(schema, dict) else None
+        if not isinstance(schema, dict):
+            schema = {}
         properties = schema.get("properties") or {}
         if flat and (not flat.keys() <= properties.keys() or not set(schema.get("required") or ()) <= flat.keys()):
             return None

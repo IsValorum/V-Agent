@@ -10,7 +10,7 @@ function slice(from,to){
 }
 // The controls (updateControls) and the send path (sendMsg), with everything they touch stubbed.
 const context={
-  busy:false,engineBusy:false,accessChanging:false,draftSaving:false,activeEngine:'llama',
+  busy:false,engineBusy:false,accessChanging:false,draftSaving:false,attachmentReads:0,activeEngine:'llama',
   preparationState:null,loadedModel:'m1',modelStateKnown:true,engineOnline:true,
   modelKV:{},messages:[],attachments:[],profilesReady:true,activeGeneration:null,
   pendingModelContexts:new Map(),modelCatalog:['m1'],modelNames:{},
@@ -71,6 +71,13 @@ vm.runInContext(slice('async function sendMsg(','async function regenerateRespon
   assert.equal(context.messages.length,0,'nothing is sent while a model is being prepared');
   assert.deepEqual(context.notes,['Espera a que termine la carga del modelo.']);
   assert.equal(input.value,'hola');
+
+  // A file still being read keeps the message where it is (it could otherwise be sent without it).
+  context.engineBusy=false;context.preparationState=null;context.attachmentReads=1;context.notes.length=0;
+  await context.sendMsg();
+  assert.equal(context.messages.length,0,'nothing is sent while an attachment is still being read');
+  assert.deepEqual(context.notes,['Espera a que termine la operación actual.']);
+  context.attachmentReads=0;context.notes.length=0;
 
   // Ready: the message goes out.
   context.preparationState=null;context.notes.length=0;

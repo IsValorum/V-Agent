@@ -45,8 +45,10 @@ def _pick_asset(key,releases):
     return None,sorted({a['name'] for r in published for a in r.get('assets',[])})[:12]
 
 def active_installations():
-    try:return json.loads((DATA_ROOT/'engine-updates/active.json').read_text(encoding='utf8'))
+    try:data=json.loads((DATA_ROOT/'engine-updates/active.json').read_text(encoding='utf8'))
     except (OSError,ValueError):return {}
+    if not isinstance(data,dict):return {}
+    return {key:item for key,item in data.items() if isinstance(key,str) and isinstance(item,dict)}
 
 def executable(key,fallback):
     item=active_installations().get(key,{})
@@ -131,25 +133,33 @@ class Updates:
         """
         with self.lock:
             if self.installing:return
-            active=active_installations()
             if self.state.pop('previous',None) is not None:self.save()  # no second copy any more
         for key in ([only] if only else FEEDS):
             base=self.root/key
             if not base.is_dir():continue
-            keep=set()
-            active_folder=_version_folder(active.get(key))
-            if active_folder:
-                try:keep.add(os.path.normcase(str(active_folder.resolve())))
-                except OSError:keep.add(os.path.normcase(str(active_folder)))
-            for folder in base.iterdir():
-                if not folder.is_dir():continue
+            try:folders=[folder for folder in base.iterdir() if folder.is_dir()]
+            except OSError:continue
+            for folder in folders:
+                # An install can finish while this background prune is running. Re-read the active
+                # record and the installing flag for every folder, so a newly active version is never
+                # deleted with the old ones (nor one whose download is still in progress).
+                with self.lock:
+                    if self.installing:return
+                    active=active_installations()
+                    active_folder=_version_folder(active.get(key))
+                    keep=set()
+                    if active_folder:
+                        try:keep.add(os.path.normcase(str(active_folder.resolve())))
+                        except OSError:keep.add(os.path.normcase(str(active_folder)))
                 try:norm=os.path.normcase(str(folder.resolve()))
                 except OSError:norm=os.path.normcase(str(folder))
                 if norm in keep:
-                    for archive in folder.iterdir():
-                        if archive.is_file():
-                            try:archive.unlink()
-                            except OSError:pass
+                    try:
+                        for archive in folder.iterdir():
+                            if archive.is_file():
+                                try:archive.unlink()
+                                except OSError:pass
+                    except OSError:pass
                 else:_remove_tree(folder)
     def snapshot(self):
         with self.lock:return {**self.state,'busy':self.busy,'installing':self.installing,'installed':active_installations(),'progress':dict(self.progress) if self.progress else None}
@@ -327,7 +337,8 @@ class Updates:
                     with self.lock:self.progress['phase']='extract'
                     if path.suffix=='.zip':extracted=extract_zip(path,folder/'bin')
                     else:(folder/'bin').mkdir(exist_ok=True);extracted=[FEEDS[key][2]];shutil.copy2(path,folder/'bin'/FEEDS[key][2])
-                    path.unlink()  # The archive is not needed once extracted.
+                    try:path.unlink()  # The archive is not needed once extracted.
+                    except OSError:pass  # a temporary scanner lock must not discard a good update; prune removes it later
                     files.append({'name':asset['name'],'sha256':digest.hexdigest(),'upstream_digest':expected,'extracted':extracted})
                 with self.lock:self.progress['phase']='verify'
                 found=list((folder/'bin').rglob(FEEDS[key][2]))

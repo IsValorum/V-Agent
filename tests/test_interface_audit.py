@@ -120,7 +120,7 @@ class ModelPanelTests(unittest.TestCase):
 class StateConsistencyTests(unittest.TestCase):
     def test_settings_changes_keep_the_composer_switches_in_step(self):
         startup = ui_source('startup.js')
-        self.assertIn("document.getElementById('searchToggle')?.setAttribute('aria-pressed', String(!!S.functions.search));", startup)
+        self.assertIn("document.getElementById('searchToggle')?.setAttribute('aria-pressed', String(!!effectiveFunc('search')&&!!effectiveFunc('visit')));", startup)
 
     def test_a_stopped_reply_keeps_its_last_measure(self):
         self.assertIn('const finalUsage=lastUsage||', ui_source('composer.js'))

@@ -22,7 +22,8 @@ AUDIT = r"""
 // A window that is closed (or closing) stays in the page nearly transparent: not "shown".
 const shown=e=>{const r=e.getBoundingClientRect();if(r.width<1||r.height<1)return false;for(let x=e;x;x=x.parentElement){const s=getComputedStyle(x);if(s.display==='none'||s.visibility==='hidden'||parseFloat(s.opacity)<0.2)return false;}return true;};
 const name=e=>(e.id?'#'+e.id:e.tagName.toLowerCase()+(typeof e.className==='string'&&e.className?'.'+e.className.trim().split(/\s+/)[0]:''))+' «'+(e.getAttribute('aria-label')||e.title||e.innerText||e.value||e.placeholder||'').trim().replace(/\s+/g,' ').slice(0,40)+'»';
-const root=document.querySelector(ROOT_SELECTOR)||document.body;
+const root=document.querySelector(ROOT_SELECTOR);
+if(!root)return [['missing audited root',ROOT_SELECTOR,'selector not found']];
 const issues=[];
 const opacity=e=>{let o=1;for(let x=e;x;x=x.parentElement)o*=parseFloat(getComputedStyle(x).opacity||1);return o;};
 for(const e of root.querySelectorAll('button,a[href],select,input:not([type=hidden]),summary,[role=button],[role=menuitem],[role=menuitemradio],[role=tab],textarea')){
@@ -77,7 +78,7 @@ async def audit(core, size, out):
                                  f"document.querySelector('[data-settings-category={c}],[data-category={c}]')?.click();await w(900);"
                                  "document.querySelectorAll('#drawer details').forEach(d=>d.open=true);await w(400);") for c in SETTINGS]
         steps += [('conversation-menu', '#convMenu', "if(!$('drawer').hidden)$('gear').click();await w(400);"
-                   "$('input').value='hola';$('input').dispatchEvent(new Event('input',{bubbles:true}));"
+                   "if(!document.querySelector('#convs .conv-more')){convs.push({id:'layout-audit',title:'hola',messages:[],ts:Date.now()});renderConvs();await w(300);}"
                    "document.querySelector('#convs .conv-more')?.click();await w(700);")]
         for label, selector, script in steps:
             try:

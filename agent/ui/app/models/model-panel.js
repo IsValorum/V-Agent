@@ -50,6 +50,7 @@ function setupModelWindow(){
   document.getElementById('composerControls').addEventListener('fw:open',()=>{disclosure.open=false;});
   model.prepend(power,top);
   library.querySelector('#addModel').textContent='+ Añadir';library.querySelector('#addModel').title='Añadir modelo';library.querySelector('#refreshModels').title='Actualizar modelos';
+  const manageModels=document.createElement('button');manageModels.id='manageApiModels';manageModels.type='button';manageModels.className='text-btn';manageModels.textContent='Administrar modelos API';manageModels.hidden=true;manageModels.onclick=openApiModelsManager;library.append(manageModels);
   renderModelList($('#model').value);
 
   const grid=document.createElement('div');grid.className='model-grid';

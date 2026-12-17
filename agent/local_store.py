@@ -34,10 +34,24 @@ class Sessions:
         finally:db.close()
     def list(self):
         with self.connect() as db:
-            return [dict(json.loads(body),revision=revision) for revision,body in db.execute('SELECT revision,body FROM chats WHERE deleted=0')]
+            chats = []
+            for revision, body in db.execute('SELECT revision,body FROM chats WHERE deleted=0'):
+                try:
+                    chat = json.loads(body)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(chat, dict):
+                    chats.append(dict(chat, revision=revision))
+            return chats
     def get(self, ident):
         with self.connect() as db:row=db.execute('SELECT revision,body FROM chats WHERE id=? AND deleted=0',(ident,)).fetchone()
-        return dict(json.loads(row[1]),revision=row[0]) if row else None
+        if not row:
+            return None
+        try:
+            chat = json.loads(row[1])
+        except (TypeError, ValueError):
+            return None
+        return dict(chat, revision=row[0]) if isinstance(chat, dict) else None
     def save(self, chat, expected=None, importing=False, api_fallback=False):
         chat=copy.deepcopy(chat);ident=conversation_id(chat.get('id'))
         if not isinstance(chat.get('messages'),list):raise ValueError('Mensajes no válidos.')
@@ -70,6 +84,7 @@ class Sessions:
         for meta in records:
             try:
                 record=json.loads(meta.read_text(encoding='utf-8'))
+                if not isinstance(record,dict):raise ValueError('Invalid run record.')
                 if record.get('acknowledged'):
                     # A run already in its chat is not read again. Each one holds the whole conversation as it was
                     # sent (request.json): kept a day for diagnosis, then removed (they used to pile up forever).
@@ -86,6 +101,7 @@ class Sessions:
                     if not line.startswith('data:'):continue
                     try:event=json.loads(line[5:])
                     except ValueError:continue
+                    if not isinstance(event,dict):continue
                     kind=event.get('type')
                     if kind=='prompt_suffix':
                         # What the core added to the user message the engine read (date, recovery note).
@@ -125,7 +141,7 @@ class Sessions:
                 if reply['content'] or reply['reasoning_content'] or traces:
                     chat['messages'].append(reply);chat['last_run']=record['id'];self.save(chat,chat['revision'],api_fallback=chat.get('_source')=='api_fallback')
                 record['acknowledged']=True;atomic_json(meta,record)
-            except (OSError,ValueError,KeyError):continue
+            except (OSError,ValueError,KeyError,TypeError,AttributeError):continue
 
 class RunJournal:
     def __init__(self, body, sessions):

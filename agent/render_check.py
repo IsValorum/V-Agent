@@ -722,6 +722,105 @@ def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mante
     return r
 
 
+_SANDBOX_WORKER = """import json
+from pathlib import Path
+import sys
+import render_check
+
+job = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+try:
+    result = render_check.resumen(job.pop('path'), **job)
+except Exception as error:
+    result = {'ok': False, 'error': str(error)[:300]}
+Path(sys.argv[2]).write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+"""
+
+
+def resumen_sandbox(ruta, root, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None,
+                    diagnostics=False, page_output=False):
+    """Run the same headless check inside the Windows MXC process container.
+
+    Chrome and the Python worker live inside the container: filesystem access is the Sandbox
+    workspace plus read-only runtime files, and network is blocked (loopback inside the
+    container is enough for CDP).  The caller has already checked `ruta` with AccessPolicy;
+    this function repeats the containment check so it cannot accidentally mount another root.
+    """
+    import shutil
+    import sys
+    import tempfile
+    from pathlib import Path
+    import sandbox_exec
+
+    root_path = Path(root).resolve()
+    page = Path(ruta).resolve()
+    try:
+        page.relative_to(root_path)
+    except ValueError:
+        return {"ok": False, "error": "the page is outside the Sandbox workspace"}
+    if not page.is_file():
+        return {"ok": False, "error": "file does not exist: %s" % ruta}
+    capability = sandbox_exec.status()
+    if not capability.get("available"):
+        return {"ok": False, "error": "the isolated browser is unavailable: %s" % capability.get("reason", "")[:180]}
+    chrome = navegador()
+    if not chrome:
+        return {"ok": False, "error": "No headless browser found: install chrome-headless-shell or enable Edge."}
+
+    work = Path(tempfile.mkdtemp(prefix=".val-sandbox-render-", dir=root_path))
+    try:
+        agent = work / "agent"
+        agent.mkdir()
+        here = Path(__file__).resolve().parent
+        if not (here / "render_check.py").is_file():
+            # PyInstaller's __file__ points inside lib where the bundled module usually has no .py.
+            # The spec ships these worker sources under lib/agent; fall back there when frozen.
+            here = Path(SOURCE_ROOT) / "agent"
+        for name in ("render_check.py", "runtime_paths.py", "verification_evidence.py", "scene_probe.js"):
+            shutil.copyfile(here / name, agent / name)
+        # The real components.py pulls in the signed-update stack.  The renderer only needs
+        # its bundled resource fallback; the container cannot read the core tree anyway.
+        (agent / "components.py").write_text(
+            "from pathlib import Path\n\ndef resource(name, bundled):\n    return Path(bundled)\n",
+            encoding="utf-8")
+        worker = agent / "val_sandbox_render_worker.py"
+        worker.write_text(_SANDBOX_WORKER, encoding="utf-8")
+        job = work / "job.json"
+        result = work / "result.json"
+        job.write_text(json.dumps({"path": str(page), "espera_ms": int(espera_ms), "captura": bool(captura),
+                                   "pintura": bool(pintura), "mantener": mantener, "diagnostics": bool(diagnostics),
+                                   "page_output": bool(page_output)}, ensure_ascii=False), encoding="utf-8")
+        interpreter = Path(sys.executable)
+        if not interpreter.name.lower().startswith("python"):
+            # In the packaged core sys.executable is v-agent-core.exe. The isolated renderer
+            # still needs a real Python interpreter; sandbox_exec already locates one.
+            home = sandbox_exec._python_home()
+            if not home:
+                return {"ok": False, "error": "the isolated browser needs a local Python installation; none was found"}
+            interpreter = Path(home) / "python.exe"
+        command = subprocess.list2cmdline([str(interpreter), str(worker), str(job), str(result)])
+        timeout = max(90, min(240, int(espera_ms / 1000) + 50))
+        try:
+            sandbox_exec.run(root_path, command, timeout=timeout, max_chars=1600, allow_ui=True,
+                             extra_readonly=(Path(chrome).resolve().parent, Path(sys.prefix).resolve(),
+                                             interpreter.resolve().parent),
+                             extra_env={"STRATA_AGENT_BROWSER": str(chrome),
+                                        "STRATA_AGENT_BROWSER_PROFILE": str(work / "profile"),
+                                        "STRATA_AGENT_DATA": str(work / "data"),
+                                        "STRATA_AGENT_RENDER_DIR": str(root_path / "outputs")})
+        except Exception as error:
+            return {"ok": False, "error": "the isolated browser could not run: %s" % str(error)[:300]}
+        try:
+            data = json.loads(result.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": "the isolated browser returned no report (%s)" % str(error)[:180]}
+        data["sandboxed"] = True
+        if data.get("resumen"):
+            data["resumen"] += "\n  sandbox: Windows process container (network blocked; workspace files only)"
+        return data
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def estado():
     """Lo que ve la interfaz: que navegador hay, si la sesion esta abierta y cuanto pesa."""
     ruta = navegador()

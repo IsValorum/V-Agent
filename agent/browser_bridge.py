@@ -3,6 +3,11 @@ import threading
 import time
 import uuid
 
+USER_STOPPED_BROWSER = (
+    "The user stopped the agent's use of the browser and took control. "
+    "Do not retry browser actions until the user asks you to continue."
+)
+
 
 class BrowserBridge:
     def __init__(self):
@@ -12,12 +17,12 @@ class BrowserBridge:
         self.closed = False
 
     def request(self, action, args=None, timeout=30):
-        if self.closed:
-            raise ValueError('El navegador integrado no está disponible.')
         request_id = uuid.uuid4().hex
         event = threading.Event()
         slot = {'event': event, 'result': None, 'error': None}
         with self.lock:
+            if self.closed:
+                raise ValueError('El navegador integrado no está disponible.')
             self.pending[request_id] = {'id': request_id, 'action': action,
                                         'args': args if isinstance(args, dict) else {},
                                         'slot': slot, 'created': time.time()}
@@ -52,6 +57,19 @@ class BrowserBridge:
             item['slot']['error'] = error
             item['slot']['event'].set()
             return True
+
+    def stop_for_user(self):
+        """Cancel every waiting browser request and tell the model who stopped it."""
+        with self.lock:
+            stopped = 0
+            for item in list(self.pending.values()):
+                slot = item['slot']
+                if slot['event'].is_set():
+                    continue
+                slot['error'] = USER_STOPPED_BROWSER
+                slot['event'].set()
+                stopped += 1
+            return stopped
 
     def close(self):
         with self.lock:

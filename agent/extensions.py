@@ -1,5 +1,5 @@
 """Local extensions and marketplace catalog. Catalog refresh never executes packages."""
-import base64,hashlib,json,re,threading,time,urllib.request,urllib.parse
+import json,re,threading,time,urllib.request,urllib.parse
 from runtime_paths import DATA_ROOT
 from ui_preferences import atomic_json
 
@@ -17,7 +17,12 @@ def _read_state():
     for path in (_state_path(),_backup_path()):
         try:
             value=json.loads(path.read_text(encoding='utf8'))
-            if isinstance(value,dict):return value
+            if isinstance(value,dict):
+                # The UI and reconcile reach into every entry; a hand-edited or interrupted file
+                # must not take the MCP settings with it.
+                clean={name:item for name,item in value.items()
+                       if isinstance(name,str) and isinstance(item,dict) and isinstance(item.get('config'),dict)}
+                if clean or not value:return clean
         except (OSError,ValueError):continue
     return None
 
@@ -25,8 +30,9 @@ def _legacy_servers():
     """Import manual mcp.json entries once, never bundled workers or reserved names."""
     try:block=json.loads((DATA_ROOT/'mcp.json').read_text(encoding='utf8'))
     except (OSError,ValueError):return {}
+    if not isinstance(block,dict) or not isinstance(block.get('mcpServers'),dict):return {}
     result={}
-    for name,cfg in (block.get('mcpServers') or {}).items():
+    for name,cfg in block['mcpServers'].items():
         if name in RESERVED or not isinstance(cfg,dict) or cfg.get('_val_bundled'):continue
         try:result.update(validate_servers({name:cfg}))
         except ValueError:continue
@@ -86,7 +92,7 @@ def validate_servers(block):
             url=urllib.parse.urlsplit(cfg['url'])
             if url.scheme not in ('https','http') or not url.hostname or url.username:raise ValueError('Invalid HTTP MCP URL.')
             if cfg.get('type') not in (None,'http','streamable-http'):raise ValueError('Only Streamable HTTP is supported, not legacy SSE.')
-            if not isinstance(cfg.get('headers',{}),dict):raise ValueError('Headers must be an object.')
+            if not isinstance(cfg.get('headers',{}),dict) or any(not isinstance(v,str) for v in cfg.get('headers',{}).values()):raise ValueError('Headers must be an object of strings.')
         else:
             if not isinstance(cfg.get('command'),str) or not cfg['command'].strip():raise ValueError('Missing command or URL.')
             if not isinstance(cfg.get('args',[]),list) or any(not isinstance(a,str) for a in cfg.get('args',[])):raise ValueError('args must be a string array.')
@@ -211,7 +217,14 @@ def _registry_headers():
 
 
 class Catalog:
-    def __init__(self):self.busy=False;self.lock=threading.Lock();self.state=read('catalog.json',{'checked_at':0,'items':[],'errors':[]})
+    def __init__(self):
+        self.busy=False;self.lock=threading.Lock()
+        state=read('catalog.json',{'checked_at':0,'items':[],'errors':[]})
+        if not isinstance(state,dict):state={}
+        if not isinstance(state.get('checked_at'),(int,float)):state['checked_at']=0
+        if not isinstance(state.get('errors'),list):state['errors']=[]
+        state['items']=[item for item in state.get('items',[]) if isinstance(item,dict)] if isinstance(state.get('items'),list) else []
+        self.state=state
     def snapshot(self):
         with self.lock:return {**self.state,'busy':self.busy,'sources':SOURCES}
     def refresh(self,force=False):

@@ -122,8 +122,7 @@ LLAMA = [
 STRATA = [
     {'key': 'threads', 'flag': '--threads', 'kind': 'int', 'min': 1, 'max': 512, 'group': 'performance',
      'label': 'Hilos de CPU para expertos', 'help': 'Hilos para los expertos que no caben en VRAM (por defecto, 70 % de los núcleos).'},
-    {'key': 'window', 'flag': '--window', 'kind': 'int', 'min': 1, 'max': 65536, 'group': 'performance',
-     'label': 'Ventana de tokens por paso', 'help': 'Máximo de tokens que pasan por el modelo a la vez al escribir.'},
+    # --window is the speculative window and belongs to draft_settings.py, not to engine options.
     {'key': 'prompt_batch', 'flag': '--prompt-batch', 'kind': 'int', 'min': 16, 'max': 65536, 'group': 'performance',
      'label': 'Tokens de prompt por lote', 'help': 'Tokens del prompt leídos a la vez (por defecto 1024; unos 1,4 MiB de VRAM cada uno).'},
     {'key': 'lookup', 'flag': '--lookup', 'kind': 'int', 'min': 1, 'max': 1024, 'group': 'performance',
@@ -275,7 +274,7 @@ IMPORTANCE = {
               'cpu_range', 'cpu_range_batch', 'numa',
               'mmproj_offload', 'image_max_tokens', 'image_min_tokens', 'reasoning_budget', 'lora',
               'rope_scaling', 'rope_freq_scale', 'rope_freq_base', 'yarn_orig_ctx', 'yarn_ext_factor', 'yarn_attn_factor'],
-    'strata': ['threads', 'prompt_batch', 'batch', 'lookup', 'window', 'batch_mtp', 'draft_vocab', 'loop_bf16',
+    'strata': ['threads', 'prompt_batch', 'batch', 'lookup', 'batch_mtp', 'draft_vocab', 'loop_bf16',
                'prompt_int8', 'no_graphs',
                'ple_note', 'vram_physical', 'vram_reserve_mib', 'kv_block_cache', 'kv_block_stage_above', 'basinkv', 'basinkv_resident', 'basinkv_hot_quant', 'basinkv_kv_quant', 'basinkv_index', 'basinkv_cap', 'basinkv_qsa',
                'vram_pool', 'ram_experts_mib', 'lock_experts', 'cold_lut', 'cold_q2_lut', 'conversation_cache_mib',
@@ -301,6 +300,9 @@ GROUPS = [('performance', 'Rendimiento'), ('memory', 'Memoria y caché'), ('gpu'
           ('vision', 'Visión'), ('adapters', 'Adaptadores y razonamiento'), ('context', 'Contexto extendido (RoPE)'),
           ('experimental', 'Experimental'), ('extra', 'Otras opciones del motor')]
 KEYS = {option['key'] for options in CATALOG.values() for option in options}
+# Saved by older versions while --window was offered as an engine option; the value now lives in
+# the model config (draft_settings).  Accept it once more so old settings can still be saved, then drop it.
+_LEGACY_KEYS = frozenset({'window'})
 
 # Flags managed directly by V-Agent or meant only for CLI/debug/auth/sampling — never exposed as generic extras.
 _RESERVED_FLAGS = frozenset({
@@ -310,7 +312,7 @@ _RESERVED_FLAGS = frozenset({
     '--n-gpu-layers', '--gpu-layers', '--fit', '--fit-target', '--fit-ctx', '--ctx-checkpoints',
     '--batch-size', '--ubatch-size', '--n-cpu-moe', '--parallel', '--slots', '--mmproj', '--no-mmproj',
     '--chat-template', '--chat-template-file', '--chat-template-kwargs', '--jinja', '--no-jinja',
-    '--webui', '--no-webui', '--alias', '--prompt-cache', '--draft-model', '--no-draft',
+    '--webui', '--no-webui', '--alias', '--prompt-cache', '--draft-model', '--no-draft', '--window',
     '--gpu', '--tokens', '--max-new', '--follow', '--top-probs', '--dump-layers', '--check-batch',
     '--check-stagger', '--eos-ids', '--temperature', '--temp', '--top-k', '--top-p', '--min-p', '--seed',
     '--images', '--image-pad', '--metrics', '--verbose', '--log-disable', '--log-file', '--log-colors',
@@ -505,11 +507,14 @@ def validate(values, previous=None):
     """Merge and check saved options. Keys may belong to any engine (one model can move between them)."""
     if not isinstance(values, dict):
         raise ValueError('Opciones del motor no válidas.')
-    unknown = {k for k in values if k not in KEYS and not _EXTRA_KEY_RE.fullmatch(str(k))}
+    unknown = {k for k in values if k not in KEYS and k not in _LEGACY_KEYS and not _EXTRA_KEY_RE.fullmatch(str(k))}
     if unknown:
         raise ValueError('Opción del motor desconocida: ' + ', '.join(sorted(unknown)))
     result = dict(previous or {})
     for key, value in values.items():
+        if key in _LEGACY_KEYS and key not in KEYS:
+            result.pop(key, None)
+            continue
         if key not in KEYS and _EXTRA_KEY_RE.fullmatch(str(key)):
             if value is None or value == '':
                 result.pop(key, None)

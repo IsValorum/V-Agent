@@ -10,7 +10,12 @@
   function L(map){return map[language]??catalog['§'+map.en]?.[language]??map.en;}
   function canonical(text){return catalog[text]?text:reverse.get(text)||text;}
   function t(value){
-    const raw=String(value??''),text=canonical(raw.trim());
+    const raw=String(value??'');
+    // Some entries carry a meaningful trailing space ("Error: ", "Copiar resultado de ").
+    // Trim first lost those keys and translated the trimmed version instead (or nothing).
+    if(Object.hasOwn(catalog,raw))return language==='es'?raw:(catalog[raw][language]??raw);
+    if(reverse.has(raw)){const source=reverse.get(raw);return language==='es'?source:(catalog[source]?.[language]??raw);}
+    const text=canonical(raw.trim());
     if(language==='es')return raw.replace(raw.trim(),text);
     const exact=catalog[text]?.[language];if(exact)return raw.replace(raw.trim(),exact);
     let m;

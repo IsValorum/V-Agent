@@ -16,7 +16,8 @@
     file:'<path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5A1.5 1.5 0 0 1 6.5 3.5Z"/><path d="M14 3.5V7.5h4"/>',
     stack:'<path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z"/><path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>',
     chev:'<path d="m9 6 6 6-6 6"/>'};
-  let win=null,transfer=null,current=null,currentFolder='',hardware={vram_mib:0,ram_gib:0},jobs=[],folder='',poll=0,searchTimer=0,scanData=null,searchSeq=0,detailSeq=0,scanSeq=0;
+  let win=null,transfer=null,current=null,currentFolder='',hardware={vram_mib:0,ram_gib:0},jobs=[],jobsSeq=0,folder='',poll=0,searchTimer=0,scanData=null,searchSeq=0,detailSeq=0,scanSeq=0;
+  const seenHubModels=new Set();
 
   // ---------------------------------------------------------------- README rendering (safe subset)
   const TAGS=new Set(['p','div','span','a','img','br','hr','h1','h2','h3','h4','h5','h6','ul','ol','li','table','thead','tbody','tr','th','td','strong','em','b','i','u','s','del','code','pre','blockquote','details','summary','sup','sub','center','picture','source','kbd','small']);
@@ -168,6 +169,10 @@
         item.innerHTML='<span class="hub-item-name">'+esc(name)+'</span><span class="hub-item-author">'+esc(author)+'</span><span class="hub-item-stats"><span>'+icon(ICONS.down)+count(model.downloads)+'</span><span>'+icon(ICONS.heart)+count(model.likes)+'</span><span>'+esc(date(model.updated))+'</span></span>';
         item.onclick=()=>show(model.id);if(current?.id===model.id)item.setAttribute('aria-selected','true');return item;
       }));
+      // Keep already-seen results still while typing; only unseen models get the entrance.
+      const fresh=[...box.querySelectorAll('.hub-item')].filter(item=>!seenHubModels.has(item.dataset.repo));
+      for(const item of fresh)seenHubModels.add(item.dataset.repo);
+      if(fresh.length)window.VALMotion?.staggerIn?.(fresh,{y:8,base:320,each:.022,limit:16});
     }catch(error){if(seq===searchSeq)box.innerHTML='<p class="mini hub-note" data-error="1">'+esc(T(error.message))+'</p>';}
     finally{if(seq===searchSeq)box.removeAttribute('aria-busy');}
   }
@@ -283,6 +288,7 @@
   }
   async function show(repo,keepFolder=false){const seq=++detailSeq;
     if(!keepFolder||current?.id!==repo)currentFolder='';
+    current=null;   // a pending detail must not let a finished job of the previous one redraw or replace it
     win.querySelectorAll('.hub-item').forEach(item=>item.setAttribute('aria-selected',String(item.dataset.repo===repo)));
     const box=win.querySelector('#hubDetail');box.setAttribute('aria-busy','true');
     box.innerHTML='<div class="hub-empty"><p>'+esc(T('Cargando ficha…'))+'</p></div>';
@@ -291,7 +297,7 @@
       current=data;hardware=data.hardware||hardware;
       renderDetail(box);
       if(!keepFolder)box.scrollTop=0;
-    }catch(error){if(seq===detailSeq)box.innerHTML='<div class="hub-empty"><p data-error="1">'+esc(T(error.message))+'</p></div>';}
+    }catch(error){if(seq===detailSeq){current=null;box.innerHTML='<div class="hub-empty"><p data-error="1">'+esc(T(error.message))+'</p></div>';}}
     finally{if(seq===detailSeq)box.removeAttribute('aria-busy');}
   }
   function lastJob(repo,name,single=null){return jobs.filter(job=>job.repo===repo&&job.name===name&&(single===null||Boolean(job.single)===single)).pop();}
@@ -306,9 +312,10 @@
     return '<div class="hub-progress"><progress max="100" value="'+pct+'"></progress><span>'+(job.state==='verifying'?esc(T('Verificando…')):pct+'%')+'</span><button type="button" class="text-btn" data-cancel="'+esc(job.id)+'">'+esc(T('Cancelar'))+'</button></div>';
   }
   async function download(repo,file,{single=false}={}){
-    try{const data=await api('/api/harness/hub/download',{repo,file,single});applyJobs(data);startPolling();}catch(error){note(error.message);}
+    const seq=++jobsSeq;
+    try{const data=await api('/api/harness/hub/download',{repo,file,single});if(seq===jobsSeq){applyJobs(data);startPolling();}}catch(error){note(error.message);}
   }
-  async function cancel(id){try{applyJobs(await api('/api/harness/hub/cancel',{id}));}catch(error){note(error.message);}}
+  async function cancel(id){const seq=++jobsSeq;try{const data=await api('/api/harness/hub/cancel',{id});if(seq===jobsSeq)applyJobs(data);}catch(error){note(error.message);}}
   function applyJobs(data){
     const before=new Map(jobs.map(job=>[job.id,job.state]));
     jobs=data.jobs||[];folder=data.folder||folder;
@@ -339,20 +346,20 @@
     if(!active.length)clearInterval(poll);
     if(redraw){const box=win.querySelector('#hubDetail'),top=box?.scrollTop||0;show(current.id,true).then(()=>{if(box)box.scrollTop=top;});}
   }
-  async function refreshJobs(){try{applyJobs(await api('/api/harness/hub/downloads'));if(jobs.some(job=>['queued','downloading','verifying'].includes(job.state)))startPolling();}catch{}}
+  async function refreshJobs(){const seq=++jobsSeq;try{const data=await api('/api/harness/hub/downloads');if(seq!==jobsSeq)return;applyJobs(data);if(jobs.some(job=>['queued','downloading','verifying'].includes(job.state)))startPolling();}catch{}}
   function startPolling(){clearInterval(poll);poll=setInterval(refreshJobs,1000);}
   // The models folder in use, default or chosen: the desktop window opens it in front (as its other folders);
   // the browser interface asks the core.
   async function openFolder(){
     try{
-      const invoke=window.__TAURI__?.core?.invoke;
+      const invoke=window.VALDesktop?.invoke;
       if(invoke)await invoke('open_engine_folder',{folder:'models'});
       else await api('/api/harness/hub/open-folder',{});
     }catch(error){note(T(typeof error==='string'?error:(error?.message||String(error))));}
   }
   async function changeFolder(){
     try{const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'models'}),signal:AbortSignal.timeout(310000)});
-      if(picked.path)applyJobs(await api('/api/harness/hub/folder',{path:picked.path}));}catch(error){note(error.message);}
+      if(picked.path){const seq=++jobsSeq;const data=await api('/api/harness/hub/folder',{path:picked.path});if(seq===jobsSeq)applyJobs(data);}}catch(error){note(error.message);}
   }
 
   // ---------------------------------------------------------------- import / export
@@ -382,10 +389,11 @@
     }));
     box.hidden=!(list||[]).length;
   }
-  let moveTimer=0,moveWasActive=false;
+  let moveTimer=0,moveWasActive=false,moveActive=false;
   function paintMove(state){
     const box=transfer?.querySelector('#transferMoveBox');if(!box)return;
     const active=!!state?.active;
+    moveActive=active;
     box.hidden=!active;
     if(active){
       const pct=Math.min(100,Math.max(0,Number(state.percent)||0));
@@ -406,6 +414,7 @@
       loadModels();scan();
     }
     moveWasActive=active;
+    syncTransfer();
   }
   async function pollMove(){
     clearTimeout(moveTimer);
@@ -418,6 +427,7 @@
   async function startMove(items){
     const status=transfer.querySelector('#transferStatus');
     if(!items.length)return;
+    if(!await valConfirm({title:T('Mover a V-Agent'),confirm:T('Mover a V-Agent'),danger:true}))return;
     status.textContent=T('Preparando movimiento…');
     try{
       const state=await api('/api/harness/external/move',{items:items.map(item=>({path:item.path,name:item.name,group:item.group,sampling:item.sampling,context:item.context,kv:item.kv,template:item.template}))});
@@ -475,9 +485,10 @@
   }
   function selected(){return [...transfer.querySelectorAll('#transferList input:checked:not(:disabled)')].map(box=>scanData.models[+box.dataset.index]);}
   function syncTransfer(){
-    const available=transfer.querySelectorAll('#transferList input[type=checkbox]:not(:disabled)').length;
-    const allBox=transfer.querySelector('#transferAll');if(allBox){allBox.disabled=!available;if(!available)allBox.checked=false;}
-    const n=selected().length;transfer.querySelector('#transferImport').disabled=!n;transfer.querySelector('#transferCount').textContent=n?n+' '+T('seleccionados'):'';
+    const boxes=[...transfer.querySelectorAll('#transferList input[type=checkbox]:not(:disabled)')];
+    const available=boxes.length,checked=boxes.filter(box=>box.checked).length;
+    const allBox=transfer.querySelector('#transferAll');if(allBox){allBox.disabled=!available;allBox.checked=available>0&&checked===available;allBox.indeterminate=checked>0&&checked<available;}
+    const n=selected().length;transfer.querySelector('#transferImport').disabled=!n||moveActive;transfer.querySelector('#transferCount').textContent=n?n+' '+T('seleccionados'):'';
   }
   async function importItems(items,status){
     status.textContent=T('Importando…');
@@ -496,19 +507,21 @@
     try{
       if(transfer.querySelector('#transferMoveFiles')?.checked){await startMove(items);}
       else{await importItems(items,transfer.querySelector('#transferStatus'));await scan();}
-    }finally{if(button)button.disabled=!selected().length;}
+    }finally{syncTransfer();}
   }
   async function fillExportModels(){
     const select=transfer.querySelector('#exportModel');
-    try{const data=await api('/api/models');const models=(data.models||data.data||[]).filter(m=>!m.remote);
+    try{const data=await api('/api/models');const chosen=select.value,models=(data.models||data.data||[]).filter(m=>!m.remote);
       select.replaceChildren(...models.map(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.display_name||m.gguf_name||m.id;return o;}));
       if(!models.length){const o=document.createElement('option');o.value='';o.textContent=T('No hay modelos locales');select.append(o);}
+      if(chosen&&[...select.options].some(option=>option.value===chosen))select.value=chosen;
     }catch{}
   }
   async function exportTo(target){
     const model=transfer.querySelector('#exportModel').value,status=transfer.querySelector('#exportStatus');
     if(!model){status.textContent=T('Elige un modelo.');return;}
     try{
+      await flushModelPreferences();
       const data=await api('/api/harness/external/export',{model,target});
       if(target==='file'){
         const filename='v-agent-'+(data.file.models?.[0]?.name||'modelo').replace(/[^\p{L}\p{N}_.-]+/gu,'-').slice(0,60)+'.json';

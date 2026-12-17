@@ -174,7 +174,7 @@ class ReplicaEngine:
     """Stands in for one engine (the interface Service uses), over several."""
 
     NOT_HERE = {"session_file", "vram", "ctl", "slot_cv"}       # not offered: one conversation file / VRAM resize / control line
-    PROPAGATE = {"silence_s", "gpu_busy"}
+    PROPAGATE = {"silence_s", "gpu_busy", "eos_ids", "turn_ids"}
 
     def __init__(self, engines: list, load_tokens: int = LOAD_TOKENS):
         if len(engines) < 2:
@@ -396,6 +396,7 @@ class ReplicaEngine:
         e = self.engines[k]
         self.tl.cur = e
         produced: list[int] = []
+        gen = None
         held = False
         nonfinite = False
         try:
@@ -418,6 +419,11 @@ class ReplicaEngine:
             nonfinite = True
             raise
         finally:
+            if gen is not None:
+                try:
+                    gen.close()
+                except Exception:
+                    pass
             if held:
                 self.run_locks[k].release()
             with self.lock:

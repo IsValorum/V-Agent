@@ -15,7 +15,7 @@ WORKSPACE_SUBFOLDERS = {'borradores': 'drafts', 'salidas': 'outputs', 'contexto'
 _MIGRATED = set()
 _MIGRATION_LOCK = threading.Lock()
 
-PC_PRIVATE_ARGS = frozenset(("_pc_access_key", "_pc_workspace"))
+PC_PRIVATE_ARGS = frozenset(("_pc_access_key", "_pc_workspace", "pc_access_key", "pc_workspace"))
 
 
 def _merge_tree(source, destination):
@@ -79,6 +79,33 @@ def workspace_signature(secret, chat_id):
 
 class AccessDenied(PermissionError):
     pass
+
+
+def unsafe_tree_entries(root, limit=50000):
+    """[(path, 'link'|'hardlink')] for links, junctions or hard-linked files under root.
+
+    The tree is walked without following links, so a link is reported rather than entered.  The
+    isolation runner and the directory copy/move tools use this to refuse a tree the Sandbox must
+    never follow.
+    """
+    found, seen, pending = [], 0, [Path(root)]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                seen += 1
+                if seen > limit:
+                    raise ValueError('The folder has too many entries to verify safely (%d).' % limit)
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                    found.append((entry.path, 'link'))
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                elif os.stat(entry.path, follow_symlinks=False).st_nlink > 1:
+                    # Windows' DirEntry.stat reports st_nlink=0 here, unlike os.stat.
+                    found.append((entry.path, 'hardlink'))
+    return found
+
 
 class AccessPolicy:
     def __init__(self, root=SANDBOX):
@@ -223,12 +250,14 @@ class AccessPolicy:
             source = self.path(args.get('path'), full_access)
             core_lock.check_read(source) if args.get('action') == 'stat' else core_lock.check_write(source)
             if args.get('destination'):core_lock.check_write(self.path(args.get('destination'), full_access))
-        elif name == 'file_history' and args.get('revision'):
+        elif name == 'file_history':
             src_path = self.path(args.get('path'), full_access)
+            core_lock.check_read(src_path)
             if args.get('destination'):
-                core_lock.check_read(src_path)
                 core_lock.check_write(self.path(args.get('destination'), full_access, 'destination'))
-            else:
+            elif args.get('revision'):
                 core_lock.check_write(src_path)
+        elif name in ('project_map', 'code_check'):
+            core_lock.check_read(self.path(args.get('path') or '.', full_access))
         # shell_run is permitted here only because the worker itself enforces
         # the verified OS-isolated runner when no full-access key is present.

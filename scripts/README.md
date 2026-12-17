@@ -2,7 +2,7 @@
 
 | Script | What it does |
 |---|---|
-| `build-ui.py` | Assembles the interface from `agent/ui/` into `agent/ui/dist/` and checks that every text has its five translations. Run it after editing anything in `agent/ui/`. |
+| `build-ui.py` | Assembles the interface from `agent/ui/` into `agent/ui/dist/` and checks that every text has its 13 translations. Run it after editing anything in `agent/ui/`. |
 | `build-desktop.cmd` | Developer build of the desktop app. |
 | `build-core.cmd` | Packages the core (`dist/core/v-agent-core.exe`) with PyInstaller for the developer build. |
 | `build-release.cmd` | Official installer: fails if Git is dirty, builds in a clean temporary worktree (no engines/personal data), verifies the bundle, and places the NSIS installer in `dist-release/`. |

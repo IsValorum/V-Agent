@@ -6,6 +6,7 @@ Layout:
 import os
 from pathlib import Path
 import re
+import shutil
 import threading
 
 CHUNK_BYTES = 4 * 1024 * 1024
@@ -30,6 +31,22 @@ def is_inside(path, root):
         Path(path).resolve().relative_to(Path(root).resolve())
         return True
     except (OSError, ValueError):
+        return False
+
+
+def _same_content(first, second):
+    """Byte-for-byte comparison without filecmp's stat cache (a rapid rewrite could reuse it)."""
+    try:
+        if first.stat().st_size != second.stat().st_size:
+            return False
+        with first.open('rb') as left, second.open('rb') as right:
+            while True:
+                chunk = left.read(CHUNK_BYTES)
+                if chunk != right.read(CHUNK_BYTES):
+                    return False
+                if not chunk:
+                    return True
+    except OSError:
         return False
 
 
@@ -235,18 +252,26 @@ class ModelMover:
         threading.Thread(target=self._run, args=(plans,), daemon=True, name='v-agent-model-mover').start()
         return self.snapshot()
 
-    def _move_one(self, src, dest, size):
+    def _move_one(self, src, dest, size, undo=None):
         # A Hugging Face cache entry is a link to blobs/<hash>: the file it points at is moved and the link
         # removed (moving the link itself left a link that points nowhere).
         link = src if src.is_symlink() else None
+        dest_existed = dest.exists()
         if link is not None:
             src = src.resolve()
+        same = False
+        try:
+            same = src.resolve() == dest.resolve()
+        except OSError:
+            pass
         moved = self._move_file(src, dest, size)
         if link is not None and moved is not None:
             try:
                 link.unlink(missing_ok=True)
             except OSError:
                 pass
+        if undo is not None and moved is not None and not same:
+            undo.append({'source': src, 'link': link, 'dest': moved, 'existed': dest_existed, 'size': size})
         return moved
 
     def _move_file(self, src, dest, size):
@@ -260,11 +285,7 @@ class ModelMover:
         if dest.exists():
             # Only a byte-for-byte copy is a duplicate: two versions of a model often have the same size,
             # and deleting the source on size alone lost the newer one.
-            import filecmp
-            try:
-                same = dest.is_file() and dest.stat().st_size == size and filecmp.cmp(src, dest, shallow=False)
-            except OSError:
-                same = False
+            same = dest.is_file() and _same_content(src, dest)
             if not same:
                 raise ValueError('Ya hay otro archivo llamado %s en %s; no se ha movido.' % (dest.name, dest.parent))
             src.unlink(missing_ok=True)
@@ -315,17 +336,88 @@ class ModelMover:
             total = self._state['bytes_total']
             self._state['percent'] = round(min(100.0, (100.0 * self._state['bytes_done'] / total)), 1) if total > 0 else 100.0
 
+    @staticmethod
+    def _restore_copy(source, destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + '.v-agent-restoring.tmp')
+        try:
+            shutil.copy2(source, temporary)
+            os.replace(temporary, destination)
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _restore_move(source, destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(source, destination)
+            return
+        except OSError:
+            pass
+        temporary = destination.with_name(destination.name + '.v-agent-restoring.tmp')
+        try:
+            shutil.copy2(source, temporary)
+            if source.stat().st_size != temporary.stat().st_size:
+                raise OSError('El archivo restaurado no tiene el tamaño original.')
+            os.replace(temporary, destination)
+            try:
+                source.unlink()
+            except OSError:
+                pass
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _rollback_plan(self, undo):
+        """Put back the files of one failed or cancelled plan; returns the errors, if any."""
+        problems = []
+        for movement in reversed(undo):
+            source, dest, link = Path(movement['source']), Path(movement['dest']), movement['link']
+            try:
+                if source.exists():
+                    if not movement['existed'] and dest.exists():
+                        dest.unlink()
+                elif dest.exists():
+                    if movement['existed']:
+                        self._restore_copy(dest, source)
+                    else:
+                        self._restore_move(dest, source)
+                else:
+                    raise OSError('No se pudo recuperar el archivo original: ' + str(source))
+                if link is not None and not (link.exists() or link.is_symlink()):
+                    os.symlink(os.path.abspath(source), link)
+            except OSError as error:
+                problems.append(str(error))
+        return problems
+
+    def _undo_plan(self, undo, progress):
+        problems = self._rollback_plan(undo)
+        if progress is not None:
+            with self._lock:
+                self._state['files_done'], self._state['bytes_done'] = progress
+                total = self._state['bytes_total']
+                self._state['percent'] = round(min(100.0, (100.0 * self._state['bytes_done'] / total)), 1) if total > 0 else 100.0
+        return problems
+
     def _run(self, plans):
         results = []
         cancelled = False
         try:
             for plan in plans:
+                undo = []
+                progress_before = None
                 with self._lock:
                     if self._state['cancel_requested']:
                         cancelled = True
                         break
                     self._state['current_model'] = plan['item'].get('name') or plan['dest_dir'].name
                     self._state['phase'] = 'moving'
+                    progress_before = (self._state['files_done'], self._state['bytes_done'])
                 moved_main = None
                 moved_count = 0
                 try:
@@ -336,16 +428,23 @@ class ModelMover:
                                 break
                             self._state['current_file'] = src.name
                         dest = plan['dest_dir'] / src.name
-                        final_path = self._move_one(src, dest, sz)
+                        final_path = self._move_one(src, dest, sz, undo)
                         if idx == 0:
                             moved_main = final_path
                         moved_count += 1
                         with self._lock:
                             self._state['files_done'] += 1
                     if cancelled:
+                        self._undo_plan(undo, progress_before)
                         break
                     with self._lock:
-                        self._state['phase'] = 'registering'
+                        if self._state['cancel_requested']:
+                            cancelled = True
+                        else:
+                            self._state['phase'] = 'registering'
+                    if cancelled:
+                        self._undo_plan(undo, progress_before)
+                        break
                     reg = self._register(str(moved_main), plan['item'].get('name'), plan['item'])
                     results.append({
                         'path': str(moved_main),
@@ -355,9 +454,14 @@ class ModelMover:
                     })
                 except InterruptedError:
                     cancelled = True
+                    self._undo_plan(undo, progress_before)
                     break
-                except (ValueError, OSError, KeyError, TypeError) as error:
-                    results.append({'path': plan['item'].get('path', ''), 'error': str(error)[:220]})
+                except Exception as error:
+                    problems = self._undo_plan(undo, progress_before)
+                    message = str(error)[:220]
+                    if problems:
+                        message = (message + ' [restore: ' + '; '.join(problems) + ']')[:320]
+                    results.append({'path': plan['item'].get('path', ''), 'error': message})
         finally:
             with self._lock:
                 self._state['results'] = results

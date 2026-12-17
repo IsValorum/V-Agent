@@ -152,7 +152,7 @@ def migrate_program_layout(program_dir=None):
 
 
 def bootstrap():
-    import json,shutil
+    import json,shutil,time,uuid
     for folder in (DATA_ROOT,CONFIG_ROOT,SETTINGS_ROOT,LOG_ROOT,CONFIG_ROOT/'agent',DATA_ROOT/'cache/browser'):folder.mkdir(parents=True,exist_ok=True)
     # Settings written by an earlier version that name the old program layout (see migrate_program_layout).
     try:migrate_program_layout()
@@ -218,9 +218,19 @@ def bootstrap():
             'env':{'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8','STRATA_AGENT_DATA':str(DATA_ROOT)}}
     try:
         existing=json.loads(mcp.read_text(encoding='utf-8-sig')) if mcp.exists() else {'mcpServers':{}}
-        if not isinstance(existing,dict):existing={'mcpServers':{}}
     except (OSError,ValueError):
+        existing=None
+    if (existing is None or not isinstance(existing,dict)
+            or ('mcpServers' in existing and not isinstance(existing['mcpServers'],dict))):
+        # Keep a readable copy of an unreadable or mis-shaped file before restoring the defaults:
+        # users may have hand-written custom servers in it.
+        try:
+            if mcp.is_file():
+                mcp.replace(mcp.with_name(mcp.name+'.corrupt-'+time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6]))
+        except OSError:
+            pass
         existing={'mcpServers':{}}
+    existing.setdefault('mcpServers',{})
     # Migrate the old bundled 'duckduckgo' server entry to 'search' so existing installs do not run both.
     old_ddg=existing.setdefault('mcpServers',{}).get('duckduckgo')
     if isinstance(old_ddg,dict) and (old_ddg.get('_val_bundled') or 'VALHarness' in old_ddg.get('command','')):
@@ -233,6 +243,7 @@ def bootstrap():
     # keep manually registered servers and their options intact.
     for name,entry in servers.items():
         prior=existing.setdefault('mcpServers',{}).get(name,{})
+        if not isinstance(prior,dict):prior={}
         bundled=not prior or prior.get('_val_bundled') or 'VALHarness' in prior.get('command','')
         # The built-in servers are locked (core_lock): every start writes their entry back as shipped, so an
         # edited mcp.json cannot change how they run.  Only a signed unlock keeps hand-made changes.
@@ -243,7 +254,8 @@ def bootstrap():
             keep=False
         if not keep:existing['mcpServers'][name]={**entry,'_val_bundled':True}
         elif bundled:existing['mcpServers'][name]={**prior,**entry,'_val_bundled':True}
-    mcp.write_text(json.dumps(existing,indent=2),encoding='utf8')
+    from ui_preferences import atomic_json
+    atomic_json(mcp,existing)
     empty=DATA_ROOT/'engine-mcp.json'
     if not empty.exists():empty.write_text('{"mcpServers":{}}',encoding='utf8')
     os.environ['STRATA_AGENT_DATA']=str(DATA_ROOT)
