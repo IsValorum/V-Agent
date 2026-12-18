@@ -6,6 +6,7 @@
 :root[data-solid-responses=true] #chat .msg.assistant,#chat .msg.assistant[data-generating=true]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
 #chat .msg.assistant>.bubble{width:100%;box-sizing:border-box;}
 .markdown-prose>div+div{margin-top:10px;}
+.markdown-prose>.stream-plain{white-space:pre-wrap;overflow-wrap:anywhere;}
 #responseAppearance{margin-block:10px;}
 #modelLibrary{border:0;background:none;padding:0;margin:0;min-width:0;}
 #modelLibrary>summary{display:flex;align-items:center;justify-content:space-between;padding:5px 0;cursor:pointer;list-style:none;}

@@ -87,6 +87,7 @@ function mdHTML(text) {
 
 
 const richViews=new WeakMap();
+const STREAM_PLAIN_LIMIT=4000;
 const PREVIEW_LANGS=new Set(['html','svg','javascript','css']);
 function codeLanguage(label,code=''){
   const value=String(label||'').trim().split(/\s+/)[0].toLowerCase().replace(/^\{\.?|\}$/g,'');
@@ -266,9 +267,39 @@ function coreNote(block){
     return T('(Se cortó la respuesta: {}. {})').replace('{}',()=>said).replace('{}',()=>T(cut[2]));}
   return CORE_NOTES.some(pattern=>pattern.test(text))?i18n.t(text):block;
 }
+function paintProseBlock(block,source,streaming,live){
+  // A long live block is appended as plain text (O(1) DOM per frame) and formatted once it closes or the reply ends.
+  if(streaming&&live&&source.length>STREAM_PLAIN_LIMIT){
+    if(!block.plain){
+      block.node.className='stream-plain';block.plain=true;block.node.textContent='';block.source='';
+    }
+    if(block.source!==source){setLiveText(block.node,source);block.source=source;}
+    return;
+  }
+  if(block.plain||block.source!==source){
+    if(block.plain){block.node.className='';block.plain=false;}
+    block.node.innerHTML=mdHTML(source);
+    block.source=source;
+  }
+}
 function renderMarkdownProse(view,text,streaming=false){
-  view.node.className='markdown-prose';
+  if(view.node.className!=='markdown-prose')view.node.className='markdown-prose';
   const previous=view.proseBlocks||[];
+  const liveBlock=previous.at(-1);
+  // The live plain block is append-only: skip splitting and scanning the whole paragraph on every update.
+  if(streaming&&liveBlock?.plain&&typeof view.lastText==='string'&&text.length>STREAM_PLAIN_LIMIT&&text.startsWith(view.lastText)){
+    const added=text.slice(view.lastText.length);
+    if(!/\r?\n[ \t]*\r?\n/.test(view.lastText.slice(-2)+added)){
+      const node=liveBlock.node.firstChild;
+      if(node?.nodeType===3&&node===liveBlock.node.lastChild){
+        if(added){node.appendData(added);liveBlock.source=(liveBlock.source||'')+added;}
+      }else{
+        paintProseBlock(liveBlock,text.slice(view.lastTailOffset||0),streaming,true);
+      }
+      view.lastText=text;
+      return;
+    }
+  }
   // Fast incremental path while streaming: when text only grew at the end, keep all prior paragraphs untouched
   // and only re-parse from the start of the last paragraph (turns O(N^2) streaming into O(1) per frame).
   if(streaming&&previous.length>0&&typeof view.lastText==='string'&&text.startsWith(view.lastText)){
@@ -285,7 +316,7 @@ function renderMarkdownProse(view,text,streaming=false){
     tailBlocks.forEach((source,i)=>{
       const idx=keepCount+i;
       const block=previous[idx]||{node:document.createElement('div')};
-      if(block.source!==source){block.node.innerHTML=mdHTML(source);block.source=source;}
+      paintProseBlock(block,source,streaming,i===tailBlocks.length-1);
       if(view.node.childNodes[idx]!==block.node)view.node.insertBefore(block.node,view.node.childNodes[idx]||null);
       next.push(block);
     });
@@ -300,7 +331,7 @@ function renderMarkdownProse(view,text,streaming=false){
   while((m=sepRe.exec(text)))lastStart=m.index+m[0].length;
   blocks.forEach((source,index)=>{
     const block=previous[index]||{node:document.createElement('div')};
-    if(block.source!==source){block.node.innerHTML=mdHTML(source);block.source=source;}
+    paintProseBlock(block,source,streaming,index===blocks.length-1);
     if(view.node.childNodes[index]!==block.node)view.node.insertBefore(block.node,view.node.childNodes[index]||null);
     next.push(block);
   });
@@ -314,13 +345,20 @@ function renderRich(el,text,{streaming=false}={}){
   el.classList.add('md');text=String(text||'');
   const previous=richViews.get(el)||[],cache=richStreamCache.get(el);
   let parts=null,prefixCount=0;
+  // Single growing prose paragraph (long reasoning): skip rescanning all text when the new tail cannot open a code block or raw HTML.
+  if(streaming&&cache?.singleText&&previous.length===1&&text.startsWith(cache.text)){
+    const probe=cache.text.slice(-16)+text.slice(cache.text.length);
+    if(!/(?:^|\n)[ \t]{0,3}(?:```|~~~)|<!doctype\s+html\b|<(?:html|svg|head|body|main|section|article|div|form|style|script)\b/i.test(probe))parts=[{kind:'text',text,start:0}];
+  }
   // While streaming, reuse closed leading segments when text only appends to the tail.
-  if(streaming&&cache&&previous.length>0&&text.startsWith(cache.text)&&cache.tailOffset>0&&cache.tailOffset<=text.length){
-    const tailParts=richSegments(text.slice(cache.tailOffset),true).map(p=>({...p,start:p.start+cache.tailOffset}));
-    parts=[...cache.closedParts,...tailParts];
-    prefixCount=cache.closedParts.length;
-  }else{
-    parts=richSegments(text,streaming);
+  if(!parts){
+    if(streaming&&cache&&previous.length>0&&text.startsWith(cache.text)&&cache.tailOffset>0&&cache.tailOffset<=text.length){
+      const tailParts=richSegments(text.slice(cache.tailOffset),true).map(p=>({...p,start:p.start+cache.tailOffset}));
+      parts=[...cache.closedParts,...tailParts];
+      prefixCount=cache.closedParts.length;
+    }else{
+      parts=richSegments(text,streaming);
+    }
   }
   const next=[];
   for(let index=0;index<parts.length;index++){
@@ -351,6 +389,8 @@ function renderRich(el,text,{streaming=false}={}){
     }else{
       richStreamCache.delete(el);
     }
+  }else if(streaming&&parts.length===1&&parts[0].kind==='text'){
+    richStreamCache.set(el,{text,singleText:true});
   }else{
     richStreamCache.delete(el);
   }

@@ -4,6 +4,10 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.22
+
+- **Expanding Think no longer freezes the interface:** opening a streaming reasoning block during generation rebuilt its entire Markdown paragraph (parsing, HTML replacement and layout) on every frame, which with long reasoning saturated the main thread and froze the window, smooth text and live statistics. Long live paragraphs are now appended as incremental plain text at per-frame cadence and formatted as Markdown when the paragraph closes or the reply ends, keeping display speed at the model's output rate without dropping Think updates below the normal streaming cadence.
+
 ## 1.3.21
 
 - **Apply and reload now completes with vision:** the unload that starts the reload was sent without a JSON content type, so the core rejected it with 415 “Se requiere JSON.” and the model never reloaded with the newly saved vision settings. The request now sends JSON like the rest of the core API; after applying, the model reloads with its vision encoder and reads images.
