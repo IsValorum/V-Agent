@@ -3145,8 +3145,8 @@ def _run_chat_stream(body, control=None):
                     yield {"type": "tool_state", "id": trace_id, "name": name, "status": "running"}
                     if control.cancelled.is_set():
                         return
-                    from tool_approvals import APPROVALS,needs_approval
-                    mode=body.get('permission_mode','ask')
+                    from tool_approvals import APPROVALS,needs_approval,live_mode
+                    mode=live_mode(chat_id,body.get('permission_mode','ask'))
                     if mode not in ('ask','auto','run','full'):mode='ask'
                     full_pc = ACCESS.snapshot()['mode'] == 'full_pc'
                     # The light profile insists on a prompt per command, so it never keeps grants.
@@ -4344,6 +4344,11 @@ class Handler(BaseHTTPRequestHandler):
                 if persist_run:
                     SESSIONS.recover_runs(run_journal.id)
             finally:
+                try:
+                    from tool_approvals import clear_live_mode
+                    clear_live_mode(body.get('conversation_id'))
+                except Exception:
+                    pass
                 ENGINE_LOCK.release()
                 notify_stats()
         self.close_connection = True

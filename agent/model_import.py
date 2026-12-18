@@ -409,7 +409,7 @@ def prepare_local_model(config_path):
     return True
 
 def pick_local_file(kind='model'):
-    if kind not in ('model','template','draft','strata-draft','shard','mmproj','encoder','project','engine','plugin','maya','models','browser'):
+    if kind not in ('model','template','draft','strata-draft','shard','shard-models','mmproj','encoder','project','engine','plugin','maya','models','browser'):
         raise ValueError('Tipo de archivo no válido.')
     flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     result = subprocess.run(command('pick',kind),capture_output=True,text=True,encoding='utf-8',timeout=300,creationflags=flags)

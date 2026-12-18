@@ -131,6 +131,7 @@
 #chat .think[open]>summary::before{transform:rotate(90deg);}
 #chat .think[data-streaming=true]>summary{color:var(--accent);}
 #chat .think-body{border-inline-start:2px solid var(--border);padding:4px 10px;margin:4px 0 2px;max-height:220px;}
+#chat .think-body{overscroll-behavior:contain;}
 #chat .message-actions{opacity:.45;transition:opacity .15s ease;}
 #chat .msg:hover .message-actions,#chat .msg:focus-within .message-actions{opacity:1;}
 #chat .response-model{margin-top:4px;}

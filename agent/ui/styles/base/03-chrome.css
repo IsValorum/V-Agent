@@ -79,8 +79,8 @@ body[data-mark=off] #chatwrap[data-empty=true][data-raised=true] #chat {flex-bas
 #draftSettings .stack-field {margin:0;}
 #draftSettings select {max-width:100%;}
 .tool-recovery-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:3px 8px;}
-/* Context totals occupy a stable slot, even when they gain digits. */
-#ctxLabel {inline-size:22ch;overflow:hidden;text-overflow:ellipsis;}
+/* Context totals occupy a stable slot, growing when the ratio needs its full digits. */
+#ctxLabel {min-inline-size:22ch;white-space:nowrap;}
 .composer-tools:has(#composerRight > #send:only-child) {flex-wrap:nowrap;container-type:inline-size;}
 .composer-tools:has(#composerRight > #send:only-child) #composerLeft {flex-basis:0;}
 .composer-tools:has(#composerRight > #send:only-child) #composerRight {flex:none;align-self:flex-end;}

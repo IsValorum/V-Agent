@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.23
+
+- **Live updates and scrolling:** replies, tools, activity, telemetry, statistics and context keep updating while reading or scrolling, including inside Think blocks and code blocks; nested scrolling no longer flips follow mode, and releasing a scrollbar drag at the bottom resumes following.
+- **Memory breakdown and conversation context:** the memory estimate now refreshes for every model, KV, context and engine change instead of cancelling its own pending request, and each conversation keeps showing its own context usage and percentage even with no model loaded, for APIs and local engines.
+- **Approvals during generation:** the approval level can be changed while a reply is running and applies to that turn immediately for local engines and APIs.
+- **Picker, controls and browser button:** “Elegir archivo de Models” opens V-Agent's models folder, composer controls show themed borders in every Appearance style, model rows no longer repeat their name in a hover card, and the green active browser glow stays visible under the pointer.
+
 ## 1.3.22
 
 - **Expanding Think no longer freezes the interface:** opening a streaming reasoning block during generation rebuilt its entire Markdown paragraph (parsing, HTML replacement and layout) on every frame, which with long reasoning saturated the main thread and froze the window, smooth text and live statistics. Long live paragraphs are now appended as incremental plain text at per-frame cadence and formatted as Markdown when the paragraph closes or the reply ends, keeping display speed at the model's output rate without dropping Think updates below the normal streaming cadence.

@@ -302,14 +302,20 @@ function paintMemory(data,resync=true){
 window.refreshLoadSettingsTranslations=()=>{syncLoadSettings(false);if(memoryLast&&document.getElementById('modelMemoryEstimate'))paintMemory(memoryLast,false);};
 function requestMemoryEstimate(force=false){
   if(!document.getElementById('modelMemoryEstimate'))return;
-  clearTimeout(memoryTimer);const model=document.getElementById('model')?.value;if(!model||activeEngine==='api'||!document.getElementById('modelMemoryEstimate'))return;
+  const model=document.getElementById('model')?.value;
+  if(!model||activeEngine==='api'){
+    clearTimeout(memoryTimer);memoryTimer=0;memoryController?.abort();memoryController=null;memoryKey='';
+    return;
+  }
   if(!window.VALWindows?.isOpen('model'))return;
   const draftPayload=(!draftCurrent.enabled||!!draftCurrent.path||draftCurrent.type==='draft-mtp')?{...draftCurrent}:{...DRAFT_DEFAULTS};
   const payload={model,context:Number(document.getElementById('ctxInput').value),kv:document.getElementById('kvCache').value,load:{...loadCurrent},draft:draftPayload};
   const key=JSON.stringify([activeEngine,engineSnapshot?.llama,payload]);if(!force&&key===memoryKey)return;
-  memoryController?.abort();const controller=new AbortController();memoryController=controller;memoryKey=key;
+  clearTimeout(memoryTimer);memoryTimer=0;memoryController?.abort();
+  const controller=new AbortController();memoryController=controller;memoryKey=key;
   const engine=activeEngine;
   memoryTimer=setTimeout(async()=>{
+    memoryTimer=0;
     for(const id of ['memoryGpu','memoryTotal'])document.getElementById(id).textContent='—';
     document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';showMemoryWarning('');document.getElementById('memoryHeadline').textContent=uiText('Calculando…');
     try{
@@ -318,7 +324,7 @@ function requestMemoryEstimate(force=false){
       paintMemory(result);
     }catch(error){
       if(error.name==='AbortError'||memoryController!==controller)return;
-      memoryKey='';paintMemory({memory:null,reason:error.message},false);
+      memoryKey='';memoryController=null;paintMemory({memory:null,reason:error.message},false);
     }
   },240);
 }

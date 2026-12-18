@@ -1567,6 +1567,20 @@ def install(a):
                     body=self._read_json_dict(4096,'Invalid request.');APPROVALS.resolve(body.get('id'),body.get('allowed'),bool(body.get('remember',False)));self._json(200,{'ok':True})
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
+            if self.path=='/api/harness/permission-mode':
+                try:
+                    body=self._read_json_dict(4096,'Solicitud no válida.')
+                    from access_policy import conversation_id
+                    from tool_approvals import set_live_mode
+                    chat=conversation_id(body.get('conversation_id'))
+                    mode=body.get('mode')
+                    if not isinstance(mode,str) or mode not in ('ask','auto','run','full'):raise ValueError('Modo de aprobación no válido.')
+                    # Only the turn that is running now can take a live change; otherwise the next request already carries the choice.
+                    active=getattr(a,'ACTIVE_CONTEXT_RUN',{})
+                    if isinstance(active,dict) and active.get('conversation_id')==chat:set_live_mode(chat,mode)
+                    self._json(200,{'ok':True,'mode':mode})
+                except (ValueError,OSError,TypeError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path=='/api/harness/maya/prerequisites':
                 try:
                     import maya_engine

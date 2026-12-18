@@ -220,4 +220,14 @@ class LoadingMemoryTests(unittest.TestCase):
    store.save('m-auto',{'load':{'auto':True,'checkpoints':1}})
    reloaded=model_preferences.ModelPreferences(pref_path)
    self.assertEqual(reloaded.load('m-auto')['checkpoints'],1)
+ def test_memory_estimate_answers_for_every_local_engine_kind(self):
+  f=self.facts();f['expert_bytes']=2*2**30
+  caps={'prompt_batch':1024,'batch':1024,'ubatch':256,'checkpoints':True,'checkpoints_default':8}
+  for kind in ('llama','strata','rust'):
+   m=estimate_facts(f,16384,'q8_0',{'auto':True},kind=kind,caps=caps)
+   self.assertTrue(m['estimated'],kind)
+   self.assertIsNotNone(m['total'],kind)
+   self.assertGreater(m['weights'],0,kind)
+   self.assertGreater(m['gpu_full_offload'],0,kind)
+   self.assertGreater(m['buffers'],0,kind)
 if __name__=='__main__':unittest.main()

@@ -13,6 +13,9 @@
   --soft-line:color-mix(in srgb,var(--text) var(--border-strength,9%),transparent);
   --soft-shadow:none;
 }
+/* Composer controls keep a visible edge in every theme; the edge follows the palette and interface style. */
+:root{--composer-edge:color-mix(in srgb,var(--text) 16%,transparent);--composer-fill:color-mix(in srgb,var(--text) 3%,transparent);}
+:root[data-ui-style=cli]{--composer-edge:var(--cli-line);--composer-fill:transparent;}
 
 /* Glass: translucent layers whose opacity, blur and edge come from the controls. */
 :root[data-ui-style=glass]{
@@ -132,14 +135,14 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border-radius:12px!important;
   box-shadow:none!important;
 }
-:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.topbar .icon-btn){
+:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.topbar .icon-btn:not(.agent-active)){
   background:var(--liquid-pill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
 }
-:root[data-ui-style=liquid] #chatwrap[data-generating="true"] :is(.compose-surface,#projectBtn,#agentModeSegments,.topbar .icon-btn){
+:root[data-ui-style=liquid] #chatwrap[data-generating="true"] :is(.compose-surface,#projectBtn,#agentModeSegments,.topbar .icon-btn:not(.agent-active)){
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
   background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
@@ -449,20 +452,20 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
 
 /* ===================== Header and sidebar icon buttons follow the chosen style =====================
    The five buttons at the top right and the temporary-chat button were plain transparent squares in every style. */
-:root[data-ui-style=liquid] :is(.top-actions .icon-btn,#newTempChat){
+:root[data-ui-style=liquid] :is(.top-actions .icon-btn:not(.agent-active),#newTempChat){
   background:var(--glass-fill)!important;border:1px solid var(--glass-edge)!important;border-radius:999px!important;
   -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);
   box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 22%,transparent),0 4px 12px rgb(0 0 0 / .10)!important;
 }
-:root[data-ui-style=soft] :is(.top-actions .icon-btn,#newTempChat){
+:root[data-ui-style=soft] :is(.top-actions .icon-btn:not(.agent-active),#newTempChat){
   background:color-mix(in srgb,var(--text) 6%,var(--panel))!important;border:1px solid transparent!important;
   border-radius:var(--control-radius,10px)!important;box-shadow:0 2px 8px rgb(0 0 0 / .08)!important;
 }
-:root[data-ui-style=deco] :is(.top-actions .icon-btn,#newTempChat){
+:root[data-ui-style=deco] :is(.top-actions .icon-btn:not(.agent-active),#newTempChat){
   background:transparent!important;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)!important;
   border-radius:2px!important;box-shadow:none!important;
 }
-:root :is(.top-actions .icon-btn,#newTempChat):is(:hover,:focus-visible){color:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 55%,transparent)!important;}
+:root :is(.top-actions .icon-btn:not(.agent-active),#newTempChat):is(:hover,:focus-visible){color:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 55%,transparent)!important;}
 
 /* ===================== Window controls: normal hit squares, small rounded highlight ===================== */
 #windowControls{gap:4px;padding:4px 8px 4px 4px;align-items:center;}
@@ -803,7 +806,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 }
 /* iOS 26 Liquid Glass specular inner rim highlights (placed after the outer drop-shadow reset so
    windows, menus, pills and the composer keep their crisp optical glass rim without dark halos). */
-:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn){
+:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn:not(.agent-active)){
   box-shadow:var(--liquid-rim)!important;
 }
 :root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.settings-navigation button,.agent-small-menu button,.topbar .icon-btn,#projectBtn){

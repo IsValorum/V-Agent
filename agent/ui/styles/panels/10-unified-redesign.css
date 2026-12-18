@@ -65,12 +65,12 @@ body[data-theme-mode=day]:not([data-ui-style=deco]){
 :root[data-ui-style=deco] #chatwrap[data-empty="false"] .topbar{border-bottom:3px double var(--double-line)!important;}
 
 #chatwrap .topbar .top-actions{margin-inline-start:0;display:flex;align-items:center;gap:4px;flex:0 0 auto;}
-#chatwrap .topbar .icon-btn{
+#chatwrap .topbar .icon-btn:not(.agent-active){
   width:32px;height:32px;padding:6px;border:0!important;
   border-radius:var(--control-radius,9px)!important;background:transparent!important;
   color:var(--muted);transition:background .15s ease,color .15s ease;
 }
-#chatwrap .topbar .icon-btn:hover:not(:disabled){
+#chatwrap .topbar .icon-btn:hover:not(:disabled):not(.agent-active){
   color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent)!important;
 }
 body.desktop-frame:not(.browser-open) #chatwrap .topbar{padding-inline-end:152px!important;}

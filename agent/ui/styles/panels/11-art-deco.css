@@ -94,7 +94,14 @@
   border:1px solid color-mix(in srgb,var(--accent) 28%,var(--double-line));
   background:color-mix(in srgb,var(--accent) 4.5%,transparent);
 }
+:root[data-ui-style=deco] #composerBox #attach{
+  border-radius:var(--control-radius);
+  border:1px solid color-mix(in srgb,var(--accent) 28%,var(--double-line));
+  background:color-mix(in srgb,var(--accent) 4.5%,transparent);
+}
 :root[data-ui-style=deco] .composer-control:hover:not(:disabled),
+:root[data-ui-style=deco] #composerBox #attach:hover:not(:disabled),
+:root[data-ui-style=deco] #composerBox #attach:focus-visible,
 :root[data-ui-style=deco] .composer-control[aria-expanded=true],
 :root[data-ui-style=deco] .composer-control[aria-pressed=true]:not(#searchToggle){
   border-color:color-mix(in srgb,var(--accent) 62%,var(--double-line));

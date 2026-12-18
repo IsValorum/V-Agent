@@ -79,3 +79,18 @@ class Approvals:
             with self.lock:self.pending.pop(ident,None)
 
 APPROVALS=Approvals()
+# Approval mode changes made from the interface while a turn is running apply to that turn at once.
+_LIVE_MODES={}
+_LIVE_LOCK=threading.RLock()
+_VALID_MODES=('ask','auto','run','full')
+def set_live_mode(conversation,mode):
+    if mode not in _VALID_MODES:raise ValueError('Invalid approval mode.')
+    if not isinstance(conversation,str) or not conversation:raise ValueError('A conversation is required.')
+    with _LIVE_LOCK:_LIVE_MODES[conversation]=mode
+def live_mode(conversation,fallback='ask'):
+    with _LIVE_LOCK:mode=_LIVE_MODES.get(conversation) if isinstance(conversation,str) else None
+    if mode in _VALID_MODES:return mode
+    return fallback if fallback in _VALID_MODES else 'ask'
+def clear_live_mode(conversation):
+    with _LIVE_LOCK:_LIVE_MODES.pop(conversation,None)
+

@@ -142,7 +142,8 @@ async function combinedPick(slot=''){
   const beforeMain=$('#combineMain').value,beforeSecond=$('#combineSecond').value;
   combinedPicking=true;
   try{
-    const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'shard'}),signal:AbortSignal.timeout(310000)});
+    const kind=slot?'shard':'shard-models';
+    const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});
     if(!picked.path)return;
     const chosen=slot||await combinedAskPart(picked.path);
     if(!chosen)return;

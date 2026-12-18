@@ -69,7 +69,7 @@ function renderModelList(selected){
     const meta=document.createElement('span');meta.className='model-option-meta';meta.textContent=[model.backend||'',model.context?model.context.toLocaleString()+' tokens':model.remote?'Contexto no informado':'',model.quantization||''].filter(Boolean).join(' · ');
     if(estimateFit&&!unavailable){const fit=document.createElement('span');fit.className='model-fit';fit.dataset.id=model.id;fit.hidden=true;meta.append(fit);if(!fitQueue.some(item=>item.id===model.id&&item.engine===activeEngine))fitQueue.push({id:model.id,engine:activeEngine});}
     const state=document.createElement('span');state.className='model-option-state';state.textContent=unavailable?uiText('No disponible'):(model.id===loadedModel?(model.remote?'En uso':'En memoria'):'');
-    row.title=[modelFileName(model),model.problem].filter(Boolean).join(' · ');
+    if(model.problem)row.title=uiText(model.problem);
     row.append(name,meta,state);
     const holder=document.createElement('div');holder.className='model-option-wrap';if(unavailable)holder.dataset.unavailable='1';
     const star=document.createElement('button');star.type='button';star.className='model-fav';const favorite=favorites.has(model.id);
@@ -591,26 +591,52 @@ async function pollLiveContext(generation){
     if(!generation.runId&&data.run_id&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model)generation.runId=data.run_id;
     if(activeGeneration===generation&&!generation.contextDone&&data.run_id===generation.runId&&data.conversation_id===activeChatId()&&data.model===generation.provenance.model&&usage&&Number.isFinite(usage.used)){
       if(usage.source==='live')generation.contextSeen=true;
-      if(generation.contextSeen&&!(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil))raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
+      if(generation.contextSeen)raiseGenerationUsage(generation,{prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit});
     }
   }catch{}
   finally{if(activeGeneration===generation&&!generation.stopped&&!generation.contextDone)generation.contextTimer=setTimeout(()=>pollLiveContext(generation),900);}
 }
 function formatTokens(value) {return Math.round(value).toLocaleString(window.VALI18n?.locale||'es-ES');}
+function messageContextUsage(message){
+  const usage=message?.usage;
+  if(usage&&Number.isFinite(usage.prompt_tokens)&&Number.isFinite(usage.completion_tokens))return {prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,limit:usage.limit};
+  const detail=message?.performance?.detail;
+  if(detail&&(Number.isFinite(detail.promptNew)||Number.isFinite(detail.cached))&&Number.isFinite(detail.generated)){
+    return {prompt_tokens:(Number.isFinite(detail.promptNew)?detail.promptNew:0)+(Number.isFinite(detail.cached)?detail.cached:0),completion_tokens:detail.generated,limit:usage?.limit};
+  }
+  return null;
+}
 function syncContextMeter() {
-  const limit=loadedModel?(contextCapacity||modelContexts[loadedModel]||null):null;
-  const previous=messages.findLast(message=>(message.role==='assistant'||message.compacted)&&!message.pre_compaction);
-  const live=activeGeneration?.provenance.model===loadedModel&&activeGeneration;
-  // Until the first live sample arrives, keep showing the last measure instead of "—".
-  const earlier=previous?.model===loadedModel?previous.usage:null;
-  const usage=live&&live.usage?live.usage:earlier;
-  // The engine's own limit wins: llama.cpp --fit may size the context to the VRAM, and after
-  // "Apply and reload" the chat's last measure was taken with the old limit (it was then hidden).
-  const reloaded=usage&&usage.limit&&limit&&usage.limit!==limit&&!(live&&live.usage);
-  const measured=usage&&!reloaded&&Number.isFinite(usage.prompt_tokens)&&Number.isFinite(usage.completion_tokens);
-  updateContextMeter({limit:(live&&live.usage?.limit)||limit,used:measured?usage.prompt_tokens+usage.completion_tokens:loadedModel&&(!messages.length||reloaded)?0:null,
-    prompt_tokens:measured?usage.prompt_tokens:0,completion_tokens:measured?usage.completion_tokens:0,
-    source:measured?(live?'live':'last'):null});
+  const currentLimit=loadedModel?(contextCapacity||modelContexts[loadedModel]||null):null;
+  const selectedId=document.getElementById('model')?.value||null;
+  const fallbackLimit=currentLimit||(selectedId?modelContexts[selectedId]||null:null);
+  let previous=null,previousUsage=null;
+  for(let index=messages.length-1;index>=0;index--){
+    const message=messages[index];
+    if(message.pre_compaction||(message.role!=='assistant'&&!message.compacted))continue;
+    const usage=messageContextUsage(message);
+    if(usage){previous=message;previousUsage=usage;break;}
+  }
+  const live=activeGeneration&&activeGeneration.provenance?.model===loadedModel&&activeGeneration.usage&&Number.isFinite(activeGeneration.usage.prompt_tokens)&&Number.isFinite(activeGeneration.usage.completion_tokens)?activeGeneration:null;
+  // The conversation keeps its own last measure even when no model is loaded, the model was ejected or another
+  // chat is opened; the live request overrides it while it runs.
+  const usage=live?live.usage:previousUsage;
+  const usageModel=live?live.provenance.model:(previous?.model||null);
+  if(usage){
+    let limit=Number.isFinite(usage.limit)&&usage.limit>0?usage.limit:null;
+    if(!limit){
+      if(usageModel&&usageModel===loadedModel&&contextCapacity)limit=contextCapacity;
+      else if(usageModel&&modelContexts[usageModel])limit=modelContexts[usageModel];
+      else limit=fallbackLimit;
+    }else if(!live&&usageModel&&usageModel===loadedModel&&currentLimit&&limit!==currentLimit){
+      // After applying a new context size to the same model, keep the conversation measure with the current limit.
+      limit=currentLimit;
+    }
+    updateContextMeter({limit,used:usage.prompt_tokens+usage.completion_tokens,prompt_tokens:usage.prompt_tokens,completion_tokens:usage.completion_tokens,source:live?'live':'last'});
+    return;
+  }
+  const empty=!messages.length;
+  updateContextMeter({limit:fallbackLimit,used:empty&&fallbackLimit?0:null,prompt_tokens:0,completion_tokens:0,source:null});
 }
 function updateContextMeter(usage) {
   const limit=Number.isFinite(usage?.limit)&&usage.limit>0?usage.limit:null;
@@ -621,7 +647,7 @@ function updateContextMeter(usage) {
   $('#ctxLabel').textContent=numbers+' · '+ratio;
   // The same measure, always in sight in the chat's header (the composer's button can be hidden or moved).
   const ring=$('#ctxRing');
-  if(ring){ring.hidden=!limit||!loadedModel;$('#ctxRingLabel').textContent=(used===null?'—':formatTokens(used))+' / '+formatTokens(limit||0);
+  if(ring){ring.hidden=!limit;$('#ctxRingLabel').textContent=(used===null?'—':formatTokens(used))+' / '+formatTokens(limit||0);
     ring.querySelector('.ctx-ring-fill').setAttribute('stroke-dasharray',(percent===null?0:Math.min(100,percent)).toFixed(1)+' 100');
     ring.dataset.level=percent>=95?'full':percent>=80?'high':'normal';ring.setAttribute('aria-label',uiText('Contexto')+': '+numbers+' tokens · '+ratio);ring.title=uiText('Contexto')+': '+numbers+' tokens · '+ratio;}
   const contextSummary=uiText('Contexto')+': '+numbers+' tokens · '+ratio;
@@ -775,18 +801,8 @@ function applyStatsOffline(){
   $("#engineCard").classList.remove("online");
   renderHardwareStats(null); updateContextMeter(null);
 }
-let statsScrollTimer=0;
 function flushStatsFrame(){
   statsRaf=0;
-  if(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil){
-    if(!statsScrollTimer){
-      statsScrollTimer=setTimeout(()=>{
-        statsScrollTimer=0;
-        if(pendingStatsSnap&&!statsRaf)statsRaf=requestAnimationFrame(flushStatsFrame);
-      },Math.max(24,Math.ceil(userScrollingUntil-performance.now())+16));
-    }
-    return;
-  }
   const s=pendingStatsSnap;pendingStatsSnap=null;
   if(s)applyStatsSnapshot(s,{hardwareOnly:engineBusy});
 }

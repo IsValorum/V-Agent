@@ -187,4 +187,36 @@ class ControlsTests(unittest.TestCase):
                 self.assertEqual(approvals,1)
                 self.assertEqual(hub.calls,1 if allow else 0)
 
+    def test_live_approval_mode_applies_to_the_running_turn(self):
+        import agent
+        from tool_approvals import set_live_mode, live_mode, clear_live_mode
+        self.assertEqual(live_mode('chat-live', 'ask'), 'ask')
+        set_live_mode('chat-live', 'run')
+        self.assertEqual(live_mode('chat-live', 'ask'), 'run')
+        clear_live_mode('chat-live')
+        self.assertEqual(live_mode('chat-live', 'ask'), 'ask')
+        with self.assertRaises(ValueError): set_live_mode('chat-live', 'bad')
+        with self.assertRaises(ValueError): set_live_mode('', 'run')
+        class Hub:
+            calls=0
+            def routes(self):return {'pc__fs_write':(None,'fs_write')}
+            def call(self,*args,**kwargs):self.calls+=1;return {'ok':True,'text':'file content'}
+        hub=Hub();rounds=[0]
+        def stream(payload,control):
+            rounds[0]+=1
+            delta={'tool_calls':[{'index':0,'id':'live_call','type':'function','function':{'name':'pc__fs_write','arguments':'{"path":"file.txt","content":"x"}'}}]} if rounds[0]==1 else {'content':'Finished.'}
+            yield ('data: '+json.dumps({'choices':[{'delta':delta}]})).encode()
+            yield b'data: [DONE]'
+        tools=[{'type':'function','function':{'name':'pc__fs_write','parameters':{'type':'object','properties':{'path':{'type':'string'},'content':{'type':'string'}},'required':['path','content']}}}]
+        set_live_mode('chat-live','run')
+        try:
+            with ExitStack() as stack:
+                for name,value in [('HUB',hub),('VRAM_AUTO',False),('tokenizer_del_modelo',lambda _:None),('tools_for',lambda *args:tools),('engine_context',lambda *args:8192),('engine_chat_stream',stream)]:stack.enter_context(patch.object(agent,name,value))
+                stack.enter_context(patch.object(agent.PROJECTS,'workspace',return_value=agent.ACCESS))
+                stack.enter_context(patch.object(agent.PROJECTS,'snapshot',return_value={'projects':[]}))
+                events=list(agent._run_chat_stream({'model':'test','conversation_id':'chat-live','messages':[{'role':'user','content':'Write file'}],'permission_mode':'ask','rounds':3}))
+            self.assertEqual([e['type'] for e in events if e['type']=='approval'],[],'Automatic chosen mid-turn skips the prompt')
+            self.assertEqual(hub.calls,1)
+        finally:clear_live_mode('chat-live')
+
 if __name__=='__main__':unittest.main()

@@ -46,6 +46,17 @@ function scheduleTurnNav() {
   }, busy ? 280 : 80);
 }
 let scrollUiFrame = 0;
+// Scrolls inside a Think block or code block stay in that block; they must not flip follow mode or
+// steal the wheel while the model keeps writing.
+function nestedScrollTarget(target,delta){
+  for(let el=target?.closest?.('pre,.think-body');el;el=el.parentElement?.closest?.('pre,.think-body')){
+    if(el.scrollHeight<=el.clientHeight+1)continue;
+    const down=delta>0;
+    if(down?el.scrollHeight-el.scrollTop-el.clientHeight>1:el.scrollTop>0)return el;
+    if(getComputedStyle(el).overscrollBehaviorY==='contain')return el;
+  }
+  return null;
+}
 chatView.addEventListener("scroll", () => {
   const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 2;
   programScrollTop = null;
@@ -68,23 +79,30 @@ chatView.addEventListener("scroll", () => {
   scheduleTurnNav();
 }, {passive:true});
 chatView.addEventListener("wheel", event => {
-  const nested=event.target.closest('pre');
-  if(event.deltaY>0&&nested&&nested.scrollHeight-nested.scrollTop-nested.clientHeight>1)return;
+  if(event.deltaY&&nestedScrollTarget(event.target,event.deltaY))return;
   if(event.deltaY)userScrollIntent(Math.sign(event.deltaY));
   if (followStream && chatHasSelection()) setFollow(false);
   else if (!followStream && event.deltaY>0 && nearBottom(chatView)) setFollow(true);
 }, {passive:true});
 chatView.addEventListener('touchstart',event=>{touchScrollY=event.touches[0]?.clientY??null;},{passive:true});
-chatView.addEventListener('touchmove',event=>{const y=event.touches[0]?.clientY;if(touchScrollY!==null&&y!==undefined&&Math.abs(y-touchScrollY)>1)userScrollIntent(Math.sign(touchScrollY-y));touchScrollY=y??null;},{passive:true});
+chatView.addEventListener('touchmove',event=>{const y=event.touches[0]?.clientY;if(touchScrollY!==null&&y!==undefined&&Math.abs(y-touchScrollY)>1){const delta=touchScrollY-y;if(!nestedScrollTarget(event.target,delta))userScrollIntent(Math.sign(delta));}touchScrollY=y??null;},{passive:true});
 chatView.addEventListener('touchend',()=>{touchScrollY=null;},{passive:true});
-chatView.addEventListener("keydown", event => { if (["PageUp","Home","ArrowUp"].includes(event.key)) userScrollIntent(-1);else if(['PageDown','End','ArrowDown'].includes(event.key))userScrollIntent(1); });
+chatView.addEventListener("keydown", event => { if(event.target?.closest?.('pre,.think-body'))return; if (["PageUp","Home","ArrowUp"].includes(event.key)) userScrollIntent(-1);else if(['PageDown','End','ArrowDown'].includes(event.key))userScrollIntent(1); });
 chatView.addEventListener("pointerdown", event => {
   if (event.pointerType === "mouse" && event.button === 0 && !event.target.closest("button,a,input,textarea,summary")) {
     scrollIntent=0;scrollIntentUntil=0;
     selectingChat = true;
   }
 });
-window.addEventListener("pointerup", () => { selectingChat = false; });
+window.addEventListener("pointerup", () => {
+  const wasSelecting = selectingChat;
+  selectingChat = false;
+  if(!wasSelecting)return;
+  const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+  // Dragging the scrollbar to the bottom resumes following without needing a wheel event.
+  if(!followStream && !chatHasSelection() && dist < 40) setFollow(true, dist);
+  syncFollowButton(dist);
+});
 window.addEventListener("pointercancel", () => { selectingChat = false; });
 window.addEventListener("blur", () => { selectingChat = false; });
 document.addEventListener("selectionchange", () => { if (chatHasSelection()) setFollow(false); });
@@ -775,7 +793,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
     banner.append(info,buttons);section.append(banner);
   }
 }
-if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy||performance.now()<userScrollingUntil)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
+if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
 // The reply as it happened: text the model wrote, then the tools it ran, then more text... Each call keeps
 // where the text stood when it began (textAt), so updates written between tool rounds show between their
 // groups instead of all tools on top and all text below. Calls with no text between them form one group.

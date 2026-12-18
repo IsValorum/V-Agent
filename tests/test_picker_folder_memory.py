@@ -1,5 +1,6 @@
 import sys
 import tempfile
+import json
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -59,6 +60,30 @@ class PickerFolderMemoryTests(unittest.TestCase):
         self.state.parent.mkdir(parents=True, exist_ok=True)
         self.state.write_text('{not json', encoding='utf-8')
         self.assertEqual(pick_model_file.initial_folder('shard', self.home), self.downloads)
+
+    def test_combined_models_button_opens_vagent_models_folder_not_last_folder(self):
+        picked = self.models / 'somewhere.gguf'
+        picked.write_bytes(b'GGUF')
+        pick_model_file.remember_selection('shard', str(picked))
+        data = self.root / 'data'
+        models = data / 'models'
+        models.mkdir(parents=True)
+        with patch.object(pick_model_file, 'DATA_ROOT', data):
+            self.assertEqual(pick_model_file.initial_folder('shard-models', self.home), models)
+            self.assertEqual(pick_model_file.initial_folder('shard', self.home), self.models)
+            custom = self.root / 'custom-models'
+            custom.mkdir()
+            (data / 'hub.json').write_text(json.dumps({'folder': str(custom)}), encoding='utf-8')
+            self.assertEqual(pick_model_file.initial_folder('shard-models', self.home), custom)
+            root = MagicMock()
+            out = StringIO()
+            with patch.object(pick_model_file.tk, 'Tk', return_value=root), \
+                 patch.object(pick_model_file.filedialog, 'askopenfilename', return_value=str(custom / 'part.gguf')) as ask, \
+                 patch('sys.stdout', out):
+                pick_model_file.main(['pick_model_file.py', 'shard-models'])
+            self.assertEqual(ask.call_args.kwargs['initialdir'], str(custom))
+            self.assertEqual(ask.call_args.kwargs['title'], 'Elegir parte del modelo')
+            self.assertIn('*.gguf *.gguf_file', str(ask.call_args.kwargs['filetypes']))
 
     def test_main_uses_the_remembered_directory_and_reports_the_selection(self):
         picked = self.models / 'main.gguf'

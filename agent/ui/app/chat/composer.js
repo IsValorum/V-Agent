@@ -228,7 +228,6 @@ function renderActivity(){
   const chip=$('#activityChip');if(!chip)return;
   const generation=activeGeneration;
   if(!generation){chip.hidden=true;clearInterval(activityTimer);activityTimer=0;return;}
-  if(typeof userScrollingUntil==='number'&&performance.now()<userScrollingUntil)return;
   const phase=activityPhase(generation);chip.hidden=false;
   if($('#activityText').textContent!==phase.text)$('#activityText').textContent=phase.text;
   $('#activityTime').textContent=Math.max(0,Math.round((Date.now()-(phase.since||generation.startWall))/1000))+' s';
@@ -524,8 +523,8 @@ async function generateResponse(replaceIndex=null) {
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
           const live=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
-          view.dataset.streaming=String(live);
-          const label=view.querySelector('summary');if(label)label.textContent=uiText(live?'Pensando…':'Pensamiento');
+          const streaming=String(live);if(view.dataset.streaming!==streaming)view.dataset.streaming=streaming;
+          const label=view.querySelector('summary');if(label){const text=uiText(live?'Pensando…':'Pensamiento');if(label.textContent!==text)label.textContent=text;}
           if(view.open||streamComplete){
             const shownThink=live?revealed('think-'+index,segment.think):segment.think;
             if(view._think!==shownThink){renderRich(view.querySelector('.think-body'),shownThink,{streaming:!streamComplete});view._think=shownThink;}
@@ -538,8 +537,8 @@ async function generateResponse(replaceIndex=null) {
     const hasTools=toolTrace.length>0;
     think.hidden=!topReasoning;
     const activelyThinking=!streamComplete&&Boolean(topReasoning)&&!timeline.length&&!finalText&&!toolsRunning;
-    think.dataset.streaming=String(activelyThinking);
-    if(thinkSummary)thinkSummary.textContent=uiText(activelyThinking?'Pensando…':'Pensamiento');
+    const thinking=String(activelyThinking);if(think.dataset.streaming!==thinking)think.dataset.streaming=thinking;
+    if(thinkSummary){const text=uiText(activelyThinking?'Pensando…':'Pensamiento');if(thinkSummary.textContent!==text)thinkSummary.textContent=text;}
     if(think.open||streamComplete){const shownReasoning=revealed('think',topReasoning);if(shownReasoning!==paintedReasoning){renderRich(thinkBody,shownReasoning,{streaming:!streamComplete});paintedReasoning=shownReasoning;}}
     if(tail.trim()){
       bubble.hidden=false;
@@ -612,17 +611,18 @@ async function generateResponse(replaceIndex=null) {
   function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
-    // Never run heavy markdown/DOM paints during active scroll frames: wait until scroll settles.
+    // Keep painting while the user reads or scrolls: only update speed is capped (and by measured paint cost),
+    // never paused, so the reply and tool progress keep advancing without forcing the view back to the bottom.
     const now = performance.now();
+    const scrolling = typeof userScrollingUntil === 'number' && now < userScrollingUntil;
     const following = typeof followStream === 'undefined' || followStream;
-    const scrollWait = typeof userScrollingUntil === 'number' && now < userScrollingUntil ? Math.ceil(userScrollingUntil - now) + 16 : 0;
-    const minInterval = !following ? 900 : (paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : (revealOn ? 16 : 48));
-    const delay = Math.max(scrollWait, minInterval - (now - lastPaint));
+    const base = (!following || scrolling) ? 32 : (revealOn ? 16 : 48);
+    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : base;
+    const delay = Math.max(0, minInterval - (now - lastPaint));
     paintTimer = setTimeout(() => {
       paintTimer = 0;
-      if (typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil) { queuePaint(); return; }
       paintFrame = requestAnimationFrame(paintStream);
-    }, Math.max(0, delay));
+    }, delay);
   }
   onFollowResumed = () => { if (activeGeneration === generation) queuePaint(); };
   think.addEventListener('toggle', () => { if (think.open && activeGeneration===generation) queuePaint(); });
@@ -647,7 +647,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
     function applyStreamTelemetry(tel){
       if(!tel||typeof tel!=='object')return;
       const now = performance.now();
-      if ((typeof userScrollingUntil === 'number' && now < userScrollingUntil) || now - lastTelemetryPaint < 500) return;
+      if (now - lastTelemetryPaint < 500) return;
       lastTelemetryPaint = now;
       const num=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
       const liveRates={};
