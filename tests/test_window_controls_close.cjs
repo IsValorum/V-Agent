@@ -16,9 +16,11 @@ assert.match(chrome,/if\(!\(await closingPrompt\)\)event\.preventDefault\(\)/,'c
 assert.match(chrome,/if\(closingPrompt\)\{event\.preventDefault\(\);return;\}/,'a second close click cannot open a duplicate confirmation');
 assert.match(read('desktop/src-tauri/capabilities/main.json'),/"core:window:allow-destroy"/,'the main window has permission to destroy after confirmation');
 const soft=read('agent/ui/styles/panels/06-soft-style.css'),presets=read('agent/ui/styles/panels/14-style-presets.css');
-assert.match(soft,/#windowControls \.window-control::before\{[^}]*width:38px;height:32px/,'the visible pill is only partly inside the hit area');
+assert.match(soft,/#windowControls\{[^}]*gap:0;padding:0;height:var\(--frame-height,48px\)/,'window controls sit flush with zero dead margin or gap');
+assert.match(soft,/#windowControls \.window-control::before\{[^}]*width:34px;height:30px;border-radius:9px/,'the visible rounded highlight is smaller than the full square hit area');
 assert.match(soft,/#windowControls \.window-control:hover::before\{background:/,'only the inner pill lights up on hover');
 assert.match(soft,/#windowControls \.window-control\[data-control=close\]:hover::before\{background:#c42b1c;\}/,'the close highlight stays inside the button');
 assert.doesNotMatch(soft,/#windowControls \.window-control:hover\{background:/,'hover no longer paints the full square');
-assert.match(presets,/#windowControls \.window-control\{width:46px;height:40px/,'the window buttons keep normal square hit areas');
+assert.match(presets,/#windowControls\{gap:0;padding:0;align-items:stretch;\}/,'style presets keep flush edge-to-edge hit squares');
+assert.match(presets,/#windowControls \.window-control\{width:48px;height:100%/,'the window buttons keep full square hit areas');
 console.log('Window controls: square hit areas, partial hover highlight and close confirmation.');

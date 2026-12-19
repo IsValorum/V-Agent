@@ -99,8 +99,8 @@ function modelLoading(){return engineBusy||localPreparing();}
 function refuseWhileBusy(){const why=busy?'Espera a que termine la respuesta en curso o detenla.':engineBusy?'Espera a que termine la operación del motor.':localPreparing()?'Espera a que termine la carga del modelo.':'';if(why)note(why);return !!why;}
 function modelIsReady(){return !localPreparing()&&modelStateKnown&&engineOnline===true&&loadedModel&&loadedModel===$('#model').value;}
 function requireModelForChat(){if(modelIsReady())return true;if(!loadedModel&&$('#model')?.value&&typeof window.openModelPromptDialog==='function'){window.openModelPromptDialog();return false;}note(loadedModel?'Expulsa el modelo en memoria y carga el seleccionado en Motor.':'Selecciona un modelo y pulsa Cargar modelo en Motor.');if(!document.querySelector('dialog[open]'))setChatControls('model');return false;}
-const SEND_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
-const STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>';
+const SEND_ICON='<svg class="ico-send" viewBox="0 0 24 24" aria-hidden="true"><g class="ico-arrow"><path d="M12 18.6V5.8"/><path d="M6.8 10.8 12 5.5l5.2 5.3"/></g></svg>';
+const STOP_ICON='<svg class="ico-stop" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-sq" x="6.5" y="6.5" width="11" height="11" rx="3" fill="currentColor" stroke="none"/></svg>';
 function syncSendButton(){
   const send=$('#send');if(!send)return;
   const queue=!!(busy&&$('#input').value.trim());
@@ -152,12 +152,16 @@ function updateControls() {
   window.syncBrowserIncognito?.();
 }
 function updatePreparation(state){
+  let changed=false;
   if(state&&typeof state==='object'){
     if(loadingModelId&&state.model&&state.model!==loadingModelId)return;
     if(state.request_id&&state.request_id===preparationState?.request_id&&(state.revision||0)<(preparationState.revision||0))return;
     if(state.started_at&&preparationState?.started_at&&state.started_at<preparationState.started_at)return;
+    const prev=preparationState;
+    changed=!prev||prev.active!==state.active||prev.stage!==state.stage||prev.percent!==state.percent||prev.cancel_requested!==state.cancel_requested||prev.request_id!==state.request_id||prev.model!==state.model||prev.message!==state.message||prev.done_bytes!==state.done_bytes||prev.total_bytes!==state.total_bytes;
     preparationState=state;
   }
+  if(!changed)return;
   updateControls();if(preparationState?.active)schedulePreparationPoll();
 }
 function syncPreparationView(){
@@ -201,6 +205,7 @@ function setBusy(value) {
   $("#chat").setAttribute("aria-busy", String(value));
   if(!value)document.querySelectorAll('#chat [data-generating=true]').forEach(row=>{row.dataset.generating='false';});
   $("#chatwrap").dataset.generating = String(value);
+  document.body.dataset.generating = String(Boolean(value));
   if(!value)window.dispatchEvent(new Event('val:turn-finished'));
   $("#modeNote").textContent = value ? uiText("Generando respuesta…") : "";
   syncSendButton();
@@ -483,14 +488,60 @@ async function generateResponse(replaceIndex=null) {
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
-  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0;const toolTrace=[];generation.trace=toolTrace;
+  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedThinkStreaming=false,paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0,lastRafTs=0,frameMs=(typeof window!=='undefined'&&window.VALDisplay?.frameMs?.())||16.67,revealPausedUntil=0;const toolTrace=[];generation.trace=toolTrace;
   startActivity();
   setBusy(true);renderChat(replaceIndex??-1);
   const box=addAssistantBox(),think=box.querySelector('.think'),thinkSummary=think?.querySelector('summary'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.classList.add('stream-status');bubble.textContent=uiText('Preparando respuesta…');
   showResponseModel(box,generation.provenance);
-  function paintStream(){
+  function bindThinkScroll(body){
+    if(!body||body._thinkScrollBound)return;
+    body._thinkScrollBound=true;body._followThink=true;
+    let dir=0,dirUntil=0,touchY=null;
+    const intent=d=>{dir=d;dirUntil=performance.now()+600;if(d<0)body._followThink=false;};
+    body.addEventListener('wheel',ev=>{if(ev.deltaY)intent(Math.sign(ev.deltaY));},{passive:true});
+    body.addEventListener('touchstart',ev=>{touchY=ev.touches[0]?.clientY??null;},{passive:true});
+    body.addEventListener('touchmove',ev=>{const y=ev.touches[0]?.clientY;if(touchY!==null&&y!==undefined&&Math.abs(y-touchY)>1)intent(Math.sign(touchY-y));touchY=y??null;},{passive:true});
+    body.addEventListener('touchend',()=>{touchY=null;},{passive:true});
+    body.addEventListener('scroll',()=>{
+      const bottom=body.scrollHeight-body.scrollTop-body.clientHeight<24;
+      const prog=body._progScrollAt&&performance.now()-body._progScrollAt<120;
+      const goingUp=dir<0&&performance.now()<dirUntil;
+      if(bottom&&!goingUp)body._followThink=true;
+      else if(!bottom&&!prog)body._followThink=false;
+    },{passive:true});
+  }
+  function followThinkBody(body){
+    if(!body||body._followThink===false||chatHasSelection(body))return;
+    if(typeof window!=='undefined'&&window.VALSmoothScroll?.isScrolling?.(body))return;
+    const target=body.scrollHeight-body.clientHeight;
+    const gap=target-body.scrollTop;
+    if(target>0&&Math.abs(gap)>=1){
+      body._progScrollAt=performance.now();
+      if(gap>1.5&&gap<240&&typeof window!=='undefined'&&window.VALDisplay){
+        const step=gap*(1-Math.exp(-22*Math.min(0.05,Math.max(0.002,frameMs/1000))));
+        const nextTop=gap-step<1?target:body.scrollTop+Math.max(1,step);
+        body.scrollTop=nextTop;
+        if(nextTop<target&&!body._thinkGlideRaf&&typeof requestAnimationFrame==='function'){
+          body._thinkGlideRaf=requestAnimationFrame(()=>{body._thinkGlideRaf=0;followThinkBody(body);});
+        }
+      }else{
+        body.scrollTop=target;
+      }
+    }
+  }
+  bindThinkScroll(thinkBody);
+  function paintStream(rafTs){
     paintFrame=0;
-    lastPaint=performance.now();
+    const startNow=performance.now();
+    if(typeof rafTs==='number'&&lastRafTs>0){
+      const rawGap=rafTs-lastRafTs;
+      if(rawGap>=2.2&&rawGap<=34){
+        frameMs=frameMs*0.75+rawGap*0.25;
+        if(typeof window!=='undefined')window.VALDisplay?.sample?.(rafTs,lastRafTs);
+      }
+    }
+    if(typeof rafTs==='number')lastRafTs=rafTs;
+    lastPaint=startNow;
     // Text written before a tool call is an update: it stays above that call's group, and the bubble below
     // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).  Thinking done
     // after a tool round shows as its own block after those tools; the top block keeps the first round's.
@@ -511,7 +562,7 @@ async function generateResponse(replaceIndex=null) {
         if(!view){
           const holder=document.createElement('div');
           if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace,revealed);
-          else if(kind==='think'){view=thinkBlock('');view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
+          else if(kind==='think'){view=thinkBlock('');bindThinkScroll(view.querySelector('.think-body'));view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
           else{view=document.createElement('div');view.className='bubble tool-update';}
           view._kind=kind;bubble.before(view);traceViews[index]=view;
         }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed);
@@ -526,8 +577,13 @@ async function generateResponse(replaceIndex=null) {
           const streaming=String(live);if(view.dataset.streaming!==streaming)view.dataset.streaming=streaming;
           const label=view.querySelector('summary');if(label){const text=uiText(live?'Pensando…':'Pensamiento');if(label.textContent!==text)label.textContent=text;}
           if(view.open||streamComplete){
+            const body=view.querySelector('.think-body');
             const shownThink=live?revealed('think-'+index,segment.think):segment.think;
-            if(view._think!==shownThink){renderRich(view.querySelector('.think-body'),shownThink,{streaming:!streamComplete});view._think=shownThink;}
+            if(view._think!==shownThink||view._thinkStreaming!==live){
+              renderRich(body,shownThink,{streaming:live,livePlain:live});
+              view._think=shownThink;view._thinkStreaming=live;
+              if(live&&view.open)followThinkBody(body);
+            }
           }
         }
       });
@@ -539,7 +595,14 @@ async function generateResponse(replaceIndex=null) {
     const activelyThinking=!streamComplete&&Boolean(topReasoning)&&!timeline.length&&!finalText&&!toolsRunning;
     const thinking=String(activelyThinking);if(think.dataset.streaming!==thinking)think.dataset.streaming=thinking;
     if(thinkSummary){const text=uiText(activelyThinking?'Pensando…':'Pensamiento');if(thinkSummary.textContent!==text)thinkSummary.textContent=text;}
-    if(think.open||streamComplete){const shownReasoning=revealed('think',topReasoning);if(shownReasoning!==paintedReasoning){renderRich(thinkBody,shownReasoning,{streaming:!streamComplete});paintedReasoning=shownReasoning;}}
+    if(think.open||streamComplete){
+      const shownReasoning=activelyThinking?revealed('think',topReasoning):topReasoning;
+      if(shownReasoning!==paintedReasoning||paintedThinkStreaming!==activelyThinking){
+        renderRich(thinkBody,shownReasoning,{streaming:activelyThinking,livePlain:activelyThinking});
+        paintedReasoning=shownReasoning;paintedThinkStreaming=activelyThinking;
+        if(activelyThinking&&think.open)followThinkBody(thinkBody);
+      }
+    }
     if(tail.trim()){
       bubble.hidden=false;
       bubble.classList.remove('stream-status');
@@ -556,51 +619,66 @@ async function generateResponse(replaceIndex=null) {
       if(streamNote!==paintedBubble){bubble.textContent=streamNote;richViews.delete(bubble);paintedBubble=streamNote;}
     }
     scrollDown();
-    paintCost = performance.now() - lastPaint;
-    // A slow machine or a huge last block: drawing every frame would cost more than it smooths, so the reply goes
-    // back to whole batches (what arrived is shown at once) for the rest of this turn.
+    paintCost = performance.now() - startNow;
+    // Brief adaptive backoff if a heavy frame exceeds budget; recovers automatically instead of killing smooth text for the whole turn.
     revealCost = revealCost*0.8 + paintCost*0.2;
-    const following = typeof followStream === 'undefined' || followStream;
-    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
-    if (revealOn && revealCost > 24) { revealOn = false; queuePaint(); }
+    const nowDone = performance.now();
+    if (revealOn && revealCost > 24) { revealPausedUntil = nowDone + 400; revealCost = 10; queuePaint(); }
     else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) {
+      const following = typeof followStream === 'undefined' || followStream;
+      const scrolling = typeof userScrollingUntil === 'number' && nowDone < userScrollingUntil;
       if (following && !scrolling) paintFrame = requestAnimationFrame(paintStream);
       else queuePaint();
     }
   }
   let paintCost = 0, revealCost = 0;
-  // Smooth text: what one batch brings is drawn over the next frames instead of all at once. Never slower than
-  // the engine: every frame draws at least the speed text is arriving at (measured), plus dt/REVEAL_LAG of what
-  // is still hidden, so the text stays under REVEAL_LAG ms behind and a pause or the end is caught up at once.
-  const REVEAL_LAG = 110, reveals = new Map();
+  // Smooth text: what one batch brings is drawn over the next frames at the display's native refresh rate
+  // (60/120/144/240 Hz). Never slower than the engine: every frame draws at least the measured arrival speed
+  // over the real elapsed frame time, plus dt/REVEAL_LAG of any queued tail, so it stays tightly synced.
+  const REVEAL_LAG = 55, reveals = new Map();
   let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   try { revealOn = revealOn && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
+  function syncSmoothPref(){
+    let next = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { next = next && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
+    revealOn = !streamComplete && next;
+    if (!revealOn) reveals.clear();
+  }
   function revealed(key, text){
-    const following = typeof followStream === 'undefined' || followStream;
-    const scrolling = typeof userScrollingUntil === 'number' && performance.now() < userScrollingUntil;
-    if (!revealOn || streamComplete || (!following && !key.startsWith('think')) || scrolling) { reveals.delete(key); return text; }
     const now = performance.now();
+    const paused = typeof revealPausedUntil === 'number' && now < revealPausedUntil;
+    if (!revealOn || streamComplete || paused) { reveals.delete(key); return text; }
+    const following = typeof followStream === 'undefined' || followStream;
+    const scrolling = (typeof userScrollingUntil === 'number' && now < userScrollingUntil) || Boolean(typeof window !== 'undefined' && window.VALSmoothScroll?.isScrolling?.());
+    if ((!following && !key.startsWith('think')) || scrolling) {
+      const existing = reveals.get(key);
+      if (existing) { existing.source = text; existing.shown = text.length; existing.at = now; existing.grewAt = now; }
+      else reveals.set(key, {source: text, shown: text.length, at: now, grewAt: now, rate: 0});
+      return text;
+    }
     let r = reveals.get(key);
     // A block opened late (reasoning shown after it was written) appears whole; only new text is revealed.
     if (!r) { r = {source:text.length > 400 ? text : '', shown:text.length > 400 ? text.length : 0, at:now, grewAt:now, rate:0}; reveals.set(key, r); }
     if (text.length > r.source.length) {
-      // Arrival speed in characters per ms, smoothed over the last batches.
-      const added = text.length - r.source.length, speed = added / Math.max(16, now - r.grewAt);
-      r.rate = r.rate ? r.rate * 0.7 + speed * 0.3 : speed;
+      // Arrival speed in characters per ms, smoothed over recent batches (supports high-Hz screens down to 4 ms).
+      const added = text.length - r.source.length, speed = added / Math.max(4, now - r.grewAt);
+      r.rate = r.rate ? r.rate * 0.55 + speed * 0.45 : speed;
       r.grewAt = now;
     }
+    const wasIdle = r.shown >= r.source.length;
     if (!text.startsWith(r.source.slice(0, r.shown))) {
       // Rewritten (the agent cleans text it already showed): keep what is still the same, reveal the rest.
       let same = 0; const limit = Math.min(r.shown, text.length);
       while (same < limit && r.source.charCodeAt(same) === text.charCodeAt(same)) same++;
       r.shown = same;
     }
-    const idle = r.shown >= r.source.length;
     r.source = text;
     const hidden = text.length - r.shown;
     if (hidden > 0) {
-      // One frame's share; after a pause (nothing was hidden) start from one frame, not from the whole gap.
-      const dt = idle ? 16 : Math.min(33, Math.max(1, now - r.at));
+      // Use real elapsed frame time (up to 120 ms) so text never falls behind on slow frames or high-Hz monitors;
+      // after a pause (nothing was pending) advance one native display frame instead of the whole idle gap.
+      const stepMs = typeof frameMs === 'number' && frameMs > 0 ? frameMs : 16;
+      const dt = wasIdle ? stepMs : Math.min(120, Math.max(1, now - r.at));
       let end = r.shown + Math.ceil(r.rate * dt + hidden * Math.min(1, dt / REVEAL_LAG));
       if (end < text.length) { const code = text.charCodeAt(end - 1); if (code >= 0xD800 && code <= 0xDBFF) end++; }
       r.shown = Math.min(text.length, end);
@@ -611,20 +689,25 @@ async function generateResponse(replaceIndex=null) {
   function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
-    // Keep painting while the user reads or scrolls: only update speed is capped (and by measured paint cost),
-    // never paused, so the reply and tool progress keep advancing without forcing the view back to the bottom.
+    // Schedule directly on requestAnimationFrame at the monitor's native refresh rate (60/120/144/240 Hz).
+    // Only add a short timer backoff when actively scrolling, not following, or after an expensive frame.
     const now = performance.now();
-    const scrolling = typeof userScrollingUntil === 'number' && now < userScrollingUntil;
+    const scrolling = (typeof userScrollingUntil === 'number' && now < userScrollingUntil) || Boolean(typeof window !== 'undefined' && window.VALSmoothScroll?.isScrolling?.());
     const following = typeof followStream === 'undefined' || followStream;
-    const base = (!following || scrolling) ? 32 : (revealOn ? 16 : 48);
-    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : base;
-    const delay = Math.max(0, minInterval - (now - lastPaint));
-    paintTimer = setTimeout(() => {
-      paintTimer = 0;
+    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : ((!following || scrolling) ? 24 : 0);
+    const delay = minInterval > 0 ? Math.max(0, minInterval - (now - lastPaint)) : 0;
+    if (delay <= 4) {
       paintFrame = requestAnimationFrame(paintStream);
-    }, delay);
+    } else {
+      paintTimer = setTimeout(() => {
+        paintTimer = 0;
+        paintFrame = requestAnimationFrame(paintStream);
+      }, delay);
+    }
   }
   onFollowResumed = () => { if (activeGeneration === generation) queuePaint(); };
+  const onSmoothChange = () => { if (activeGeneration === generation) { syncSmoothPref(); queuePaint(); } };
+  window.addEventListener('val:smooth-stream-change', onSmoothChange);
   think.addEventListener('toggle', () => { if (think.open && activeGeneration===generation) queuePaint(); });
   try {
     await flushSessionSaves();
@@ -722,6 +805,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
     if(reader)await reader.cancel().catch(()=>{});
     if(!generation.stopped)errorText=uiText('No se pudo completar la respuesta: ')+error.message;
   }finally {
+    window.removeEventListener('val:smooth-stream-change', onSmoothChange);
     generation.contextDone=true;clearTimeout(generation.contextTimer);
     if(paintFrame)cancelAnimationFrame(paintFrame);
     if(paintTimer)clearTimeout(paintTimer);
@@ -793,11 +877,15 @@ function fitComposerRow(){
   const row=document.querySelector('.composer-tools');if(!row)return;
   const sides=[document.getElementById('composerLeft'),document.getElementById('composerRight')].filter(Boolean);
   const overflowing=()=>sides.some(side=>side.scrollWidth>side.clientWidth+1)||row.scrollWidth>row.clientWidth+1;
+  const prevFit=row.dataset.fit||'';
+  if(!prevFit&&!overflowing())return;
   // The access label goes last (before the model name): it says what the agent may do, and it is longer in other
   // languages ("Sandbox · Preguntar" was the first thing dropped in Spanish while the context numbers stayed).
   const steps=['ctx','tools','response','scope','model'],applied=[];   // the model name shortens last
-  row.dataset.fit='';
+  if(prevFit)row.dataset.fit='';
   for(const step of steps){if(!overflowing())break;applied.push(step);row.dataset.fit=applied.join(' ');}
+  const nextFit=applied.join(' ');
+  if((row.dataset.fit||'')!==nextFit)row.dataset.fit=nextFit;
   // With the word hidden the button would be announced as just its number, so it keeps a name of its own.
   const mcpBtn=document.getElementById('mcpBtn');
   if(mcpBtn){if(applied.includes('tools'))mcpBtn.setAttribute('aria-label',uiText('Herramientas')+' '+(document.getElementById('toolCount')?.textContent||''));else mcpBtn.removeAttribute('aria-label');}
@@ -806,7 +894,7 @@ if(typeof window!=='undefined'&&typeof ResizeObserver==='function'){
   const startFit=()=>{
     const row=document.querySelector('.composer-tools');if(!row||row.dataset.fitWatch)return;
     row.dataset.fitWatch='1';let timer=0;
-    const queue=()=>{clearTimeout(timer);timer=setTimeout(()=>requestAnimationFrame(fitComposerRow),busy?90:0);};
+    const queue=()=>{clearTimeout(timer);timer=setTimeout(()=>requestAnimationFrame(fitComposerRow),busy?250:0);};
     new ResizeObserver(queue).observe(row);
     new MutationObserver(queue).observe(row,{subtree:true,childList:true,characterData:true});
     queue();

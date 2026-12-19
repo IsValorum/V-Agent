@@ -314,8 +314,8 @@ function applyTheme(persist=true) {
   writeStorage(LS.theme, TH);
   if(persist)queueThemeSave();else themeRendered=structuredClone(TH);
 }
-const SUN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>';
-const MOON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>';
+const SUN_ICON = '<svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle class="ico-core ico-fill" cx="12" cy="12" r="4.3"/><circle class="ico-core" cx="12" cy="12" r="4.3"/><g class="ico-rays"><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></g></svg>';
+const MOON_ICON = '<svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico-crescent"><path class="ico-fill" d="M19.2 14.3A7.8 7.8 0 0 1 9.7 4.8a7.8 7.8 0 1 0 9.5 9.5Z"/><path d="M19.2 14.3A7.8 7.8 0 0 1 9.7 4.8a7.8 7.8 0 1 0 9.5 9.5Z"/></g><g class="ico-stars"><path d="M17.2 4.4c.16.9.7 1.44 1.6 1.6-.9.16-1.44.7-1.6 1.6-.16-.9-.7-1.44-1.6-1.6.9-.16 1.44-.7 1.6-1.6Z" fill="currentColor" stroke="none"/><circle cx="19.6" cy="9.6" r=".85" fill="currentColor" stroke="none"/></g></svg>';
 const THEME_PENDING_KEY='strataThemePendingV1';
 const themeClientId=crypto.randomUUID();
 let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSavePromise=null,themeSaveTimer,themeRendered=null,themeSaveError=false,themeExternalPending=false;

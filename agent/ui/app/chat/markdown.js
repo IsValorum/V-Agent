@@ -267,9 +267,9 @@ function coreNote(block){
     return T('(Se cortó la respuesta: {}. {})').replace('{}',()=>said).replace('{}',()=>T(cut[2]));}
   return CORE_NOTES.some(pattern=>pattern.test(text))?i18n.t(text):block;
 }
-function paintProseBlock(block,source,streaming,live){
-  // A long live block is appended as plain text (O(1) DOM per frame) and formatted once it closes or the reply ends.
-  if(streaming&&live&&source.length>STREAM_PLAIN_LIMIT){
+function paintProseBlock(block,source,streaming,live,livePlain=false){
+  // A live Think block (livePlain) or long live block is appended as plain text (O(1) DOM per frame) and formatted once it closes or the reply ends.
+  if(streaming&&live&&(livePlain||source.length>STREAM_PLAIN_LIMIT)){
     if(!block.plain){
       block.node.className='stream-plain';block.plain=true;block.node.textContent='';block.source='';
     }
@@ -282,19 +282,19 @@ function paintProseBlock(block,source,streaming,live){
     block.source=source;
   }
 }
-function renderMarkdownProse(view,text,streaming=false){
+function renderMarkdownProse(view,text,streaming=false,livePlain=false){
   if(view.node.className!=='markdown-prose')view.node.className='markdown-prose';
   const previous=view.proseBlocks||[];
   const liveBlock=previous.at(-1);
   // The live plain block is append-only: skip splitting and scanning the whole paragraph on every update.
-  if(streaming&&liveBlock?.plain&&typeof view.lastText==='string'&&text.length>STREAM_PLAIN_LIMIT&&text.startsWith(view.lastText)){
+  if(streaming&&liveBlock?.plain&&typeof view.lastText==='string'&&(livePlain||text.length>STREAM_PLAIN_LIMIT)&&text.startsWith(view.lastText)){
     const added=text.slice(view.lastText.length);
     if(!/\r?\n[ \t]*\r?\n/.test(view.lastText.slice(-2)+added)){
       const node=liveBlock.node.firstChild;
       if(node?.nodeType===3&&node===liveBlock.node.lastChild){
         if(added){node.appendData(added);liveBlock.source=(liveBlock.source||'')+added;}
       }else{
-        paintProseBlock(liveBlock,text.slice(view.lastTailOffset||0),streaming,true);
+        paintProseBlock(liveBlock,text.slice(view.lastTailOffset||0),streaming,true,livePlain);
       }
       view.lastText=text;
       return;
@@ -304,19 +304,18 @@ function renderMarkdownProse(view,text,streaming=false){
   // and only re-parse from the start of the last paragraph (turns O(N^2) streaming into O(1) per frame).
   if(streaming&&previous.length>0&&typeof view.lastText==='string'&&text.startsWith(view.lastText)){
     const tailStart=view.lastTailOffset||0;
-    const tailBlocks=text.slice(tailStart).split(/\n[ \t]*\n/).map(coreNote);
+    const tailBlocks=text.slice(tailStart).split(/\r?\n[ \t]*\r?\n/).map(coreNote);
     const keepCount=previous.length-1;
     const next=previous.slice(0,keepCount);
-    let offset=tailStart;
     const rawTail=text.slice(tailStart);
-    const sepRe=/\n[ \t]*\n/g;
+    const sepRe=/\r?\n[ \t]*\r?\n/g;
     const rawParts=[];let m,p=0;
     while((m=sepRe.exec(rawTail))){rawParts.push({start:tailStart+p,len:m.index-p});p=m.index+m[0].length;}
     rawParts.push({start:tailStart+p,len:rawTail.length-p});
     tailBlocks.forEach((source,i)=>{
       const idx=keepCount+i;
       const block=previous[idx]||{node:document.createElement('div')};
-      paintProseBlock(block,source,streaming,i===tailBlocks.length-1);
+      paintProseBlock(block,source,streaming,i===tailBlocks.length-1,livePlain);
       if(view.node.childNodes[idx]!==block.node)view.node.insertBefore(block.node,view.node.childNodes[idx]||null);
       next.push(block);
     });
@@ -326,12 +325,12 @@ function renderMarkdownProse(view,text,streaming=false){
     view.lastTailOffset=rawParts.at(-1)?.start??tailStart;
     return;
   }
-  const blocks=text.split(/\n[ \t]*\n/).map(coreNote),next=[];
-  const sepRe=/\n[ \t]*\n/g;let m,lastStart=0;
+  const blocks=text.split(/\r?\n[ \t]*\r?\n/).map(coreNote),next=[];
+  const sepRe=/\r?\n[ \t]*\r?\n/g;let m,lastStart=0;
   while((m=sepRe.exec(text)))lastStart=m.index+m[0].length;
   blocks.forEach((source,index)=>{
     const block=previous[index]||{node:document.createElement('div')};
-    paintProseBlock(block,source,streaming,index===blocks.length-1);
+    paintProseBlock(block,source,streaming,index===blocks.length-1,livePlain);
     if(view.node.childNodes[index]!==block.node)view.node.insertBefore(block.node,view.node.childNodes[index]||null);
     next.push(block);
   });
@@ -341,7 +340,7 @@ function renderMarkdownProse(view,text,streaming=false){
   view.lastTailOffset=lastStart;
 }
 const richStreamCache=new WeakMap();
-function renderRich(el,text,{streaming=false}={}){
+function renderRich(el,text,{streaming=false,livePlain=false}={}){
   el.classList.add('md');text=String(text||'');
   const previous=richViews.get(el)||[],cache=richStreamCache.get(el);
   let parts=null,prefixCount=0;
@@ -369,10 +368,10 @@ function renderRich(el,text,{streaming=false}={}){
       continue;
     }
     if(!view||view.kind!==part.kind||view.lang!==part.lang)view={kind:part.kind,lang:part.lang,node:part.kind==='code'?codeBlock(part.lang,part.text,part.partial):document.createElement('div')};
-    if(view.text!==part.text||view.streaming!==streaming||view.partial!==part.partial){
+    if(view.text!==part.text||view.streaming!==streaming||view.partial!==part.partial||view.livePlain!==livePlain){
       if(part.kind==='code')view.node._setCode(part.lang,part.text,part.partial);
-      else renderMarkdownProse(view,part.text,streaming);
-      view.text=part.text;view.streaming=streaming;view.partial=part.partial;
+      else renderMarkdownProse(view,part.text,streaming,livePlain);
+      view.text=part.text;view.streaming=streaming;view.partial=part.partial;view.livePlain=livePlain;
     }
     if(el.childNodes[index]!==view.node)el.insertBefore(view.node,el.childNodes[index]||null);
     next.push(view);

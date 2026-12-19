@@ -225,3 +225,71 @@ body.sidebar-collapsed #chatwrap .topbar{border-bottom-left-radius:0!important;}
 .fw-head #deferToolsBtn[aria-checked=true]::after{inset-inline-end:8px;background:var(--accent-ink,#101216);box-shadow:none;}
 .fw-head #deferToolsBtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
 #convSearch:focus-visible{outline:2px solid var(--accent);outline-offset:-1px;}
+
+/* Crafted duotone icons, optical centering and --motion-duration click animations (top bar & composer). */
+#chatwrap .topbar .top-actions .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0!important;line-height:0;}
+#chatwrap .topbar .top-actions .icon-btn svg{width:17px;height:17px;display:block;margin:0;overflow:visible;stroke-width:1.6;}
+#composerBox #attach,#composerBox #send{display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:0;}
+#composerBox #attach svg,#composerBox #send svg{width:17px;height:17px;display:block;margin:0;overflow:visible;}
+#composerBox .composer-control svg,#projectBtn svg{width:14px;height:14px;display:block;overflow:visible;stroke-width:1.65;}
+#searchToggle.icon-only svg{width:16px;height:16px;}
+svg .ico-fill{fill:currentColor;fill-opacity:.14;stroke:none;}
+svg .ico-chrome,svg .ico-flap{stroke-opacity:.42;}
+svg .ico-track:not(.ico-fill){stroke-opacity:.34;}
+svg .ico-arc{stroke-width:1.95;}
+#send svg .ico-fill{fill-opacity:.22;}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg *{transform-box:fill-box;transform-origin:center;}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg{--ico-dur:calc(var(--motion-duration,620ms) * .72);transition:transform calc(var(--motion-duration,620ms) * .28) cubic-bezier(.22,1,.36,1);}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send):active:not(:disabled) svg{transform:scale(.91);}
+.ico-play svg.ico-search{animation:icoSearchPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-search .ico-glint{animation:icoGlint var(--ico-dur) ease-out;}
+.ico-play svg.ico-search .ico-spark{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-bookmark .ico-ribbon{animation:icoRibbon var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-bookmark .ico-star{animation:icoStarSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-console .ico-frame{animation:icoSoftBounce var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-console .ico-chevron{animation:icoChevronNudge var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-console .ico-cursor{animation:icoCursorBlink var(--ico-dur) ease-in-out;}
+.ico-play svg.ico-browser{animation:icoGlobeTilt var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-browser .ico-meridian{animation:icoMeridianSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-browser .ico-orbit{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-sun .ico-rays{animation:icoSunSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-sun .ico-core{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-moon .ico-crescent{animation:icoMoonSwing var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-moon .ico-stars{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-folder{animation:icoFolderLift var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-plus .ico-cross{animation:icoPlusSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-plus .ico-ring{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-think .ico-bulb{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-ctx .ico-arc{transform-origin:12px 12px;transform-box:view-box;animation:icoSunSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-ctx .ico-core{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-tools .ico-plug{animation:icoPlugSeat var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-tools .ico-spark{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-shield{animation:icoShieldPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-shield .ico-check{animation:icoCheckPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-web .ico-globe{animation:icoGlobeTilt var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-web .ico-lens{animation:icoSearchPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-send .ico-arrow{animation:icoSendLaunch var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-stop .ico-sq{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+@keyframes icoSearchPop{0%{transform:scale(1) rotate(0deg);}30%{transform:scale(1.13) rotate(-11deg);}65%{transform:scale(.96) rotate(4deg);}100%{transform:scale(1) rotate(0deg);}}
+@keyframes icoGlint{0%,100%{opacity:1;}40%{opacity:.25;transform:scale(1.15);}}
+@keyframes icoSpark{0%{transform:scale(.4);opacity:.2;}45%{transform:scale(1.45);opacity:1;}100%{transform:scale(1);opacity:1;}}
+@keyframes icoRibbon{0%{transform:translateY(0) scale(1);}32%{transform:translateY(2px) scale(.94,1.06);}68%{transform:translateY(-1.2px) scale(1.03,.98);}100%{transform:translateY(0) scale(1);}}
+@keyframes icoStarSpin{0%{transform:scale(.6) rotate(-45deg);}50%{transform:scale(1.28) rotate(55deg);}100%{transform:scale(1) rotate(90deg);}}
+@keyframes icoSoftBounce{0%{transform:scale(1);}35%{transform:scale(.93,1.04);}70%{transform:scale(1.03,.98);}100%{transform:scale(1);}}
+@keyframes icoChevronNudge{0%,100%{transform:translateX(0);}38%{transform:translateX(2.4px);}70%{transform:translateX(-.6px);}}
+@keyframes icoCursorBlink{0%,100%{opacity:1;}30%,65%{opacity:.18;}48%{opacity:1;}}
+@keyframes icoGlobeTilt{0%{transform:rotate(0deg) scale(1);}35%{transform:rotate(14deg) scale(1.08);}70%{transform:rotate(-5deg) scale(.98);}100%{transform:rotate(0deg) scale(1);}}
+@keyframes icoMeridianSpin{0%{transform:scaleX(1);}38%{transform:scaleX(.35);}72%{transform:scaleX(1.12);}100%{transform:scaleX(1);}}
+@keyframes icoSunSpin{0%{transform:rotate(-45deg) scale(.84);}55%{transform:rotate(18deg) scale(1.1);}100%{transform:rotate(0deg) scale(1);}}
+@keyframes icoCorePulse{0%{transform:scale(.76);}48%{transform:scale(1.16);}100%{transform:scale(1);}}
+@keyframes icoMoonSwing{0%{transform:rotate(-38deg) scale(.78);}55%{transform:rotate(10deg) scale(1.08);}100%{transform:rotate(0deg) scale(1);}}
+@keyframes icoFolderLift{0%{transform:translateY(0) rotate(0deg);}38%{transform:translateY(-1.8px) rotate(-4deg);}72%{transform:translateY(.5px) rotate(1.5deg);}100%{transform:translateY(0) rotate(0deg);}}
+@keyframes icoPlusSpin{0%{transform:rotate(0deg) scale(1);}55%{transform:rotate(98deg) scale(1.1);}100%{transform:rotate(90deg) scale(1);}}
+@keyframes icoPlugSeat{0%,100%{transform:translateY(0);}35%{transform:translateY(1.8px) scale(.97);}70%{transform:translateY(-.9px) scale(1.03);}}
+@keyframes icoShieldPop{0%{transform:scale(1) rotate(0deg);}35%{transform:scale(1.1) rotate(-4deg);}70%{transform:scale(.97) rotate(2deg);}100%{transform:scale(1) rotate(0deg);}}
+@keyframes icoCheckPop{0%{transform:scale(.7);}50%{transform:scale(1.22);}100%{transform:scale(1);}}
+@keyframes icoSendLaunch{0%{transform:translateY(0);}35%{transform:translateY(-3px) scale(1.08);}70%{transform:translateY(.8px) scale(.96);}100%{transform:translateY(0) scale(1);}}
+@media(prefers-reduced-motion:reduce){
+  .ico-play svg,.ico-play svg *{animation:none!important;}
+  :is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg{transition:none!important;}
+}

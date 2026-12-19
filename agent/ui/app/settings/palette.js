@@ -28,8 +28,8 @@ window.VALPalette=(()=>{
   const STYLE_PRESETS={
     liquid:{blur:12,alpha:40,composerAlpha:40,drawerAlpha:60,radius:20,border:18,messageRadius:14,composerRadius:22},
     soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:0,messageRadius:12,composerRadius:16},
-    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:3,border:30,messageRadius:12,composerRadius:12},
-    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:6,border:18,messageRadius:4,composerRadius:6,font:'mono',lineHeight:160}};
+    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:28,messageRadius:16,composerRadius:18},
+    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:0,border:22,messageRadius:0,composerRadius:0,font:'mono',lineHeight:160}};
   const CLI_TONES={
     night:{accent:'#8b8cf8',bg:'#000000',panel:'#090a0f',text:'#e6e8f0',codeBg:'#0c0e16',userBg:'#0b0c12',g1:'#8b8cf8',g2:'#1a1b2e',g3:'#000000',gradient:'none',strength:0},
     day:{accent:'#5b5ce6',bg:'#fafafa',panel:'#ffffff',text:'#181a24',codeBg:'#f0f1f6',userBg:'#f3f4fa',g1:'#5b5ce6',g2:'#e5e7f5',g3:'#fafafa',gradient:'none',strength:0}};

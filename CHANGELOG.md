@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.24
+
+- **Display-Hz smooth scrolling and live generation smoothness:** added automatic display refresh-rate detection (60–360 Hz) and a universal frame-rate-independent smooth scrolling engine across the entire interface (chat, Think blocks, code blocks, sidebar, menus, dialogs and floating windows) while keeping precision touchpad inertia native. Throttled redundant live telemetry wakes (including `llama.cpp`), made Think blocks append incrementally at real generation speed without stalling, and paused heavy full-window Liquid Glass blur during generation/dragging so scrolling stays fluid on every GPU and monitor.
+- **Instant engine updates and clean context meter:** clicking **Update** on any engine now begins and displays download progress immediately without waiting on an offline engine stop, and fresh conversations no longer inherit context numbers from an unloaded model.
+- **Redesigned icons and desktop window controls:** updated the top-bar and composer icons to centered duotone SVGs with click animations driven by the animation speed setting, made the `+` attach button circular outside Terminal mode, and expanded the minimize/maximize/close buttons to full flush `48×48` hit squares with compact rounded hover highlights.
+- **Modern Art Deco and authentic Terminal styles:** redesigned Art Deco with smooth architectural curves, curved filigree ornaments, sliding segmented pills and proper sliding toggle switches everywhere; sharpened Terminal mode to an authentic `0px` TUI across every surface, window, control and switch.
+
 ## 1.3.23
 
 - **Live updates and scrolling:** replies, tools, activity, telemetry, statistics and context keep updating while reading or scrolling, including inside Think blocks and code blocks; nested scrolling no longer flips follow mode, and releasing a scrollbar drag at the bottom resumes following.

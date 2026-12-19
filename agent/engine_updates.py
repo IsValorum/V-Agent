@@ -275,7 +275,7 @@ class Updates:
             snap=self.snapshot()
         self._notify_change(key)
         return snap
-    def install(self,key):
+    def install(self,key,before_start=None):
         if key not in FEEDS:raise ValueError('Unknown engine.')
         # A release check (not an install) may still be finishing other feeds: wait for it instead
         # of failing, so "Download and install" right after "check" just works.
@@ -303,6 +303,7 @@ class Updates:
             self.progress={'engine':key,'received':0,'total':sum(a.get('size',0) for a in [release['asset'],*release.get('dependencies',[])]),'phase':'download'};self.busy=True;self.installing=True;self.state['operation']='Descargando '+key;self.state.pop('error',None)
         def work():
             try:
+                if callable(before_start):before_start()
                 tag=re.sub(r'[^a-zA-Z0-9_.-]','_',release['tag']);folder=self.root/key/(tag+'-'+str(time.time_ns()));folder.mkdir(parents=True)
                 work_folder[0]=folder
                 files=[]
@@ -326,7 +327,7 @@ class Updates:
                     path=folder/Path(asset['name']).name;digest=hashlib.sha256();size=0
                     import app_updates
                     with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'V-Agent/'+app_updates.VERSION,'Accept-Encoding':'identity'}),timeout=60) as response,path.open('wb') as output:
-                        while chunk:=response.read(2**20):
+                        while chunk:=response.read(128*1024):
                             size+=len(chunk)
                             if size>2*2**30:raise ValueError('Download is too large.')
                             output.write(chunk);digest.update(chunk)

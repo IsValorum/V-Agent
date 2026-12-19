@@ -78,7 +78,7 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 #chatwrap[data-empty="false"] #chat{padding-top:calc(var(--frame-height,48px) + 18px)!important;}
 @media(max-width:760px){
   #chatwrap .topbar{padding:0 12px!important;}
-  body.desktop-frame:not(.browser-open) #chatwrap .topbar{padding-inline-end:146px!important;}
+  body.desktop-frame:not(.browser-open) #chatwrap .topbar{padding-inline-end:152px!important;}
 }
 
 /* 3. Sidebar craft */
@@ -156,5 +156,6 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 .composer-tools{margin-top:8px;padding-top:6px;gap:6px;}
 .composer-control{min-height:30px;padding:4px 10px;font-size:12px;gap:5px;}
 :root:not([data-ui-style=deco]) .composer-control{border-radius:999px;}
+:root:not([data-ui-style=cli]) #composerBox #attach{border-radius:50%!important;}
 #send{width:34px;height:34px;}
 :root:not([data-ui-style=deco]) #send{border-radius:50%!important;}

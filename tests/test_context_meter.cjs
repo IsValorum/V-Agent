@@ -60,8 +60,11 @@ assert.deepEqual(measure({loadedModel:'llama--m1',contextCapacity:32768,modelCon
 const detailMsg={role:'assistant',model:'llama--m1',performance:{detail:{promptNew:1000,cached:200,generated:50}}};
 assert.deepEqual(measure({loadedModel:null,contextCapacity:null,modelContexts:{'llama--m1':32768},messages:[user,detailMsg],selected:'llama--m1'}),
   {limit:32768,used:1250,prompt_tokens:1200,completion_tokens:50,source:'last'});
-// 8. A new empty conversation with a selected model starts at 0 / model context.
+// 8. A new empty conversation with NO model loaded stays blank (never leaks an unloaded model's context).
 assert.deepEqual(measure({loadedModel:null,contextCapacity:null,modelContexts:{'llama--m1':32768},messages:[],selected:'llama--m1'}),
+  {limit:null,used:null,prompt_tokens:0,completion_tokens:0,source:null});
+// 8b. A new empty conversation WITH a loaded model starts at 0 / loaded model context.
+assert.deepEqual(measure({loadedModel:'llama--m1',contextCapacity:32768,modelContexts:{'llama--m1':32768},messages:[],activeGeneration:null,selected:'llama--m1'}),
   {limit:32768,used:0,prompt_tokens:0,completion_tokens:0,source:null});
 // 9. Without any model or saved measure it stays unavailable instead of inventing numbers.
 assert.deepEqual(measure({loadedModel:null,contextCapacity:null,modelContexts:{},messages:[user],selected:''}),

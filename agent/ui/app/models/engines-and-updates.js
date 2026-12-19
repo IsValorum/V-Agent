@@ -15,8 +15,15 @@ function setupAgentProfilesAndUpdates(){
     if(updateActionBusy[which])return;
     updateActionBusy[which]=true;
     const btn=$('#checkEngineUpdates');if(btn)btn.disabled=true;
-    try{const state=await requestJSON('/api/harness/updates/'+which,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintUpdates(state);clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,state.installing?400:state.busy?2000:10000);}
-    catch(error){const msg=uiText(error.message);$('#engineUpdateStatus').textContent=msg;note(msg);if(btn)btn.disabled=false;}
+    if(which==='install'&&body.engine){
+      const rel=lastUpdateState?.releases?.[body.engine]||{};
+      const pendingProgress={engine:body.engine,phase:'download',received:0,total:Number(rel.size)||0};
+      for(const b of document.querySelectorAll('#updateStack .update-install,#engineUpdates button'))if(b.textContent===uiText('Actualizar')||b.textContent===uiText('Instalar'))b.disabled=true;
+      paintDownloadProgress(pendingProgress);paintStackProgress(pendingProgress);
+      $('#engineUpdateStatus').textContent=uiText('Descargando')+'…';
+    }
+    try{const state=await requestJSON('/api/harness/updates/'+which,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});paintUpdates(state);clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,state.installing?250:state.busy?2000:10000);}
+    catch(error){const msg=uiText(error.message);$('#engineUpdateStatus').textContent=msg;note(msg);if(btn)btn.disabled=false;if(which==='install'){paintDownloadProgress(null);paintStackProgress(null);if(lastUpdateState){signature='';delete stack.dataset.signature;paintUpdates(lastUpdateState);}}}
     finally{updateActionBusy[which]=false;}
   }
   $('#checkEngineUpdates').onclick=()=>action('check');
@@ -135,8 +142,14 @@ function setupAgentProfilesAndUpdates(){
       box.append(label,bar);const actions=card.querySelector('.update-actions');if(actions)actions.before(box);else card.append(box);
     }
     const label=box.querySelector('span'),bar=box.querySelector('progress');
-    label.textContent=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
-    bar.value=percent;
+    const phaseText=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando');
+    if(progress.total>0){
+      label.textContent=phaseText+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
+      bar.value=percent;
+    }else{
+      label.textContent=phaseText+'…';
+      bar.removeAttribute('value');
+    }
   }
   function paintUpdates(state){
     lastUpdateState=state;
@@ -226,7 +239,7 @@ function setupAgentProfilesAndUpdates(){
     // Progress polls arrive every 400 ms while installing. Rebuilding the card each time replayed its
     // entrance animation (the window "blinked"); rebuild only when what is shown changes.
     const progressFor=key=>state.progress&&state.progress.engine===key&&state.progress.phase!=='complete'&&state.progress.phase!=='error'?state.progress:null;
-    const progressText=progress=>{const percent=progress.total?Math.min(100,progress.received/progress.total*100):0;return [percent,uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando')+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB'];};
+    const progressText=progress=>{const phaseLabel=uiText({download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando');if(!(progress.total>0))return [null,phaseLabel+'…'];const percent=Math.min(100,progress.received/progress.total*100);return [percent,phaseLabel+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB'];};
     const installDisabled=!!state.busy||busy||localModelLoaded();
     const lang=window.VALI18n?.language||'es';
     const cardError=state.error||'';
@@ -234,7 +247,7 @@ function setupAgentProfilesAndUpdates(){
     if(stack.dataset.signature===signature&&stack.children.length){
       for(const [key] of shown){
         const card=stack.querySelector('.update-card'),progress=progressFor(key);if(!card)continue;
-        if(progress){const [percent,text]=progressText(progress);const label=card.querySelector('.update-progress span'),bar=card.querySelector('.update-progress progress');if(label&&label.textContent!==text)label.textContent=text;if(bar)bar.value=percent;}
+        if(progress){const [percent,text]=progressText(progress);const label=card.querySelector('.update-progress span'),bar=card.querySelector('.update-progress progress');if(label&&label.textContent!==text)label.textContent=text;if(bar){if(percent===null)bar.removeAttribute('value');else bar.value=percent;}}
         else{card.querySelector('.update-progress')?.remove();}
         const install=card.querySelector('.update-install');if(install){install.disabled=installDisabled;install.title=localModelLoaded()?uiText('Expulsa el modelo antes de actualizar.'):'';}
       }
@@ -269,7 +282,7 @@ function setupAgentProfilesAndUpdates(){
         const [percent,labelText]=progressText(activeProgress);
         const box=document.createElement('div');box.className='update-progress';
         const label=document.createElement('span');label.textContent=labelText;
-        const bar=document.createElement('progress');bar.max=100;bar.value=percent;
+        const bar=document.createElement('progress');bar.max=100;if(percent!==null)bar.value=percent;
         box.append(label,bar);card.append(box);
       }
       if(cardError&&(!state.progress||state.progress.engine===key)){const err=document.createElement('p');err.className='update-card-error';err.textContent=uiText(cardError);card.append(err);}
@@ -293,12 +306,13 @@ function setupAgentProfilesAndUpdates(){
       if(key==='maya'){
         install.onclick=async()=>{
           install.disabled=true;
+          paintStackProgress({engine:'maya',phase:'download',received:0,total:0});
           try{
             const res=await requestJSON('/api/harness/maya/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',tag:release.tag||''})});
             if(res.snapshot){engineSnapshot=res.snapshot;syncEngineVersions();syncSettingsSummary();}
             note(uiText('Copia de Project Maya actualizada. Compila si hubo cambios en C++.'));
             action('check',{force:true});
-          }catch(error){note(uiText(error.message));install.disabled=false;}
+          }catch(error){paintStackProgress(null);note(uiText(error.message));install.disabled=false;}
         };
       }else{
         install.onclick=()=>action('install',{engine:key});
@@ -316,7 +330,7 @@ function setupAgentProfilesAndUpdates(){
     requestAnimationFrame(positionUpdateStack);
   }
   let lastUpdateInstalling=false,updatePollTimer,paintedUpdates=false;
-  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?400:lastUpdateState?.busy?2000:10000);}  // 400 ms only for an install's progress bar: a release check has none, and polled 37 times at start-up
+  async function pollUpdates(){if(!document.hidden||!paintedUpdates)try{paintUpdates(await requestJSON('/api/harness/updates'));paintedUpdates=true;positionUpdateStack();}catch{}clearTimeout(updatePollTimer);updatePollTimer=setTimeout(pollUpdates,lastUpdateInstalling?250:lastUpdateState?.busy?2000:10000);}  // 250 ms while installing for responsive progress bars; slow idle polling otherwise
   pollUpdates();
 }
 
@@ -344,6 +358,12 @@ function paintDownloadProgress(progress){
   box.hidden=!active;if(!active)return;
   const percent=progress.total?Math.min(100,progress.received/progress.total*100):0;
   const phaseLabel={download:'Descargando',link:'Vinculando',extract:'Extrayendo',verify:'Verificando',complete:'Completado',error:'Error'}[progress.phase]||'Procesando';
-  box.querySelector('label').textContent=progress.engine+' · '+uiText(phaseLabel)+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
-  box.querySelector('progress').value=percent;
+  const bar=box.querySelector('progress');
+  if(progress.total>0){
+    box.querySelector('label').textContent=progress.engine+' · '+uiText(phaseLabel)+' · '+uiDecimal(percent,1)+' % · '+uiDecimal(progress.received/1048576,1)+' / '+uiDecimal(progress.total/1048576,1)+' MB';
+    bar.value=percent;
+  }else{
+    box.querySelector('label').textContent=progress.engine+' · '+uiText(phaseLabel)+'…';
+    bar.removeAttribute('value');
+  }
 }

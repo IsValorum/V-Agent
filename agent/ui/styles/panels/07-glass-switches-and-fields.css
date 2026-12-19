@@ -38,18 +38,18 @@
 :root[data-ui-style=glass] :is(.val-confirm,.tool-approval)::backdrop{background:rgb(0 0 0 / .22);backdrop-filter:blur(6px)!important;}
 
 /* ===================== Switches =====================
-   Checkboxes become sliding switches (Art Deco keeps the boxed checks). Indeterminate = halfway. */
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse){
+   Checkboxes become sliding switches in every style (including Modern Art Deco). Indeterminate = halfway. */
+body input[type=checkbox]:not(#browserAgentUse){
   width:34px;height:20px;min-width:34px;border:0;border-radius:999px;padding:0;position:relative;display:inline-block;flex:0 0 34px;
   background:color-mix(in srgb,var(--text) 20%,transparent);transition:background .22s ease;cursor:pointer;}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse)::after{
+body input[type=checkbox]:not(#browserAgentUse)::after{
   content:"";position:absolute;top:2px;inset-inline-start:2px;width:16px;height:16px;border:0;border-radius:50%;background:#fff;
   box-shadow:0 1px 3px rgb(0 0 0 / .35);transform:none;transition:transform .24s cubic-bezier(.3,.7,.2,1.15);}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):checked{background:var(--accent);}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(14px);width:16px;height:16px;border:0;}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):indeterminate{background:color-mix(in srgb,var(--accent) 55%,transparent);}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(7px);width:16px;height:16px;border:0;}
-:root:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+body input[type=checkbox]:not(#browserAgentUse):checked{background:var(--accent);}
+body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(14px);width:16px;height:16px;border:0;}
+body input[type=checkbox]:not(#browserAgentUse):indeterminate{background:color-mix(in srgb,var(--accent) 55%,transparent);}
+body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(7px);width:16px;height:16px;border:0;}
+body input[type=checkbox]:not(#browserAgentUse):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 @media(prefers-reduced-motion:reduce){body input[type=checkbox]::after,body input[type=checkbox]{transition:none!important;}}
 
 /* ===================== One disclosure style =====================
@@ -62,18 +62,17 @@
 .settings-group[open]>summary::after,#modelLibrary[open]>summary::after{transform:rotate(180deg);}
 
 /* ===================== Segmented controls with a sliding pill ===================== */
-:root:not([data-ui-style=deco]) :is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode)[data-segmented]{
+:is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode)[data-segmented]{
   position:relative;display:flex;gap:2px;padding:3px;isolation:isolate;border-radius:var(--control-radius);background:var(--soft-fill,color-mix(in srgb,var(--text) 6%,transparent));}
-:root:not([data-ui-style=deco]) [data-segmented]>button{position:relative;z-index:1;flex:1 1 0;border:0!important;box-shadow:none!important;
+[data-segmented]>button{position:relative;z-index:1;flex:1 1 0;border:0!important;box-shadow:none!important;
   background:transparent!important;color:var(--muted);border-radius:calc(var(--control-radius) - 3px)!important;transition:color .25s ease;}
-:root:not([data-ui-style=deco]) [data-segmented]>button:is([aria-pressed=true],[aria-selected=true]){color:var(--text);}
-:root:not([data-ui-style=deco]) [data-segmented]>button:hover:not(:disabled):not([aria-pressed=true]):not([aria-selected=true]){color:var(--text);}
+[data-segmented]>button:is([aria-pressed=true],[aria-selected=true]){color:var(--text);}
+[data-segmented]>button:hover:not(:disabled):not([aria-pressed=true]):not([aria-selected=true]){color:var(--text);}
 .seg-pill{position:absolute;top:0;left:0;/* offsetLeft is measured from the left, also in RTL */
   z-index:0;pointer-events:none;border-radius:calc(var(--control-radius) - 3px);
   background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:none;
   transition:transform min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),width min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),height min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),opacity .16s ease;}
 .seg-pill.seg-instant{transition:none;}
-:root[data-ui-style=deco] .seg-pill{display:none;}
 @media(prefers-reduced-motion:reduce){.seg-pill{transition:none;}}
 
 /* ===================== Fields ===================== */
@@ -88,5 +87,5 @@
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu)[data-motion]{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:color-mix(in srgb,var(--panel) 94%,transparent)!important;}
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu){transition:background-color .28s ease;}
-:root[dir=rtl]:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(-14px);}
-:root[dir=rtl]:not([data-ui-style=deco]) body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(-7px);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(-14px);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(-7px);}

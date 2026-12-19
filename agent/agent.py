@@ -3704,7 +3704,7 @@ class Handler(BaseHTTPRequestHandler):
                     key = (snap.get("engine_online"), snap.get("loaded"), snap.get("model"), state, snap.get("last"), prep.get("stage"))
                     now = time.monotonic()
                     transition = key != last_key
-                    if last_sent is None or transition or (snap != last_sent and now - last_write_at >= 0.016):
+                    if last_sent is None or transition or (snap != last_sent and now - last_write_at >= 0.25):
                         self.wfile.write(("data: " + json.dumps(snap, ensure_ascii=False) + "\n\n").encode("utf-8"))
                         self.wfile.flush()
                         last_sent = snap
@@ -3715,7 +3715,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.write(b": \n\n")
                         self.wfile.flush()
                         last_ping_at = now
-                    wait_s = 0.025 if active else 0.05
+                    wait_s = 0.08 if active else 0.05
                     with STATS_COND:
                         if STATS_SEQ == seen and not getattr(self.server, "_BaseServer__shutdown_request", False):
                             STATS_COND.wait(timeout=wait_s)
@@ -4297,10 +4297,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             raw_stream = False
             notify_stats()
+            last_stats_wake = time.monotonic()
             for ev in stream:
+                wake_now = False
                 if isinstance(ev, bytes):
                     raw_stream = True
                     if b'"timings"' in ev:
+                        wake_now = True
                         for raw_line in ev.splitlines():
                             line = raw_line.strip()
                             if line.startswith(b"data: "):
@@ -4314,6 +4317,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(ev)
                 else:
                     is_live = isinstance(ev, dict) and ev.get("type") == "live_telemetry"
+                    if isinstance(ev, dict) and ev.get("type") in ("timings", "done", "error"):
+                        wake_now = True
                     if isinstance(ev, dict) and ev.get("type") == "timings" and isinstance(ev.get("timings"), dict):
                         turn_timings.append(ev["timings"])
                     packet=("data: " + json.dumps(ev, ensure_ascii=False) + "\n\n").encode()
@@ -4321,7 +4326,10 @@ class Handler(BaseHTTPRequestHandler):
                         run_journal.append(packet)
                     self.wfile.write(packet)
                 self.wfile.flush()
-                notify_stats()
+                now_wake = time.monotonic()
+                if wake_now or now_wake - last_stats_wake >= 0.2:
+                    last_stats_wake = now_wake
+                    notify_stats()
             if not raw_stream:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()

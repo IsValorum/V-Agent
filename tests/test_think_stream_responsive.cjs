@@ -74,24 +74,55 @@ assert.ok(long.length>4000,'sample reasoning is above the live plain threshold')
   assert.match(blocks[2].innerHTML,/Next paragraph\./,'the next paragraph renders normally');
 }
 
-// 3. Think blocks keep the normal per-frame cadence (never throttled below the model output) and smooth text
-//    keeps the displayed text at the arrival rate instead of falling behind.
+// 3. Live Think blocks (`livePlain: true`) append every active paragraph as plain text (0 innerHTML rebuilds
+//    even below 4000 chars), format each paragraph as soon as it closes and format the tail as soon as thinking ends.
+{
+  const view=new Element();
+  scope.renderRich(view,'Paso 1 con **énfasis**',{streaming:true,livePlain:true});
+  const prose=view.childNodes[0],firstBlock=prose.childNodes[0];
+  assert.equal(firstBlock.className,'stream-plain','Think live paragraph starts in O(1) plain append mode');
+  const writes0=firstBlock.writes;
+  for(let i=1;i<=10;i++){
+    scope.renderRich(view,'Paso 1 con **énfasis**'+' mas'+i,{streaming:true,livePlain:true});
+    assert.equal(firstBlock.writes,writes0,'no innerHTML rebuild while Think paragraph grows');
+  }
+  scope.renderRich(view,'Paso 1 con **énfasis** mas10\n\nPaso 2 con `codigo`',{streaming:true,livePlain:true});
+  assert.match(prose.childNodes[0].innerHTML,/<strong>énfasis<\/strong>/,'closed Think paragraph formats immediately to Markdown');
+  assert.equal(prose.childNodes[1].className,'stream-plain','new live Think paragraph enters plain append mode');
+  scope.renderRich(view,'Paso 1 con **énfasis** mas10\n\nPaso 2 con `codigo`',{streaming:false,livePlain:false});
+  assert.match(prose.childNodes[1].innerHTML,/<code>codigo<\/code>/,'final Think paragraph formats as soon as thinking ends');
+}
+
+// 4. Think blocks keep native display refresh cadence (never throttled below model output) and smooth text
+//    keeps up at 60 Hz, 120 Hz and across slow frames without resetting short blocks after scrolling.
 const composer=read('agent/ui/app/chat/composer.js');
 assert.match(source,/const STREAM_PLAIN_LIMIT=4000;/,'the live plain threshold is defined');
 assert.doesNotMatch(composer,/THINK_PAINT_GAP|paintThink/,'Think updates are not throttled below the normal streaming cadence');
-assert.match(composer,/if\(view\._think!==shownThink\)\{renderRich\(view\.querySelector\('\.think-body'\),shownThink,\{streaming:!streamComplete\}\);view\._think=shownThink;\}/,'timeline Think blocks render every revealed frame');
-assert.match(composer,/if\(shownReasoning!==paintedReasoning\)\{renderRich\(thinkBody,shownReasoning,\{streaming:!streamComplete\}\);paintedReasoning=shownReasoning;\}/,'the top Think block renders every revealed frame');
+assert.match(composer,/renderRich\(body,shownThink,\{streaming:live,livePlain:live\}\);/,'timeline Think blocks render live plain and finalize when thinking ends');
+assert.match(composer,/renderRich\(thinkBody,shownReasoning,\{streaming:activelyThinking,livePlain:activelyThinking\}\);/,'top Think block renders live plain and finalizes when thinking ends');
+assert.match(composer,/val:smooth-stream-change/,'Smooth text toggle applies immediately to an active reply across every engine');
 {
   const block=composer.slice(composer.indexOf('const REVEAL_LAG'),composer.indexOf('function queuePaint('));
-  let clock=0;const context={};vm.createContext(context);
-  const api=vm.runInContext(`(function(streamComplete,localStorage,matchMedia,performance){${block};return {revealed,revealPending};})`,context)(false,{getItem:()=>null},()=>({matches:false}),{now:()=>clock});
-  let text='',lag=0;const step=120;
-  for(let frame=0;frame<50;frame++){
-    text+='x'.repeat(step);clock+=16;
-    const shown=api.revealed('think',text).length;
-    lag=Math.max(lag,text.length-shown);
+  for (const [label, frameStep, chunkStep] of [['60Hz', 16, 120], ['120Hz', 8.33, 60], ['slow-50ms', 50, 240]]) {
+    let clock=0;const context={};vm.createContext(context);
+    const api=vm.runInContext(`(function(streamComplete,localStorage,matchMedia,performance,frameMs){${block};return {revealed,revealPending};})`,context)(false,{getItem:()=>null},()=>({matches:false}),{now:()=>clock},frameStep);
+    let text='',lag=0;
+    for(let frame=0;frame<50;frame++){
+      text+='x'.repeat(chunkStep);clock+=frameStep;
+      const shown=api.revealed('think',text).length;
+      lag=Math.max(lag,text.length-shown);
+    }
+    assert.ok(lag<=chunkStep,`${label}: smooth streaming keeps up with generation (max lag ${lag} chars)`);
   }
-  assert.ok(lag<=step,'smooth streaming keeps up with what the model generates (max lag '+lag+' chars)');
+  // Scrolling over a short (<400 char) block must not reset its reveal progress back to 0 when scrolling stops.
+  let clock=100,scrollingUntil=0;const ctx={};vm.createContext(ctx);
+  const api=vm.runInContext(`(function(streamComplete,localStorage,matchMedia,performance){let userScrollingUntil=0;${block};return {revealed,setScroll:v=>{userScrollingUntil=v;}};})`,ctx)(false,{getItem:()=>null},()=>({matches:false}),{now:()=>clock});
+  const shortText='Texto corto de razonamiento que no debe reiniciarse al hacer scroll.';
+  api.setScroll(500);
+  assert.equal(api.revealed('think',shortText),shortText,'shows full text while scrolling');
+  clock=600;
+  const afterScroll=api.revealed('think',shortText+' +');
+  assert.ok(afterScroll.startsWith(shortText)&&afterScroll.length>shortText.length,'keeps full progress after scroll stops instead of re-typing from char 0');
 }
 const css=read('agent/ui/styles/panels/04-conversation-and-sidebar.css');
 assert.match(css,/\.markdown-prose>\.stream-plain\{white-space:pre-wrap;overflow-wrap:anywhere;\}/,'plain live text keeps its line breaks');

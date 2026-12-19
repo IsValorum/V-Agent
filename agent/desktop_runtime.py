@@ -1458,8 +1458,19 @@ def install(a):
                         try:
                             if local_model_loaded() or local_preparing():
                                 raise ValueError('Expulsa el modelo antes de eliminar motores.' if action=='uninstall' else 'Expulsa el modelo antes de actualizar motores.')
-                            if manager.kind!='api':a.stop_engine()
-                            result=updates.install(body.get('engine')) if action=='install' else updates.rollback(body.get('engine')) if action=='rollback' else updates.uninstall(body.get('engine'))
+                            def _stop_if_running():
+                                if manager.kind=='api':return
+                                if manager.kind=='strata':
+                                    if a.port_pid() is None and (a._SERVER_PROCESS is None or a._SERVER_PROCESS.poll() is not None):return
+                                else:
+                                    proc=getattr(manager,'proc',None)
+                                    if proc is None or proc.poll() is not None:return
+                                a.stop_engine()
+                            if action=='install':
+                                result=updates.install(body.get('engine'),before_start=_stop_if_running)
+                            else:
+                                _stop_if_running()
+                                result=updates.rollback(body.get('engine')) if action=='rollback' else updates.uninstall(body.get('engine'))
                             if action=='uninstall' and body.get('engine')=='maya':
                                 manager.settings['maya']={'root':'','backend':'auto'}
                                 manager.save()

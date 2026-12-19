@@ -636,7 +636,8 @@ function syncContextMeter() {
     return;
   }
   const empty=!messages.length;
-  updateContextMeter({limit:fallbackLimit,used:empty&&fallbackLimit?0:null,prompt_tokens:0,completion_tokens:0,source:null});
+  // An empty chat with no model loaded must stay blank (— / —) rather than inventing 0 / <selected model>.
+  updateContextMeter({limit:currentLimit,used:empty&&currentLimit?0:null,prompt_tokens:0,completion_tokens:0,source:null});
 }
 function updateContextMeter(usage) {
   const limit=Number.isFinite(usage?.limit)&&usage.limit>0?usage.limit:null;
@@ -687,9 +688,10 @@ function apiUsageLeaves(usage){
 }
 function renderApiTelemetry(s){
   const api=activeEngine==='api',panel=$('#apiTelemetry');if(!panel)return;
+  if(!api&&panel.hidden&&panel._localHiddenSet)return;
   const localBlocks=[...document.querySelectorAll('.telemetry>.telemetry-memory,.telemetry>.metrics-more')];
   for(const block of localBlocks)block.hidden=api;
-  panel.hidden=!api;if(!api)return;
+  panel.hidden=!api;panel._localHiddenSet=!api;if(!api)return;
   const usage=s?.last_usage&&typeof s.last_usage==='object'?s.last_usage:null;
   const number=value=>apiUsageNumber(value);
   const show=(id,text)=>{const node=$('#'+id);if(node)node.textContent=text;};
@@ -736,39 +738,46 @@ function renderHardwareStats(s) {
   lastHardwareState=s;if(!$('#drawer')?.classList.contains('closed'))renderSystemMetrics(s);
   renderApiTelemetry(s);
   const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
+  const setText=(el,val)=>{if(el&&el.textContent!==val)el.textContent=val;};
   const g=s?.gpu||{}, ram=s?.ram||{}, live=s?.live||{}, last=s?.last||{}, ex=s?.expert||{}, disk=s?.disk||{};
   const active=!!s?.loaded&&['reading','generating','decoding'].includes(live.state);
-  $('#engineCard').dataset.active=String(active);
-  $('#st-state').textContent=!s?'Sin conexión':s.engine_online===false?'Motor apagado':!s.loaded?'Sin modelo':live.state==='reading'?(number(live.prompt_total)>0&&number(live.prompt_read)!==null?uiText('Leyendo')+' · '+Math.min(100,Math.floor(100*live.prompt_read/live.prompt_total))+' %':'Leyendo'):active?'Generando':'En reposo';
+  const card=$('#engineCard');if(card&&card.dataset.active!==String(active))card.dataset.active=String(active);
+  setText($('#st-state'),!s?'Sin conexión':s.engine_online===false?'Motor apagado':!s.loaded?'Sin modelo':live.state==='reading'?(number(live.prompt_total)>0&&number(live.prompt_read)!==null?uiText('Leyendo')+' · '+Math.min(100,Math.floor(100*live.prompt_read/live.prompt_total))+' %':'Leyendo'):active?'Generando':'En reposo');
   const dec=s?.loaded?(active&&number(live.tok_s)!==null?number(live.tok_s):number(last.decode)):null;
   const promptMs=number(last.prompt_ms), promptRead=number(last.prompt_read);
   const pre=s?.loaded?(active&&number(live.prefill)!==null?number(live.prefill):number(last.prefill)??(promptMs>0&&promptRead!==null?promptRead/(promptMs/1000):null)):null;
-  $('#st-speed-label').textContent=active?'Generación':'Última generación';
-  $('#st-prefill-label').textContent=active?'Lectura':'Última lectura';
-  $('#st-speed').textContent=dec===null?'—':uiDecimal(dec,1);
-  $('#st-prefill').textContent=pre===null?'—':pre.toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:pre<100?1:0});
+  setText($('#st-speed-label'),active?'Generación':'Última generación');
+  setText($('#st-prefill-label'),active?'Lectura':'Última lectura');
+  setText($('#st-speed'),dec===null?'—':uiDecimal(dec,1));
+  setText($('#st-prefill'),pre===null?'—':pre.toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:pre<100?1:0}));
   const liveBox=activeGeneration?.box?.isConnected?activeGeneration.box:null;
   if(liveBox&&activeGeneration?.modelConfirmed&&active&&s.model===activeGeneration.provenance.model){const liveRates={};if(number(live.tok_s)>0)liveRates.predicted_per_second=live.tok_s;if(live.state==='reading'&&number(live.prefill)>0)liveRates.prompt_per_second=live.prefill;updateResponsePerformance(activeGeneration,liveRates,true);showResponseMetrics(liveBox,activeGeneration.performance);}
   function memory(id,used,total) {
     used=number(used);total=number(total);
     const known=used!==null&&total>0, meter=$('#'+id+'-meter');
     const pct=known?Math.max(0,Math.min(100,used/total*100)):0;
-    $('#'+id).textContent=known?uiDecimal(used,1)+' / '+uiDecimal(total,1)+' GB':'—';
-    meter.style.setProperty('--fill',pct+'%');meter.dataset.high=String(known&&pct>=90);
-    meter.setAttribute('aria-valuetext',known?$('#'+id).textContent+' · '+uiDecimal(pct,1)+'%':uiText('Sin datos'));
-    if(known)meter.setAttribute('aria-valuenow',pct.toFixed(1));else meter.removeAttribute('aria-valuenow');
+    const label=known?uiDecimal(used,1)+' / '+uiDecimal(total,1)+' GB':'—';
+    setText($('#'+id),label);
+    const fill=pct.toFixed(1)+'%';
+    if(meter._lastFill!==fill){meter._lastFill=fill;meter.style.setProperty('--fill',fill);}
+    const high=String(known&&pct>=90);if(meter.dataset.high!==high)meter.dataset.high=high;
+    const valueText=known?label+' · '+uiDecimal(pct,1)+'%':uiText('Sin datos');
+    if(meter._lastAria!==valueText){meter._lastAria=valueText;meter.setAttribute('aria-valuetext',valueText);if(known)meter.setAttribute('aria-valuenow',pct.toFixed(1));else meter.removeAttribute('aria-valuenow');}
   }
   memory('st-vram',number(g.vram_mib)===null?null:g.vram_mib/1024,number(g.vram_total_mib)===null?null:g.vram_total_mib/1024);
   memory('st-ram',ram.used_gib,ram.total_gib);
-  $('#st-gpu').title=g.name||uiText('No disponible en este equipo');
-  $('#st-gpu').textContent=[number(g.util)===null?null:g.util+'%',number(g.temp)===null?null:g.temp+' °C',number(g.power)===null?null:Math.round(g.power)+' W'].filter(v=>v!==null).join(' · ')||'—';
-  $('#st-disk').textContent=number(disk.read_mbs)===null?'—':uiDecimal(disk.read_mbs,1)+' MB/s';
-  $('#st-cache').title=uiText('Disponible solo si el motor informa de la caché de expertos.');
-  $('#st-hit').title=uiText('Disponible solo si el motor informa de la caché de expertos.');
-  $('#st-cache').textContent=number(ex.slots)===null?uiText('No disponible'):ex.slots+' exp'+(number(ex.mib)===null?'':' · '+uiDecimal(ex.mib/1024,1)+' GB');
-  $('#st-hit').textContent=number(last.hit)===null?uiText('No disponible'):Math.round(Math.min(1,last.hit)*100)+'%';
+  const gpuTitle=g.name||uiText('No disponible en este equipo');if($('#st-gpu').title!==gpuTitle)$('#st-gpu').title=gpuTitle;
+  setText($('#st-gpu'),[number(g.util)===null?null:g.util+'%',number(g.temp)===null?null:g.temp+' °C',number(g.power)===null?null:Math.round(g.power)+' W'].filter(v=>v!==null).join(' · ')||'—');
+  setText($('#st-disk'),number(disk.read_mbs)===null?'—':uiDecimal(disk.read_mbs,1)+' MB/s');
+  const cacheTip=uiText('Disponible solo si el motor informa de la caché de expertos.');
+  if($('#st-cache').title!==cacheTip)$('#st-cache').title=cacheTip;
+  if($('#st-hit').title!==cacheTip)$('#st-hit').title=cacheTip;
+  const cacheText=number(ex.slots)===null?uiText('No disponible'):ex.slots+' exp'+(number(ex.mib)===null?'':' · '+uiDecimal(ex.mib/1024,1)+' GB');
+  const hitText=number(last.hit)===null?uiText('No disponible'):Math.round(Math.min(1,last.hit)*100)+'%';
+  setText($('#st-cache'),cacheText);
+  setText($('#st-hit'),hitText);
   // Expert cache rows only mean something on engines that report them (Strata): hide them otherwise.
-  for(const id of ['st-cache','st-hit']){const row=$('#'+id).closest('div');if(row)row.hidden=$('#'+id).textContent===uiText('No disponible');}
+  for(const id of ['st-cache','st-hit']){const row=$('#'+id).closest('div');if(row){const hide=$('#'+id).textContent===uiText('No disponible');if(row.hidden!==hide)row.hidden=hide;}}
   const nextTitle=(active&&dec!==null?Math.round(dec)+' t/s · ':'')+'V-Agent';
   if(document.title!==nextTitle)document.title=nextTitle;
 }
@@ -791,9 +800,14 @@ function applyStatsSnapshot(s, { hardwareOnly = false } = {}){
   renderConnection(s);
   renderHardwareStats(s);
   if(hardwareOnly)return;
-  $("#engineCard").classList.toggle("online", !!s.loaded);
-  setEngineState(s.engine_online !== false);
-  setLoadedModel(s.loaded?(s.model||loadedModel):null,true,s.context_usage?.limit??s.context??null);
+  const loaded=Boolean(s.loaded);
+  $("#engineCard").classList.toggle("online", loaded);
+  const nextOnline=s.engine_online !== false;
+  if(engineOnline!==nextOnline)setEngineState(nextOnline);
+  const nextModel=loaded?(s.model||loadedModel):null;
+  const nextCap=s.context_usage?.limit??s.context??null;
+  const capChanged=nextCap!==null&&nextCap!==contextCapacity;
+  if(loadedModel!==nextModel||!modelStateKnown||capChanged)setLoadedModel(nextModel,true,nextCap);
 }
 function applyStatsOffline(){
   renderConnection(null);

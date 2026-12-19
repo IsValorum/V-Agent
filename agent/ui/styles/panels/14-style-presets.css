@@ -119,9 +119,15 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
 #releaseNotesDialog .release-notes-url a:hover{text-decoration:underline;}
 :root[data-ui-style=liquid] #sidebar{
   background:var(--glass-fill)!important;
-  -webkit-backdrop-filter:var(--glass-filter)!important;
-  backdrop-filter:var(--glass-filter)!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
   border-inline-end:1px solid var(--glass-edge)!important;
+}
+@media(max-width:760px){
+  :root[data-ui-style=liquid] #sidebar{
+    -webkit-backdrop-filter:var(--glass-filter)!important;
+    backdrop-filter:var(--glass-filter)!important;
+  }
 }
 :root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block){
   background:var(--glass-fill-strong)!important;
@@ -146,6 +152,15 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
   background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
+}
+/* While generating or dragging/resizing floating windows in Liquid Glass, pause full-panel live
+   backdrop blur so scrolling menus, settings, models, tools and chat stays locked at native display Hz
+   without competing with the GPU inference engine. */
+:root[data-ui-style=liquid] body[data-generating="true"] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer,.agent-small-menu,#composerAddMenu,#toast),
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow):is(.fw-dragging,.fw-resizing){
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  background:color-mix(in srgb,var(--panel) 88%,transparent)!important;
 }
 :root[data-ui-style=liquid] .seg-pill{
   background:var(--liquid-pill-active)!important;
@@ -265,8 +280,8 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   --menu-item-radius:max(2px,calc(var(--menu-radius) - var(--menu-pad)));
 }
 :root[data-ui-style=deco]{
-  --menu-radius:3px;
-  --menu-item-radius:2px;
+  --menu-radius:clamp(12px,var(--panel-radius,16px),18px);
+  --menu-item-radius:max(7px,calc(var(--menu-radius) - var(--menu-pad)));
 }
 :is(#composerAddMenu,.agent-small-menu){
   border-radius:var(--menu-radius)!important;
@@ -462,16 +477,17 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border-radius:var(--control-radius,10px)!important;box-shadow:0 2px 8px rgb(0 0 0 / .08)!important;
 }
 :root[data-ui-style=deco] :is(.top-actions .icon-btn:not(.agent-active),#newTempChat){
-  background:transparent!important;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)!important;
-  border-radius:2px!important;box-shadow:none!important;
+  background:color-mix(in srgb,var(--accent) 5%,transparent)!important;border:1px solid color-mix(in srgb,var(--accent) 44%,var(--double-line))!important;
+  border-radius:50%!important;box-shadow:none!important;
 }
 :root :is(.top-actions .icon-btn:not(.agent-active),#newTempChat):is(:hover,:focus-visible){color:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 55%,transparent)!important;}
 
-/* ===================== Window controls: normal hit squares, small rounded highlight ===================== */
-#windowControls{gap:4px;padding:4px 8px 4px 4px;align-items:center;}
-#windowControls .window-control{width:46px;height:40px;border-radius:0!important;}
-:root[data-ui-style=soft] #windowControls .window-control::before{border-radius:var(--control-radius,10px);}
-:root[data-ui-style=deco] #windowControls .window-control::before{border-radius:2px;}
+/* ===================== Window controls: flush square hit areas, compact rounded hover highlight ===================== */
+#windowControls{gap:0;padding:0;align-items:stretch;}
+#windowControls .window-control{width:48px;height:100%;border-radius:0!important;}
+:root[data-ui-style=soft] #windowControls .window-control::before{border-radius:min(var(--control-radius,10px),10px);}
+:root[data-ui-style=deco] #windowControls .window-control::before{border-radius:8px;}
+:root[data-ui-style=cli] #windowControls .window-control::before{border-radius:0!important;}
 
 /* ===================== Temporary chat: the whole chat area shows it ===================== */
 #newTempChat svg circle{fill:none;stroke:currentColor;stroke-width:1.8;}
@@ -572,18 +588,26 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   --strip-gap:4px;
 }
 
-/* ===================== Terminal mode ===================== */
-:root[data-ui-style=cli]{
+/* ===================== Terminal mode (authentic sharp TUI) ===================== */
+:root[data-ui-style=cli],
+:root[data-ui-style=cli] body{
   --cli-font:"Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,monospace;
   --ui-font:var(--cli-font);
-  --cli-line:color-mix(in srgb,var(--accent) 28%,#242634);
+  --cli-line:color-mix(in srgb,var(--accent) 32%,#282c3a);
+  --cli-line-strong:color-mix(in srgb,var(--accent) 68%,#3e4458);
   --cli-code-ink:#7dd3fc;
-  --control-radius:6px;
-  --panel-radius:6px;
-  --soft-line:color-mix(in srgb,var(--text) 14%,transparent);
+  --radius:0px;
+  --control-radius:0px;
+  --panel-radius:0px;
+  --menu-radius:0px;
+  --menu-item-radius:0px;
+  --composer-radius:0px;
+  --message-radius:0px;
+  --soft-line:var(--cli-line);
 }
 :root[data-ui-style=cli] body[data-theme-mode=day]{
-  --cli-line:color-mix(in srgb,var(--accent) 26%,#d5d8e5);
+  --cli-line:color-mix(in srgb,var(--accent) 30%,#c8cddb);
+  --cli-line-strong:color-mix(in srgb,var(--accent) 68%,#8f96aa);
   --cli-code-ink:#0369a1;
 }
 :root[data-ui-style=cli] body,
@@ -596,15 +620,71 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 :root[data-ui-style=cli] :is(#chat,#input,button,input,select,textarea,.topbar,.conv,.sidebar-extra,.engine-card,#helpCard,#agentModeTooltip,#agentModeTooltip[data-compact=true],.metrics-detail,.val-sheet){
   font-family:var(--cli-font)!important;
 }
-:root[data-ui-style=cli]:not(#_) :is(#drawer,#composerControls,#toolsWindow,#consoleWindow,section.fw,dialog,.agent-small-menu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.val-sheet){
+/* Zero soft curves anywhere in Terminal mode: every surface, button, badge, input, tab, card, menu and switch is crisp 90-degree TUI geometry. */
+:root[data-ui-style=cli] :is(
+  button,input,select,textarea,details,summary,pre,
+  .icon-btn,.help-trigger,.composer-control,#composerBox #attach,#send,#searchToggle,#followBtn,
+  #projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,
+  #sidebar #newchat,#sidebar #newTempChat,#sidebar .sidebar-extra,#sidebar .sidebar-extra .extra-count,#sidebar .chrome-status .connection,#sidebar .conv,#sidebar #convSearch,#sidebar .engine-card,#sidebar #gear,
+  #chatwrap .topbar .icon-btn,.settings-navigation button,#settingsNav button,.ui-scale-presets button,
+  .settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.plugin-card,.deco-palette-card,.palette-reset,
+  .model-option,.hub-item,.file-chip,.chip,.tool-approval-card,.tool-approval-icon,.tool-approval-target,.tool-approval-preview,.tool-approval-raw pre,
+  .drawer-head,.controls-head,.fw-head,.dlg-head,.fw-resize::before,.telemetry-track,.telemetry-track>span,.context-usage-bar,.context-usage-bar>span,
+  #updateStack .update-card,.update-more-row,#appUpdateNotice,#toast,.tour-card
+){
+  border-radius:0!important;
+}
+:root[data-ui-style=cli]:not(#_) :is(#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,section.fw,dialog,.agent-small-menu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.val-sheet,.val-confirm,.tool-approval,#updateStack .update-card,.update-more-row,#toast){
   background:var(--panel)!important;
   background-image:none!important;
   color:var(--text)!important;
   border:1px solid var(--cli-line)!important;
-  border-radius:6px!important;
+  border-radius:0!important;
   box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+:root[data-ui-style=cli] :is(.drawer-head,.controls-head,.fw-head,.dlg-head){
+  border-bottom:1px solid var(--cli-line)!important;
+  background:color-mix(in srgb,var(--accent) 6%,var(--panel))!important;
 }
 :root[data-ui-style=cli] #sidebar{border-inline-end:1px solid var(--cli-line)!important;}
+:root[data-ui-style=cli] #sidebar .chrome-status .connection{
+  background:transparent!important;
+  border:1px solid var(--cli-line)!important;
+}
+:root[data-ui-style=cli] #sidebar #newchat{
+  background:color-mix(in srgb,var(--accent) 10%,var(--panel))!important;
+  border:1px solid var(--cli-line-strong)!important;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+  font-size:11.5px;
+}
+:root[data-ui-style=cli] #sidebar #newchat:hover{
+  background:color-mix(in srgb,var(--accent) 20%,var(--panel))!important;
+  border-color:var(--accent)!important;
+}
+:root[data-ui-style=cli] #sidebar #newTempChat,
+:root[data-ui-style=cli] #chatwrap .topbar .top-actions .icon-btn:not(.agent-active){
+  background:transparent!important;
+  border:1px solid var(--cli-line)!important;
+}
+:root[data-ui-style=cli] #sidebar #newTempChat:hover,
+:root[data-ui-style=cli] #chatwrap .topbar .top-actions .icon-btn:not(.agent-active):hover:not(:disabled){
+  border-color:var(--accent)!important;
+  background:color-mix(in srgb,var(--accent) 14%,transparent)!important;
+  color:var(--accent)!important;
+}
+:root[data-ui-style=cli] #sidebar .conv.active,
+:root[data-ui-style=cli] #drawer #settingsNav button[aria-selected=true]{
+  background:color-mix(in srgb,var(--accent) 16%,transparent)!important;
+  border-inline-start:2px solid var(--accent)!important;
+  color:var(--text)!important;
+}
+:root[data-ui-style=cli] #sidebar .engine-card{
+  background:var(--panel)!important;
+  border:1px solid var(--cli-line)!important;
+}
 :root[data-ui-style=cli] #sidebar #gear{min-width:0;overflow:hidden;font-size:11px;gap:6px;padding:0 4px;}
 :root[data-ui-style=cli] #sidebar #gear>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 :root[data-ui-style=cli] #sidebar .sidebar-local{flex-shrink:0;gap:4px;}
@@ -613,29 +693,88 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   border-bottom:1px solid var(--cli-line)!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
+:root[data-ui-style=cli] #chatwrap :is(.compose-surface,#composer),
 :root[data-ui-style=cli] .compose-surface{
   outline:1px solid var(--cli-line)!important;
-  outline-offset:5px!important;
+  outline-offset:4px!important;
   background:var(--panel)!important;
-  border:1px solid var(--cli-line)!important;
-  border-radius:6px!important;
+  border:1px solid var(--cli-line-strong)!important;
+  border-radius:0!important;
   box-shadow:none!important;
 }
 :root[data-ui-style=cli] .compose-surface:focus-within{
+  border-color:var(--accent)!important;
+  outline-color:color-mix(in srgb,var(--accent) 45%,var(--cli-line))!important;
   box-shadow:none!important;
 }
-:root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#send,#followBtn){
-  border-radius:6px!important;
+:root[data-ui-style=cli] .compose-surface .composer-tools{
+  border-top:1px solid var(--cli-line);
+  margin-top:6px;
+  padding-top:8px;
+}
+:root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments,.composer-control,#composerBox #attach,#send,#followBtn){
+  border-radius:0!important;
 }
 :root[data-ui-style=cli] :is(#projectBtn,#agentModeSegments){
   background:var(--panel)!important;
   border:1px solid var(--cli-line)!important;
   box-shadow:none!important;
 }
+:root[data-ui-style=cli] :is(.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode)[data-segmented]{
+  border-radius:0!important;
+  border:1px solid var(--cli-line)!important;
+  background:var(--bg)!important;
+  padding:2px!important;
+}
 :root[data-ui-style=cli] .seg-pill{
-  border-radius:4px!important;
+  border-radius:0!important;
   background:color-mix(in srgb,var(--accent) 26%,var(--panel))!important;
+  border:1px solid var(--accent)!important;
   box-shadow:none!important;
+}
+/* Crisp square TUI toggle switches (rectangular track + square block thumb) */
+:root[data-ui-style=cli] body input[type=checkbox]:not(#browserAgentUse){
+  border-radius:0!important;
+  background:var(--bg)!important;
+  border:1px solid var(--cli-line-strong)!important;
+  box-sizing:border-box;
+}
+:root[data-ui-style=cli] body input[type=checkbox]:not(#browserAgentUse)::after{
+  top:2px;inset-inline-start:2px;width:14px;height:14px;
+  border-radius:0!important;
+  background:var(--muted)!important;
+  box-shadow:none!important;
+}
+:root[data-ui-style=cli] body input[type=checkbox]:not(#browserAgentUse):checked{
+  background:color-mix(in srgb,var(--accent) 22%,var(--bg))!important;
+  border-color:var(--accent)!important;
+}
+:root[data-ui-style=cli] body input[type=checkbox]:not(#browserAgentUse):checked::after{
+  transform:translateX(14px);
+  width:14px;height:14px;
+  background:var(--accent)!important;
+}
+:root[dir=rtl][data-ui-style=cli] body input[type=checkbox]:not(#browserAgentUse):checked::after{
+  transform:translateX(-14px);
+}
+:root[data-ui-style=cli] :is(#drawer,#composerControls,#toolsWindow,#modelsWindow,#consoleWindow,.fw,dialog) :is(input:not([type]):not([type=checkbox]),input[type=number],input[type=text],input[type=search],input[type=url],input[type=password],select:not(.model-native-hidden),textarea){
+  background:var(--bg)!important;
+  border:1px solid var(--cli-line)!important;
+  border-radius:0!important;
+}
+:root[data-ui-style=cli] :is(#drawer,#composerControls,#toolsWindow,#modelsWindow,#consoleWindow,.fw,dialog) :is(input:not([type]):not([type=checkbox]),input[type=number],input[type=text],input[type=search],input[type=url],input[type=password],select:not(.model-native-hidden),textarea):focus-visible{
+  border-color:var(--accent)!important;
+  outline:1px solid var(--accent)!important;
+}
+@supports (appearance: base-select){
+  :root[data-ui-style=cli] select:not(.model-native-hidden)::picker(select){
+    border-radius:0!important;
+    border:1px solid var(--cli-line-strong)!important;
+    background:var(--panel)!important;
+  }
+  :root[data-ui-style=cli] select:not(.model-native-hidden) option{
+    border-radius:0!important;
+  }
 }
 :root[data-ui-style=cli] #chat .msg.user{
   align-items:stretch!important;
@@ -679,7 +818,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 :root[data-ui-style=cli] #chat .codeblock{
   background:var(--codeBg)!important;
   border:1px solid var(--cli-line)!important;
-  border-radius:6px!important;
+  border-radius:0!important;
 }
 :root[data-ui-style=cli] #chat .think summary{
   color:var(--muted);
@@ -746,6 +885,9 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   box-sizing:border-box;
   border-radius:max(12px,var(--control-radius,12px))!important;
 }
+:root[data-ui-style=cli] #chatwrap[data-empty="false"][data-strip-docked="left"] #agentModeSegments{
+  border-radius:0!important;
+}
 #chatwrap[data-empty="false"][data-strip-docked="left"] #agentModeSegments>button{
   width:100%;
   min-width:0;
@@ -793,8 +935,10 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 @media(prefers-reduced-motion:reduce){
   #chatwrap #projectBtn,#chatwrap #agentModeSegments,#chatwrap #activityChip{animation:none!important;transition:none!important;}
 }
-:root[data-ui-style=deco] .fw-head #deferToolsBtn{border-radius:var(--control-radius,3px)!important;}
-:root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:6px!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
+:root[data-ui-style=deco] .fw-head #deferToolsBtn{border-radius:999px!important;}
+:root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:0!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
+:root[data-ui-style=cli] .fw-head #deferToolsBtn::before,
+:root[data-ui-style=cli] .fw-head #deferToolsBtn::after{border-radius:0!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-checked=true]{border-color:var(--accent)!important;}
 /* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
 :root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
@@ -815,13 +959,21 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 :root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.topbar .icon-btn,#projectBtn):active{
   transform:scale(.96);
 }
-/* GPU layer isolation for scrollable panes and moving windows so native compositor scrolling and
-   window drags run at locked 60–120 FPS even inside blurred Liquid Glass surfaces. */
+/* GPU layer isolation for ALL scrollable panes, menus, dialogs and moving windows so scrolling and
+   window drags run smoothly at the monitor's native refresh rate (60–240+ Hz) on every PC. */
+.fw-body,.drawer-body,.controls-body,.settings-navigation,#settingsNav,.conv-list,.dlg-body,
+#convs,#projectsNav,#engineCard,.hub-results,.hub-detail,.models-pane[data-pane=transfer],
+.transfer-list,.api-models-list,#modelLibrary .model-results,
+.agent-small-menu,#composerAddMenu,#thinkingMenu,#permissionMenu,#convMenu,#projectMenu,#agentModeMenu,
+#addModelDialog,#editMessageDialog,#projectDialog,#releaseNotesDialog,#vcode,.tool-approval-preview pre{
+  will-change:scroll-position;
+  overscroll-behavior:contain;
+}
 .fw-body,.drawer-body,.controls-body,.settings-navigation,.conv-list,.dlg-body{
   transform:translateZ(0);
   contain:layout style paint;
 }
-.fw[data-motion],.fw.fw-dragging{
+.fw[data-motion],.fw.fw-dragging,.fw.fw-resizing{
   will-change:transform,opacity;
 }
 /* Smooth transitions when switching settings pages, tabs and menu items across all styles. */

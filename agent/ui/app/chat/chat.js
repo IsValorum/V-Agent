@@ -1,7 +1,7 @@
 /* ---------- chat ---------- */
 
 const chatView = $("#chat");
-let followStream = true, programScrollTop = null, selectingChat = false;
+let followStream = true, programScrollTop = null, programScrollAt = 0, selectingChat = false;
 let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0,onFollowResumed=null;
 function markUserScrolling(ms=420){userScrollingUntil=Math.max(userScrollingUntil,performance.now()+ms);}
 function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(420);if(direction<0)setFollow(false);}
@@ -27,15 +27,38 @@ function setFollow(value, knownDist=null) {
   syncFollowButton(knownDist);
   if (next && typeof onFollowResumed === 'function') onFollowResumed();
 }
+let followGlideRaf = 0;
 function scrollDown(force=false) {
   if (!force) {
     if (followStream && chatHasSelection()) setFollow(false);
-    if (selectingChat || !followStream || performance.now() < userScrollingUntil) return;
+    if (selectingChat || !followStream || performance.now() < userScrollingUntil) {
+      if (followGlideRaf) { cancelAnimationFrame(followGlideRaf); followGlideRaf = 0; }
+      return;
+    }
+    if (typeof window !== 'undefined' && window.VALSmoothScroll?.isScrolling?.(chatView)) {
+      if (followGlideRaf) { cancelAnimationFrame(followGlideRaf); followGlideRaf = 0; }
+      return;
+    }
+  } else {
+    if (followGlideRaf) { cancelAnimationFrame(followGlideRaf); followGlideRaf = 0; }
+    if (typeof window !== 'undefined') window.VALSmoothScroll?.cancel?.(chatView);
   }
   const target = chatView.scrollHeight - chatView.clientHeight;
-  if (target <= 0 || Math.abs(chatView.scrollTop - target) < 1) return;
-  chatView.scrollTop = target;
-  programScrollTop = target;
+  const gap = target - chatView.scrollTop;
+  if (target <= 0 || Math.abs(gap) < 1) return;
+  const now = performance.now();
+  let nextTop = target;
+  if (!force && gap > 1.5 && gap < 320 && typeof window !== 'undefined' && window.VALDisplay) {
+    const dtSec = Math.min(0.05, Math.max(0.002, (programScrollAt ? (now - programScrollAt) : window.VALDisplay.frameMs()) / 1000));
+    const step = gap * (1 - Math.exp(-22 * dtSec));
+    nextTop = gap - step < 1 ? target : chatView.scrollTop + Math.max(1, step);
+  }
+  chatView.scrollTop = nextTop;
+  programScrollTop = nextTop;
+  programScrollAt = now;
+  if (!force && nextTop < target && !followGlideRaf && typeof requestAnimationFrame === 'function') {
+    followGlideRaf = requestAnimationFrame(() => { followGlideRaf = 0; scrollDown(false); });
+  }
 }
 function scheduleTurnNav() {
   clearTimeout(turnNavTimer);
@@ -46,6 +69,20 @@ function scheduleTurnNav() {
   }, busy ? 280 : 80);
 }
 let scrollUiFrame = 0;
+function scheduleScrollUi() {
+  if (scrollUiFrame) return;
+  scrollUiFrame = requestAnimationFrame(() => {
+    scrollUiFrame = 0;
+    const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
+    if (!(chatHasSelection() || selectingChat)) {
+      if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true, dist);
+      else if (dist > 120) setFollow(false, dist);
+    } else {
+      setFollow(false, dist);
+    }
+    syncFollowButton(dist);
+  });
+}
 // Scrolls inside a Think block or code block stay in that block; they must not flip follow mode or
 // steal the wheel while the model keeps writing.
 function nestedScrollTarget(target,delta){
@@ -53,36 +90,31 @@ function nestedScrollTarget(target,delta){
     if(el.scrollHeight<=el.clientHeight+1)continue;
     const down=delta>0;
     if(down?el.scrollHeight-el.scrollTop-el.clientHeight>1:el.scrollTop>0)return el;
-    if(getComputedStyle(el).overscrollBehaviorY==='contain')return el;
+    if(el.classList?.contains?.('think-body'))return el;
+    if(!el.classList&&typeof getComputedStyle==='function'&&getComputedStyle(el).overscrollBehaviorY==='contain')return el;
   }
   return null;
 }
 chatView.addEventListener("scroll", () => {
-  const snapped = programScrollTop !== null && Math.abs(chatView.scrollTop - programScrollTop) < 2;
+  const now = performance.now();
+  const smoothGliding = typeof window !== 'undefined' && Boolean(window.VALSmoothScroll?.isScrolling?.(chatView));
+  const userUp = scrollIntent < 0 && now < scrollIntentUntil;
+  const snapped = !smoothGliding && programScrollTop !== null && (
+    Math.abs(chatView.scrollTop - programScrollTop) < 6 ||
+    (now - programScrollAt < 120 && !userUp && !selectingChat && chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight < 48)
+  );
   programScrollTop = null;
   if (snapped) return;
-  markUserScrolling(420);
+  markUserScrolling(smoothGliding ? 220 : 420);
   if (selectingChat) setFollow(false);
-  if (!scrollUiFrame) {
-    scrollUiFrame = requestAnimationFrame(() => {
-      scrollUiFrame = 0;
-      const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
-      if (!(chatHasSelection() || selectingChat)) {
-        if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true, dist);
-        else if (dist > 120) setFollow(false, dist);
-      } else {
-        setFollow(false, dist);
-      }
-      syncFollowButton(dist);
-    });
-  }
+  scheduleScrollUi();
   scheduleTurnNav();
 }, {passive:true});
 chatView.addEventListener("wheel", event => {
   if(event.deltaY&&nestedScrollTarget(event.target,event.deltaY))return;
   if(event.deltaY)userScrollIntent(Math.sign(event.deltaY));
   if (followStream && chatHasSelection()) setFollow(false);
-  else if (!followStream && event.deltaY>0 && nearBottom(chatView)) setFollow(true);
+  else if (!followStream && event.deltaY>0) scheduleScrollUi();
 }, {passive:true});
 chatView.addEventListener('touchstart',event=>{touchScrollY=event.touches[0]?.clientY??null;},{passive:true});
 chatView.addEventListener('touchmove',event=>{const y=event.touches[0]?.clientY;if(touchScrollY!==null&&y!==undefined&&Math.abs(y-touchScrollY)>1){const delta=touchScrollY-y;if(!nestedScrollTarget(event.target,delta))userScrollIntent(Math.sign(delta));}touchScrollY=y??null;},{passive:true});
@@ -106,7 +138,15 @@ window.addEventListener("pointerup", () => {
 window.addEventListener("pointercancel", () => { selectingChat = false; });
 window.addEventListener("blur", () => { selectingChat = false; });
 document.addEventListener("selectionchange", () => { if (chatHasSelection()) setFollow(false); });
-$("#followBtn").onclick = () => { setFollow(true); scrollDown(true); };
+$("#followBtn").onclick = () => {
+  setFollow(true);
+  const target = chatView.scrollHeight - chatView.clientHeight;
+  if (typeof window !== 'undefined' && window.VALSmoothScroll?.scrollTo && target - chatView.scrollTop > 40) {
+    window.VALSmoothScroll.scrollTo(chatView, target);
+  } else {
+    scrollDown(true);
+  }
+};
 /* el boton se sienta encima del compositor, que cambia de alto mientras escribes */
 (function placeFollow() { const box = $("#composerBox"), b = $("#followBtn"); if (!box || !b) return;
   const move = () => { b.style.bottom = (box.offsetHeight + 14) + "px"; };
@@ -937,15 +977,27 @@ function showResponseMetrics(row,performance){
   const detail=responseMetricsDetail(performance);
   if(!valid(performance?.decode)&&!valid(performance?.prefill)&&!performance?.prefillCached&&!detail){el?.remove();return;}
   if(!el){el=document.createElement('div');el.className='response-metrics';row.append(el);}
-  el.hidden=false;el.replaceChildren();
+  el.hidden=false;
+  const locale=window.VALI18n?.locale||'es-ES';
+  const decodeText=valid(performance?.decode)?performance.decode.toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1}):'';
+  const prefillText=valid(performance?.prefill)?performance.prefill.toLocaleString(locale,{maximumFractionDigits:performance.prefill<100?1:0}):'';
+  const cachedOnly=!prefillText&&Boolean(performance?.prefillCached);
+  const liveSig=!detail?(decodeText?'d':'')+(prefillText?'p':cachedOnly?'c':''):'';
+  if(!detail&&liveSig&&el._liveSig===liveSig){
+    if(decodeText&&el._decodeVal&&el._decodeVal.textContent!==decodeText)el._decodeVal.textContent=decodeText;
+    if(prefillText&&el._prefillVal&&el._prefillVal.textContent!==prefillText)el._prefillVal.textContent=prefillText;
+    return;
+  }
+  el._liveSig=liveSig;el._decodeVal=null;el._prefillVal=null;
+  el.replaceChildren();
   if(detail){el.dataset.detail='true';el.setAttribute('aria-describedby',detail.id);}else{delete el.dataset.detail;el.removeAttribute('aria-describedby');}
   el.removeAttribute('tabindex');
-  for(const [key,label] of [['decode','Generación'],['prefill','Lectura']])if(valid(performance[key])){
-    const locale=window.VALI18n?.locale||'es-ES';
+  for(const [key,label,text] of [['decode','Generación',decodeText],['prefill','Lectura',prefillText]])if(text){
     const group=document.createElement('span'),small=document.createElement('small'),value=document.createElement('strong'),unit=document.createElement('em');
-    small.textContent=uiText(label);value.textContent=key==='decode'?performance[key].toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1}):performance[key].toLocaleString(locale,{maximumFractionDigits:performance[key]<100?1:0});unit.textContent='tok/s';group.append(small,value,unit);el.append(group);
+    small.textContent=uiText(label);value.textContent=text;unit.textContent='tok/s';group.append(small,value,unit);el.append(group);
+    if(key==='decode')el._decodeVal=value;else el._prefillVal=value;
   }
-  if(!valid(performance?.prefill)&&performance?.prefillCached){
+  if(cachedOnly){
     const group=document.createElement('span'),small=document.createElement('small'),value=document.createElement('strong');
     small.textContent=uiText('Lectura');value.textContent=uiText('desde caché');group.append(small,value);el.append(group);
   }

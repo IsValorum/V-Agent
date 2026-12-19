@@ -48,7 +48,7 @@ assert.doesNotMatch(browserCss,/\.browser-agent-lock\{position:absolute/,'the lo
 assert.doesNotMatch(browserCss,/\.browser-agent-lock\{[^}]*var\(--bg\) 94%/,'the page is no longer darkened by the lock');
 assert.match(browserCss,/\.browser-dock-resize\{[^}]*top:0;bottom:0;width:14px/,'the resize edge spans the full dock and has a larger hit area');
 const windowCss=read('agent/ui/styles/panels/14-style-presets.css');
-assert.match(windowCss,/#windowControls \.window-control\{width:46px;height:40px/,'window buttons have normal square hit areas');
+assert.match(windowCss,/#windowControls \.window-control\{width:48px;height:100%/,'window buttons have full flush square hit areas');
 assert.match(windowCss,/\.window-control::before\{border-radius:/,'the visible hover highlight is smaller than the hit area');
 const startup=read('agent/ui/app/core/startup.js');
 assert.doesNotMatch(startup,/autobrowser/,'autonomous browser is not a tool switch');

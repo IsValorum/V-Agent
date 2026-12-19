@@ -75,4 +75,36 @@ assert.match(read('agent/ui/styles/panels/04-conversation-and-sidebar.css'),/#ch
   const short=node('PRE',{parentElement:node('THINK',{}),scrollHeight:90,clientHeight:180,scrollTop:0});
   assert.equal(ctx.nestedScrollTarget(short,1),null,'a short non-scrollable block lets the chat handle the wheel');
 }
-console.log('Picker folder, live approvals, themed composer borders, browser active glow and Think scrolling passed.');
+// 6. Top-bar and composer icons are optically centered duotone SVGs with --motion-duration click animations,
+//    and engine updates provide immediate download progress without blocking on an offline engine stop.
+{
+  const html=read('agent/ui/v-agent.html');
+  const sheetsCss=read('agent/ui/styles/panels/05-sheets-and-tool-windows.css');
+  const motionJs=read('agent/ui/standalone/motion.js');
+  const updatesJs=read('agent/ui/app/models/engines-and-updates.js');
+  const runtimePy=read('agent/desktop_runtime.py');
+  for(const cls of ['ico-search','ico-bookmark','ico-console','ico-browser','ico-sun','ico-folder','ico-plus','ico-think','ico-ctx','ico-tools','ico-shield','ico-send']){
+    assert.ok(html.includes(cls),`v-agent.html carries redesigned icon class ${cls}`);
+  }
+  assert.match(sheetsCss,/#chatwrap \.topbar \.top-actions \.icon-btn\{[^}]*padding:0!important/,'top-bar icon buttons drop asymmetric padding so SVGs stay centered');
+  assert.match(sheetsCss,/--ico-dur:calc\(var\(--motion-duration,620ms\)/,'icon click animations follow V-Agent animation speed setting');
+  assert.match(motionJs,/btn\.classList\.add\('ico-play'\)/,'clicking top-bar or composer icon buttons plays their animation');
+  assert.match(updatesJs,/const pendingProgress=\{engine:body\.engine,phase:'download'/,'engine update click paints download progress immediately');
+  assert.match(runtimePy,/before_start=_stop_if_running/,'engine install does not block HTTP response on stopping an offline engine');
+}
+// 7. Attach button is circular everywhere except Terminal (cli), and Modern Art Deco uses curved frames & sliding toggles.
+{
+  const unified=read('agent/ui/styles/panels/10-unified-redesign.css');
+  const presets=read('agent/ui/styles/panels/14-style-presets.css');
+  const switches=read('agent/ui/styles/panels/07-glass-switches-and-fields.css');
+  const deco=read('agent/ui/styles/panels/11-art-deco.css');
+  assert.match(unified,/:root:not\(\[data-ui-style=cli\]\) #composerBox #attach\{border-radius:50%!important;\}/,'attach button is circular outside Terminal style');
+  assert.match(presets,/:root\[data-ui-style=cli\] :is\([^)]*#composerBox #attach[^)]*\)\{[\s\S]*?border-radius:0!important;/,'attach button stays sharp square in Terminal style');
+  assert.match(presets,/:root\[data-ui-style=cli\] #chatwrap :is\(\.compose-surface,#composer\),[\s\S]*?border-radius:0!important;/,'Terminal composer is completely sharp with 0px corners');
+  assert.doesNotMatch(switches,/:root:not\(\[data-ui-style=deco\]\) body input\[type=checkbox\]/,'Art Deco no longer falls back to boxed checkboxes');
+  assert.doesNotMatch(switches,/:root\[data-ui-style=deco\] \.seg-pill\{display:none;\}/,'Art Deco uses sliding segmented pills');
+  assert.match(deco,/--control-radius:clamp\(10px,/,'Modern Art Deco uses curved control radii');
+  assert.match(deco,/--panel-radius:clamp\(14px,/,'Modern Art Deco uses curved panel radii');
+  assert.match(deco,/--deco-crest:/,'Modern Art Deco provides curved filigree ornaments');
+}
+console.log('Picker folder, live approvals, themed composer borders, browser active glow, icons, instant engine updates and Think scrolling passed.');

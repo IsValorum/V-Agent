@@ -54,7 +54,8 @@
 #toolsWindow .tool-group p{margin:6px 0;overflow-wrap:anywhere;}
 #toolsWindow .row,#toolsWindow .check-line,#toolsWindow .chk{min-width:0;}
 #toolsWindow select{max-width:100%;}
-#floatLayer .fw-body,#composerControls .controls-body,#drawer .drawer-body{overscroll-behavior:contain;scroll-padding-block:10px;}
+#floatLayer .fw-body,#composerControls .controls-body,#drawer .drawer-body{overscroll-behavior:contain;scroll-padding-block:10px;will-change:scroll-position;}
+#convs,.hub-results,.hub-detail,.codeblock pre,.tool-body pre{will-change:scroll-position;}
 #drawer .settings-data{border:0;border-top:1px solid var(--border);padding-top:12px;}
 #drawer #settingsNav button{border:0;}
 #chatwrap #input{border:0;outline-offset:-3px;}

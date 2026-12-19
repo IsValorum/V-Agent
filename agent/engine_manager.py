@@ -1014,7 +1014,9 @@ class EngineManager:
                             self.live_timing=timing or (self.live_timing if isinstance(getattr(self,'live_timing',None),dict) else None)
                             self.live_progress=progress or (self.live_progress if isinstance(getattr(self,'live_progress',None),dict) else None)
                             packet.pop('prompt_progress',None)
-                            if ((self.live_timing or {}).get('predicted_n') or 0)>0:self.live_reading=False
+                            if ((self.live_timing or {}).get('predicted_n') or 0)>0:
+                                was_reading=bool(self.live_reading);self.live_reading=False
+                            else:was_reading=False
                             packet.pop('timings',None)
                             lt=self.live_timing or {};lp=self.live_progress or {}
                             live_pkt={'state':'reading' if (self.live_reading or (lp.get('total') and lp.get('processed') is not None and lp['processed']<lp['total'] and not lt.get('predicted_n'))) else 'decoding'}
@@ -1023,7 +1025,7 @@ class EngineManager:
                             if lp.get('processed') is not None and lp.get('total'):live_pkt['prompt_read']=lp['processed'];live_pkt['prompt_total']=lp['total']
                             packet['live_telemetry']=live_pkt
                             line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
-                            timing=None;self._emit_live()
+                            timing=None;self._emit_live(force=was_reading)
                         if usage:
                             self.last_usage=usage;self.live_usage=dict(usage)
                             if isinstance(usage.get('prompt_tokens'),int) and usage['prompt_tokens']>0:
@@ -1044,7 +1046,7 @@ class EngineManager:
                                 self.last_usage={'prompt_tokens':timing.get('prompt_n',0)+timing.get('cache_n',0),'completion_tokens':timing.get('predicted_n',0)}
                                 packet['usage']=self.last_usage
                                 line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
-                            self._emit_live()
+                            self._emit_live(force=True)
                     except ValueError:pass
                 elif line.startswith(b'data: {') and b'"delta"' in line:
                     self._emit_live()
@@ -1074,12 +1076,15 @@ class EngineManager:
                 self.stop()
                 raise ValueError('El motor se cerró a mitad de la respuesta y el modelo ya no está cargado. '
                                  'Vuelve a cargarlo; si se repite, revisa el diagnóstico de carga.')
-        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;self._live_first=None;self._emit_live();control.detach(connection);connection.close()
-    def _emit_live(self):
+        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;self._live_first=None;self._emit_live(force=True);control.detach(connection);connection.close()
+    def _emit_live(self,force=False):
         cb=getattr(self,'on_live',None)
-        if cb:
-            try:cb()
-            except Exception:pass
+        if not cb:return
+        now=time.monotonic()
+        if not force and now-getattr(self,'_last_live_emit',0.0)<0.2:return
+        self._last_live_emit=now
+        try:cb()
+        except Exception:pass
     def _engine_json(self,path,body=None,timeout=1.5):
         """A local engine's own JSON endpoint (port 19383, its private key), or None."""
         try:

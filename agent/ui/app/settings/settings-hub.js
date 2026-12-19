@@ -33,7 +33,7 @@ function setupSettingsHub(){
   // The switch composer.js reads when a reply is generated (valSmoothStream).
   const smoothCheck=general.querySelector('#smoothStream');
   try{smoothCheck.checked=localStorage.getItem('valSmoothStream')!=='0';}catch{}
-  smoothCheck.onchange=()=>{try{localStorage.setItem('valSmoothStream',smoothCheck.checked?'1':'0');}catch{}};
+  smoothCheck.onchange=()=>{try{localStorage.setItem('valSmoothStream',smoothCheck.checked?'1':'0');}catch{}window.dispatchEvent(new Event('val:smooth-stream-change'));};
   // Continuous learning: S.learning, sent as "learning" in /api/chat (off by default; enabled only by choice).
   const learningCheck=general.querySelector('#autoLearning');
   if(learningCheck){const learningAllowed=modeAllowsFunc('learning');learningCheck.checked=effectiveFunc('learning');learningCheck.disabled=!learningAllowed||!extrasAccessReady();learningCheck.onchange=()=>{S.learning=learningCheck.checked;saveSettings();const other=document.getElementById('f_learning');if(other)other.checked=effectiveFunc('learning');};}

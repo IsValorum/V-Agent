@@ -3,7 +3,7 @@
 
 /* One readable card for each assistant turn, including reasoning and tool timeline. */
 #chat .msg.assistant{box-sizing:border-box;min-width:0;padding:16px 18px;border:1px solid var(--border);border-radius:var(--response-radius,16px);background:color-mix(in srgb,var(--panel) calc(var(--response-opacity,.82)*100%),transparent);backdrop-filter:blur(var(--response-blur,8px));-webkit-backdrop-filter:blur(var(--response-blur,8px));box-shadow:var(--panel-shadow);contain:layout style;}
-:root[data-solid-responses=true] #chat .msg.assistant,#chat .msg.assistant[data-generating=true]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+:root[data-solid-responses=true] #chat .msg.assistant,#chat .msg.assistant[data-generating=true],#chatwrap[data-generating=true] #chat .msg.assistant{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
 #chat .msg.assistant>.bubble{width:100%;box-sizing:border-box;}
 .markdown-prose>div+div{margin-top:10px;}
 .markdown-prose>.stream-plain{white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -130,7 +130,7 @@
 #chat .think summary::before{content:"▸";font-size:10px;line-height:1;transition:transform .14s ease;}
 #chat .think[open]>summary::before{transform:rotate(90deg);}
 #chat .think[data-streaming=true]>summary{color:var(--accent);}
-#chat .think-body{border-inline-start:2px solid var(--border);padding:4px 10px;margin:4px 0 2px;max-height:220px;}
+#chat .think-body{border-inline-start:2px solid var(--border);padding:4px 10px;margin:4px 0 2px;max-height:220px;contain:layout style;will-change:scroll-position;}
 #chat .think-body{overscroll-behavior:contain;}
 #chat .message-actions{opacity:.45;transition:opacity .15s ease;}
 #chat .msg:hover .message-actions,#chat .msg:focus-within .message-actions{opacity:1;}
