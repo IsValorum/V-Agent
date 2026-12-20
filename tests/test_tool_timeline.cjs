@@ -78,21 +78,32 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
     {calls:[mk('4','snapshot')]},
   ];
   const collapsed=collapseBrowserTimeline(timeline,false);
-  assert.strictEqual(collapsed.length,4,'all 3 intermediate updates stay visible above; 4 browser rounds collapse into 1 at the bottom');
+  assert.strictEqual(collapsed.length,5,'all intermediate Think blocks and updates stay visible in order above; 4 browser rounds collapse into 1 at the bottom');
   assert.strictEqual(collapsed[0].text,'Voy a abrir la página de NASA.');
-  assert.strictEqual(collapsed[1].text,'Esa URL da 404; busco la correcta.');
-  assert.strictEqual(collapsed[2].text,'Encontré science.nasa.gov; entro.');
-  assert.strictEqual(collapsed[3].browserSession,true,'Usando navegador stays pinned at the bottom');
-  assert.strictEqual(collapsed[3].calls.length,4);
-  // Live streaming thinking (even after an intermediate text update) keeps Usando navegador at the bottom with thinkingNow=true.
+  assert.strictEqual(collapsed[1].think,'Checking 404','intermediate Think block between browser rounds is preserved');
+  assert.strictEqual(collapsed[2].text,'Esa URL da 404; busco la correcta.');
+  assert.strictEqual(collapsed[3].text,'Encontré science.nasa.gov; entro.');
+  assert.strictEqual(collapsed[4].browserSession,true,'Usando navegador stays pinned at the bottom');
+  assert.strictEqual(collapsed[4].calls.length,4);
+  // Live streaming thinking (even after an intermediate text update) keeps Think & updates above Usando navegador with thinkingNow=true.
   const live=collapseBrowserTimeline([
     {calls:[mk('1','search',{query:'x'})]},
     {text:'Buscando otra fuente.'},
     {think:'Deciding next page'},
-  ],true);
-  assert.strictEqual(live.length,2);
+  ],true,true);
+  assert.strictEqual(live.length,3);
   assert.strictEqual(live[0].text,'Buscando otra fuente.');
-  assert.strictEqual(live[1].browserSession,true);
-  assert.strictEqual(live[1].thinkingNow,true);
+  assert.strictEqual(live[1].think,'Deciding next page');
+  assert.strictEqual(live[2].browserSession,true);
+  assert.strictEqual(live[2].thinkingNow,true);
+  // When a live short update is already streaming after Think, Think stays above Usando navegador with thinkingNow=false.
+  const liveTyping=collapseBrowserTimeline([
+    {calls:[mk('1','search',{query:'x'})]},
+    {think:'Deciding next page'},
+  ],true,false);
+  assert.strictEqual(liveTyping.length,2);
+  assert.strictEqual(liveTyping[0].think,'Deciding next page');
+  assert.strictEqual(liveTyping[1].browserSession,true);
+  assert.strictEqual(liveTyping[1].thinkingNow,false);
 }
 console.log(JSON.stringify({tool_timeline:true}));

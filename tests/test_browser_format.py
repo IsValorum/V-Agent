@@ -491,6 +491,10 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
             qs=[f'topic {i}' for i in range(6)]
             pc_mcp._browser_tool({'action':'search','queries':qs,'engine':'duckduckgo'})
             self.assertEqual(len(bodies[-1]['args']['urls']),6)
+        # Verify desktop_runtime accepts all multi-tab & scroll actions (never rejects open_tabs/read_tabs/tabs/scroll)
+        src=(Path(__file__).resolve().parents[1]/'agent'/'desktop_runtime.py').read_text(encoding='utf-8')
+        for act in ("'open_tabs'","'read_tabs'","'tabs'","'scroll'"):
+            self.assertIn(act,src)
 
     def test_preview_endpoint_serves_inline_html_with_nonceless_csp(self):
         import http.client

@@ -64,6 +64,9 @@
 
 /* Integrated browser dock inside the main window. */
 :root{--browser-width:520px;}
+#chatwrap{transition:margin-inline-end calc(var(--motion-duration,620ms) * .42) cubic-bezier(.22,1,.36,1);}
+body.browser-resizing #chatwrap{transition:none!important;}
+@media(prefers-reduced-motion:reduce){#chatwrap{transition:none!important;}}
 body.browser-open #chatwrap{margin-inline-end:var(--browser-width);}
 body.browser-open.browser-overlay #chatwrap{margin-inline-end:0;}
 /* Floating over the chat: an opaque surface (the glass panel colour is translucent and the chat showed

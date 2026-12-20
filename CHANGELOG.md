@@ -4,6 +4,14 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.26
+
+- **Fixed multi-tab browser bridge (`open_tabs`, `read_tabs`, `tabs`, `scroll`):** allowed all multi-tab and scroll actions in `/api/harness/browser` and raised `/api/harness/browser/result` to 8 MiB so parallel multi-query searches and multi-tab reads work end-to-end without `Unsupported browser action` or 128 KB payload errors.
+- **Restored intermediate Think blocks & in-place browser updates:** preserved all intermediate **Pensamiento** blocks in chronological order above **Usando navegador**, and streamed short intermediate browser updates directly in place above **Usando navegador** from the first character without jumping.
+- **Fixed composer color stability & browser dock open animation:** removed the Liquid Glass generation-time background override on the composer box so it never shifts color while generating, and fixed the integrated browser dock slide-in animation on open (matching its close animation and gliding `#chatwrap` smoothly).
+- **Wired all Appearance controls across every style:** connected **Tus mensajes**, **Paneles**, **Fondo de los selectores**, **Sombra de texto**, **Desenfoque**, **Barra lateral**, **Cuadro de mensaje**, **Ajustes**, **Bordes**, **Redondez general**, **Esquinas de mensajes**, **Esquinas del cuadro**, **Interlineado** and **Espaciado** so all 24 controls respond live (including in Liquid Glass, preserving its transparent default and Terminal's `0px` geometry).
+- **Accurate GPU fit badges & fast Strata model checks:** fixed `fitVerdict` to check `m.total <= freeGpu` so large MoE and combined models that spill into RAM always show **GPU + RAM, más lento** instead of **Cabe en la GPU**, skipped HTTP polling when Strata is stopped, and parallelized the model-list fit queue (3× faster).
+
 ## 1.3.25
 
 - **GPU layers, MoE CPU offload and live GPU + RAM memory breakdown:** moved GPU layer controls into **Opciones de llama.cpp** with an `Auto (--fit)` / `Por capas` switch that reads exact layer counts directly from unloaded GGUF files, added MoE CPU offload controls, fixed partial-offload memory estimation, and synced live GPU/RAM/Total estimates in real time across the Model and Engine Options windows.

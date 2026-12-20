@@ -31,10 +31,8 @@
 /* Same reason in the soft and Art Deco styles, where the blur slider would apply to windows too. */
 :root:not([data-ui-style=glass]) :is(.fw,#drawer,#composerControls){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
 /* The composer keeps the older rule of pausing blur while a reply streams (GPU cost). */
-:root[data-ui-style=glass] #chatwrap:not([data-generating=true]) .compose-surface{-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;}
-:root[data-ui-style=glass] .compose-surface{background:var(--glass-fill-strong)!important;border:1px solid var(--glass-edge)!important;box-shadow:none;}
+:root[data-ui-style=glass] .compose-surface{-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;background:var(--glass-fill-strong)!important;border:1px solid var(--glass-edge)!important;box-shadow:none;}
 :root[data-ui-style=glass] :is(#projectBtn,#agentModeSegments){background:var(--glass-fill)!important;-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;border:1px solid var(--glass-edge)!important;}
-:root[data-ui-style=glass] #chatwrap[data-generating=true] :is(#projectBtn,#agentModeSegments){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--panel)!important;}
 :root[data-ui-style=glass] :is(.val-confirm,.tool-approval)::backdrop{background:rgb(0 0 0 / .22);backdrop-filter:blur(6px)!important;}
 
 /* ===================== Switches =====================

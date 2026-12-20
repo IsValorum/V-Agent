@@ -1182,7 +1182,7 @@ def install(a):
                         except (ValueError,IndexError):pass
                     cfg=manager.settings.get('llama',{});layers='auto' if manager.kind=='strata' else '0' if cfg.get('variant')=='cpu' else gpu_layers(load,cfg.get('gpu_layers','auto'))
                     engine_pids=_active_engine_pids();reclaimable=0
-                    loaded_name=a.current_model()[0] if manager.kind=='strata' else manager.loaded
+                    loaded_name=(a.current_model()[0] if engine_pids else None) if manager.kind=='strata' else manager.loaded
                     if loaded_name:
                         try:
                             loaded_item=model if loaded_name==model.get('id') else selected(loaded_name)
@@ -1246,7 +1246,7 @@ def install(a):
                 return
             if self.path in ('/api/harness/browser','/api/harness/browser/result','/api/harness/browser/stop'):
                 try:
-                    limit=131072 if self.path.endswith('/result') else (40 * 2**20 if self.path == '/api/harness/browser' else 65536)
+                    limit=8 * 2**20 if self.path.endswith('/result') else (40 * 2**20 if self.path == '/api/harness/browser' else 65536)
                     body=self._read_json_dict(limit,'Solicitud de navegador no válida.')
                     if self.path.endswith('/stop'):
                         stopped=browser.stop_for_user()
@@ -1257,8 +1257,8 @@ def install(a):
                         self._json(200,{'ok':ok})
                         return
                     action=str(body.get('action') or '')
-                    if action not in ('open','navigate','snapshot','text','click','fill','press','eval','upload','back','forward','reload','close','release'):
-                        raise ValueError('Acción de navegador no admitida.')
+                    if action not in ('open','navigate','open_tabs','read_tabs','tabs','snapshot','text','scroll','click','fill','press','eval','upload','back','forward','reload','close','release'):
+                        raise ValueError('Unsupported browser action.')
                     args=body.get('args') if isinstance(body.get('args'),dict) else {}
                     timeout=max(1,min(int(body.get('timeout') or 30),90))
                     try:result=browser.request(action,args,timeout)

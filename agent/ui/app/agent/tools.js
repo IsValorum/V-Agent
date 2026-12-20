@@ -696,14 +696,16 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       tab.skipHistory=false;
       try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
     }
-    let dockAnim=null;
+    let dockAnim=null,dockRaf=0;
     function dockMotionMs(base){
       const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
       const factor=Number.isFinite(raw)&&raw>0?raw/620:1;
-      return Math.max(90,Math.min(700,Math.round(base*factor)));
+      return Math.max(110,Math.min(760,Math.round(base*factor)));
     }
     function cancelDockAnim(){
+      if(dockRaf){cancelAnimationFrame(dockRaf);dockRaf=0;}
       if(dockAnim){try{dockAnim.cancel();}catch{}dockAnim=null;}
+      dock.style.opacity='';dock.style.transform='';
       delete dock.dataset.motion;
     }
     function openDock(){
@@ -711,31 +713,43 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
       const willAnimate=!reduce&&Boolean(dock.animate);
       cancelDockAnim();
-      open=true;dock.hidden=false;if(willAnimate)dock.dataset.motion='1';
+      open=true;
+      const rtl=document.documentElement.dir==='rtl';
+      const offX=rtl?'-100%':'100%';
+      if(willAnimate){
+        dock.dataset.motion='1';
+        dock.style.opacity='0.15';
+        dock.style.transform=`translate3d(${offX},0,0)`;
+      }
+      dock.hidden=false;
+      if(willAnimate)void dock.offsetWidth;
       document.body.classList.add('browser-open');document.body.classList.toggle('browser-fullscreen',fullscreen);applyWidth();syncFullscreenButton();setState(uiText(agentControlLocked?'Agente':'Visible'));
       if(!tabs.length)newTab();else activateTab(activeId||tabs[0].id);
       if(agentControlLocked)applyAgentControlUi();
       if(willAnimate){
-        const dur=dockMotionMs(260);
-        const rtl=document.documentElement.dir==='rtl';
-        const shift=rtl?'-26px':'26px';
-        const anim=dock.animate(
-          [{opacity:0,transform:`translate3d(${shift},0,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],
-          {duration:dur,easing:'cubic-bezier(.22,1,.36,1)'}
-        );
-        dockAnim=anim;
-        const done=()=>{
-          if(dockAnim!==anim)return;
-          dockAnim=null;delete dock.dataset.motion;
-          const tab=active();
-          if(open&&tab&&tab.view&&listView.hidden){
-            tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
-          }else{
-            syncBounds();
-          }
-          window.VALWindows?.arrange();
-        };
-        anim.onfinish=done;anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
+        dockRaf=requestAnimationFrame(()=>{
+          dockRaf=0;
+          if(!open)return;
+          const dur=dockMotionMs(280);
+          dock.style.opacity='';dock.style.transform='';
+          const anim=dock.animate(
+            [{opacity:0.15,transform:`translate3d(${offX},0,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],
+            {duration:dur,easing:'cubic-bezier(.22,1,.36,1)'}
+          );
+          dockAnim=anim;
+          const done=()=>{
+            if(dockAnim!==anim)return;
+            dockAnim=null;delete dock.dataset.motion;
+            const tab=active();
+            if(open&&tab&&tab.view&&listView.hidden){
+              tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
+            }else{
+              syncBounds();
+            }
+            window.VALWindows?.arrange();
+          };
+          anim.onfinish=done;anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
+        });
       }else{
         setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
       }
@@ -750,12 +764,12 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       clearInterval(pollTimer);pollTimer=0;
       window.VALWindows?.arrange();
       if(!reduce&&dock.animate){
-        const dur=dockMotionMs(200);
+        const dur=dockMotionMs(230);
         dock.dataset.motion='1';
         const rtl=document.documentElement.dir==='rtl';
-        const shift=rtl?'-26px':'26px';
+        const offX=rtl?'-100%':'100%';
         const anim=dock.animate(
-          [{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${shift},0,0)`}],
+          [{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0.15,transform:`translate3d(${offX},0,0)`}],
           {duration:dur,easing:'cubic-bezier(.32,0,.67,0)',fill:'forwards'}
         );
         dockAnim=anim;

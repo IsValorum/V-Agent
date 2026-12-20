@@ -447,7 +447,7 @@ $('#workspaceName').oninput=()=>{TH.name=$('#workspaceName').value.trim().slice(
 function setMode(mode){TH.mode=mode;applyTheme();syncThemeControls();}
 $('#themeBtn').onclick=()=>setMode(TH.mode==='night'?'day':'night');
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
-$('#resetTheme').onclick=async()=>{if(!await valConfirm({title:'Restablecer',confirm:'Restablecer',danger:true}))return;TH[TH.mode]={...DEF_THEME[TH.mode]};applyTheme();syncThemeControls();};
+$('#resetTheme').onclick=async()=>{if(!await valConfirm({title:'Restablecer',confirm:'Restablecer',danger:true}))return;TH[TH.mode]={...DEF_THEME[TH.mode]};window.VALPalette?.applyCurrentPreset?.(TH.mode);applyTheme();syncThemeControls();};
 $('#exportTheme').onclick=async()=>{
   try{await downloadToolDraft('V-Agent-tema.json',JSON.stringify({type:'strata-theme',version:2,theme:TH},null,2),'application/json');}
   catch(error){note(error?.message||String(error));}

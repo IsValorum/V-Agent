@@ -17,7 +17,7 @@ function fitVerdict(result){
   const ram=typeof h.ram_available==='number'?h.ram_available:null;
   const gib=value=>(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:1})+' GB';
   const detail=uiText('Estimación con su contexto y caché guardados')+': '+gib(m.total)+(typeof freeGpu==='number'?' · '+uiText('VRAM libre')+' '+gib(freeGpu):'')+(ram!==null?' · '+uiText('RAM libre')+' '+gib(ram):'');
-  if(typeof freeGpu==='number'&&typeof m.gpu_full_offload==='number'&&m.gpu_full_offload<=freeGpu)return {level:'gpu',label:'Cabe en la GPU',detail};
+  if(typeof freeGpu==='number'&&m.total<=freeGpu)return {level:'gpu',label:'Cabe en la GPU',detail};
   if(ram!==null&&m.total<=ram+(freeGpu||0))return {level:'mixed',label:'GPU + RAM, más lento',detail};
   if(ram!==null)return {level:'no',label:'Supera la memoria libre',detail};
   return null;
@@ -32,7 +32,7 @@ function paintModelFit(id){
 async function runFitQueue(){
   // Only while the model window is open: never at start-up or for a list nobody is looking at.
   if(fitRunning||!window.VALWindows?.isOpen('model'))return;fitRunning=true;
-  try{
+  const worker=async()=>{
     while(fitQueue.length&&window.VALWindows?.isOpen('model')){
       const {id,engine}=fitQueue.shift();
       if(engine!==activeEngine||cachedFit(engine+'|'+id)||!document.querySelector('#modelResults .model-fit[data-id="'+CSS.escape(id)+'"]'))continue;
@@ -41,6 +41,9 @@ async function runFitQueue(){
       modelFit.set(engine+'|'+id,{verdict,at:Date.now()});
       paintModelFit(id);
     }
+  };
+  try{
+    await Promise.all([worker(),worker(),worker()]);
   }finally{fitRunning=false;}
 }
 document.getElementById('composerControls')?.addEventListener('fw:open',()=>renderModelList($('#model').value));

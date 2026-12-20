@@ -9,7 +9,7 @@
   --redesign-subtle-bg:color-mix(in srgb,var(--text) 4.5%,transparent);
 }
 body,body[data-theme-mode=day]{
-  --outside-surface:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.90) * 100%),var(--bg));
+  --outside-surface:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.90) * 100%),transparent);
   --outside-text:var(--text);
   --outside-border:var(--soft-line,var(--border));
 }
@@ -116,8 +116,8 @@ body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!import
 :root:not([data-ui-style=deco]) #chat .msg.user .bubble{
   background:var(--userBg,color-mix(in srgb,var(--accent) 13%,var(--panel)))!important;
   border:1px solid color-mix(in srgb,var(--text) 9%,transparent)!important;
-  border-radius:16px 16px 4px 16px!important;
-  padding:10px 15px!important;line-height:1.62;
+  border-radius:var(--message-radius,14px) var(--message-radius,14px) min(4px,var(--message-radius,4px)) var(--message-radius,14px)!important;
+  padding:10px 15px!important;line-height:var(--message-line-height,1.62);
   box-shadow:0 2px 10px rgb(0 0 0 / .06)!important;
 }
 :root[data-ui-style=deco] #chat .msg.user .bubble{

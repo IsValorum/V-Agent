@@ -44,7 +44,7 @@
 .model-summary-action:disabled{opacity:.45;}
 
 /* Visual audit: clip decoration to content and retain clear, stable panel boundaries. */
-#floatLayer .fw{background:color-mix(in srgb,var(--panel) max(96%,calc(var(--drawer-alpha)*100%)),transparent);}
+#floatLayer .fw{background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,1)*100%),transparent);}
 #floatLayer .fw-head,#floatLayer .drawer-head,#floatLayer .controls-head,#floatLayer .dlg-head{position:relative;z-index:1;background:var(--panel);min-height:44px;}
 #toolsWindow .fw-body{padding:4px 12px 18px;scroll-padding-top:10px;}
 #toolsWindow #controls-tools{min-width:0;}
@@ -175,7 +175,7 @@ body[data-mark=on] #chatwrap[data-empty=true][data-raised=true] #chat{flex-basis
 :root[data-ui-style=soft] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--soft-line,color-mix(in srgb,var(--text) 16%,var(--panel)))!important;border-radius:var(--control-radius,10px)!important;}
 :root[data-ui-style=deco] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:var(--panel)!important;color:var(--text)!important;border-radius:var(--panel-radius,8px)!important;border:1.5px solid color-mix(in srgb,var(--accent) 52%,var(--double-line))!important;}
 :root[data-amoled=true] :is(#agentModeTooltip,#helpCard,.metrics-detail){background:#000!important;color:var(--text)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
-#projectBtn,#agentModeSegments,.welcome h2{text-shadow:var(--readability-shadow,none);}
+#projectBtn,#agentModeSegments,.welcome h2,#chat .msg .bubble{text-shadow:var(--readability-shadow,none);}
 #readabilitySettings{margin-block:10px;}.app-icon-setting{margin-block:12px;font-size:11px;}.app-icon-setting select{max-width:55%;}
 
 

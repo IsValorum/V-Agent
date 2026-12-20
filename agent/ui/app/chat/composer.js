@@ -552,9 +552,19 @@ async function generateResponse(replaceIndex=null) {
     const layout=thinkingLayout(finalText,toolTrace,finalReasoning);
     const rawTimeline=layout.segments?layout.timeline:toolTrace.length?[{calls:toolTrace}]:[];
     const tail=layout.tail;
-    const timeline=typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,!streamComplete&&!tail.trim()):rawTimeline;
-    const topReasoning=layout.top;
     const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
+    const tailTrim=tail.trim();
+    const lastTraceCall=toolTrace.at(-1);
+    const activeBrowserPending=!streamComplete&&Boolean(lastTraceCall&&typeof isBrowserTraceCall==='function'&&isBrowserTraceCall(lastTraceCall)&&!(['close','release'].includes(String(lastTraceCall.args?.action||'').toLowerCase())&&lastTraceCall.status==='completed'));
+    const liveBrowserTail=activeBrowserPending&&Boolean(tailTrim)&&tailTrim.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s/.test(tailTrim);
+    const keepBrowserTrailing=activeBrowserPending&&(!tailTrim||liveBrowserTail);
+    const timeline=typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
+    let renderTail=tail;
+    if(liveBrowserTail){
+      const bIdx=timeline.findLastIndex(seg=>seg.browserSession);
+      if(bIdx>=0){timeline.splice(bIdx,0,{text:tail,_liveTail:true});renderTail='';}
+    }
+    const topReasoning=layout.top;
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
     // showed when it retries or strips raw call markers). Groups are only redrawn when their calls changed.
     {
@@ -581,13 +591,14 @@ async function generateResponse(replaceIndex=null) {
           view._kind=kind;bubble.before(view);traceViews[index]=view;
         }else if(kind==='calls'&&(callsChanged||Boolean(bMeta?.thinkingNow)!==Boolean(view._browserMeta?.thinkingNow)||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);
         if(kind==='text'){
-          const liveText=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
-          const shownText=liveText?revealed('text-'+index,segment.text):segment.text;
+          const liveText=!streamComplete&&(segment._liveTail||(index===timeline.length-1&&!renderTail.trim()&&!toolsRunning));
+          const shownText=liveText?revealed(segment._liveTail?'tail':'text-'+index,segment.text):segment.text;
           if(view._text!==shownText){view._text=shownText;renderRich(view,shownText.trim(),{streaming:!streamComplete});}
         }
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
-          const live=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
+          const isLatestThink=index===timeline.length-1||(index===timeline.length-2&&timeline[timeline.length-1]?.browserSession);
+          const live=!streamComplete&&isLatestThink&&!tailTrim&&!toolsRunning;
           const streaming=String(live);if(view.dataset.streaming!==streaming)view.dataset.streaming=streaming;
           const label=view.querySelector('summary');if(label){const text=uiText(live?'Pensando…':'Pensamiento');if(label.textContent!==text)label.textContent=text;}
           if(view.open||streamComplete){
@@ -618,10 +629,10 @@ async function generateResponse(replaceIndex=null) {
         if(activelyThinking&&think.open)followThinkBody(thinkBody);
       }
     }
-    if(tail.trim()){
+    if(renderTail.trim()){
       bubble.hidden=false;
       bubble.classList.remove('stream-status');
-      const shown=revealed('tail',tail);
+      const shown=revealed('tail',renderTail);
       if(shown!==paintedBubble){renderRich(bubble,shown,{streaming:!streamComplete});paintedBubble=shown;}
     }else if(hasReasoning||hasTools||streamComplete){
       // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.

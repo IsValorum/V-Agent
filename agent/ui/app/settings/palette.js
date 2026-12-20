@@ -20,16 +20,16 @@ window.VALPalette=(()=>{
     ivory:{name:'Oscuro',surface:'light',night:['#d8dce2','#111214','#1c1e21','#eff1f4','#111214','#2c2f35'],day:['#2b3036','#f5f6f8','#ffffff','#1f2328','#eceef2','#e2e5eb']}
   };
   const keys=Object.keys(palettes),defaults={style:'none',intensity:0,color:'#daaa69',palette:'gold',logo:'gold',motif:'corners',amoled:false,logoSize:216,appIcon:'follow',showGreeting:true,uiStyle:'liquid',buttonStyle:'tint',version:2};
-  let current={...defaults},queue=Promise.resolve(),bootIconAtStart=null,restartDialogOpen=false;
+  let current={...defaults},queue=Promise.resolve(),bootIconAtStart=null,restartDialogOpen=false,migratedLiquidAlpha=false;
   function effectiveIcon(d){return d.appIcon==='follow'?d.logo:d.appIcon;}
   // Each interface style is a real starting point: it sets the appearance controls (transparency, blur, borders,
   // shadow, corners) for day and night, which the user can then fine-tune. Before, the style changed almost
   // nothing because those controls kept their values and overrode it.
   const STYLE_PRESETS={
-    liquid:{blur:12,alpha:40,composerAlpha:40,drawerAlpha:60,radius:20,border:18,messageRadius:14,composerRadius:22},
-    soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:0,messageRadius:12,composerRadius:16},
-    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:14,border:28,messageRadius:16,composerRadius:18},
-    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,radius:0,border:22,messageRadius:0,composerRadius:0,font:'mono',lineHeight:160}};
+    liquid:{blur:10,alpha:4,composerAlpha:4,drawerAlpha:5,outsideOpacity:12,radius:20,border:16,messageRadius:14,composerRadius:22},
+    soft:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,outsideOpacity:82,radius:14,border:0,messageRadius:12,composerRadius:16},
+    deco:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,outsideOpacity:85,radius:14,border:28,messageRadius:16,composerRadius:18},
+    cli:{blur:0,alpha:100,composerAlpha:100,drawerAlpha:100,outsideOpacity:100,radius:0,border:22,messageRadius:0,composerRadius:0,font:'mono',lineHeight:160}};
   const CLI_TONES={
     night:{accent:'#8b8cf8',bg:'#000000',panel:'#090a0f',text:'#e6e8f0',codeBg:'#0c0e16',userBg:'#0b0c12',g1:'#8b8cf8',g2:'#1a1b2e',g3:'#000000',gradient:'none',strength:0},
     day:{accent:'#5b5ce6',bg:'#fafafa',panel:'#ffffff',text:'#181a24',codeBg:'#f0f1f6',userBg:'#f3f4fa',g1:'#5b5ce6',g2:'#e5e7f5',g3:'#fafafa',gradient:'none',strength:0}};
@@ -97,7 +97,30 @@ window.VALPalette=(()=>{
     }finally{restartDialogOpen=false;}
   }
   function apply(value){
-    current=normalize(value);const d=current,root=document.documentElement,base=TH[TH.mode];const amoled=d.amoled&&TH.mode==='night';
+    current=normalize(value);const d=current,root=document.documentElement;
+    // Migrate untouched legacy Liquid Glass preset values (where sliders were clamped to 40/40/60 and ignored)
+    // once so existing Liquid Glass users keep their crystal-clear transparency while every slider now works 0..100%.
+    if(!migratedLiquidAlpha&&d.uiStyle==='liquid'&&typeof TH==='object'){
+      migratedLiquidAlpha=true;
+      let alreadyDone=false;
+      try{alreadyDone=localStorage.getItem('valLiquidControlsV1')==='1';}catch{}
+      if(!alreadyDone){
+        let changed=false;
+        for(const mode of ['night','day']){
+          const p=TH[mode];
+          const oldPreset=p&&p.alpha===40&&p.composerAlpha===40&&p.drawerAlpha===60;
+          const oldOpaqueDefault=p&&p.alpha===100&&p.composerAlpha===100&&p.drawerAlpha===100&&p.blur===0;
+          if(oldPreset||oldOpaqueDefault){
+            p.alpha=4;p.composerAlpha=4;p.drawerAlpha=5;p.blur=10;
+            if(p.outsideOpacity===70||p.outsideOpacity===82)p.outsideOpacity=12;
+            changed=true;
+          }
+        }
+        try{localStorage.setItem('valLiquidControlsV1','1');}catch{}
+        if(changed&&typeof applyTheme==='function'){applyTheme(false);if(typeof syncThemeControls==='function')syncThemeControls();return;}
+      }
+    }
+    const base=TH[TH.mode];const amoled=d.amoled&&TH.mode==='night';
     if(bootIconAtStart===null)bootIconAtStart={logo:d.logo,icon:effectiveIcon(d)};
     const surface=palettes[d.logo]?.surface||'dark';
     root.dataset.amoled=String(amoled);root.dataset.brandLogo=d.logo;root.dataset.bootSurface=surface;root.dataset.greeting=d.showGreeting?'on':'off';root.dataset.uiStyle=d.uiStyle;root.dataset.buttonStyle=d.buttonStyle;try{localStorage.setItem('valUiStyle',d.uiStyle+' '+d.buttonStyle);}catch{}
@@ -173,5 +196,11 @@ window.VALPalette=(()=>{
     }
     window.VALI18n?.observe(section);apply(uiPreferences.decoration||{});
   }
-  return {setup,apply,choose,resetPalette,normalize,tone,palettes,refreshTheme:()=>apply(current),resetBootBaseline:()=>{bootIconAtStart=null;}};
+  function applyCurrentPreset(mode){
+    const preset=STYLE_PRESETS[current.uiStyle];if(!preset||typeof TH!=='object'||!TH[mode])return;
+    Object.assign(TH[mode],preset);
+    if(current.uiStyle==='cli')Object.assign(TH[mode],CLI_TONES[mode]);
+    else if(palettes[current.palette])Object.assign(TH[mode],tone(current.palette,mode));
+  }
+  return {setup,apply,choose,resetPalette,normalize,tone,palettes,applyCurrentPreset,refreshTheme:()=>apply(current),resetBootBaseline:()=>{bootIconAtStart=null;}};
 })();

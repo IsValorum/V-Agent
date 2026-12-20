@@ -35,43 +35,43 @@
   -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);
 }
 
-/* Liquid Glass: crystal-clear near-transparent glass with real backdrop blur and clean hairline edges
-   (zero artificial white gradient fog, zero heavy tint). */
+/* Liquid Glass: crystal-clear near-transparent glass by default (4-5% fill, 10px blur, clean hairline edge),
+   while honoring every Appearance slider (blur, alpha, composerAlpha, drawerAlpha, border, radius, outsideOpacity, panel). */
 :root[data-ui-style=liquid]{
-  --glass-fill:rgba(255,255,255,.015);
-  --glass-fill-strong:rgba(255,255,255,.025);
-  --liquid-window:rgba(16,19,26,.04);
-  --glass-filter:blur(10px) saturate(165%);
-  --glass-edge:rgba(255,255,255,.16);
+  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.04) * 100%),transparent);
+  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(3%,var(--drawer-alpha,.05) * 65%)),transparent);
+  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.05) * 100%),transparent);
+  --glass-filter:blur(var(--blur,10px)) saturate(165%);
+  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,16%),transparent);
   --liquid-rim:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(255,255,255,.05);
   --liquid-sheen:none;
-  --liquid-pill:rgba(255,255,255,.04);
+  --liquid-pill:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.12) * 100%),transparent);
   --liquid-pill-active:rgba(255,255,255,.12);
   --liquid-well:rgba(255,255,255,.03);
-  --liquid-well-edge:rgba(255,255,255,.13);
+  --liquid-well-edge:color-mix(in srgb,var(--text) calc(var(--border-strength,16%) * .82),transparent);
 }
 :root[data-ui-style=liquid] body[data-theme-mode=day]{
-  --glass-fill:rgba(255,255,255,.04);
-  --glass-fill-strong:rgba(255,255,255,.06);
-  --liquid-window:rgba(255,255,255,.05);
-  --glass-filter:blur(10px) saturate(165%);
-  --glass-edge:rgba(15,23,42,.13);
+  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.04) * 100%),transparent);
+  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(5%,var(--drawer-alpha,.05) * 70%)),transparent);
+  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.05) * 100%),transparent);
+  --glass-filter:blur(var(--blur,10px)) saturate(165%);
+  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,13%),transparent);
   --liquid-rim:inset 0 1px 0 rgba(255,255,255,.72),inset 0 -1px 0 rgba(15,23,42,.06);
   --liquid-sheen:none;
-  --liquid-pill:rgba(255,255,255,.10);
+  --liquid-pill:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.12) * 100%),transparent);
   --liquid-pill-active:rgba(255,255,255,.38);
   --liquid-well:rgba(255,255,255,.09);
-  --liquid-well-edge:rgba(15,23,42,.12);
+  --liquid-well-edge:color-mix(in srgb,var(--text) calc(var(--border-strength,13%) * .85),transparent);
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
   border:1px solid var(--glass-edge)!important;
 }
 :root[data-ui-style=liquid] .compose-surface{
   border:1px solid var(--glass-edge)!important;
-  outline:1px solid color-mix(in srgb,var(--text) 20%,transparent)!important;
+  outline:1px solid color-mix(in srgb,var(--text) calc(var(--border-strength,16%) + 4%),transparent)!important;
   outline-offset:5px!important;
-  border-radius:clamp(18px,var(--composer-radius,22px),32px)!important;
-  background:var(--glass-fill)!important;
+  border-radius:clamp(2px,var(--composer-radius,22px),40px)!important;
+  background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.04) * 100%),transparent)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
 }
@@ -79,7 +79,7 @@
   background:var(--liquid-window)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
-  border-radius:18px!important;
+  border-radius:clamp(2px,var(--radius,18px),24px)!important;
 }
 /* Notification cards keep the opaque base fill so the column stays visually uniform. */
 :root[data-ui-style=glass] :is(#updateStack .update-card,.update-more-row),
@@ -99,7 +99,7 @@
   background:var(--liquid-window)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
-  border-radius:clamp(18px,var(--radius,22px),28px)!important;
+  border-radius:max(2px,var(--radius,20px))!important;
 }
 :root[data-ui-style=liquid] :is(#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,.val-sheet){
   background:color-mix(in srgb,var(--panel) 74%,transparent)!important;
@@ -132,7 +132,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
 :root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar){
   background:var(--glass-fill-strong)!important;
   border-color:var(--liquid-well-edge)!important;
-  border-radius:16px!important;
+  border-radius:clamp(2px,calc(var(--radius,20px) * .8),22px)!important;
   box-shadow:none!important;
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,dialog) :is(select:not(.model-native-hidden),input[type=text],input[type=search],input[type=number],input[type=url],input[type=password],textarea){
@@ -148,10 +148,9 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
 }
-:root[data-ui-style=liquid] #chatwrap[data-generating="true"] :is(.compose-surface,#projectBtn,#agentModeSegments,.topbar .icon-btn:not(.agent-active)){
+:root[data-ui-style=liquid] #chatwrap[data-generating="true"] .topbar .icon-btn:not(.agent-active){
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
-  background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
 }
 /* While generating or dragging/resizing floating windows in Liquid Glass, pause full-panel live
    backdrop blur so scrolling menus, settings, models, tools and chat stays locked at native display Hz
@@ -637,6 +636,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   .browser-tab,.browser-tab-close,.browser-brand-badge,.browser-start-tools button,.browser-card-icon,.browser-agent-toggle,.browser-agent-toggle input,.browser-agent-toggle input::after,.browser-recent-item,.browser-list-item,#browserUrl,#browserGo,#browserAgentClose,#browserAgentStop,
   .model-option,.hub-item,.file-chip,.chip,.tool-approval-card,.tool-approval-icon,.tool-approval-target,.tool-approval-preview,.tool-approval-raw pre,
   .drawer-head,.controls-head,.fw-head,.dlg-head,.fw-resize::before,.telemetry-track,.telemetry-track>span,.context-usage-bar,.context-usage-bar>span,
+  #chat .msg.user .bubble,#chat .msg.assistant,
   #updateStack .update-card,.update-more-row,#appUpdateNotice,#toast,.tour-card
 ){
   border-radius:0!important;

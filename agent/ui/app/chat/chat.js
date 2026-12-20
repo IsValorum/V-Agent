@@ -959,7 +959,7 @@ function renderToolTimeline(row,text,trace,reasoning){
   }
   return layout.tail;
 }
-function collapseBrowserTimeline(timeline,liveStreaming=false){
+function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail=keepTrailingAbove){
   if(!Array.isArray(timeline)||!timeline.length)return timeline||[];
   const out=[];
   let i=0;
@@ -967,7 +967,7 @@ function collapseBrowserTimeline(timeline,liveStreaming=false){
     const seg=timeline[i];
     if(seg.calls&&seg.calls.length&&seg.calls.every(isBrowserTraceCall)){
       const merged={browserSession:true,calls:[...seg.calls],thinkingNow:false};
-      const updates=[];
+      const interleaved=[];
       let j=i+1;
       while(j<timeline.length){
         const next=timeline[j];
@@ -976,32 +976,30 @@ function collapseBrowserTimeline(timeline,liveStreaming=false){
           j+=1;
           continue;
         }
-        // Keep intermediate text updates visible ABOVE the unified browser status so
-        // "Usando navegador" always stays pinned at the bottom of the browser work.
+        // Keep ALL intermediate thinking blocks and text updates in chronological order ABOVE
+        // the unified browser status so neither Think blocks disappear nor "Usando navegador"
+        // gets buried above intermediate updates.
         if(next.think!==undefined||next.text!==undefined){
           let look=j+1;
           while(look<timeline.length&&(timeline[look].think!==undefined||timeline[look].text!==undefined))look+=1;
           const followedByBrowser=look<timeline.length&&timeline[look].calls&&timeline[look].calls.length&&timeline[look].calls.every(isBrowserTraceCall);
-          const liveThinkingAtEnd=liveStreaming&&look===timeline.length&&timeline[timeline.length-1].think!==undefined;
-          if(followedByBrowser){
+          const trailingAtEnd=keepTrailingAbove&&look===timeline.length;
+          if(followedByBrowser||trailingAtEnd){
             for(let k=j;k<look;k+=1){
-              if(timeline[k].text&&timeline[k].text.trim())updates.push({text:timeline[k].text});
+              const item=timeline[k];
+              if(item.think!==undefined&&item.think.trim())interleaved.push(item);
+              else if(item.text!==undefined&&item.text.trim())interleaved.push(item);
             }
-            j=look;
-            continue;
-          }
-          if(liveThinkingAtEnd){
-            for(let k=j;k<look;k+=1){
-              if(timeline[k].text&&timeline[k].text.trim())updates.push({text:timeline[k].text});
+            if(trailingAtEnd&&thinkingAtTail&&timeline[timeline.length-1].think!==undefined){
+              merged.thinkingNow=true;
             }
-            merged.thinkingNow=true;
             j=look;
             continue;
           }
         }
         break;
       }
-      for(const u of updates)out.push(u);
+      for(const item of interleaved)out.push(item);
       out.push(merged);
       i=j;
       continue;

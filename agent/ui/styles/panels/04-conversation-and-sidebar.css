@@ -103,7 +103,7 @@
 #chatwrap{background:var(--bg)!important;background-image:none!important;}
 #chatwrap .topbar{background:var(--bg)!important;border-bottom:3px double var(--double-line)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
 #chat{contain:layout paint;overflow-x:clip;padding-top:20px;will-change:scroll-position;}
-#chat .msg{margin:0 0 22px;gap:6px;contain:layout style;}
+#chat .msg{margin:0 0 var(--message-gap,22px);gap:6px;contain:layout style;}
 #chat .msg::before{display:none!important;}
 #chat .msg.assistant>[hidden],#chat .msg.assistant>.bubble:empty{display:none!important;}
 #chat .msg.assistant>.bubble.stream-status{font-size:12px;line-height:1.5;color:var(--muted);padding:2px 0;}
@@ -121,9 +121,9 @@
 #attachments .chip.has-thumb{display:inline-flex;align-items:center;gap:6px;padding-inline-start:4px;}
 #attachments .chip-thumb{width:20px;height:20px;object-fit:cover;border-radius:4px;border:1px solid var(--border);}
 :root[data-solid-responses="true"] #chat .msg.assistant{padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
-:root[data-solid-responses="true"] #chat .msg.assistant>.bubble{width:100%;padding:0;font-size:var(--chat-font);line-height:1.72;}
+:root[data-solid-responses="true"] #chat .msg.assistant>.bubble{width:100%;padding:0;font-size:var(--chat-font);line-height:var(--message-line-height,1.72);}
 #chat .msg.user{align-items:flex-end;}
-#chat .msg.user .bubble{max-width:min(85%,720px);padding:9px 13px!important;border:0!important;border-radius:12px!important;background:color-mix(in srgb,var(--text) 5%,var(--panel))!important;box-shadow:none!important;line-height:1.65;}
+#chat .msg.user .bubble{max-width:min(85%,720px);padding:9px 13px!important;border:0!important;border-radius:var(--message-radius,12px)!important;background:var(--userBg,color-mix(in srgb,var(--text) 5%,var(--panel)))!important;box-shadow:none!important;line-height:var(--message-line-height,1.65);}
 #chat .think{width:100%;font-size:12px;color:var(--muted);margin:0;}
 #chat .think summary{display:inline-flex;align-items:center;gap:6px;padding:2px 0;font-size:11px;color:var(--muted);list-style:none;cursor:pointer;user-select:none;}
 #chat .think summary::-webkit-details-marker{display:none;}
