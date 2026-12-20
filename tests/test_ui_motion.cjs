@@ -117,7 +117,7 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
   assert.match(startupSrc, /visualVersion===?3|visualVersion:3/, 'theme visualVersion bumped for 960px upgrade');
   const presetsCss = fs.readFileSync(path.join(__dirname, '../agent/ui/styles/panels/14-style-presets.css'), 'utf8');
   assert.match(presetsCss, /#chatwrap\[data-empty="false"\]\[data-strip-docked="left"\]\s*#chat\{\s*padding-inline:max\(24px,calc\(\(100% - var\(--chat-width\)\) \/ 2\)\);/, 'active chat messages remain symmetrically centered');
-  assert.match(presetsCss, /--composer-pad:max\(var\(--strip-lane\),calc\(\(100% - var\(--chat-width\)\) \/ 2\)\);[\s\S]*#composerBox\{\s*padding-inline:var\(--composer-pad\);/, 'composer uses symmetric padding so the box stays centered');
+  assert.match(presetsCss, /--composer-pad:max\(var\(--strip-lane\),calc\(\(100% - var\(--composer-width,960px\)\) \/ 2\)\);[\s\S]*#composerBox\{\s*padding-inline:var\(--composer-pad\);/, 'composer uses symmetric padding so the box stays centered');
   assert.match(presetsCss, /grid-template-columns:minmax\(0,1fr\);/, 'agent mode segments stack in a vertical column along the composer');
   assert.match(presetsCss, /--strip-width:\s*78px;/, 'compact left strip width hugs the composer cleanly');
   const fadeCss = fs.readFileSync(path.join(__dirname, '../agent/ui/styles/panels/05-sheets-and-tool-windows.css'), 'utf8');

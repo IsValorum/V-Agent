@@ -45,7 +45,8 @@ const unified=read('agent/ui/styles/panels/10-unified-redesign.css');
 assert.match(unified,/#chatwrap \.topbar \.icon-btn:not\(\.agent-active\)\{/,'the generic top-bar icon style skips the active browser button');
 assert.match(unified,/#chatwrap \.topbar \.icon-btn:hover:not\(:disabled\):not\(\.agent-active\)\{/,'the grey hover fill skips the active browser button');
 assert.match(presets,/:root :is\(\.top-actions \.icon-btn:not\(\.agent-active\),#newTempChat\):is\(:hover,:focus-visible\)/,'theme top-bar hover does not tint the active browser button');
-assert.match(presets,/:root\[data-ui-style=liquid\] :is\(#projectBtn,#agentModeSegments,\.topbar \.icon-btn:not\(\.agent-active\)\)/,'Liquid pills skip the active browser button');
+assert.match(presets,/:root\[data-ui-style=liquid\] \.topbar \.icon-btn:not\(\.agent-active\)/,'Liquid pills skip the active browser button');
+assert.match(presets,/:root\[data-ui-style=liquid\]:not\(\[data-composer-glass=off\]\) :is\(#projectBtn,#agentModeSegments\)/,'Liquid pills style project and agent mode controls when composer glass is enabled');
 const browserCss=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
 assert.match(browserCss,/#openBrowser\.agent-active\{color:#22c55e!important;border-color:#22c55e!important;background:color-mix\(in srgb,#22c55e 16%,var\(--panel\)\)!important;/,'the active browser button stays green');
 
