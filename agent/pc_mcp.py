@@ -37,7 +37,7 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from file_versions import VERSIONS
 from access_policy import AccessDenied, AccessPolicy, unsafe_tree_entries, workspace_signature
-from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url
+from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url, extract_clean_html as _extract_clean_html
 
 POLICY = AccessPolicy()
 
@@ -1167,6 +1167,15 @@ _SNAPSHOT_NOISE_LABELS = frozenset({
     'buscar con una imagen', 'search by image', 'google lens', 'microsoft rewards',
     'me gusta', 'no me gusta', 'positive feedback', 'negative feedback',
     'descartar promoción', 'duck.ai', 'search assist', 'modo de ia', 'ai mode',
+    'acerca de este resultado', 'about this result', 'acceder', 'compartir', 'share',
+    'configuración', 'settings', 'búsqueda por imagen', 'búsqueda por imágenes',
+    'borrar', 'clear', 'ir a google', 'enviar comentarios', 'send feedback', 'ver todos',
+    'traducir esta página', 'translate this page', 'ver original',
+    'preguntas relacionadas', 'búsquedas relacionadas', 'related searches',
+    'explorar más', 'explore more', 'ver todo', 'see all', 'recompensas', 'rewards',
+    'copilot', 'buscar con copilot', 'asistente de búsqueda', 'assist',
+    'cualquier momento', 'any time', 'todas las regiones', 'all regions',
+    'búsqueda segura', 'safesearch', 'safe search', 'guardar', 'save', 'copiar vínculo',
 })
 
 
@@ -1176,6 +1185,8 @@ def _is_browser_captcha(url, text):
     if '/sorry/' in low_url or '/cdn-cgi/challenge-platform' in low_url:
         return True
     if ('unusual traffic' in low_txt or 'tráfico inusual' in low_txt) and ('recaptcha' in low_txt or 'robot' in low_txt):
+        return True
+    if 'bots use duckduckgo' in low_txt or 'confirm this search was made by a human' in low_txt:
         return True
     return False
 
@@ -1197,7 +1208,21 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
     tab_index = result.get('tab_index')
     if isinstance(tab_count, int) and tab_count > 1 and isinstance(tab_index, int):
         lines.append(f'tab: {tab_index + 1}/{tab_count}')
-    text = _clean_page_text(str(result.get('text') or ''), page_url=url)
+    raw_text = str(result.get('text') or '')
+    raw_html = result.get('html')
+    prefix_notes = []
+    if raw_text.startswith(('Browser dialogs (auto-handled):', '[Active dialog]')):
+        parts_p = raw_text.split('\n\n', 1)
+        prefix_notes.append(parts_p[0])
+        raw_text_body = parts_p[1] if len(parts_p) > 1 else ''
+    else:
+        raw_text_body = raw_text
+    if isinstance(raw_html, str) and raw_html.strip():
+        text = _extract_clean_html(raw_html, page_url=url, fallback_text=raw_text_body, title=title)
+    else:
+        text = _clean_page_text(raw_text_body, page_url=url)
+    if prefix_notes:
+        text = '\n\n'.join(prefix_notes + ([text] if text else []))
     captcha_blocked = _is_browser_captcha(raw_url, text)
     if captcha_blocked:
         lines.append('')
@@ -1219,10 +1244,15 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
             has_search_redirect = True
         label = str(item.get('text') or item.get('name') or item.get('type') or item.get('tag') or '').strip()
         label_low = label.lower()
-        if label_low in _SNAPSHOT_NOISE_LABELS and item.get('tag') not in ('input', 'textarea', 'select'):
+        if item.get('tag') not in ('input', 'textarea', 'select') and (
+                label_low in _SNAPSHOT_NOISE_LABELS
+                or label_low.startswith(('ver original', 'see original', 'view original',
+                                         'traducir esta página', 'translate this page',
+                                         'acerca de este resultado', 'about this result',
+                                         'ver resultados solo de ', 'only show results from '))):
             continue
         href = _clean_snapshot_href(raw_href)
-        is_redirect_stub = href.endswith(('/ck/a', '/goto', '/url'))
+        is_redirect_stub = href.rstrip('/').endswith(('/ck/a', '/goto', '/url')) or '/ck/a' in href
         if href and not is_redirect_stub and item.get('tag') == 'a':
             href_key = href.split('#')[0]
             if href_key in seen_hrefs:
@@ -1232,7 +1262,7 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
         itype = str(item.get('type') or '').strip()
         if itype and itype.lower() != label_low and not (item.get('tag') == 'button' and itype.lower() == 'button'):
             extra.append(itype[:20])
-        if href:
+        if href and not is_redirect_stub:
             extra.append(href[:220])
         if item.get('disabled'):
             extra.append('disabled')

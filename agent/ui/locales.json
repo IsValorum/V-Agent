@@ -2549,6 +2549,21 @@
     "vi": "Điều chỉnh kích thước toàn bộ giao diện trên màn hình lớn hoặc nhỏ (Ctrl + + / − / 0).",
     "zh": "根据大屏或小屏显示器调整整个界面的大小（Ctrl + + / − / 0）。"
   },
+  "Ajustar": {
+    "ar": "احتواء",
+    "de": "Anpassen",
+    "en": "Fit",
+    "fr": "Ajuster",
+    "hi": "फ़िट करें",
+    "id": "Sesuaikan",
+    "ja": "ページに合わせる",
+    "ko": "맞춤",
+    "pt": "Ajustar",
+    "th": "พอดี",
+    "tr": "Sığdır",
+    "vi": "Vừa khung",
+    "zh": "适应"
+  },
   "Ajustar ancho de la barra lateral": {
     "ar": "تغيير حجم الشريط الجانبي",
     "de": "Seitenleiste anpassen",
@@ -2578,6 +2593,21 @@
     "tr": "Satır kaydır",
     "vi": "Ngắt dòng tự động",
     "zh": "自动换行"
+  },
+  "Ajuste": {
+    "ar": "الملاءمة",
+    "de": "Anpassung",
+    "en": "Fit",
+    "fr": "Ajustement",
+    "hi": "फ़िट",
+    "id": "Penyesuaian",
+    "ja": "表示方法",
+    "ko": "맞춤 방식",
+    "pt": "Ajuste",
+    "th": "การจัดวาง",
+    "tr": "Sığdırma",
+    "vi": "Kiểu hiển thị",
+    "zh": "填充方式"
   },
   "Ajuste desconocido.": {
     "ar": "إعداد غير معروف.",
@@ -2879,6 +2909,21 @@
     "vi": "Độ rộng khung trò chuyện",
     "zh": "聊天宽度"
   },
+  "Ancho del cuadro de mensaje": {
+    "ar": "عرض مربع الرسالة",
+    "de": "Breite des Eingabefelds",
+    "en": "Message box width",
+    "fr": "Largeur de la zone de message",
+    "hi": "संदेश बॉक्स की चौड़ाई",
+    "id": "Lebar kotak pesan",
+    "ja": "メッセージ欄の幅",
+    "ko": "메시지 입력창 너비",
+    "pt": "Largura da caixa de mensagem",
+    "th": "ความกว้างกล่องข้อความ",
+    "tr": "Mesaj kutusu genişliği",
+    "vi": "Độ rộng ô nhập tin nhắn",
+    "zh": "消息框宽度"
+  },
   "Ancho lateral": {
     "ar": "عرض الشريط الجانبي",
     "de": "Breite der Seitenleiste",
@@ -2893,6 +2938,36 @@
     "tr": "Kenar çubuğu genişliği",
     "vi": "Độ rộng thanh bên",
     "zh": "侧边栏宽度"
+  },
+  "Anchura máxima de la caja donde escribes, independiente del ancho del chat.": {
+    "ar": "الحد الأقصى لعرض مربع الكتابة، بشكل مستقل عن عرض المحادثة.",
+    "de": "Maximale Breite des Eingabefelds, unabhängig von der Chatbreite.",
+    "en": "Maximum width of the message box, independent of chat width.",
+    "fr": "Largeur maximale de la zone de saisie, indépendante de la largeur du chat.",
+    "hi": "संदेश लिखने वाले बॉक्स की अधिकतम चौड़ाई, चैट की चौड़ाई से स्वतंत्र।",
+    "id": "Lebar maksimum kotak pengetikan, terpisah dari lebar chat.",
+    "ja": "メッセージ入力欄の最大幅（チャットの幅とは独立）。",
+    "ko": "채팅 너비와 별개로 설정하는 메시지 입력창의 최대 너비입니다.",
+    "pt": "Largura máxima da caixa onde você escreve, independente da largura do chat.",
+    "th": "ความกว้างสูงสุดของกล่องพิมพ์ข้อความ แยกจากความกว้างแชต",
+    "tr": "Sohbet genişliğinden bağımsız olarak yazma kutusunun maksimum genişliği.",
+    "vi": "Độ rộng tối đa của ô nhập tin nhắn, độc lập với độ rộng khung chat.",
+    "zh": "输入框的最大宽度，独立于聊天宽度。"
+  },
+  "Anchura máxima de los mensajes del chat.": {
+    "ar": "الحد الأقصى لعرض رسائل المحادثة.",
+    "de": "Maximale Breite der Chatnachrichten.",
+    "en": "Maximum width of chat messages.",
+    "fr": "Largeur maximale des messages du chat.",
+    "hi": "चैट संदेशों की अधिकतम चौड़ाई।",
+    "id": "Lebar maksimum pesan chat.",
+    "ja": "チャットメッセージの最大幅。",
+    "ko": "채팅 메시지의 최대 너비입니다.",
+    "pt": "Largura máxima das mensagens do chat.",
+    "th": "ความกว้างสูงสุดของข้อความแชต",
+    "tr": "Sohbet mesajlarının maksimum genişliği.",
+    "vi": "Độ rộng tối đa của tin nhắn trò chuyện.",
+    "zh": "聊天消息的最大宽度。"
   },
   "Anchura máxima de los mensajes y del cuadro de escritura.": {
     "ar": "العرض الأقصى للرسائل ومربع الرسالة.",
@@ -3988,6 +4063,21 @@
     "tr": "Otomatik (önerilen)",
     "vi": "Tự động (khuyên dùng)",
     "zh": "自动（推荐）"
+  },
+  "Automático (tema)": {
+    "ar": "تلقائي (السمة)",
+    "de": "Automatisch (Design)",
+    "en": "Auto (theme)",
+    "fr": "Automatique (thème)",
+    "hi": "स्वचालित (थीम)",
+    "id": "Otomatis (tema)",
+    "ja": "自動（テーマ）",
+    "ko": "자동 (테마)",
+    "pt": "Automático (tema)",
+    "th": "อัตโนมัติ (ธีม)",
+    "tr": "Otomatik (tema)",
+    "vi": "Tự động (giao diện)",
+    "zh": "自动（随主题）"
   },
   "Automático en carpeta": {
     "ar": "التشغيل في مجلد المشروع",
@@ -5278,6 +5368,21 @@
     "tr": "Düğme",
     "vi": "Nút",
     "zh": "按钮"
+  },
+  "Brillo": {
+    "ar": "السطوع",
+    "de": "Helligkeit",
+    "en": "Brightness",
+    "fr": "Luminosité",
+    "hi": "चमक",
+    "id": "Kecerahan",
+    "ja": "明るさ",
+    "ko": "밝기",
+    "pt": "Brilho",
+    "th": "ความสว่าง",
+    "tr": "Parlaklık",
+    "vi": "Độ sáng",
+    "zh": "亮度"
   },
   "Bruma": {
     "ar": "ضباب",
@@ -7633,6 +7738,36 @@
     "tr": "VRAM’de tutulan dikkat önbelleği hücreleri, geri kalanı RAM’den aktarılır (0 = tümü VRAM’de).",
     "vi": "Số ô cache chú ý giữ trong VRAM, phần còn lại truyền từ RAM (0 = tất cả trong VRAM).",
     "zh": "保留在显存中的注意力缓存单元数，其余从内存流式读取（0 = 全部在显存）。"
+  },
+  "Centrar": {
+    "ar": "توسيط",
+    "de": "Zentriert",
+    "en": "Center",
+    "fr": "Centrer",
+    "hi": "केंद्र",
+    "id": "Tengah",
+    "ja": "中央に表示",
+    "ko": "가운데",
+    "pt": "Centralizar",
+    "th": "กึ่งกลาง",
+    "tr": "Ortala",
+    "vi": "Căn giữa",
+    "zh": "居中"
+  },
+  "Centrar imagen": {
+    "ar": "توسيط الصورة",
+    "de": "Bild zentrieren",
+    "en": "Center image",
+    "fr": "Centrer l'image",
+    "hi": "छवि केंद्र में रखें",
+    "id": "Pusatkan gambar",
+    "ja": "画像を中央に",
+    "ko": "이미지 가운데 맞춤",
+    "pt": "Centralizar imagem",
+    "th": "จัดกึ่งกลางภาพ",
+    "tr": "Görseli ortala",
+    "vi": "Căn giữa ảnh",
+    "zh": "居中图片"
   },
   "Cerrado": {
     "ar": "مغلق",
@@ -10739,6 +10874,21 @@
     "vi": "Kính lỏng",
     "zh": "液态玻璃"
   },
+  "Cristal líquido en el cuadro de mensaje": {
+    "ar": "زجاج سائل في مربع الرسالة",
+    "de": "Liquid Glass im Eingabefeld",
+    "en": "Liquid Glass on message box",
+    "fr": "Verre liquide sur la zone de message",
+    "hi": "संदेश बॉक्स पर लिक्विड ग्लास",
+    "id": "Liquid Glass di kotak pesan",
+    "ja": "メッセージ欄にリキッドガラスを適用",
+    "ko": "메시지 입력창에 리퀴드 글래스 적용",
+    "pt": "Vidro líquido na caixa de mensagem",
+    "th": "ใช้กระจกเหลวกับกล่องข้อความ",
+    "tr": "Mesaj kutusunda Liquid Glass",
+    "vi": "Kính lỏng trên ô nhập tin nhắn",
+    "zh": "在输入框启用液态玻璃"
+  },
   "Crudo": {
     "ar": "خام",
     "de": "Roh",
@@ -12673,6 +12823,21 @@
     "tr": "Sohbetin bir kopyasında düzenle ve yeniden gönder",
     "vi": "Sửa và gửi lại trong một bản sao của cuộc trò chuyện",
     "zh": "在聊天副本中编辑并重新发送"
+  },
+  "Efecto Cristal líquido": {
+    "ar": "تأثير الزجاج السائل",
+    "de": "Liquid-Glass-Effekt",
+    "en": "Liquid Glass effect",
+    "fr": "Effet Verre liquide",
+    "hi": "लिक्विड ग्लास प्रभाव",
+    "id": "Efek Liquid Glass",
+    "ja": "リキッドガラス効果",
+    "ko": "리퀴드 글래스 효과",
+    "pt": "Efeito Vidro líquido",
+    "th": "เอฟเฟกต์กระจกเหลว",
+    "tr": "Liquid Glass efekti",
+    "vi": "Hiệu ứng Kính lỏng",
+    "zh": "液态玻璃效果"
   },
   "Ejecuta comandos de Windows con tus permisos. Solo está disponible en Toda la PC y puede modificar archivos y programas.": {
     "ar": "تشغيل أوامر Windows. يتطلب الوصول الكامل وتفعيل الأداة صراحة.",
@@ -14758,6 +14923,21 @@
     "tr": "Görü kodlayıcısını seçin",
     "vi": "Chọn bộ mã hóa thị giác",
     "zh": "选择视觉编码器"
+  },
+  "Elegir imagen…": {
+    "ar": "اختيار صورة…",
+    "de": "Bild auswählen…",
+    "en": "Choose image…",
+    "fr": "Choisir une image…",
+    "hi": "छवि चुनें…",
+    "id": "Pilih gambar…",
+    "ja": "画像を選択…",
+    "ko": "이미지 선택…",
+    "pt": "Escolher imagem…",
+    "th": "เลือกรูปภาพ…",
+    "tr": "Görsel seç…",
+    "vi": "Chọn ảnh…",
+    "zh": "选择图片…"
   },
   "Elegir modelo": {
     "ar": "اختيار النموذج",
@@ -17324,6 +17504,21 @@
     "vi": "Đây là ước tính, không phải bộ nhớ được giữ trước.",
     "zh": "这是估算，不是内存预留。"
   },
+  "Estirar": {
+    "ar": "تمديد",
+    "de": "Strecken",
+    "en": "Stretch",
+    "fr": "Étirer",
+    "hi": "खींचें",
+    "id": "Rentangkan",
+    "ja": "引き伸ばす",
+    "ko": "늘이기",
+    "pt": "Esticar",
+    "th": "ยืด",
+    "tr": "Uzat",
+    "vi": "Kéo giãn",
+    "zh": "拉伸"
+  },
   "Estrategia Draft / MTP": {
     "ar": "استراتيجية المسودة / MTP",
     "de": "Draft- / MTP-Strategie",
@@ -18763,6 +18958,21 @@
     "tr": "Seçici arka planı",
     "vi": "Nền bộ chọn",
     "zh": "选择器背景"
+  },
+  "Fondo del chat": {
+    "ar": "خلفية المحادثة",
+    "de": "Chat-Hintergrund",
+    "en": "Chat wallpaper",
+    "fr": "Arrière-plan du chat",
+    "hi": "चैट वॉलपेपर",
+    "id": "Latar belakang chat",
+    "ja": "チャット背景",
+    "ko": "채팅 배경",
+    "pt": "Fundo do chat",
+    "th": "พื้นหลังแชต",
+    "tr": "Sohbet arka planı",
+    "vi": "Hình nền trò chuyện",
+    "zh": "聊天背景"
   },
   "Fondo del código": {
     "ar": "خلفية الشيفرة",
@@ -23339,6 +23549,21 @@
     "vi": "Công cụ không được chạy.",
     "zh": "工具未运行。"
   },
+  "La imagen supera el límite de 25 MB.": {
+    "ar": "تتجاوز الصورة الحد الأقصى البالغ 25 ميغابايت.",
+    "de": "Das Bild überschreitet das Limit von 25 MB.",
+    "en": "The image exceeds the 25 MB limit.",
+    "fr": "L'image dépasse la limite de 25 Mo.",
+    "hi": "छवि 25 MB की सीमा से अधिक है।",
+    "id": "Gambar melebihi batas 25 MB.",
+    "ja": "画像が 25 MB の上限を超えています。",
+    "ko": "이미지가 25 MB 제한을 초과했습니다.",
+    "pt": "A imagem ultrapassa o limite de 25 MB.",
+    "th": "รูปภาพมีขนาดเกินขีดจำกัด 25 MB",
+    "tr": "Görsel 25 MB sınırını aşıyor.",
+    "vi": "Ảnh vượt quá giới hạn 25 MB.",
+    "zh": "图片超过 25 MB 限制。"
+  },
   "La importación GGUF de GLM usa los archivos de la carpeta elegida.": {
     "ar": "يستخدم استيراد GLM GGUF الملفات الموجودة في المجلد المحدد.",
     "de": "Der GGUF-Import für GLM verwendet die Dateien im ausgewählten Ordner.",
@@ -26578,6 +26803,21 @@
     "tr": "Menekşe",
     "vi": "Tím",
     "zh": "紫罗兰"
+  },
+  "Mosaico": {
+    "ar": "تجانب",
+    "de": "Kacheln",
+    "en": "Tile",
+    "fr": "Mosaïque",
+    "hi": "टाइल",
+    "id": "Ubin",
+    "ja": "並べて表示",
+    "ko": "바둑판식 배열",
+    "pt": "Lado a lado",
+    "th": "เรียงต่อกัน",
+    "tr": "Döşe",
+    "vi": "Lát gạch",
+    "zh": "平铺"
   },
   "Mostrar": {
     "ar": "عرض",
@@ -30944,6 +31184,21 @@
     "vi": "Độ mờ đục của hộp tin nhắn và nền tin nhắn của bạn.",
     "zh": "消息框和你的消息背景的不透明度。"
   },
+  "Opacidad del velo": {
+    "ar": "شفافية الطبقة",
+    "de": "Schleier-Deckkraft",
+    "en": "Overlay opacity",
+    "fr": "Opacité du voile",
+    "hi": "ओवरले अपारदर्शिता",
+    "id": "Opasitas lapisan",
+    "ja": "オーバーレイの不透明度",
+    "ko": "오버레이 불투명도",
+    "pt": "Opacidade do véu",
+    "th": "ความทึบชั้นทับ",
+    "tr": "Kaplama opaklığı",
+    "vi": "Độ mờ lớp phủ",
+    "zh": "遮罩不透明度"
+  },
   "Opcional": {
     "ar": "اختياري",
     "de": "Optional",
@@ -33119,6 +33374,36 @@
     "vi": "Vị trí cuộc trò chuyện trống không hợp lệ.",
     "zh": "无效的空聊天位置。"
   },
+  "Posición horizontal": {
+    "ar": "الموضع الأفقي",
+    "de": "Horizontale Position",
+    "en": "Horizontal position",
+    "fr": "Position horizontale",
+    "hi": "क्षैतिज स्थिति",
+    "id": "Posisi horizontal",
+    "ja": "横方向の位置",
+    "ko": "가로 위치",
+    "pt": "Posição horizontal",
+    "th": "ตำแหน่งแนวนอน",
+    "tr": "Yatay konum",
+    "vi": "Vị trí ngang",
+    "zh": "水平位置"
+  },
+  "Posición vertical": {
+    "ar": "الموضع العمودي",
+    "de": "Vertikale Position",
+    "en": "Vertical position",
+    "fr": "Position verticale",
+    "hi": "लंबवत स्थिति",
+    "id": "Posisi vertikal",
+    "ja": "縦方向の位置",
+    "ko": "세로 위치",
+    "pt": "Posição vertical",
+    "th": "ตำแหน่งแนวตั้ง",
+    "tr": "Dikey konum",
+    "vi": "Vị trí dọc",
+    "zh": "垂直位置"
+  },
   "Predeterminada del motor": {
     "ar": "افتراضي المحرك",
     "de": "Engine-Standard",
@@ -34454,6 +34739,21 @@
     "vi": "Xóa khỏi hàng đợi",
     "zh": "从队列中移除"
   },
+  "Quitar fondo": {
+    "ar": "إزالة الخلفية",
+    "de": "Hintergrund entfernen",
+    "en": "Remove wallpaper",
+    "fr": "Supprimer le fond",
+    "hi": "वॉलपेपर हटाएँ",
+    "id": "Hapus latar",
+    "ja": "背景を削除",
+    "ko": "배경 제거",
+    "pt": "Remover fundo",
+    "th": "ลบพื้นหลัง",
+    "tr": "Arka planı kaldır",
+    "vi": "Xóa hình nền",
+    "zh": "移除背景"
+  },
   "Quitar proyecto": {
     "ar": "إزالة المشروع",
     "de": "Projekt entfernen",
@@ -35458,6 +35758,21 @@
     "tr": "Kabartma",
     "vi": "Phù điêu",
     "zh": "浮雕"
+  },
+  "Rellenar": {
+    "ar": "ملء",
+    "de": "Ausfüllen",
+    "en": "Fill",
+    "fr": "Remplir",
+    "hi": "भरें",
+    "id": "Isi",
+    "ja": "画面いっぱいに表示",
+    "ko": "채우기",
+    "pt": "Preencher",
+    "th": "เติมเต็ม",
+    "tr": "Doldur",
+    "vi": "Lấp đầy",
+    "zh": "填充"
   },
   "Renderizar HTML": {
     "ar": "عرض HTML",
@@ -38984,6 +39299,21 @@
     "vi": "Chỉ cho máy tính có nhiều nút bộ nhớ.",
     "zh": "仅适用于具有多个内存节点的电脑。"
   },
+  "Solo se aplica al área del chat. Arrastra la vista previa para encuadrar la imagen.": {
+    "ar": "يُطبَّق على منطقة المحادثة فقط. اسحب المعاينة لضبط موضع الصورة.",
+    "de": "Gilt nur für den Chatbereich. Ziehe die Vorschau, um das Bild auszurichten.",
+    "en": "Applies only to the chat area. Drag the preview to frame the image.",
+    "fr": "S'applique uniquement à la zone de discussion. Faites glisser l'aperçu pour cadrer l'image.",
+    "hi": "केवल चैट क्षेत्र पर लागू होता है। छवि को फ़्रेम करने के लिए पूर्वावलोकन खींचें।",
+    "id": "Hanya berlaku untuk area chat. Seret pratinjau untuk memposisikan gambar.",
+    "ja": "チャット領域のみに適用されます。プレビューをドラッグして位置を調整できます。",
+    "ko": "채팅 영역에만 적용됩니다. 미리보기를 드래그해 이미지 위치를 맞추세요.",
+    "pt": "Aplica-se apenas à área do chat. Arraste a prévia para enquadrar a imagem.",
+    "th": "ใช้เฉพาะพื้นที่แชต ลากภาพตัวอย่างเพื่อจัดตำแหน่ง",
+    "tr": "Yalnızca sohbet alanına uygulanır. Görseli hizalamak için önizlemeyi sürükleyin.",
+    "vi": "Chỉ áp dụng cho khung trò chuyện. Kéo khung xem trước để căn chỉnh ảnh.",
+    "zh": "仅应用于聊天区域。拖动预览可调整图片位置。"
+  },
   "Solo tablas": {
     "ar": "الجداول فقط",
     "de": "Nur Tabellen",
@@ -40678,6 +41008,21 @@
     "tr": "Uzman önbelleği için boş VRAM'i (ayırma hariç) hemen alır.",
     "vi": "Chiếm ngay VRAM trống (trừ phần dự trữ) cho bộ nhớ đệm expert.",
     "zh": "一次性为专家缓存占用空闲显存（减去预留）。"
+  },
+  "Tono del velo": {
+    "ar": "لون الطبقة",
+    "de": "Schleier-Ton",
+    "en": "Overlay tone",
+    "fr": "Teinte du voile",
+    "hi": "ओवरले टोन",
+    "id": "Nada lapisan",
+    "ja": "オーバーレイの色調",
+    "ko": "오버레이 톤",
+    "pt": "Tom do véu",
+    "th": "โทนสีชั้นทับ",
+    "tr": "Kaplama tonu",
+    "vi": "Tông lớp phủ",
+    "zh": "遮罩色调"
   },
   "Tools": {
     "ar": "الأدوات",
@@ -42599,6 +42944,21 @@
     "vi": "Xem trước mã",
     "zh": "代码预览"
   },
+  "Vista previa del fondo del chat": {
+    "ar": "معاينة خلفية المحادثة",
+    "de": "Vorschau des Chat-Hintergrunds",
+    "en": "Chat wallpaper preview",
+    "fr": "Aperçu du fond du chat",
+    "hi": "चैट वॉलपेपर पूर्वावलोकन",
+    "id": "Pratinjau latar chat",
+    "ja": "チャット背景プレビュー",
+    "ko": "채팅 배경 미리보기",
+    "pt": "Prévia do fundo do chat",
+    "th": "ตัวอย่างพื้นหลังแชต",
+    "tr": "Sohbet arka planı önizlemesi",
+    "vi": "Xem trước hình nền trò chuyện",
+    "zh": "聊天背景预览"
+  },
   "Visual Studio Build Tools C++ (2022/2026)": {
     "ar": "Visual Studio Build Tools C++ (2022/2026)",
     "de": "Visual Studio Build Tools C++ (2022/2026)",
@@ -43153,6 +43513,21 @@
     "tr": "Yahoo (Bing dizini)",
     "vi": "Yahoo (chỉ mục Bing)",
     "zh": "Yahoo（Bing 索引）"
+  },
+  "Zoom": {
+    "ar": "التكبير",
+    "de": "Zoom",
+    "en": "Zoom",
+    "fr": "Zoom",
+    "hi": "ज़ूम",
+    "id": "Zoom",
+    "ja": "ズーム",
+    "ko": "확대/축소",
+    "pt": "Zoom",
+    "th": "ซูม",
+    "tr": "Yakınlaştırma",
+    "vi": "Thu phóng",
+    "zh": "缩放"
   },
   "actualizaciones": {
     "ar": "تحديثات",

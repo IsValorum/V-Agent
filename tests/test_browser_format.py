@@ -534,4 +534,78 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         finally:
             srv.shutdown();srv.server_close()
 
+    def test_all_search_engines_strip_serp_noise_and_tracking(self):
+        # Google SERP
+        google_snap = {
+            'ok': True,
+            'title': 'test query - Buscar con Google',
+            'url': 'https://www.google.com/search?q=test+query&sxsrf=ABCDEF123&fbs=LONGTOKEN&uact=5&iflsig=XYZ&dpr=1.5',
+            'text': 'Resultados Web\nTraducido por Google\nVer original (English)\nFalta(n): foo\n·\nReal Google result snippet here.\nMás resultados de example.com',
+            'items': [
+                {'selector': '[data-val-ref="g1"]', 'tag': 'a', 'text': 'Traducir esta página', 'href': 'https://translate.google.com/translate?u=https://example.com'},
+                {'selector': '[data-val-ref="g2"]', 'tag': 'button', 'text': 'Acerca de este resultado'},
+                {'selector': '[data-val-ref="g3"]', 'tag': 'button', 'text': 'Ver original (English)'},
+                {'selector': '[data-val-ref="g4"]', 'tag': 'a', 'text': 'Noticias', 'href': 'https://www.google.com/search?q=test&tbm=nws&sxsrf=ZZ'},
+                {'selector': '[data-val-ref="g5"]', 'tag': 'a', 'text': 'Real Article Title', 'href': 'https://www.google.com/goto?token=opaque'},
+            ],
+        }
+        g_out = _format_browser_snapshot(google_snap)
+        self.assertIn('url: https://www.google.com/search?q=test+query', g_out)
+        self.assertNotIn('sxsrf=', g_out)
+        self.assertNotIn('fbs=', g_out)
+        self.assertNotIn('Traducir esta página', g_out)
+        self.assertNotIn('Acerca de este resultado', g_out)
+        self.assertNotIn('Ver original (English)', g_out)
+        self.assertNotIn('Traducido por Google', g_out)
+        self.assertNotIn('Falta(n):', g_out)
+        self.assertNotIn('https://www.google.com/goto', g_out)
+        self.assertIn('Real Google result snippet here.', g_out)
+        self.assertIn('Real Article Title', g_out)
+        self.assertIn('Noticias', g_out)
+
+        # Bing SERP
+        bing_snap = {
+            'ok': True,
+            'title': 'test query - Search',
+            'url': 'https://www.bing.com/search?q=test+query&cvid=123&redig=456&towww=1&adlt=moderate',
+            'text': 'Preguntas relacionadas\nRecompensas\nReal Bing result snippet here.\nBúsquedas relacionadas',
+            'items': [
+                {'selector': '[data-val-ref="b1"]', 'tag': 'a', 'text': 'Copilot', 'href': 'https://www.bing.com/chat'},
+                {'selector': '[data-val-ref="b2"]', 'tag': 'button', 'text': 'Recompensas'},
+                {'selector': '[data-val-ref="b3"]', 'tag': 'a', 'text': 'Bing Real Result', 'href': 'https://www.bing.com/ck/a?u=opaque'},
+            ],
+        }
+        b_out = _format_browser_snapshot(bing_snap)
+        self.assertIn('url: https://www.bing.com/search?q=test+query', b_out)
+        self.assertNotIn('redig=', b_out)
+        self.assertNotIn('towww=', b_out)
+        self.assertNotIn('Copilot', b_out)
+        self.assertNotIn('Recompensas', b_out)
+        self.assertNotIn('https://www.bing.com/ck/a', b_out)
+        self.assertIn('Real Bing result snippet here.', b_out)
+        self.assertIn('Bing Real Result', b_out)
+
+        # DuckDuckGo SERP
+        ddg_snap = {
+            'ok': True,
+            'title': 'test query at DuckDuckGo',
+            'url': 'https://duckduckgo.com/?q=test+query&atb=v123&va=b&hps=1',
+            'text': 'Todas las regiones\nBúsqueda segura: moderada\nCualquier momento\nAsistente de búsqueda\nReal DuckDuckGo result snippet here.',
+            'items': [
+                {'selector': '[data-val-ref="d1"]', 'tag': 'button', 'text': 'Duck.ai'},
+                {'selector': '[data-val-ref="d2"]', 'tag': 'button', 'text': 'Asistente de búsqueda'},
+                {'selector': '[data-val-ref="d3"]', 'tag': 'button', 'text': 'Cualquier momento'},
+                {'selector': '[data-val-ref="d4"]', 'tag': 'a', 'text': 'DDG Real Result', 'href': 'https://example.org/ddg-article?utm_source=ddg'},
+            ],
+        }
+        d_out = _format_browser_snapshot(ddg_snap)
+        self.assertIn('url: https://duckduckgo.com/?q=test+query', d_out)
+        self.assertNotIn('atb=', d_out)
+        self.assertNotIn('Duck.ai', d_out)
+        self.assertNotIn('Asistente de búsqueda', d_out)
+        self.assertNotIn('Cualquier momento', d_out)
+        self.assertNotIn('utm_source=', d_out)
+        self.assertIn('Real DuckDuckGo result snippet here.', d_out)
+        self.assertIn('DDG Real Result · https://example.org/ddg-article', d_out)
+
 if __name__=='__main__':unittest.main()

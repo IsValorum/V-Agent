@@ -18,10 +18,11 @@
     chev:'<path d="m9 6 6 6-6 6"/>'};
   let win=null,transfer=null,current=null,currentFolder='',hardware={vram_mib:0,ram_gib:0},jobs=[],jobsSeq=0,folder='',poll=0,searchTimer=0,scanData=null,searchSeq=0,detailSeq=0,scanSeq=0;
   const seenHubModels=new Set();
+  const detailCache=new Map();
 
   // ---------------------------------------------------------------- README rendering (safe subset)
-  const TAGS=new Set(['p','div','span','a','img','br','hr','h1','h2','h3','h4','h5','h6','ul','ol','li','table','thead','tbody','tr','th','td','strong','em','b','i','u','s','del','code','pre','blockquote','details','summary','sup','sub','center','picture','source','kbd','small']);
-  const ATTRS={a:['href','title'],img:['src','alt','width','height','title'],source:['srcset','media'],td:['colspan','rowspan','align'],th:['colspan','rowspan','align'],p:['align'],div:['align'],h1:['align'],h2:['align'],h3:['align']};
+  const TAGS=new Set(['p','div','span','a','img','br','hr','h1','h2','h3','h4','h5','h6','ul','ol','li','table','thead','tbody','tfoot','tr','th','td','caption','colgroup','col','strong','em','b','i','u','s','del','code','pre','blockquote','details','summary','sup','sub','center','picture','source','kbd','small','dl','dt','dd','mark','figure','figcaption']);
+  const ATTRS={a:['href','title'],img:['src','alt','width','height','title'],source:['srcset','media'],td:['colspan','rowspan','align'],th:['colspan','rowspan','align'],p:['align'],div:['align'],h1:['align'],h2:['align'],h3:['align'],h4:['align'],details:['open']};
   function absolute(url,repo,raw){
     url=String(url||'').trim();if(!url||/^(javascript|data|vbscript):/i.test(url))return '';
     if(/^https?:\/\//i.test(url))return url.replace(/^http:/i,'https:');
@@ -29,32 +30,118 @@
     const clean=url.replace(/^\.?\//,'');
     return 'https://huggingface.co/'+repo+(raw?'/resolve/main/':'/blob/main/')+clean;
   }
-  function inline(text,repo){
-    const codes=[];
-    let out=esc(text).replace(/`([^`]+)`/g,(_,c)=>'\u0000'+(codes.push(c)-1)+'\u0000');
-    out=out.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,(_,alt,src)=>{const url=absolute(src.replace(/&amp;/g,'&'),repo,true);return url?'<img alt="'+alt+'" src="'+esc(url)+'">':alt;})
-      .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,(_,label,href)=>{const url=absolute(href.replace(/&amp;/g,'&'),repo,false);return url?'<a href="'+esc(url)+'">'+label+'</a>':label;})
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,(_,pre,url)=>pre+'<a href="'+url+'">'+url+'</a>')
-      .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/__([^_]+)__/g,'<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>').replace(/~~([^~]+)~~/g,'<del>$1</del>');
-    // Inline HTML that READMEs commonly use (<img>, <a>, <br>, <sup>…) is restored and sanitized later.
-    out=out.replace(/&lt;(\/?(?:img|a|br|sup|sub|b|i|u|strong|em|span|kbd|small|code|picture|source|center|div|p|details|summary|hr)\b(?:(?!&gt;|&lt;).)*?)&gt;/gi,(_,tag)=>'<'+tag.replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&').replace(/\b(src|href)=(["'])([^"']*)\2/gi,(m,attr,q,url)=>attr+'="'+esc(absolute(url,repo,attr.toLowerCase()==='src'))+'"')+'>');
-    return out.replace(/\u0000(\d+)\u0000/g,(_,i)=>'<code>'+codes[+i]+'</code>');
+  function rewriteAttrs(html,repo){
+    return html.replace(/\b(src|href)=(["'])([^"']*)\2/gi,(_,attr,q,url)=>{
+      const abs=absolute(url,repo,attr.toLowerCase()==='src');
+      return abs?attr+'="'+esc(abs)+'"':'';
+    });
   }
+  function inline(text,repo){
+    const slots=[];
+    const stash=val=>'\u0000'+(slots.push(val)-1)+'\u0000';
+    let out=esc(text).replace(/`([^`]+)`/g,(_,c)=>stash('<code>'+c+'</code>'));
+    // Images first (including inside linked badges [![alt](img)](href))
+    out=out.replace(/!\[([^\]]*)\]\(([^)\s]+(?:\([^)]*\)[^)\s]*)*)(?:\s+&quot;[^&]*&quot;)?\)/g,(_,alt,src)=>{
+      const url=absolute(src.replace(/&amp;/g,'&'),repo,true);
+      return url?stash('<img alt="'+alt+'" src="'+esc(url)+'">'):alt;
+    });
+    // Links (label may contain a stashed <img> badge)
+    out=out.replace(/\[([^\]]+)\]\(([^)\s]+(?:\([^)]*\)[^)\s]*)*)(?:\s+&quot;[^&]*&quot;)?\)/g,(_,label,href)=>{
+      const url=absolute(href.replace(/&amp;/g,'&'),repo,false);
+      return url?stash('<a href="'+esc(url)+'">'+label+'</a>'):label;
+    });
+    // Bare URLs
+    out=out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,(_,pre,url)=>pre+stash('<a href="'+url+'">'+url+'</a>'));
+    // Inline HTML tags commonly used in HF READMEs (restored and sanitized later)
+    out=out.replace(/&lt;(\/?(?:img|a|br|sup|sub|b|i|u|strong|em|span|kbd|small|code|picture|source|center|div|p|details|summary|hr|mark)\b(?:(?!&gt;|&lt;).)*?)&gt;/gi,(_,tag)=>{
+      const decoded=tag.replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
+      return stash('<'+rewriteAttrs(decoded,repo)+'>');
+    });
+    out=out.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/__([^_]+)__/g,'<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>').replace(/~~([^~]+)~~/g,'<del>$1</del>');
+    // Unwrap nested slots (e.g. linked badges [![...](...)](...))
+    for(let pass=0;pass<3&&out.includes('\u0000');pass++){
+      out=out.replace(/\u0000(\d+)\u0000/g,(_,i)=>slots[+i]??'');
+    }
+    return out;
+  }
+  function splitTableRow(line){
+    let s=line.trim();
+    if(s.startsWith('|'))s=s.slice(1);
+    if(s.endsWith('|')&&!s.endsWith('\\|'))s=s.slice(0,-1);
+    const out=[];let cur='',inCode=false;
+    for(let i=0;i<s.length;i++){
+      const ch=s[i];
+      if(ch==='\\'&&s[i+1]==='|'&&!inCode){cur+='|';i++;continue;}
+      if(ch==='`'){inCode=!inCode;cur+=ch;continue;}
+      if(ch==='|'&&!inCode){out.push(cur.trim());cur='';continue;}
+      cur+=ch;
+    }
+    out.push(cur.trim());
+    return out;
+  }
+  function parseTableAligns(sepLine){
+    return splitTableRow(sepLine).map(cell=>{
+      const c=cell.trim();
+      if(c.startsWith(':')&&c.endsWith(':'))return 'center';
+      if(c.endsWith(':'))return 'right';
+      if(c.startsWith(':'))return 'left';
+      return '';
+    });
+  }
+  const TABLE_SEP_RE=/^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+  const WRAPPER_TAG_LINE_RE=/^\s*(?:<\/?(?:div|details|summary|center|section|figure|figcaption|picture|p)\b[^>]*>\s*)+$/i;
   function markdown(source,repo){
-    source=String(source||'').replace(/\r\n?/g,'\n').replace(/^---\n[\s\S]*?\n---\n/,'');
+    source=String(source||'').replace(/\r\n?/g,'\n').replace(/^---\n[\s\S]*?\n---\n?/,'').replace(/<!--[\s\S]*?-->/g,'');
     const lines=source.split('\n');let html='',list=[],para=[];
     const flush=()=>{if(para.length){html+='<p>'+inline(para.join(' '),repo)+'</p>';para=[];}};
     const closeLists=(depth=0)=>{while(list.length>depth)html+='</'+list.pop().kind+'>';};
-    const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
     for(let i=0;i<lines.length;i++){
       const line=lines[i];
       const fence=line.match(/^\s*(```|~~~)\s*([\w+-]*)/);
       if(fence){flush();closeLists();const body=[];i++;while(i<lines.length&&!lines[i].trim().startsWith(fence[1])){body.push(lines[i]);i++;}html+='<pre><code>'+esc(body.join('\n'))+'</code></pre>';continue;}
-      if(/^\s*</.test(line)&&!/^\s*<(img|a|br|b|i|strong|em|sup|sub|code|span)\b/i.test(line)){flush();closeLists();const block=[line];while(i+1<lines.length&&lines[i+1].trim()){i++;block.push(lines[i]);}html+=block.join('\n').replace(/(src|href)=["']([^"']+)["']/gi,(_,attr,url)=>attr+'="'+esc(absolute(url,repo,attr.toLowerCase()==='src'))+'"');continue;}
-      if(line.includes('|')&&i+1<lines.length&&/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i+1])){
-        flush();closeLists();html+='<table><thead><tr>'+cells(line).map(c=>'<th>'+inline(c,repo)+'</th>').join('')+'</tr></thead><tbody>';i++;
-        while(i+1<lines.length&&lines[i+1].includes('|')&&lines[i+1].trim()){i++;html+='<tr>'+cells(lines[i]).map(c=>'<td>'+inline(c,repo)+'</td>').join('')+'</tr>';}
+      // Standalone HTML container tags (<div align="center">, <details>, </details>, <summary>...</summary>):
+      // emit the tag wrapper directly and keep parsing inner Markdown (tables, headings, lists, links)!
+      if(WRAPPER_TAG_LINE_RE.test(line)){
+        flush();closeLists();
+        html+=rewriteAttrs(line,repo)+'\n';
+        continue;
+      }
+      if(/^\s*<summary\b[^>]*>[\s\S]*<\/summary>\s*$/i.test(line)){
+        flush();closeLists();
+        html+=line.replace(/^(\s*<summary\b[^>]*>)([\s\S]*)(<\/summary>\s*)$/i,(_,open,inner,close)=>open+inline(inner,repo)+close)+'\n';
+        continue;
+      }
+      // Raw HTML table blocks: keep the whole <table>...</table> intact even across blank lines
+      if(/^\s*<table\b/i.test(line)){
+        flush();closeLists();
+        const block=[line];
+        if(!/<\/table>/i.test(line)){
+          while(i+1<lines.length){i++;block.push(lines[i]);if(/<\/table>/i.test(lines[i]))break;}
+        }
+        html+=rewriteAttrs(block.join('\n'),repo)+'\n';
+        continue;
+      }
+      if(/^\s*<(?:h[1-6]|ul|ol|blockquote|hr|pre)\b/i.test(line)){
+        flush();closeLists();
+        const block=[line];
+        while(i+1<lines.length&&lines[i+1].trim()&&!WRAPPER_TAG_LINE_RE.test(lines[i+1])){i++;block.push(lines[i]);}
+        html+=rewriteAttrs(block.join('\n'),repo)+'\n';
+        continue;
+      }
+      if(line.includes('|')&&i+1<lines.length&&TABLE_SEP_RE.test(lines[i+1])){
+        flush();closeLists();
+        const headers=splitTableRow(line);
+        const aligns=parseTableAligns(lines[i+1]);
+        const thAttr=idx=>aligns[idx]?' align="'+aligns[idx]+'"':'';
+        html+='<table><thead><tr>'+headers.map((c,idx)=>'<th'+thAttr(idx)+'>'+inline(c,repo)+'</th>').join('')+'</tr></thead><tbody>';
+        i++;
+        while(i+1<lines.length&&lines[i+1].includes('|')&&lines[i+1].trim()&&!WRAPPER_TAG_LINE_RE.test(lines[i+1])){
+          i++;
+          const rowCells=splitTableRow(lines[i]);
+          while(rowCells.length<headers.length)rowCells.push('');
+          html+='<tr>'+rowCells.slice(0,Math.max(headers.length,rowCells.length)).map((c,idx)=>'<td'+thAttr(idx)+'>'+inline(c,repo)+'</td>').join('')+'</tr>';
+        }
         html+='</tbody></table>';continue;
       }
       const heading=line.match(/^(#{1,6})\s+(.*?)\s*#*$/);
@@ -94,7 +181,13 @@
         walk(child);
       }
     };
-    walk(root);return root.innerHTML;
+    walk(root);
+    for(const tbl of [...root.querySelectorAll('table')]){
+      if(tbl.parentElement&&tbl.parentElement.classList.contains('hub-table-wrap'))continue;
+      const wrap=doc.createElement('div');wrap.className='hub-table-wrap';
+      tbl.replaceWith(wrap);wrap.append(tbl);
+    }
+    return root.innerHTML;
   }
   const readmeHTML=(text,repo)=>sanitize(markdown(text,repo));
 
@@ -290,10 +383,19 @@
     if(!keepFolder||current?.id!==repo)currentFolder='';
     current=null;   // a pending detail must not let a finished job of the previous one redraw or replace it
     win.querySelectorAll('.hub-item').forEach(item=>item.setAttribute('aria-selected',String(item.dataset.repo===repo)));
-    const box=win.querySelector('#hubDetail');box.setAttribute('aria-busy','true');
+    const box=win.querySelector('#hubDetail');
+    const cached=!keepFolder&&detailCache.get(repo);
+    if(cached&&cached.exp>Date.now()){
+      current=cached.data;hardware=cached.data.hardware||hardware;
+      renderDetail(box);box.scrollTop=0;
+      return;
+    }
+    box.setAttribute('aria-busy','true');
     box.innerHTML='<div class="hub-empty"><p>'+esc(T('Cargando ficha…'))+'</p></div>';
     try{
       const data=await api('/api/harness/hub/model?repo='+encodeURIComponent(repo));if(seq!==detailSeq)return;
+      detailCache.set(repo,{exp:Date.now()+180000,data});
+      if(detailCache.size>30)detailCache.delete(detailCache.keys().next().value);
       current=data;hardware=data.hardware||hardware;
       renderDetail(box);
       if(!keepFolder)box.scrollTop=0;
@@ -338,6 +440,7 @@
     let redraw=false;
     for(const job of jobs){
       if(job.state==='done'&&before.has(job.id)&&before.get(job.id)!=='done'){
+        detailCache.delete(job.repo);
         note(job.missing?.length?T('Descargado · faltan partes: {}').replace('{}',job.missing.join(', ')):T(job.model?'Modelo descargado y añadido.':'Archivo descargado.'));loadModels();
         if(current&&job.repo===current.id)redraw=true;
       }
@@ -359,7 +462,7 @@
   }
   async function changeFolder(){
     try{const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'models'}),signal:AbortSignal.timeout(310000)});
-      if(picked.path){const seq=++jobsSeq;const data=await api('/api/harness/hub/folder',{path:picked.path});if(seq===jobsSeq)applyJobs(data);}}catch(error){note(error.message);}
+      if(picked.path){detailCache.clear();const seq=++jobsSeq;const data=await api('/api/harness/hub/folder',{path:picked.path});if(seq===jobsSeq)applyJobs(data);}}catch(error){note(error.message);}
   }
 
   // ---------------------------------------------------------------- import / export

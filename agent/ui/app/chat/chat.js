@@ -751,7 +751,48 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
   }
   detailEl.dataset.error=String(!running&&failedCount>0);
   section.querySelector(':scope > .browser-trace-note')?.remove();
-  trace.forEach((call,index)=>{
+  const entries=Array.isArray(browserMeta?.history)&&browserMeta.history.length?browserMeta.history:trace.map(call=>({call}));
+  const activeThinkIds=new Set(entries.filter(e=>e.think!==undefined).map(e=>e.id));
+  for(const stale of list.querySelectorAll(':scope > details.browser-history-think')){
+    if(!activeThinkIds.has(stale.dataset.thinkId))stale.remove();
+  }
+  let pos=0,callIndex=0;
+  entries.forEach(entry=>{
+    if(entry.think!==undefined){
+      const tid=entry.id||'bthink-'+pos;
+      let thinkEl=[...list.querySelectorAll(':scope > details.browser-history-think')].find(el=>el.dataset.thinkId===tid);
+      if(!thinkEl){
+        thinkEl=document.createElement('details');thinkEl.className='think browser-history-think';thinkEl.dataset.thinkId=tid;thinkEl.open=false;
+        const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');
+        const body=document.createElement('div');body.className='think-body';
+        body._followThink=true;
+        body.addEventListener('wheel',ev=>{if(ev.deltaY<0)body._followThink=false;else if(ev.deltaY>0&&body.scrollHeight-body.scrollTop-body.clientHeight<24)body._followThink=true;},{passive:true});
+        body.addEventListener('pointerdown',()=>{body._followThink=false;});
+        body.addEventListener('scroll',()=>{if(body.scrollHeight-body.scrollTop-body.clientHeight>=24)body._followThink=false;},{passive:true});
+        thinkEl.append(summary,body);
+        thinkEl.addEventListener('toggle',()=>{if(thinkEl.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
+        list.append(thinkEl);
+      }
+      if(list.children[pos]!==thinkEl)list.insertBefore(thinkEl,list.children[pos]||null);
+      pos+=1;
+      const live=Boolean(entry.live);
+      const streaming=String(live);if(thinkEl.dataset.streaming!==streaming)thinkEl.dataset.streaming=streaming;
+      const sum=thinkEl.querySelector('summary');if(sum){const txt=uiText(live?'Pensando…':'Pensamiento');if(sum.textContent!==txt)sum.textContent=txt;}
+      if((group.open&&thinkEl.open)||!live){
+        const body=thinkEl.querySelector('.think-body');
+        const shownThink=live&&revealFn?revealFn(tid,entry.think):entry.think;
+        if(thinkEl._think!==shownThink||thinkEl._thinkStreaming!==live){
+          renderRich(body,shownThink,{streaming:live,livePlain:live});
+          thinkEl._think=shownThink;thinkEl._thinkStreaming=live;
+          if(live&&group.open&&thinkEl.open&&body._followThink!==false&&!chatHasSelection(body)&&!selectingChat){
+            body.scrollTop=body.scrollHeight;
+          }
+        }
+      }
+      return;
+    }
+    const call=entry.call;
+    const index=callIndex++;
     const id=call.id||'legacy-'+index;
     let card=[...list.querySelectorAll(':scope > .tool')].find(element=>element.dataset.traceId===id);
     if(!card){
@@ -760,6 +801,8 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       const summary=document.createElement('summary'),name=document.createElement('strong'),hint=document.createElement('span'),state=document.createElement('span');name.className='tool-name';hint.className='tool-hint';state.className='tool-status';summary.append(name,hint,state);
       const body=document.createElement('div');body.className='tool-body';card.append(summary,body);list.append(card);
     }
+    if(list.children[pos]!==card)list.insertBefore(card,list.children[pos]||null);
+    pos+=1;
     card.dataset.status=call.status||'legacy';
     const stepInfo=browserOnly?browserStepInfo(call):null;
     const cardLabelKey=stepInfo?stepInfo.key:toolTitle(call);
@@ -963,22 +1006,24 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
   if(!Array.isArray(timeline)||!timeline.length)return timeline||[];
   const out=[];
   let i=0;
+  let thinkSeq=0;
   while(i<timeline.length){
     const seg=timeline[i];
     if(seg.calls&&seg.calls.length&&seg.calls.every(isBrowserTraceCall)){
-      const merged={browserSession:true,calls:[...seg.calls],thinkingNow:false};
+      const merged={browserSession:true,calls:[...seg.calls],history:seg.calls.map(c=>({call:c})),thinkingNow:false,historySig:''};
       const interleaved=[];
       let j=i+1;
       while(j<timeline.length){
         const next=timeline[j];
         if(next.calls&&next.calls.length&&next.calls.every(isBrowserTraceCall)){
           merged.calls.push(...next.calls);
+          for(const c of next.calls)merged.history.push({call:c});
           j+=1;
           continue;
         }
-        // Keep ALL intermediate thinking blocks and text updates in chronological order ABOVE
-        // the unified browser status so neither Think blocks disappear nor "Usando navegador"
-        // gets buried above intermediate updates.
+        // Keep short text updates visible ABOVE "Usando navegador", while tucking intermediate
+        // thinking blocks INSIDE "Usando navegador"'s chronological history so they don't clutter
+        // the chat timeline outside the history.
         if(next.think!==undefined||next.text!==undefined){
           let look=j+1;
           while(look<timeline.length&&(timeline[look].think!==undefined||timeline[look].text!==undefined))look+=1;
@@ -987,11 +1032,16 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
           if(followedByBrowser||trailingAtEnd){
             for(let k=j;k<look;k+=1){
               const item=timeline[k];
-              if(item.think!==undefined&&item.think.trim())interleaved.push(item);
-              else if(item.text!==undefined&&item.text.trim())interleaved.push(item);
+              if(item.think!==undefined&&item.think.trim()){
+                merged.history.push({think:item.think,id:'bthink-'+(thinkSeq++),live:false});
+              }else if(item.text!==undefined&&item.text.trim()){
+                interleaved.push(item);
+              }
             }
             if(trailingAtEnd&&thinkingAtTail&&timeline[timeline.length-1].think!==undefined){
               merged.thinkingNow=true;
+              const lastEntry=merged.history[merged.history.length-1];
+              if(lastEntry&&lastEntry.think!==undefined)lastEntry.live=true;
             }
             j=look;
             continue;
@@ -999,6 +1049,7 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
         }
         break;
       }
+      merged.historySig=merged.history.map(h=>h.call?('c:'+(h.call.id||'')):('t:'+h.id+':'+h.think.length+':'+(h.live?1:0))).join('|');
       for(const item of interleaved)out.push(item);
       out.push(merged);
       i=j;

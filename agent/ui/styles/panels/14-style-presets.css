@@ -38,11 +38,11 @@
 /* Liquid Glass: crystal-clear near-transparent glass by default (4-5% fill, 10px blur, clean hairline edge),
    while honoring every Appearance slider (blur, alpha, composerAlpha, drawerAlpha, border, radius, outsideOpacity, panel). */
 :root[data-ui-style=liquid]{
-  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.04) * 100%),transparent);
-  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(3%,var(--drawer-alpha,.05) * 65%)),transparent);
-  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.05) * 100%),transparent);
-  --glass-filter:blur(var(--blur,10px)) saturate(165%);
-  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,16%),transparent);
+  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.27) * 100%),transparent);
+  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(3%,var(--drawer-alpha,.12) * 65%)),transparent);
+  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.12) * 100%),transparent);
+  --glass-filter:blur(var(--blur,7px)) saturate(165%);
+  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,18%),transparent);
   --liquid-rim:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(255,255,255,.05);
   --liquid-sheen:none;
   --liquid-pill:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.12) * 100%),transparent);
@@ -51,11 +51,11 @@
   --liquid-well-edge:color-mix(in srgb,var(--text) calc(var(--border-strength,16%) * .82),transparent);
 }
 :root[data-ui-style=liquid] body[data-theme-mode=day]{
-  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.04) * 100%),transparent);
-  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(5%,var(--drawer-alpha,.05) * 70%)),transparent);
-  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.05) * 100%),transparent);
-  --glass-filter:blur(var(--blur,10px)) saturate(165%);
-  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,13%),transparent);
+  --glass-fill:color-mix(in srgb,var(--panel) calc(var(--alpha,.27) * 100%),transparent);
+  --glass-fill-strong:color-mix(in srgb,var(--panel) calc(max(5%,var(--drawer-alpha,.12) * 70%)),transparent);
+  --liquid-window:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha,.12) * 100%),transparent);
+  --glass-filter:blur(var(--blur,7px)) saturate(165%);
+  --glass-edge:color-mix(in srgb,var(--text) var(--border-strength,18%),transparent);
   --liquid-rim:inset 0 1px 0 rgba(255,255,255,.72),inset 0 -1px 0 rgba(15,23,42,.06);
   --liquid-sheen:none;
   --liquid-pill:color-mix(in srgb,var(--panel) calc(var(--outside-opacity,.12) * 100%),transparent);
@@ -68,12 +68,38 @@
 }
 :root[data-ui-style=liquid] .compose-surface{
   border:1px solid var(--glass-edge)!important;
-  outline:1px solid color-mix(in srgb,var(--text) calc(var(--border-strength,16%) + 4%),transparent)!important;
+  outline:1px solid color-mix(in srgb,var(--text) calc(var(--border-strength,18%) + 4%),transparent)!important;
   outline-offset:5px!important;
   border-radius:clamp(2px,var(--composer-radius,22px),40px)!important;
-  background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.04) * 100%),transparent)!important;
+  background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.60) * 100%),transparent)!important;
+  box-shadow:var(--liquid-rim)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
+}
+:root[data-ui-style=liquid] #composerBox :is(.composer-control,#attach){
+  background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.60) * 55%),transparent)!important;
+  border-color:var(--glass-edge)!important;
+  box-shadow:var(--liquid-rim)!important;
+}
+:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments){
+  background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.60) * 100%),transparent)!important;
+  box-shadow:var(--liquid-rim)!important;
+}
+:root[data-ui-style=liquid][data-composer-glass=off] .compose-surface{
+  background:var(--panel)!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+:root[data-ui-style=liquid][data-composer-glass=off] :is(#projectBtn,#agentModeSegments){
+  background:var(--panel)!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+:root[data-ui-style=liquid][data-composer-glass=off] #composerBox :is(.composer-control,#attach){
+  background:color-mix(in srgb,var(--text) 5%,var(--panel))!important;
+  box-shadow:none!important;
 }
 :root[data-ui-style=liquid] :is(.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast){
   background:var(--liquid-window)!important;
@@ -141,10 +167,20 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   border-radius:12px!important;
   box-shadow:none!important;
 }
-:root[data-ui-style=liquid] :is(#projectBtn,#agentModeSegments,.topbar .icon-btn:not(.agent-active)){
+:root[data-ui-style=liquid] .topbar .icon-btn:not(.agent-active){
   background:var(--liquid-pill)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:999px!important;
+}
+:root[data-ui-style=liquid]:not([data-composer-glass=off]) :is(#projectBtn,#agentModeSegments){
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:999px!important;
+}
+:root[data-ui-style=liquid][data-composer-glass=off] :is(#projectBtn,#agentModeSegments){
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
 }
@@ -584,7 +620,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   --strip-width:78px;
   --strip-gap:6px;
   --strip-lane:calc(var(--strip-width) + var(--strip-gap) + 12px);
-  --composer-pad:max(var(--strip-lane),calc((100% - var(--chat-width)) / 2));
+  --composer-pad:max(var(--strip-lane),calc((100% - var(--composer-width,960px)) / 2));
 }
 :root[data-ui-style=deco] #chatwrap[data-empty="false"][data-strip-docked="left"]{
   --strip-gap:0px;
@@ -838,7 +874,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 }
 #chatwrap[data-empty="false"][data-strip-docked="left"] .compose-inner{
   position:relative;
-  max-width:var(--chat-width);
+  max-width:var(--composer-width,960px);
   width:100%;
   margin-inline:auto;
 }

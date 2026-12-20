@@ -85,7 +85,7 @@ class AppPreferences:
                 if any(type(v) is not int or not 160<=v<=5000 for v in box.values()):raise ValueError('Invalid window size.')
         if 'decoration' in body:
             d=body['decoration']
-            if not isinstance(d,dict) or set(d)-{'style','intensity','color','palette','logo','motif','background','version','amoled','logoSize','appIcon','showGreeting','paletteThemes','uiStyle','liquidLevel','buttonStyle'}:raise ValueError('Invalid decoration.')
+            if not isinstance(d,dict) or set(d)-{'style','intensity','color','palette','logo','motif','background','version','amoled','logoSize','appIcon','showGreeting','paletteThemes','uiStyle','liquidLevel','buttonStyle','composerGlass'}:raise ValueError('Invalid decoration.')
             if d.get('style') != 'none' or type(d.get('intensity')) is not int or not 0<=d['intensity']<=100:raise ValueError('Invalid decoration.')
             palettes=('gold','silver','jade','blue','rose','ruby','violet','ivory','gold-light','silver-light','jade-light','blue-light','rose-light','ruby-light','violet-light')
             for key,values in [('palette',(*palettes,'custom')),('logo',palettes),('appIcon',('follow',*palettes)),('motif',('corners','rays','steps')),('background',('collection','wallpaper'))]:
@@ -95,6 +95,7 @@ class AppPreferences:
             if 'uiStyle' in d and d['uiStyle'] not in ('glass','liquid','soft','deco','cli'):raise ValueError('Invalid interface style.')
             if 'liquidLevel' in d and (type(d['liquidLevel']) is not int or not 0<=d['liquidLevel']<=100):raise ValueError('Invalid liquid glass level.')
             if 'buttonStyle' in d and d['buttonStyle'] not in ('tint','outline'):raise ValueError('Invalid button style.')
+            if 'composerGlass' in d and type(d['composerGlass']) is not bool:raise ValueError('Invalid composer glass setting.')
             if 'amoled' in d and type(d['amoled']) is not bool:raise ValueError('Invalid AMOLED setting.')
             if 'logoSize' in d and (type(d['logoSize']) is not int or not 64<=d['logoSize']<=360):raise ValueError('Invalid logo size.')
             import re

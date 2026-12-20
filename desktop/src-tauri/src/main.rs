@@ -444,8 +444,31 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           textParts.push('[Active dialog]\n' + modalText);
         }
       }
+      const extractSerpText = root => {
+        const SKIP = '#tads,#bottomads,[data-text-ad],[aria-label="Acerca de este resultado"],[aria-label="About this result"],li.b_ad,.b_ad,.b_rs,.b_pag,.b_tra,[data-tag="translate"],.b_prominentFocusLabel,[data-tag="ad"],[data-testid="ad"],.badge--ad,[data-testid="related-searches"],[data-testid="duck-ai"],[data-testid="feedback-prompt"],script,style,noscript,svg,template';
+        const BLOCK = new Set(['DIV','P','LI','H1','H2','H3','H4','H5','H6','SECTION','ARTICLE','TR','DT','DD','BLOCKQUOTE','PRE','HEADER','FOOTER','UL','OL','TABLE']);
+        const out = [];
+        const walk = node => {
+          if (!node) return;
+          if (node.nodeType === 3) {
+            const v = node.nodeValue;
+            if (v) out.push(v.trim() ? v : ' ');
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          if (node.matches && node.matches(SKIP)) return;
+          if (!visible(node)) return;
+          if (node.tagName === 'BR') { out.push('\n'); return; }
+          const isBlock = BLOCK.has(node.tagName);
+          if (isBlock) out.push('\n');
+          for (const ch of node.childNodes) walk(ch);
+          if (isBlock) out.push('\n');
+        };
+        walk(root);
+        return out.join('');
+      };
       if (mainEl) {
-        addChunk(mainEl.innerText);
+        addChunk(isSearchHost ? extractSerpText(mainEl) : mainEl.innerText);
       } else {
         addChunk(document.body ? document.body.innerText : '');
       }
@@ -505,7 +528,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
       if (action === 'snapshot') {
         for (const r of roots) r.querySelectorAll('[data-val-ref]').forEach(el => el.removeAttribute('data-val-ref'));
         const token = 'v' + (Date.now() % 1679616).toString(36);
-        const NOISE_LABEL = /^(|button|submit|men[uú]|more|m[aá]s|more options|m[aá]s opciones|abrir men[uú]|cerrar men[uú]|open menu|close menu|\.\.\.|•••|ir al contenido|skip to (main )?content|comentarios de accesibilidad|accessibility feedback|buscar con la voz|search by voice|b[uú]squeda por voz|voice search|buscar con una imagen|search by image|google lens|visual search|b[uú]squeda visual|agregar im[aá]genes y creaci[oó]n con ia|microsoft rewards|escanea el c[oó]digo qr.*|me gusta|no me gusta|positive feedback|negative feedback|descartar promoci[oó]n|duck\.ai|expand duck\.ai.*|.*search assist.*|modo de ia|ai mode|copilot|m[aá]s informaci[oó]n sobre el resumen de ia|copiar al portapapeles|copy to clipboard|acciones para este sitio|site actions|nunca|a la carta|a veces|a menudo|navegador (ios|android|mac|windows)|descargar navegador|extensiones de navegador|buscar dominio .*|buscar noticias de .*|search domain .*|iniciar sesi[oó]n|sign in|crear una cuenta|create account|donaciones|donate|privacidad|privacy|t[eé]rminos|terms|comentarios|feedback|traducir este resultado|translate this page|ocultar contenidos|ocultar apariencia|alternar subsecci[oó]n .*|configuraci[oó]n de b[uú]squeda|configuraciones y v[ií]nculos r[aá]pidos|privado|todas las regiones|b[uú]squeda segura.*|en cualquier momento|im[aá]genes de ia.*|todos los tama[nñ]os|todos los colores|todos los tipos|todos los dise[nñ]os|todas las licencias|moderada|mostrar u ocultar filtros|p[aá]gina de inicio|temas|ajustes|duckduckgo home|crear|colecciones)$/i;
+        const NOISE_LABEL = /^(|button|submit|men[uú]|more|m[aá]s|more options|m[aá]s opciones|abrir men[uú]|cerrar men[uú]|open menu|close menu|\.\.\.|•••|ir al contenido|skip to (main )?content|comentarios de accesibilidad|accessibility feedback|buscar con la voz|search by voice|b[uú]squeda por voz|voice search|buscar con una imagen|search by image|b[uú]squeda por im[aá]genes?|google lens|visual search|b[uú]squeda visual|acerca de este resultado|about this result|acceder|compartir|share|configuraci[oó]n|settings|borrar|clear|ir a google|enviar comentarios|send feedback|ver todos|ver todo|see all|traducir esta p[aá]gina|ver original.*|preguntas relacionadas|b[uú]squedas relacionadas|related searches|explorar m[aá]s|explore more|recompensas|buscar con copilot|asistente de b[uú]squeda|assist|cualquier momento|any time|all regions|safe ?search.*|guardar|save|copiar v[ií]nculo|agregar im[aá]genes y creaci[oó]n con ia|microsoft rewards|escanea el c[oó]digo qr.*|me gusta|no me gusta|positive feedback|negative feedback|descartar promoci[oó]n|duck\.ai|expand duck\.ai.*|.*search assist.*|modo de ia|ai mode|copilot|m[aá]s informaci[oó]n sobre el resumen de ia|copiar al portapapeles|copy to clipboard|acciones para este sitio|site actions|nunca|a la carta|a veces|a menudo|navegador (ios|android|mac|windows)|descargar navegador|extensiones de navegador|buscar dominio .*|buscar noticias de .*|search domain .*|ver resultados solo de .*|only show results from .*|iniciar sesi[oó]n|sign in|crear una cuenta|create account|donaciones|donate|privacidad|privacy|t[eé]rminos|terms|comentarios|feedback|traducir este resultado|translate this page|ocultar contenidos|ocultar apariencia|alternar subsecci[oó]n .*|configuraci[oó]n de b[uú]squeda|configuraciones y v[ií]nculos r[aá]pidos|privado|todas las regiones|b[uú]squeda segura.*|en cualquier momento|im[aá]genes de ia.*|todos los tama[nñ]os|todos los colores|todos los tipos|todos los dise[nñ]os|todas las licencias|moderada|mostrar u ocultar filtros|p[aá]gina de inicio|temas|ajustes|duckduckgo home|crear|colecciones)$/i;
         const TAB_LABEL = /^(todo|all|web|im[aá]genes|images|noticias|news|v[ií]deos|videos|mapas|maps|libros|books|shopping|compras)$/i;
         const PAGE_LABEL = /^(siguiente|next|anterior|previous|m[aá]s resultados|more results|[0-9]{1,2})$/i;
         const GENERIC_LINK = /^(m[aá]s informaci[oó]n|learn more|read more|ver m[aá]s|show more|https?:\/\/.+|[a-z0-9.-]+\.[a-z]{2,}\s*(›.*)?)$/i;
@@ -553,8 +576,9 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           const rawHref = el.href ? String(el.href) : '';
           const isJsHref = /^javascript:/i.test(rawHref.trim());
           if (tag === 'a' && isJsHref && !label) continue;
-          const href = isJsHref ? '' : rawHref.slice(0, 300);
-          if (!inModal && isSearchHost && tag === 'a' && /bingapp\.microsoft\.com|apps\.apple\.com|play\.google\.com|insideduckduckgo\.substack|duckduckgo\.com\/(mac|windows|settings|duckduckgo-help|compare-privacy|email|newsletter|blog|collaborations|updates)|copilotsearch|ia=chat/i.test(href)) continue;
+          const isRedirectHref = /\/ck\/a|\/url\?|\/l\/\?uddg=/i.test(rawHref);
+          const href = isJsHref ? '' : rawHref.slice(0, isRedirectHref ? 1000 : 300);
+          if (!inModal && isSearchHost && tag === 'a' && /accounts\.google\.com|policies\.google\.com|support\.google\.com\/websearch|google\.com\/(preferences|intl\/)|about\.google|myactivity\.google\.com|translate\.google\.com\/translate|bing\.com\/(account|rewards|chat|copilotsearch)|go\.microsoft\.com\/fwlink|privacy\.microsoft\.com|bingapp\.microsoft\.com|apps\.apple\.com|play\.google\.com|insideduckduckgo\.substack|duckduckgo\.com\/(mac|windows|settings|duckduckgo-help|compare-privacy|email|newsletter|blog|collaborations|updates|pro|app|about|privacy|terms|spread|donations)|copilotsearch|ia=chat/i.test(href)) continue;
           const inNavChrome = Boolean(el.closest && el.closest('nav,aside,footer,[role="navigation"],[role="complementary"],[role="contentinfo"],.vector-appearance,.vector-toc'));
           const inMain = Boolean(mainEl && mainEl.contains(el)) || (!inNavChrome && Boolean(el.closest && el.closest(mainSel)));
           const isSearchInput = isInput && (typeLower === 'search' || typeLower === 'combobox' || name === 'q' || /search|buscar/i.test(label));
@@ -612,7 +636,16 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           }
         } catch (e) {}
       }
+      let cleanHtml = '';
+      if (!isSearchHost && document.body) {
+        try {
+          const clone = document.body.cloneNode(true);
+          clone.querySelectorAll('script,style,noscript,svg,template,iframe,canvas,nav,footer,aside,[role="navigation"],[role="contentinfo"],[role="complementary"],[aria-hidden="true"],[hidden],.reflist,.references,.navbox,.mw-editsection,.authority-control,.catlinks,[class*="cookie"],[id*="cookie"],[class*="newsletter"],[class*="related"],[class*="comment"],[class*="share-"]').forEach(n => n.remove());
+          cleanHtml = String(clone.innerHTML || '').slice(0, 450000);
+        } catch (e) {}
+      }
       const out = {ok: true, title: document.title, url: location.href, text: pageText, items};
+      if (cleanHtml) out.html = cleanHtml;
       if (images.length) out.images = images;
       return out;
     }

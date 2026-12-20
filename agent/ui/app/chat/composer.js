@@ -589,7 +589,7 @@ async function generateResponse(replaceIndex=null) {
           else if(kind==='think'){view=thinkBlock('');bindThinkScroll(view.querySelector('.think-body'));view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
           else{view=document.createElement('div');view.className='bubble tool-update';}
           view._kind=kind;bubble.before(view);traceViews[index]=view;
-        }else if(kind==='calls'&&(callsChanged||Boolean(bMeta?.thinkingNow)!==Boolean(view._browserMeta?.thinkingNow)||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);
+        }else if(kind==='calls'&&(callsChanged||Boolean(bMeta?.thinkingNow)!==Boolean(view._browserMeta?.thinkingNow)||bMeta?.historySig!==view._browserMeta?.historySig||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&(bMeta?.thinkingNow||segment.calls.some(c=>c.status==='drafting'))&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);
         if(kind==='text'){
           const liveText=!streamComplete&&(segment._liveTail||(index===timeline.length-1&&!renderTail.trim()&&!toolsRunning));
           const shownText=liveText?revealed(segment._liveTail?'tail':'text-'+index,segment.text):segment.text;

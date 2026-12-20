@@ -13,7 +13,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import requests
 
 import app_updates
 from runtime_paths import DATA_ROOT
@@ -46,18 +50,51 @@ class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoAuthRedirect)
+_HTTP_LOCAL = threading.local()
+_CACHE_LOCK = threading.Lock()
+_DETAILS_CACHE = OrderedDict()  # repo -> (expires_at, data)
+_DETAILS_TTL_S = 300.0
+_DETAILS_MAX = 48
+
+
+def _session():
+    sess = getattr(_HTTP_LOCAL, 'session', None)
+    if sess is None:
+        sess = requests.Session()
+        sess.headers.update({'User-Agent': USER_AGENT, 'Accept-Encoding': 'gzip, deflate'})
+        adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        sess.mount('https://', adapter)
+        sess.mount('http://', adapter)
+        _HTTP_LOCAL.session = sess
+    return sess
 
 
 def _request(url, limit=None, auth=False, timeout=20):
-    headers = {'User-Agent': USER_AGENT, 'Accept': 'application/json'}
+    headers = {'Accept': 'application/json'}
     token = _token() if auth else None
     if token:
         headers['Authorization'] = 'Bearer ' + token
-    with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
-        data = response.read(limit + 1 if limit else -1)
-    if limit and len(data) > limit:
-        raise ValueError('Respuesta demasiado grande.')
-    return data
+    try:
+        with _session().get(url, headers=headers, timeout=(min(5, timeout), timeout), stream=True) as response:
+            response.raise_for_status()
+            if not limit:
+                return response.content
+            chunks, total = [], 0
+            for chunk in response.iter_content(65536):
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError('Respuesta demasiado grande.')
+                chunks.append(chunk)
+            return b''.join(chunks)
+    except requests.HTTPError as err:
+        resp = err.response
+        code = resp.status_code if resp is not None else 500
+        raise urllib.error.HTTPError(url, code, str(err), resp.headers if resp is not None else None, None) from None
+    except requests.RequestException as err:
+        raise OSError(str(err)) from None
+
+
+_REAL_REQUEST = _request
 
 
 def _repo(value):
@@ -168,7 +205,30 @@ def _quant(name):
 
 def details(repo):
     repo = _repo(repo)
-    info = json.loads(_request(HUB + '/api/models/' + repo + '?blobs=true', 8 * 2**20, auth=True))
+    live_http = _request is _REAL_REQUEST
+    if live_http:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _DETAILS_CACHE.get(repo)
+            if cached and cached[0] > now:
+                _DETAILS_CACHE.move_to_end(repo)
+                return json.loads(json.dumps(cached[1]))
+            elif cached:
+                _DETAILS_CACHE.pop(repo, None)
+        # Fetch model metadata + README.md in parallel over keep-alive gzipped connections.
+        def _fetch_readme():
+            try:
+                return _request(HUB + '/' + repo + '/resolve/main/README.md', 512 * 1024, auth=True, timeout=12).decode('utf-8', 'replace')
+            except (OSError, ValueError):
+                return ''
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_info = pool.submit(_request, HUB + '/api/models/' + repo + '?blobs=true', 8 * 2**20, True, 18)
+            f_readme = pool.submit(_fetch_readme)
+            info = json.loads(f_info.result())
+            prefetched_readme = f_readme.result()
+    else:
+        info = json.loads(_request(HUB + '/api/models/' + repo + '?blobs=true', 8 * 2**20, auth=True))
+        prefetched_readme = None
     files, groups, tree = [], {}, []
     for sibling in info.get('siblings', []):
         name = (sibling.get('rfilename') or '').replace('\\', '/').strip('/')
@@ -240,21 +300,31 @@ def details(repo):
         group['parts'].sort(key=lambda p: p['name'])
     # Main model files/groups first (smallest to largest), then draft heads, n-gram tables, vision projectors.
     files.sort(key=lambda f: (3 if f['mmproj'] else 2 if f.get('ngram') else 1 if f['draft'] else 0, f['size']))
-    readme = ''
-    if any(s.get('rfilename') == 'README.md' for s in info.get('siblings', [])):
-        try:
-            readme = _request(HUB + '/' + repo + '/resolve/main/README.md', 512 * 1024, auth=True).decode('utf-8', 'replace')
-        except (OSError, ValueError):
-            readme = ''
+    if prefetched_readme is not None:
+        readme = prefetched_readme
+    else:
+        readme = ''
+        if any(s.get('rfilename') == 'README.md' for s in info.get('siblings', [])):
+            try:
+                readme = _request(HUB + '/' + repo + '/resolve/main/README.md', 512 * 1024, auth=True).decode('utf-8', 'replace')
+            except (OSError, ValueError):
+                readme = ''
     card = info.get('cardData') or {}
     gguf = info.get('gguf') or {}
-    return {'id': info.get('id', repo), 'author': info.get('author') or repo.split('/')[0], 'downloads': info.get('downloads', 0),
-            'downloads_all_time': info.get('downloadsAllTime'), 'likes': info.get('likes', 0), 'updated': info.get('lastModified'),
-            'created': info.get('createdAt'), 'gated': bool(info.get('gated')), 'license': card.get('license'),
-            'base_model': card.get('base_model'), 'pipeline': info.get('pipeline_tag'),
-            'architecture': gguf.get('architecture'), 'context': gguf.get('context_length'), 'parameters': gguf.get('total'),
-            'tags': [t for t in info.get('tags', []) if ':' not in t][:12], 'files': files, 'tree': tree, 'readme': readme,
-            'url': HUB + '/' + repo}
+    result = {'id': info.get('id', repo), 'author': info.get('author') or repo.split('/')[0], 'downloads': info.get('downloads', 0),
+              'downloads_all_time': info.get('downloadsAllTime'), 'likes': info.get('likes', 0), 'updated': info.get('lastModified'),
+              'created': info.get('createdAt'), 'gated': bool(info.get('gated')), 'license': card.get('license'),
+              'base_model': card.get('base_model'), 'pipeline': info.get('pipeline_tag'),
+              'architecture': gguf.get('architecture'), 'context': gguf.get('context_length'), 'parameters': gguf.get('total'),
+              'tags': [t for t in info.get('tags', []) if ':' not in t][:12], 'files': files, 'tree': tree, 'readme': readme,
+              'url': HUB + '/' + repo}
+    if live_http:
+        with _CACHE_LOCK:
+            _DETAILS_CACHE[repo] = (time.monotonic() + _DETAILS_TTL_S, json.loads(json.dumps(result)))
+            _DETAILS_CACHE.move_to_end(repo)
+            while len(_DETAILS_CACHE) > _DETAILS_MAX:
+                _DETAILS_CACHE.popitem(last=False)
+    return result
 
 
 class Downloads:

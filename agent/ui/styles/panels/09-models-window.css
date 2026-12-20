@@ -105,8 +105,21 @@
 .hub-readme img{max-width:100%;height:auto;border-radius:6px;vertical-align:middle;}
 .hub-readme pre{overflow-x:auto;padding:10px 12px;border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--text) 6%,transparent);font-size:12px;}
 .hub-readme code{font-size:.92em;}
-.hub-readme table{border-collapse:collapse;margin:8px 0;display:block;overflow-x:auto;}
-.hub-readme th,.hub-readme td{border:1px solid var(--soft-line,var(--border));padding:4px 8px;}
+.hub-readme .hub-table-wrap{overflow-x:auto;margin:10px 0;border:1px solid var(--soft-line,var(--border));border-radius:var(--control-radius,8px);}
+.hub-readme table{width:100%;border-collapse:collapse;margin:0;font-size:12px;line-height:1.45;}
+.hub-readme thead th{background:color-mix(in srgb,var(--text) 6%,transparent);font-weight:600;text-align:start;white-space:nowrap;}
+.hub-readme th,.hub-readme td{border-bottom:1px solid color-mix(in srgb,var(--soft-line,var(--border)) 75%,transparent);border-inline-end:1px solid color-mix(in srgb,var(--soft-line,var(--border)) 55%,transparent);padding:6px 10px;vertical-align:top;}
+.hub-readme tr:last-child td{border-bottom:0;}
+.hub-readme th:last-child,.hub-readme td:last-child{border-inline-end:0;}
+.hub-readme tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--text) 2.5%,transparent);}
+.hub-readme th[align=center],.hub-readme td[align=center]{text-align:center;}
+.hub-readme th[align=right],.hub-readme td[align=right]{text-align:end;}
+.hub-readme details{margin:10px 0;padding:8px 12px;border:1px solid var(--soft-line,var(--border));border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--text) 3%,transparent);}
+.hub-readme details>summary{cursor:pointer;font-weight:600;color:var(--text);list-style:none;display:flex;align-items:center;gap:6px;}
+.hub-readme details>summary::-webkit-details-marker{display:none;}
+.hub-readme details>summary::before{content:"▸";color:var(--accent);font-size:11px;transition:transform var(--motion-fast,160ms) ease;}
+.hub-readme details[open]>summary::before{transform:rotate(90deg);}
+.hub-readme details[open]>summary{margin-bottom:8px;}
 .hub-readme a{color:var(--accent);}
 .hub-readme blockquote{margin:8px 0;padding:2px 12px;border-inline-start:3px solid color-mix(in srgb,var(--accent) 55%,transparent);color:var(--muted);}
 .hub-readme h2,.hub-readme h3,.hub-readme h4{margin:18px 0 8px;line-height:1.3;}

@@ -1,6 +1,6 @@
 
 /* Personal workspace: the background is a real layer behind translucent surfaces. */
-:root { --sidebar-width:246px; --chat-width:960px; --chat-font:14px; --ui-font:"Segoe UI",system-ui,sans-serif; --message-gap:28px; --row-gap:14px; --border-strength:12%; --composer-alpha:.84; --drawer-alpha:.94; --panel-shadow:0 10px 40px #0002; --border:color-mix(in srgb,var(--text) var(--border-strength),transparent); }
+:root { --sidebar-width:246px; --chat-width:960px; --composer-width:960px; --chat-font:14px; --ui-font:"Segoe UI",system-ui,sans-serif; --message-gap:28px; --row-gap:14px; --border-strength:12%; --composer-alpha:.84; --drawer-alpha:.94; --panel-shadow:0 10px 40px #0002; --border:color-mix(in srgb,var(--text) var(--border-strength),transparent); }
 body { font-family:var(--ui-font); }
 #ambient { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0; background:var(--bg); }
 .app { position:relative; z-index:1; background:transparent; }
@@ -18,7 +18,7 @@ body { font-family:var(--ui-font); }
 .welcome>svg {   stroke-width:1.1; }
 .msg { margin-bottom:var(--message-gap); }.msg .bubble { font-size:var(--chat-font); line-height:1.8; }.user .bubble { background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha)*100%),transparent); }
 .md code { font-size:calc(var(--chat-font) * .88); }.codeblock { border-radius:var(--radius); }.codeblock code { font-size:calc(var(--chat-font) * .9); }
-#composerBox { padding:8px 26px 0; }.compose-inner { max-width:var(--chat-width); }.compose-surface { background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha)*100%),transparent); backdrop-filter:blur(var(--blur)); -webkit-backdrop-filter:blur(var(--blur)); border-color:var(--border);  border-radius:var(--radius); }
+#composerBox { padding:8px 26px 0; }.compose-inner { max-width:var(--composer-width,960px); }.compose-surface { background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha)*100%),transparent); backdrop-filter:blur(var(--blur)); -webkit-backdrop-filter:blur(var(--blur)); border-color:var(--border);  border-radius:var(--radius); }
 #input { font-size:var(--chat-font); min-height:78px; padding:16px 17px 8px; }.compose-hint { display:flex; align-items:center; gap:5px; }.foot-tools { gap:12px; }.quick-help { display:flex; align-items:center; gap:3px; }.composer-tools .help-trigger { margin-inline:0 4px; }
 #drawer { width:420px; background:color-mix(in srgb,var(--panel) calc(var(--drawer-alpha)*100%),transparent); backdrop-filter:blur(var(--blur)); -webkit-backdrop-filter:blur(var(--blur)); }
 .drawer-head { padding:21px 22px 17px; }.drawer-head h2 { font-size:17px; font-weight:500; }.settings-tabs { padding:0 16px 14px; gap:2px; }.settings-tabs button { font-size:11px; border-radius:7px; padding:9px 3px; }.drawer-body { padding:0 22px 24px; }

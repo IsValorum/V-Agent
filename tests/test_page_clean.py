@@ -76,6 +76,25 @@ class PageCleanTests(unittest.TestCase):
         for noise in ('prompt injection', 'Top menu', 'Hidden injection', 'Aria hidden', 'We use cookies', 'Enable JavaScript', 'Copyright footer'):
             self.assertNotIn(noise, text)
 
+    def test_extract_clean_html_strips_404_news_feed_and_wiki_references(self):
+        not_found = page_clean.extract_clean_html(
+            '<html><body><h1>PÁGINA NO ENCONTRADA</h1><section><h2>ÚLTIMAS NOTICIAS</h2><p>Fútbol y bodas</p></section></body></html>',
+            page_url='https://www.swissinfo.ch/spa/missing/123',
+            fallback_text='PÁGINA NO ENCONTRADA\nNo se ha encontrado esta página.\nÚLTIMAS NOTICIAS\nFútbol y bodas',
+            title='Página no encontrada - SWI swissinfo.ch',
+        )
+        self.assertEqual(not_found, 'Page not found (404).')
+
+        wiki = page_clean.clean_page_text(
+            'Contextoeditar\nHecho real.[1][2]\nReferenciaseditar\n1. Fuente uno.\nControl de autoridades\nProyectos Wikimedia',
+            page_url='https://es.wikipedia.org/wiki/Ejemplo',
+        )
+        self.assertIn('Contexto', wiki)
+        self.assertIn('Hecho real.', wiki)
+        self.assertNotIn('Contextoeditar', wiki)
+        self.assertNotIn('Fuente uno', wiki)
+        self.assertNotIn('Control de autoridades', wiki)
+
 
 if __name__ == '__main__':
     unittest.main()

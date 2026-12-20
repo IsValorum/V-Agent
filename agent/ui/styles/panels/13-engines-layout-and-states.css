@@ -75,7 +75,7 @@ h5.block-title{font-size:11px;color:var(--muted);margin:10px 0 4px;}
 .memory-notes{margin:8px 0 0;}
 /* Help "?" buttons: 24px to click, same look. */
 .help-trigger{min-width:24px!important;min-height:24px!important;display:inline-flex!important;align-items:center;justify-content:center;}
-.palette-reset{min-width:28px!important;}
+.palette-reset{min-width:24px!important;}
 #addProject{min-width:26px!important;min-height:26px!important;}
 a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 /* Folds anywhere in the windows: a comfortable title row, not a thin line of text. */

@@ -15,8 +15,9 @@ TRACKING_PARAMS = frozenset({
     'fbclid', 'gclid', 'msclkid', 'mc_eid', 'cvid', 'rdr', 'rdrig',
     'ved', 'ei', 'sa', 'opi', 'sca_esv', 'pq', 'sc', 'sk', 'sp', 'lq', 'form',
     'qs', 'pc', 'ghsh', 'ghacc', 'ghpl', 'sei', 'bih', 'biw', 'rlz', 'sclient',
-    'gs_lcrp', 'oq', 'aqs', 'sourceid', 'ie', 'oe', 'at', 'origin', 'referrer',
-    'ref_src', 'ref_url', 'spm', 'igsh',
+    'gs_lcrp', 'gs_lp', 'oq', 'aqs', 'sourceid', 'ie', 'oe', 'at', 'origin', 'referrer',
+    'ref_src', 'ref_url', 'spm', 'igsh', 'sxsrf', 'fbs', 'uact', 'iflsig', 'cshid', 'dpr',
+    'redig', 'towww', 'adlt', 'atb', 'va', 'hps',
 })
 
 _ZERO_WIDTH_RE = re.compile(r'[\u200b\u200c\u200d\ufeff\u00ad]')
@@ -25,7 +26,28 @@ _BR_TAG_RE = re.compile(r'<br\s*/?>', re.IGNORECASE)
 _MD_DATA_IMG_RE = re.compile(r'!\[[^\]]*\]\(\s*(?:data:|javascript:)[^)]*\)', re.IGNORECASE)
 _MD_EMPTY_IMG_RE = re.compile(r'!\[\s*\]\(\s*[^)]*\)')
 _MD_LINK_RE = re.compile(r'(!?)\[([^\[\]\n]*)\]\((?:<([^>\n]+)>|([^)\s\n]+))\)')
-_EDIT_BRACKET_RE = re.compile(r'(?:\\?\[\s*(?:edit|editar)\s*\\?\]|\\\[\s*\\\])', re.IGNORECASE)
+_EDIT_BRACKET_RE = re.compile(r'(?:\\?\[\s*(?:edit|editar|editar datos en wikidata)\s*\\?\]|\\\[\s*\\\])', re.IGNORECASE)
+_GLUED_EDIT_RE = re.compile(r'(?<=[A-Za-zÁÉÍÓÚáéíóúÑñÜü\)])(?:editar|edit)$')
+_GLUED_SERP_TAIL_RE = re.compile(r'(?:Traducir este resultado|Translate this page|M[aá]s informaci[oó]n)$', re.IGNORECASE)
+_INLINE_CITE_NUM_RE = re.compile(r'(?:\\?\[\d{1,3}\\?\]){1,6}')
+_NOT_FOUND_RE = re.compile(
+    r'(?:^|\b)(?:p[aá]gina no encontrada|page not found|404\s*[-–—:]?\s*(?:not found|error|p[aá]gina no encontrada)|'
+    r'no se ha encontrado esta p[aá]gina|this page (?:does not|doesn[\'’]t) exist|content not found)(?:\b|$)',
+    re.IGNORECASE,
+)
+_WIKI_TAIL_SECTION_RE = re.compile(
+    r'^(?:#{1,6}\s+)?(?:referencias|references|notas y referencias|notes and references|'
+    r'enlaces externos|external links|bibliograf[ií]a|control de autoridades|authority control|'
+    r'proyectos wikimedia|categor[ií]as|categories)\s*$',
+    re.IGNORECASE,
+)
+_NEWS_JUNK_LINE_RE = re.compile(
+    r'^(?:leer m[aá]s\b.*|mostrar m[aá]s|este contenido fue publicado en|participa con un comentario|'
+    r'compartir art[ií]culo completo|related content|art[ií]culos relacionados|noticias relacionadas|'
+    r'pol[ií]tica de privacidad|pol[ií]tica de cookies|aviso legal|personaliza tus cookies|'
+    r'pr[oó]xima|siguiente|anterior|ver m[aá]s noticias|te puede interesar|m[aá]s le[ií]das)$',
+    re.IGNORECASE,
+)
 _EMPTY_HEADING_RE = re.compile(r'^#{1,6}\s*$')
 _EMPTY_TABLE_ROW_RE = re.compile(r'^\|\s*(?:\|\s*)+$')
 _FENCE_RE = re.compile(r'^\s*(`{3,}|~{3,})')
@@ -45,8 +67,17 @@ _BOILERPLATE_LINE_RE = re.compile(
     r'accept all cookies|reject all cookies|cookie settings|manage cookies|manage preferences|'
     r'aceptar todas las cookies|rechazar todas las cookies|configuraci[oó]n de cookies|preferencias de cookies|'
     r'me gusta|no me gusta|positive feedback|negative feedback|descartar promoci[oó]n|'
-    r'traducir este resultado|translate this page|buscar con la voz|buscar con una imagen|'
-    r'escanea el c[oó]digo qr.*|rewards|m[aá]s tarde|'
+    r'traducir este resultado|traducir esta p[aá]gina|translate this page|'
+    r'traducido por google.*|translated by google.*|ver original(?:\s*\([^)]*\))?|'
+    r'falta\(n\):.*|missing:.*|resultados web|web results|r[eé]sultats web|m[aá]s preguntas|people also ask|ver m[aá]s|'
+    r'm[aá]s resultados de .*|more results from .*|'
+    r'preguntas relacionadas|b[uú]squedas relacionadas|related searches|tambi[eé]n se busc[oó]|'
+    r'explorar m[aá]s|explore more|ver todo|see all|recompensas|b[uú]squeda segura.*|safe ?search.*|'
+    r'cualquier momento|any time|todas las regiones|all regions|asistente de b[uú]squeda|'
+    r'privacidad, simplificada|privacy, simplified|solo mostrar resultados de este sitio|'
+    r'ver resultados solo de .*|only show results from .*|'
+    r'buscar con la voz|buscar con una imagen|'
+    r'escanea el c[oó]digo qr.*|rewards|m[aá]s tarde|·|'
     r'\\?\[|\\?\]|\\?\[\s*\\?\]'
     r')$',
     re.IGNORECASE,
@@ -223,15 +254,21 @@ def clean_page_text(text: str | None, page_url: str = '') -> str:
             continue
         line = _clean_md_links_in_line(raw_line, page_url)
         line = _EDIT_BRACKET_RE.sub('', line)
+        line = _INLINE_CITE_NUM_RE.sub('', line)
         line = re.sub(r'[ \t]{2,}', ' ', line).strip()
+        line = _GLUED_SERP_TAIL_RE.sub('', line).strip()
+        if len(line) < 90:
+            line = _GLUED_EDIT_RE.sub('', line).strip()
         if not line:
             if out_lines and out_lines[-1] != '':
                 out_lines.append('')
             continue
         if _EMPTY_HEADING_RE.match(line) or _EMPTY_TABLE_ROW_RE.match(line):
             continue
-        if _BOILERPLATE_LINE_RE.match(line):
+        if _BOILERPLATE_LINE_RE.match(line) or _NEWS_JUNK_LINE_RE.match(line):
             continue
+        if 'wikipedia.org' in (page_url or '').lower() and _WIKI_TAIL_SECTION_RE.match(line):
+            break
         if line == prev_short and len(line) < 90:
             continue
         prev_short = line if len(line) < 90 else ''
@@ -240,3 +277,33 @@ def clean_page_text(text: str | None, page_url: str = '') -> str:
     result = '\n'.join(out_lines)
     result = re.sub(r'\n{3,}', '\n\n', result).strip()
     return result
+
+
+def extract_clean_html(html: str | None, page_url: str = '', fallback_text: str = '', title: str = '') -> str:
+    """Extract clean article/page content using trafilatura (same engine as WebVisit),
+    with 404 short-circuiting and safe fallback for interactive web apps/short pages."""
+    head_probe = f"{title}\n{(fallback_text or '')[:320]}"
+    if _NOT_FOUND_RE.search(head_probe):
+        return 'Page not found (404).'
+    extracted = ''
+    if html and isinstance(html, str) and len(html.strip()) >= 40:
+        try:
+            import trafilatura
+            extracted = trafilatura.extract(
+                html,
+                url=page_url or None,
+                output_format='markdown',
+                include_links=False,
+                include_tables=True,
+                include_comments=False,
+                favor_precision=True,
+            ) or ''
+        except Exception:
+            extracted = ''
+    cleaned_fallback = clean_page_text(fallback_text, page_url=page_url)
+    if extracted:
+        cleaned_ext = clean_page_text(extracted, page_url=page_url)
+        # On short pages or web apps where trafilatura drops almost everything, keep the cleaned DOM text.
+        if cleaned_ext and (len(cleaned_ext) >= 180 or not cleaned_fallback or len(cleaned_fallback) < 500):
+            return cleaned_ext
+    return cleaned_fallback

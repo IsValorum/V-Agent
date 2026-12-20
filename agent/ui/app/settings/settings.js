@@ -426,7 +426,7 @@ function syncThemeControls() {
   for(const key of ['g1','g2','g3','strength','backgroundBlur'])$('#t_'+key).disabled=flat;
   $('#t_angle').disabled=flat||p.gradient==='radial';
 }
-const SHARED_LAYOUT_FIELDS=new Set(['uiScale','chatWidth','fontSize']);
+const SHARED_LAYOUT_FIELDS=new Set(['uiScale','chatWidth','composerWidth','fontSize']);
 function setUiScale(value) {
   const [min,max]=THEME_RANGES.uiScale;
   const clamped=Math.max(min,Math.min(max,Math.round(Number(value)||100)));
@@ -460,6 +460,142 @@ $('#themeFile').onchange=async e=>{
   }catch(error){note('No se pudo importar: '+error.message);}finally{e.target.value='';}
 };
 syncThemeControls();
+
+/* ---------- custom chat-only wallpaper (IndexedDB + live fit/zoom/Liquid Glass) ---------- */
+(()=>{
+  const CFG_KEY='valChatWallpaperCfgV1',DB_NAME='valChatWallpaperDB',STORE='images',IMG_KEY='chat';
+  const DEF_WP={fit:'cover',zoom:100,posX:50,posY:50,blur:0,brightness:100,veil:25,veilTone:'auto',liquidGlass:true,name:''};
+  let cfg={...DEF_WP},imgUrl='';
+  try{const saved=JSON.parse(localStorage.getItem(CFG_KEY)||'null');if(saved&&typeof saved==='object')cfg={...DEF_WP,...saved};}catch{}
+  function saveCfg(){try{localStorage.setItem(CFG_KEY,JSON.stringify(cfg));}catch{}}
+  function openDb(){
+    return new Promise((resolve,reject)=>{
+      if(!window.indexedDB){reject(new Error('No IndexedDB'));return;}
+      const req=indexedDB.open(DB_NAME,1);
+      req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(STORE))req.result.createObjectStore(STORE);};
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    });
+  }
+  async function dbGet(){
+    try{const db=await openDb();return await new Promise((res,rej)=>{const tx=db.transaction(STORE,'readonly');const r=tx.objectStore(STORE).get(IMG_KEY);r.onsuccess=()=>res(r.result||null);r.onerror=()=>rej(r.error);});}catch{return null;}
+  }
+  async function dbPut(blob){
+    const db=await openDb();return new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(blob,IMG_KEY);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});
+  }
+  async function dbDel(){
+    try{const db=await openDb();await new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(IMG_KEY);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});}catch{}
+  }
+  function applyLayer(container){
+    if(!container)return;
+    const imgEl=container.querySelector('.chat-wp-img'),veilEl=container.querySelector('.chat-wp-veil');
+    if(!imgEl||!veilEl)return;
+    const active=Boolean(imgUrl);
+    container.hidden=!active;
+    if(!active){imgEl.style.backgroundImage='';return;}
+    imgEl.style.backgroundImage=`url("${imgUrl}")`;
+    const fit=cfg.fit||'cover',zoom=Math.max(50,Math.min(300,Number(cfg.zoom)||100));
+    const x=Math.max(0,Math.min(100,Number(cfg.posX)??50)),y=Math.max(0,Math.min(100,Number(cfg.posY)??50));
+    if(fit==='tile'){
+      imgEl.style.backgroundRepeat='repeat';
+      imgEl.style.backgroundSize=zoom===100?'auto':`${Math.round(zoom*2.5)}px auto`;
+      imgEl.style.backgroundPosition=`${x}% ${y}%`;
+      imgEl.style.transform='none';
+    }else{
+      imgEl.style.backgroundRepeat='no-repeat';
+      imgEl.style.backgroundSize=fit==='stretch'?'100% 100%':fit==='center'?'auto':fit;
+      imgEl.style.backgroundPosition=`${x}% ${y}%`;
+      imgEl.style.transformOrigin=`${x}% ${y}%`;
+      imgEl.style.transform=zoom===100?'none':`scale(${(zoom/100).toFixed(3)})`;
+    }
+    const blur=Math.max(0,Math.min(32,Number(cfg.blur)||0));
+    const bright=Math.max(20,Math.min(180,Number(cfg.brightness)||100));
+    const sat=cfg.liquidGlass?118:100;
+    const pad=blur>0?Math.min(40,Math.ceil(blur*1.5)):0;
+    imgEl.style.inset=pad?`-${pad}px`:'0';
+    imgEl.style.filter=`blur(${blur}px) brightness(${bright}%) saturate(${sat}%)`;
+    const veilPct=Math.max(0,Math.min(90,Number(cfg.veil)??25));
+    const tone=cfg.veilTone==='light'?'255 255 255':cfg.veilTone==='dark'?'8 11 16':null;
+    const baseVeil=tone?`rgb(${tone} / ${veilPct}%)`:`color-mix(in srgb,var(--bg) ${veilPct}%,transparent)`;
+    if(cfg.liquidGlass){
+      const sheen=cfg.veilTone==='light'||(cfg.veilTone==='auto'&&TH.mode==='day')
+        ?'linear-gradient(155deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.04) 48%,rgba(15,23,42,.06) 100%)'
+        :'linear-gradient(155deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,.02) 45%,rgba(0,0,0,.18) 100%)';
+      veilEl.style.background=`${sheen}, ${baseVeil}`;
+      veilEl.style.backdropFilter='saturate(135%)';
+    }else{
+      veilEl.style.background=baseVeil;
+      veilEl.style.backdropFilter='none';
+    }
+  }
+  function render(){
+    const wrap=$('#chatwrap'),layer=$('#chatWallpaperLayer'),preview=$('#wpPreview');
+    const has=Boolean(imgUrl);
+    if(wrap)wrap.dataset.hasWallpaper=String(has);
+    applyLayer(layer);applyLayer(preview);
+    const nameEl=$('#wpFileName');if(nameEl)nameEl.textContent=cfg.name||'';
+    for(const id of ['wpClearBtn','wpResetPosBtn','wp_fit','wp_zoom','wp_posX','wp_posY','wp_liquidGlass','wp_blur','wp_brightness','wp_veil','wp_veilTone']){
+      const el=$('#'+id);if(el)el.disabled=!has;
+    }
+  }
+  function syncInputs(){
+    const setVal=(id,v,out,unit)=>{const el=$('#'+id);if(el)el.value=v;if(out){const o=$('#'+out);if(o)o.textContent=v+unit;}};
+    setVal('wp_fit',cfg.fit);setVal('wp_zoom',cfg.zoom,'o_wp_zoom','%');
+    setVal('wp_posX',cfg.posX,'o_wp_posX','%');setVal('wp_posY',cfg.posY,'o_wp_posY','%');
+    setVal('wp_blur',cfg.blur,'o_wp_blur','px');setVal('wp_brightness',cfg.brightness,'o_wp_brightness','%');
+    setVal('wp_veil',cfg.veil,'o_wp_veil','%');setVal('wp_veilTone',cfg.veilTone);
+    const lg=$('#wp_liquidGlass');if(lg)lg.checked=Boolean(cfg.liquidGlass);
+  }
+  function setBlobUrl(blob){
+    if(imgUrl&&imgUrl.startsWith('blob:'))URL.revokeObjectURL(imgUrl);
+    imgUrl=blob?URL.createObjectURL(blob):'';
+    render();
+  }
+  $('#wpPickBtn')?.addEventListener('click',()=>$('#wpFileInput')?.click());
+  $('#wpFileInput')?.addEventListener('change',async e=>{
+    const file=e.target.files?.[0];e.target.value='';
+    if(!file)return;
+    if(file.size>25*1024*1024){note('La imagen supera el límite de 25 MB.');return;}
+    try{
+      await dbPut(file);
+      cfg.name=file.name||'';saveCfg();setBlobUrl(file);syncInputs();
+    }catch(err){note('No se pudo guardar el fondo: '+(err?.message||err));}
+  });
+  $('#wpClearBtn')?.addEventListener('click',async()=>{
+    await dbDel();cfg.name='';saveCfg();setBlobUrl(null);
+  });
+  $('#wpResetPosBtn')?.addEventListener('click',()=>{
+    cfg.zoom=100;cfg.posX=50;cfg.posY=50;saveCfg();syncInputs();render();
+  });
+  for(const [id,key,out,unit] of [['wp_zoom','zoom','o_wp_zoom','%'],['wp_posX','posX','o_wp_posX','%'],['wp_posY','posY','o_wp_posY','%'],['wp_blur','blur','o_wp_blur','px'],['wp_brightness','brightness','o_wp_brightness','%'],['wp_veil','veil','o_wp_veil','%']]){
+    $('#'+id)?.addEventListener('input',e=>{cfg[key]=Number(e.target.value);const o=$('#'+out);if(o)o.textContent=cfg[key]+unit;saveCfg();render();});
+  }
+  $('#wp_fit')?.addEventListener('change',e=>{cfg.fit=e.target.value;saveCfg();render();});
+  $('#wp_veilTone')?.addEventListener('change',e=>{cfg.veilTone=e.target.value;saveCfg();render();});
+  $('#wp_liquidGlass')?.addEventListener('change',e=>{cfg.liquidGlass=e.target.checked;saveCfg();render();});
+  const preview=$('#wpPreview');
+  if(preview){
+    let dragging=false,sx=0,sy=0,ox=50,oy=50;
+    preview.addEventListener('pointerdown',e=>{
+      if(!imgUrl)return;dragging=true;sx=e.clientX;sy=e.clientY;ox=cfg.posX;oy=cfg.posY;
+      preview.setPointerCapture?.(e.pointerId);preview.classList.add('is-dragging');
+    });
+    preview.addEventListener('pointermove',e=>{
+      if(!dragging)return;
+      const rect=preview.getBoundingClientRect();
+      const dx=((e.clientX-sx)/Math.max(40,rect.width))*100;
+      const dy=((e.clientY-sy)/Math.max(40,rect.height))*100;
+      cfg.posX=Math.max(0,Math.min(100,Math.round(ox-dx)));
+      cfg.posY=Math.max(0,Math.min(100,Math.round(oy-dy)));
+      syncInputs();render();
+    });
+    const end=()=>{if(!dragging)return;dragging=false;preview.classList.remove('is-dragging');saveCfg();};
+    preview.addEventListener('pointerup',end);preview.addEventListener('pointercancel',end);
+  }
+  window.VALChatWallpaper={refresh:render};
+  syncInputs();render();
+  dbGet().then(blob=>{if(blob)setBlobUrl(blob);});
+})();
 
 
 /* ---------- panel ---------- */
