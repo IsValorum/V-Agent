@@ -559,7 +559,7 @@ async function applyAndReloadModel() {
 
 $('#ctxInput').addEventListener('input', () => {
   const model=$('#model').value;
-  if(model){pendingModelContexts.set(model,$('#ctxInput').valueAsNumber);queueModelPreferences();markModelReloadNeeded(model);}
+  if(model){pendingModelContexts.set(model,$('#ctxInput').valueAsNumber);queueModelPreferences();requestMemoryEstimate(false,75);markModelReloadNeeded(model);}
   if(model&&loadedModel!==model)$('#ctxStatus').textContent='Se aplicará al cargar este modelo.';
   updateContextSlider();
   if(model&&loadedModel===model)$('#ctxStatus').textContent=uiText('Pulsa Aplicar y recargar para usarlo ahora.');updateControls();

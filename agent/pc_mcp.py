@@ -37,6 +37,7 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from file_versions import VERSIONS
 from access_policy import AccessDenied, AccessPolicy, unsafe_tree_entries, workspace_signature
+from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url
 
 POLICY = AccessPolicy()
 
@@ -47,7 +48,26 @@ BROWSER_SEARCH_ENGINES = {
     'bing': 'https://www.bing.com/search?q=',
     'duckduckgo': 'https://duckduckgo.com/?q=',
 }
+BROWSER_SEARCH_TABS = ('all', 'images', 'news', 'videos')
+BROWSER_TAB_ACTIONS = ('list', 'new', 'switch', 'close')
 BROWSER_DEFAULT_SEARCH_ENGINE = 'google'
+BROWSER_SCROLL_DIRECTIONS = ('down', 'up', 'top', 'bottom')
+
+
+def _browser_search_url(engine, query, tab='all'):
+    q = urllib.parse.quote_plus(query)
+    if tab == 'all':
+        return BROWSER_SEARCH_ENGINES[engine] + q
+    if engine == 'google':
+        suffix = {'images': '&udm=2', 'news': '&tbm=nws', 'videos': '&tbm=vid'}[tab]
+        return 'https://www.google.com/search?q=' + q + suffix
+    if engine == 'duckduckgo':
+        suffix = {'images': '&ia=images&iax=images', 'news': '&ia=news&iar=news', 'videos': '&ia=videos&iax=videos'}[tab]
+        return 'https://duckduckgo.com/?q=' + q + suffix
+    if engine == 'bing':
+        path = {'images': '/images/search?q=', 'news': '/news/search?q=', 'videos': '/videos/search?q='}[tab]
+        return 'https://www.bing.com' + path + q
+    return BROWSER_SEARCH_ENGINES[engine] + q
 BROWSER_UPLOAD_MAX_FILES = 8
 BROWSER_UPLOAD_MAX_FILE = 24 * 2**20
 BROWSER_UPLOAD_MAX_TOTAL = 24 * 2**20
@@ -162,19 +182,32 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
     {"name": "sys_info", "description": "Exact CPU, OS, RAM, disks and GPU.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed (user can open it to watch without affecting the session). Use for searches or sites blocking plain HTTP. Actions: open|navigate (url; local files: workspace policy), search (query; google|bing|duckduckgo), snapshot, text, click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. snapshot: page text, selectors, absolute link URLs and recent auto-handled JS dialogs; text: page. Follow links by selector click or opening the full URL, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. fill accepts a select visible label or true/false for checkbox/radio; upload uses selector + paths for file inputs. Agent keeps control until turn end, even while thinking or using other tools; closing panel does not release it. When done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
+    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["open","navigate","search","snapshot","text","click","fill","press","eval","upload","back","forward","reload","close","release"]},
-         "url": {"type": "string", "description": "http(s) URL or local file path/URL for open/navigate, subject to workspace access."},
-         "query": {"type": "string", "description": "Search query for action=search (not a URL)."},
+         "action": {"type": "string", "enum": ["open","navigate","search","open_tabs","read_tabs","tabs","snapshot","text","scroll","click","fill","press","eval","upload","back","forward","reload","close","release"]},
+         "url": {"type": "string", "description": "http(s) URL or local file path/URL for open/navigate/tabs(new), subject to workspace access."},
+         "urls": {"type": "array", "items": {"type": "string"}, "description": "URLs to open and read in parallel for action=open_tabs (recommended: 2-6 at a time for speed and context)."},
+         "queries": {"type": "array", "items": {"type": "string"}, "description": "Search queries to run in separate tabs in parallel for action=search (recommended: 2-4 at a time)."},
+         "new_tab": {"type": "boolean", "description": "Open in a new browser tab instead of replacing the active tab (open/navigate/search)."},
+         "tab_action": {"type": "string", "enum": list(BROWSER_TAB_ACTIONS), "default": "list",
+                        "description": "For action=tabs: list, new (optional url), switch (tab_index), or close (optional tab_index)."},
+         "tab_index": {"type": "integer", "minimum": 0, "description": "0-based tab index to target a specific tab on any tab action."},
+         "tab_indices": {"type": "array", "items": {"type": "integer", "minimum": 0},
+                         "description": "Optional list of 0-based tab indices for action=read_tabs (omit to read all loaded tabs)."},
+         "mode": {"type": "string", "enum": ["text", "snapshot", "none"], "default": "text",
+                  "description": "Extraction mode: text (default), snapshot (with selectors), or none (open_tabs only)."},
+         "query": {"type": "string", "description": "Single search query for action=search (not a URL)."},
          "engine": {"type": "string", "enum": list(BROWSER_SEARCH_ENGINES), "default": BROWSER_DEFAULT_SEARCH_ENGINE,
-                    "description": "Search engine for action=search; default google."},
+                    "description": "Search engine for action=search: google (default), bing, or duckduckgo."},
+         "tab": {"type": "string", "enum": list(BROWSER_SEARCH_TABS), "default": "all",
+                 "description": "Search category tab for action=search: all (default), images, news, or videos."},
+         "direction": {"type": "string", "enum": list(BROWSER_SCROLL_DIRECTIONS), "default": "down",
+                       "description": "Scroll direction for action=scroll: down (default), up, top, or bottom."},
          "selector": {"type": "string", "description": "CSS selector, usually from snapshot."},
-         "text": {"type": "string", "description": "Text for fill."},
+         "text": {"type": "string", "description": "Value for fill (text, visible <select> label, or 'true'/'false' for checkbox/radio)."},
          "paths": {"type": "array", "items": {"type": "string"}, "description": "Files for upload: relative to the workspace, or absolute with Full-PC access."},
          "key": {"type": "string", "description": "Key for press, e.g. Enter."},
          "script": {"type": "string", "description": "JavaScript expression for eval."},
-         "max_chars": {"type": "integer", "minimum": 500, "maximum": 20000, "description": "Text limit; snapshot prioritizes selectors."},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 90, "description": "Seconds; default 40."}},
          "required": ["action"]}},
     {"name": "console", "description": "Run in the shared V-Agent console that the user sees. The shell session persists cwd and environment. Actions: run, status, stop, clear. Full-PC only.",
@@ -1122,117 +1155,135 @@ def _local_json(path, body=None, timeout=15):
         raise ValueError(f'{target} is unavailable at 127.0.0.1:{port} ({reason}). {hint}')
 
 
-_TRACKING_PARAMS = frozenset({
-    'fbclid', 'gclid', 'msclkid', 'mc_eid', 'cvid', 'rdr', 'rdrig',
-    'ved', 'ei', 'sa', 'opi', 'sca_esv', 'pq', 'sc', 'sk', 'sp', 'lq', 'form',
+def _clean_snapshot_href(raw):
+    return _clean_url(raw, max_len=180)
+
+
+_SNAPSHOT_NOISE_LABELS = frozenset({
+    'button', 'submit', 'menu', 'menú', 'more', 'más', 'more options', 'más opciones',
+    'abrir menú', 'cerrar menú', 'open menu', 'close menu', 'ir al contenido',
+    'skip to content', 'skip to main content', 'comentarios de accesibilidad',
+    'accessibility feedback', 'buscar con la voz', 'search by voice', 'voice search',
+    'buscar con una imagen', 'search by image', 'google lens', 'microsoft rewards',
+    'me gusta', 'no me gusta', 'positive feedback', 'negative feedback',
+    'descartar promoción', 'duck.ai', 'search assist', 'modo de ia', 'ai mode',
 })
 
 
-def _clean_snapshot_href(raw):
-    value = str(raw or '').strip()
-    if not value:
-        return ''
-    try:
-        from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode, urlunparse
-        import base64
-        parsed = urlparse(value)
-        host = (parsed.hostname or '').lower()
-        def target_from(*names):
-            for name in names:
-                target_values = parse_qs(parsed.query).get(name) or []
-                if target_values and target_values[0].startswith(('http://', 'https://')):
-                    return target_values[0]
-            return ''
-        if parsed.hostname and parsed.hostname.endswith('bing.com') and parsed.path.startswith('/ck/a'):
-            u_vals = parse_qs(parsed.query).get('u') or []
-            if u_vals and u_vals[0].startswith('a1') and len(u_vals[0]) > 2:
-                b64 = u_vals[0][2:].replace('-', '+').replace('_', '/')
-                b64 += '=' * ((-len(b64)) % 4)
-                decoded = base64.b64decode(b64).decode('utf-8', 'ignore')
-                if decoded.lower().startswith(('http://', 'https://')):
-                    return _clean_snapshot_href(decoded)
-            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-        if host.endswith('google.com') and parsed.path.rstrip('/') in ('/url', '/goto'):
-            target = target_from('q', 'url')
-            if target:
-                return _clean_snapshot_href(target)
-            # Current Google result links carry an encrypted token. Showing it creates a
-            # truncated, unusable URL that invites pointless eval calls; click opens it.
-            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-        if host.endswith('duckduckgo.com') and parsed.path.startswith('/l/'):
-            target = target_from('uddg')
-            if target:
-                return _clean_snapshot_href(target)
-        kept = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-                if k not in _TRACKING_PARAMS and not k.startswith('utm_')]
-        cleaned = urlunparse(parsed._replace(query=urlencode(kept, doseq=True)))
-        return cleaned[:180]
-    except Exception:
-        return value[:180]
+def _is_browser_captcha(url, text):
+    low_url = str(url or '').lower()
+    low_txt = str(text or '').lower()
+    if '/sorry/' in low_url or '/cdn-cgi/challenge-platform' in low_url:
+        return True
+    if ('unusual traffic' in low_txt or 'tráfico inusual' in low_txt) and ('recaptcha' in low_txt or 'robot' in low_txt):
+        return True
+    return False
 
 
-def _format_browser_snapshot(result, max_chars, action='snapshot'):
+def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_budget=6000, include_hints=True):
     if not isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False)
     if result.get('ok') is False:
         return 'Browser error: ' + str(result.get('error') or 'unknown error')
     lines = []
     title = str(result.get('title') or '').strip()
-    url = _clean_snapshot_href(result.get('url') or '') or str(result.get('url') or '').strip()
+    raw_url = str(result.get('url') or '').strip()
+    url = _clean_snapshot_href(raw_url) or raw_url
     if title:
         lines.append('title: ' + title)
     if url:
         lines.append('url: ' + url)
+    tab_count = result.get('tab_count')
+    tab_index = result.get('tab_index')
+    if isinstance(tab_count, int) and tab_count > 1 and isinstance(tab_index, int):
+        lines.append(f'tab: {tab_index + 1}/{tab_count}')
+    text = _clean_page_text(str(result.get('text') or ''), page_url=url)
+    captcha_blocked = _is_browser_captcha(raw_url, text)
+    if captcha_blocked:
+        lines.append('')
+        lines.append('[CAPTCHA/bot check detected — do not attempt to bypass it. Switch search engine '
+                     '(e.g. engine="duckduckgo" or "bing") or ask the user to complete it in the visible browser.]')
+        return '\n'.join(lines)
     items = result.get('items') if isinstance(result.get('items'), list) else []
     item_lines = []
+    seen_hrefs = set()
     has_search_redirect = False
     has_links = False
     for item in items[:60]:
         raw_href = str(item.get('href') or '')
         raw_lower = raw_href.lower()
-        if item.get('tag') == 'a' and raw_href.strip():
+        if item.get('tag') == 'a' and raw_href.strip() and not raw_lower.startswith('javascript:'):
             has_links = True
         if '/goto?' in raw_lower or '/ck/a' in raw_lower or '/l/?uddg=' in raw_lower or (
                 '/url?' in raw_lower and 'google.' in raw_lower):
             has_search_redirect = True
-        label = item.get('text') or item.get('name') or item.get('type') or item.get('tag') or ''
+        label = str(item.get('text') or item.get('name') or item.get('type') or item.get('tag') or '').strip()
+        label_low = label.lower()
+        if label_low in _SNAPSHOT_NOISE_LABELS and item.get('tag') not in ('input', 'textarea', 'select'):
+            continue
+        href = _clean_snapshot_href(raw_href)
+        is_redirect_stub = href.endswith(('/ck/a', '/goto', '/url'))
+        if href and not is_redirect_stub and item.get('tag') == 'a':
+            href_key = href.split('#')[0]
+            if href_key in seen_hrefs:
+                continue
+            seen_hrefs.add(href_key)
         extra = []
-        if item.get('type'):
-            extra.append(str(item['type'])[:20])
-        href = _clean_snapshot_href(item.get('href'))
+        itype = str(item.get('type') or '').strip()
+        if itype and itype.lower() != label_low and not (item.get('tag') == 'button' and itype.lower() == 'button'):
+            extra.append(itype[:20])
         if href:
             extra.append(href[:220])
         if item.get('disabled'):
             extra.append('disabled')
-        line = '- ' + str(item.get('selector') or '') + ' · ' + str(label)[:70] + ((' · ' + ' · '.join(extra)) if extra else '')
-        if sum(len(value) + 1 for value in item_lines) + len(line) > 5000:
+        if item.get('checked'):
+            extra.append('checked')
+        line = '- ' + str(item.get('selector') or '') + ' · ' + label[:70] + ((' · ' + ' · '.join(extra)) if extra else '')
+        if sum(len(value) + 1 for value in item_lines) + len(line) > item_budget:
             break
         item_lines.append(line)
-    text = str(result.get('text') or '')
-    budget = (max_chars if action == 'text' else 7600) - sum(len(value) + 1 for value in item_lines) - 450
-    text_cap = max(500, min(max_chars, budget))
-    if len(text) > text_cap:
-        hint_trunc = (
-            "[text truncated; raise max_chars up to 20000 or use action='eval' for a specific section]"
-            if action == 'text' else
-            "[text truncated; use action='text' to read the page]"
-        )
-        text = text[:text_cap] + '\n' + hint_trunc
+    images = result.get('images') if isinstance(result.get('images'), list) else []
+    image_lines = []
+    for img in images[:16]:
+        if not isinstance(img, dict):
+            continue
+        ititle = str(img.get('title') or 'Image').strip()[:70]
+        iurl = _clean_snapshot_href(img.get('url') or '')
+        isrc = _clean_snapshot_href(img.get('image') or '')
+        isize = str(img.get('size') or '').strip()
+        parts = [ititle]
+        if isize:
+            parts.append(isize)
+        if iurl:
+            parts.append(iurl[:180])
+        if isrc and isrc != iurl:
+            parts.append('img=' + isrc[:180])
+        image_lines.append('- ' + ' · '.join(parts))
+    if max_chars is not None:
+        reserved = sum(len(value) + 1 for value in item_lines) + sum(len(value) + 1 for value in image_lines)
+        budget = max_chars - reserved - (450 if include_hints else 120)
+        text_cap = max(350 if not include_hints else 500, min(max_chars, budget))
+        if len(text) > text_cap:
+            text = text[:text_cap] + '\n[text truncated]'
     if text:
         lines.append('')
         lines.append(text)
+    if image_lines:
+        lines.append('')
+        lines.append('Images:')
+        lines.extend(image_lines)
     if item_lines:
         lines.append('')
         lines.append('Interactive elements:')
         lines.extend(item_lines)
         if len(items) > len(item_lines):
             lines.append("[more elements omitted; filter with action='eval' or read content with action='text']")
-    if has_links:
+    if include_hints and has_links:
         lines.append('')
         lines.append('To follow a link, use action="click" with its selector, or action="open" with a full '
                      'http(s) URL from the list. Call action="snapshot" after navigating to get the new page '
                      'and its links.')
-    if has_search_redirect:
+    if include_hints and has_search_redirect:
         lines.append('')
         lines.append('Search-result links can be redirects. Use action="click" with a result selector to open it; '
                      'the click reply includes the final url. Do not decode redirect hrefs with eval.')
@@ -1313,45 +1364,187 @@ def _browser_local_url(value, full_access, policy):
     return path.resolve().as_uri()
 
 
+def _parse_tab_index(raw):
+    if isinstance(raw, bool):
+        raise ValueError('tab_index must be a non-negative integer.')
+    try:
+        val = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('tab_index must be a non-negative integer.') from exc
+    if val < 0:
+        raise ValueError('tab_index must be a non-negative integer.')
+    return val
+
+
+def _format_multi_tab_results(result, mode, max_chars=None, header='Opened tabs', queries=None, engine=None, tab_kind='all'):
+    if not isinstance(result, dict):
+        return json.dumps(result, ensure_ascii=False)
+    entries = result.get('results') if isinstance(result.get('results'), list) else []
+    if not entries:
+        return header + '\n(no tab results)'
+    if max_chars is not None:
+        total_budget = max(max_chars, min(36000, len(entries) * 2400))
+        per_budget = max(600, min(4000, total_budget // max(1, len(entries))))
+        per_items = max(600, min(2200, per_budget // 2))
+    else:
+        per_budget = None
+        per_items = 4000
+    blocks = [f"{header} ({len(entries)} tabs; total open: {result.get('tab_count', len(entries))})"]
+    any_links = False
+    for pos, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        t_idx = entry.get('tab_index', pos)
+        tag = f"=== TAB {pos + 1} (tab_index={t_idx}) ==="
+        if queries and pos < len(queries):
+            tab_note = f' ({tab_kind})' if tab_kind != 'all' else ''
+            tag = f"=== TAB {pos + 1} (tab_index={t_idx} | search: {engine}{tab_note} | query: {queries[pos][:120]}) ==="
+        if not entry.get('ok'):
+            err = str(entry.get('error') or 'failed to read tab')
+            eurl = _clean_snapshot_href(entry.get('url') or '') or str(entry.get('url') or '')
+            blocks.append(f"{tag}\nurl: {eurl}\nerror: {err}")
+            continue
+        if mode == 'none' or not isinstance(entry.get('data'), dict):
+            etitle = str(entry.get('title') or '').strip()
+            eurl = _clean_snapshot_href(entry.get('url') or '') or str(entry.get('url') or '')
+            blocks.append(f"{tag}\ntitle: {etitle}\nurl: {eurl}")
+            continue
+        if mode == 'snapshot' and entry['data'].get('items'):
+            any_links = True
+        formatted = _format_browser_snapshot(
+            entry['data'], per_budget,
+            action='snapshot' if mode == 'snapshot' else 'text',
+            item_budget=per_items, include_hints=False,
+        )
+        blocks.append(f"{tag}\n{formatted}")
+    if any_links:
+        blocks.append('Pass tab_index with click/snapshot/text to act on a specific tab, or open_tabs(urls=[...]) to read multiple links in parallel.')
+    return '\n\n'.join(blocks)
+
+
 def _browser_tool(args, full_access=False, policy=None):
     action = args.get('action')
     policy = POLICY if policy is None else policy
-    allowed = {'open','navigate','search','snapshot','text','click','fill','press','eval','upload','back','forward','reload','close','release'}
+    allowed = {'open','navigate','search','open_tabs','read_tabs','tabs','snapshot','text','scroll','click','fill','press','eval','upload','back','forward','reload','close','release'}
     if action not in allowed:
         raise ValueError('Unsupported browser action.')
     timeout = max(5, min(int(args.get('timeout') or 40), 90))
     if action == 'search':
+        raw_queries = args.get('queries')
+        engine = str(args.get('engine') or BROWSER_DEFAULT_SEARCH_ENGINE).strip().lower()
+        if engine not in BROWSER_SEARCH_ENGINES:
+            raise ValueError('Search engine must be one of: ' + ', '.join(BROWSER_SEARCH_ENGINES) + '.')
+        tab = str(args.get('tab') or 'all').strip().lower()
+        if tab not in BROWSER_SEARCH_TABS:
+            raise ValueError('Search tab must be one of: ' + ', '.join(BROWSER_SEARCH_TABS) + '.')
+        if isinstance(raw_queries, list) and raw_queries:
+            queries = [str(q or '').strip() for q in raw_queries if str(q or '').strip()]
+            if not queries:
+                raise ValueError('queries must contain at least one non-empty search string.')
+            urls = [_browser_search_url(engine, q, tab) for q in queries]
+            data = _local_json('/api/harness/browser',
+                               {'action': 'open_tabs', 'args': {'urls': urls, 'mode': 'snapshot'},
+                                'timeout': max(1, timeout - 5)},
+                               timeout=timeout + 5)
+            return _format_multi_tab_results(data.get('result'), 'snapshot', None, 'Parallel search results',
+                                             queries=queries, engine=engine, tab_kind=tab)
         query = str(args.get('query') or '').strip()
         if not query:
             raise ValueError('query is required for browser search.')
-        engine = str(args.get('engine') or BROWSER_DEFAULT_SEARCH_ENGINE).strip().lower()
-        search_base = BROWSER_SEARCH_ENGINES.get(engine)
-        if not search_base:
-            raise ValueError('Search engine must be one of: ' + ', '.join(BROWSER_SEARCH_ENGINES) + '.')
-        url = search_base + urllib.parse.quote_plus(query)
-        _local_json('/api/harness/browser',
-                    {'action': 'navigate', 'args': {'url': url}, 'timeout': max(1, timeout - 5)},
-                    timeout=timeout + 5)
-        max_chars = max(500, min(int(args.get('max_chars') or 12000), 20000))
+        url = _browser_search_url(engine, query, tab)
+        nav_args = {'url': url}
+        if args.get('new_tab'):
+            nav_args['new_tab'] = True
+        elif args.get('tab_index') is not None:
+            nav_args['tab_index'] = _parse_tab_index(args['tab_index'])
+        nav_data = _local_json('/api/harness/browser',
+                               {'action': 'navigate', 'args': nav_args, 'timeout': max(1, timeout - 5)},
+                               timeout=timeout + 5)
+        snap_args = {}
+        nav_res = nav_data.get('result') if isinstance(nav_data, dict) else None
+        if isinstance(nav_res, dict) and nav_res.get('tab_id'):
+            snap_args['tab_id'] = nav_res['tab_id']
         data = _local_json('/api/harness/browser',
-                           {'action': 'snapshot', 'args': {'max_chars': max_chars}, 'timeout': max(1, timeout - 5)},
+                           {'action': 'snapshot', 'args': snap_args, 'timeout': max(1, timeout - 5)},
                            timeout=timeout + 5)
-        return (f"search: {engine}\nquery: {query[:200]}\n\n"
-                + _format_browser_snapshot(data.get('result'), max_chars, action='snapshot'))
-    if action == 'upload':
+        tab_note = f' ({tab})' if tab != 'all' else ''
+        return (f"search: {engine}{tab_note}\nquery: {query[:200]}\n\n"
+                + _format_browser_snapshot(data.get('result'), None, action='snapshot'))
+    if action == 'open_tabs':
+        raw_urls = args.get('urls')
+        if not isinstance(raw_urls, list) or not raw_urls:
+            raise ValueError('open_tabs requires a non-empty urls array.')
+        urls = [_browser_local_url(str(u or '').strip(), full_access, policy) for u in raw_urls if str(u or '').strip()]
+        if not urls:
+            raise ValueError('open_tabs requires at least one valid URL.')
+        mode = str(args.get('mode') or 'text').strip().lower()
+        if mode not in ('text', 'snapshot', 'none'):
+            raise ValueError('mode must be one of: text, snapshot, none.')
+        data = _local_json('/api/harness/browser',
+                           {'action': 'open_tabs', 'args': {'urls': urls, 'mode': mode},
+                            'timeout': max(1, timeout - 5)},
+                           timeout=timeout + 5)
+        return _format_multi_tab_results(data.get('result'), mode, None, 'Opened tabs')
+    if action == 'read_tabs':
+        mode = str(args.get('mode') or 'text').strip().lower()
+        if mode not in ('text', 'snapshot'):
+            raise ValueError('mode for read_tabs must be text or snapshot.')
+        payload = {'mode': mode}
+        raw_indices = args.get('tab_indices')
+        if raw_indices is not None:
+            if not isinstance(raw_indices, list) or not raw_indices:
+                raise ValueError('tab_indices must be a non-empty array of non-negative integers.')
+            payload['tab_indices'] = [_parse_tab_index(i) for i in raw_indices]
+        data = _local_json('/api/harness/browser',
+                           {'action': 'read_tabs', 'args': payload, 'timeout': max(1, timeout - 5)},
+                           timeout=timeout + 5)
+        return _format_multi_tab_results(data.get('result'), mode, None, 'Open tabs snapshot' if mode == 'snapshot' else 'Open tabs content')
+    if action == 'tabs':
+        tab_action = str(args.get('tab_action') or 'list').strip().lower()
+        if tab_action not in BROWSER_TAB_ACTIONS:
+            raise ValueError('tab_action must be one of: ' + ', '.join(BROWSER_TAB_ACTIONS) + '.')
+        payload = {'tab_action': tab_action}
+        if tab_action == 'switch':
+            if args.get('tab_index') is None:
+                raise ValueError('tab_index is required for tabs switch.')
+            payload['tab_index'] = _parse_tab_index(args['tab_index'])
+        elif tab_action == 'close' and args.get('tab_index') is not None:
+            payload['tab_index'] = _parse_tab_index(args['tab_index'])
+        elif tab_action == 'new' and args.get('url'):
+            payload['url'] = _browser_local_url(args['url'], full_access, policy)
+        data = _local_json('/api/harness/browser',
+                           {'action': 'tabs', 'args': payload, 'timeout': max(1, timeout - 5)},
+                           timeout=timeout + 5)
+        result = data.get('result')
+        if isinstance(result, dict) and isinstance(result.get('tabs'), list):
+            for entry in result['tabs']:
+                if isinstance(entry, dict) and entry.get('url'):
+                    entry['url'] = _clean_snapshot_href(entry['url']) or entry['url']
+        return json.dumps(result, ensure_ascii=False)
+    if action == 'scroll':
+        direction = str(args.get('direction') or args.get('text') or 'down').strip().lower()
+        if direction not in BROWSER_SCROLL_DIRECTIONS:
+            raise ValueError('direction must be one of: ' + ', '.join(BROWSER_SCROLL_DIRECTIONS) + '.')
+        payload = {'direction': direction}
+    elif action == 'upload':
         payload = {'selector': args.get('selector'), 'files': _browser_upload_files(args, full_access, policy)}
     else:
-        payload = {key: args[key] for key in ('url','selector','text','key','script','max_chars')
+        payload = {key: args[key] for key in ('url','selector','text','key','script')
                    if args.get(key) is not None}
-    if action in ('open', 'navigate') and payload.get('url') is not None:
+        if action in ('open', 'navigate') and args.get('new_tab'):
+            payload['new_tab'] = True
+    if args.get('tab_index') is not None and action not in ('close', 'release'):
+        payload['tab_index'] = _parse_tab_index(args['tab_index'])
+    if action in ('open', 'navigate'):
+        if not str(payload.get('url') or '').strip():
+            raise ValueError('url is required for open/navigate.')
         payload['url'] = _browser_local_url(payload['url'], full_access, policy)
     data = _local_json('/api/harness/browser',
                        {'action': action, 'args': payload, 'timeout': max(1, timeout - 5)},
                        timeout=timeout + 5)
     result = data.get('result')
     if action in ('snapshot', 'text'):
-        max_chars = max(500, min(int(args.get('max_chars') or 12000), 20000))
-        return _format_browser_snapshot(result, max_chars, action=action)
+        return _format_browser_snapshot(result, None, action=action)
     return json.dumps(result, ensure_ascii=False)
 
 

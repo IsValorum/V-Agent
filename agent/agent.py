@@ -227,6 +227,9 @@ def tool_is_observational(name, args):
         return str(args.get('method') or 'GET').upper() in ('GET', 'HEAD')
     if name == 'autobrowser__tabs':
         return args.get('action', 'list') == 'list'
+    if name == 'pc__browser':
+        act = args.get('action')
+        return act in ('snapshot', 'text', 'read_tabs') or (act == 'tabs' and args.get('tab_action', 'list') == 'list')
     if name == 'pc__job':
         return args.get('action', 'wait') in ('wait', 'status', 'list')
     if name == 'admin__admin':
@@ -3197,6 +3200,11 @@ def _run_chat_stream(body, control=None):
             elif name == "search__web_visit" and ok:
                 # web_visit already budgets by visit_tokens and search.max_result_chars (0 = full page).
                 limite = len(text) + 100000
+            elif (name == "pc__browser" or name.startswith("autobrowser__")) and ok:
+                # Antigravity-style generous direct read (~46 KB, scaled down only for small context windows);
+                # anything larger is auto-saved intact to outputs/ via volcar_salida() below so nothing is lost.
+                _bctx = ventana_contexto() or _entero(body.get("context_limit"))
+                limite = min(46000, max(12000, int(_bctx * 0.35 * 4.1))) if 0 < _bctx < 32768 else 46000
             elif name in ("pc__code_check", "pc__web_render", "pc__fs_write", "pc__fs_edit",
                           "pc__fs_copy", "pc__draft_resume", "pc__file_history"):
                 # Keep verification, scene diagnostics, diff receipts and line-fix hints intact.
@@ -3416,6 +3424,9 @@ class _CountedBody:
 _DRAIN_LIMIT = 8 * 2**20
 
 
+_PREVIEW_LOCK = threading.Lock()
+_PREVIEW_CACHE = {}
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     disable_nagle_algorithm = True
@@ -3590,6 +3601,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.engine_route():
             self.proxy_engine()
+            return
+        if self.path.startswith("/api/preview/"):
+            token = self.path.split("/api/preview/", 1)[1].split("?", 1)[0]
+            with _PREVIEW_LOCK:
+                raw = _PREVIEW_CACHE.get(token)
+            if raw is None:
+                self._json(404, {"error": "Vista previa no encontrada."})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            # Fresh preview CSP without parent nonces so inline <style>/<script> render inside the sandboxed iframe.
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self' data: blob: http: https:; script-src 'unsafe-inline' 'unsafe-eval' data: blob: http: https:; "
+                "style-src 'unsafe-inline' data: blob: http: https:; img-src * data: blob:; font-src * data: blob:; "
+                "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://tauri.localhost https://tauri.localhost tauri://localhost"
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
         if self.path in ("/guide.html", "/guide"):
             guide = UI_DIST / "guide.html"
@@ -4054,6 +4086,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(202, PREPARATION.request_cancel(request_id))
             except (ValueError, TypeError) as error:
                 self._json(409, {'error': str(error)})
+            return
+        if self.path == "/api/preview":
+            origin = self.headers.get("Origin")
+            if origin and not ui_origin_allowed(origin):
+                self._json(403, {"error": "Origen no permitido."})
+                return
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 < size <= 2 * 1024 * 1024:
+                    raise ValueError("Vista previa demasiado grande.")
+                body = json.loads(self.rfile.read(size))
+                html = body.get("html") if isinstance(body, dict) else None
+                if not isinstance(html, str) or not html:
+                    raise ValueError("Falta el contenido HTML.")
+                raw = html.encode("utf-8")
+                token = secrets.token_urlsafe(18)
+                with _PREVIEW_LOCK:
+                    _PREVIEW_CACHE[token] = raw
+                    while len(_PREVIEW_CACHE) > 12:
+                        _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)))
+                self._json(200, {"url": "/api/preview/" + token})
+            except (ValueError, UnicodeError) as error:
+                self._json(400, {"error": str(error)})
             return
         if self.path == "/api/ui/theme":
             origin = self.headers.get("Origin")

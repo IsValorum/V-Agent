@@ -111,6 +111,36 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 .engine-profile-actions button{font-size:11.5px;padding:4px 9px;min-height:26px;}
 #engineProfileStatus{margin:6px 0 0;}
 #engineProfileStatus:empty{display:none;}
+.engine-load-card{margin:0 0 12px;padding:11px 12px;border:1px solid var(--soft-line,var(--border));border-radius:var(--control-radius,10px);background:var(--soft-fill,color-mix(in srgb,var(--text) 3.5%,transparent));}
+.engine-load-card h4{margin:0 0 8px!important;font-size:12px!important;}
+.gpu-layers-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
+.gpu-layers-head h4{margin:0!important;}
+.gpu-layers-badge{padding:2px 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--soft-line,var(--border)));background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text);font-size:11px;white-space:nowrap;}
+.gpu-layers-hint{margin:4px 0 6px;line-height:1.45;}
+.gpu-layers-slider-box{margin:6px 0 4px;}
+.gpu-layers-readout-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;}
+.gpu-layers-readout{font-size:12.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;}
+.gpu-layers-num{width:76px!important;min-width:68px;flex:0 0 76px;text-align:center;font-variant-numeric:tabular-nums;}
+#modelLoadSettings input#load_gpu_layers_range,
+#modelLoadSettings input#load_cpu_moe_range{width:100%!important;max-width:none;display:block;margin:6px 0 4px;accent-color:var(--accent);cursor:pointer;}
+.gpu-moe-slider-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--soft-line,var(--border));}
+.gpu-layers-mem-live{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 6px;}
+.gpu-layers-mem-live[hidden]{display:none;}
+.gpu-mem-pill{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));background:color-mix(in srgb,var(--bg) 55%,transparent);min-width:0;}
+.gpu-mem-pill span{font-size:10px;color:var(--muted);letter-spacing:.02em;}
+.gpu-mem-pill strong{font-size:12px;font-weight:650;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.gpu-mem-pill strong[data-exceeds=true],.memory-total-split strong[data-exceeds=true]{color:#ef6c6c;}
+body[data-theme-mode=day] .gpu-mem-pill strong[data-exceeds=true],body[data-theme-mode=day] .memory-total-split strong[data-exceeds=true]{color:#b42318;}
+.gpu-layers-mem-warn{margin:2px 0 6px;color:#eab308;line-height:1.4;}
+body[data-theme-mode=day] .gpu-layers-mem-warn{color:#9a5b00;}
+.memory-total.memory-total-split{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;}
+.memory-total.memory-total-split .memory-stat{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:var(--control-radius,10px);border:1px solid var(--soft-line,var(--border));background:color-mix(in srgb,var(--bg) 48%,transparent);min-width:0;}
+.memory-total.memory-total-split .memory-stat span{font-size:10px;color:var(--muted);}
+.memory-total.memory-total-split .memory-stat strong{font-size:12.5px;font-weight:650;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap;background:transparent!important;border:0!important;padding:0!important;border-radius:0!important;}
+.gpu-layers-ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:6px;}
+#loadBatchCard .setting-row:last-of-type{margin-bottom:0;}
+#loadSettingsStatus{margin:8px 0 0;}
+#loadSettingsStatus:empty{display:none;}
 
 /* Composer: double edge with a clear gap. The surface keeps its own border; an outline 5px outside it
    draws the second line, following the chosen radius and leaving the background visible in between.

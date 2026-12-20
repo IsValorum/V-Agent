@@ -13,14 +13,14 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         items=[{'selector':'[data-val-ref="r-%d"]'%i,'tag':'a','type':'','text':'Element %d'%i,'href':'https://example.com/%d'%i} for i in range(100)]
         result={'ok':True,'title':'Test','url':'https://example.com/','text':'x'*20000,'items':items}
         output=_format_browser_snapshot(result,12000)
-        self.assertLessEqual(len(output),7800)
+        self.assertLessEqual(len(output),12000)
         self.assertIn('Interactive elements:',output)
         self.assertIn('[data-val-ref="r-1"]',output)
         self.assertIn('text truncated',output)
     def test_text_only_uses_budget(self):
         result={'ok':True,'title':'Long','url':'https://example.com/','text':'y'*20000,'items':[]}
         output=_format_browser_snapshot(result,12000)
-        self.assertLessEqual(len(output),7800)
+        self.assertLessEqual(len(output),12000)
         self.assertIn('y'*1000,output)
     def test_error_is_readable(self):
         output=_format_browser_snapshot({'ok':False,'error':'no window'},12000)
@@ -90,7 +90,7 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
             'items':[{'selector':f'[data-val-ref="v-{i}"]','tag':'a','text':'Item '*15,'href':'https://example.org/'+'x'*120} for i in range(80)]
         }
         with patch.object(browser_mcp,'_page',return_value=fake_page):
-            raw=browser_mcp.snapshot(max_chars=1200,max_items=60)
+            raw=browser_mcp.snapshot(max_items=60)
         data=json.loads(raw)
         self.assertLess(len(data['items']),80)
         self.assertGreater(data['more_items'],0)
@@ -303,5 +303,231 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
             opened_wait=json.loads(browser_mcp.open('https://search.marginalia.nu/search?query=test'))
         self.assertTrue(opened_wait.get('server_blocked'))
         self.assertEqual(opened_wait.get('gate_kind'),'interstitial')
+
+    def test_browser_search_supports_tabs_and_scroll_action(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        props=browser['inputSchema']['properties']
+        self.assertIn('scroll',props['action']['enum'])
+        self.assertEqual(set(props['tab']['enum']),{'all','images','news','videos'})
+        self.assertEqual(set(props['direction']['enum']),{'down','up','top','bottom'})
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            if body['action']=='snapshot':
+                return {'result':{'ok':True,'title':'News','url':bodies[0]['args']['url'],'text':'headline','items':[]}}
+            if body['action']=='scroll':
+                return {'result':{'ok':True,'scrolled':body['args']['direction'],'scrollY':600,'maxScrollY':1800}}
+            return {'result':{'open':True,'url':body['args']['url']}}
+        cases=[
+            ('google','images','https://www.google.com/search?q=cat&udm=2'),
+            ('google','news','https://www.google.com/search?q=cat&tbm=nws'),
+            ('duckduckgo','images','https://duckduckgo.com/?q=cat&ia=images&iax=images'),
+            ('duckduckgo','news','https://duckduckgo.com/?q=cat&ia=news&iar=news'),
+            ('bing','videos','https://www.bing.com/videos/search?q=cat'),
+        ]
+        for engine,tab,expected_url in cases:
+            bodies.clear()
+            with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+                out=pc_mcp._browser_tool({'action':'search','query':'cat','engine':engine,'tab':tab})
+            self.assertEqual(bodies[0]['args']['url'],expected_url)
+            self.assertIn(f'search: {engine} ({tab})',out)
+        bodies.clear()
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            scrolled=json.loads(pc_mcp._browser_tool({'action':'scroll','direction':'down'}))
+        self.assertEqual(bodies[0],{'action':'scroll','args':{'direction':'down'},'timeout':35})
+        self.assertEqual(scrolled['scrolled'],'down')
+
+    def test_snapshot_strips_noise_dedups_hrefs_handles_captcha_and_formats_images(self):
+        # Case-insensitive tracking params and javascript: href removal
+        self.assertEqual(_clean_snapshot_href('https://www.bing.com/news/search?q=python&FORM=HDRSC7&utm_source=x'),
+                         'https://www.bing.com/news/search?q=python')
+        self.assertEqual(_clean_snapshot_href('javascript:void(0)'),'')
+        # Noise labels, duplicate URLs and Images section formatting
+        result={
+            'ok':True,'title':'Python Images','url':'https://duckduckgo.com/?q=python&ia=images',
+            'text':'Python logo images',
+            'images':[{'title':'Python Logo','size':'800x800','url':'https://python.org/logo','image':'https://python.org/logo.png'}],
+            'items':[
+                {'selector':'[data-val-ref="v1-1"]','tag':'button','type':'button','text':'Buscar con la voz'},
+                {'selector':'[data-val-ref="v1-2"]','tag':'button','type':'button','text':'Menú'},
+                {'selector':'[data-val-ref="v1-3"]','tag':'a','text':'Python.org','href':'https://www.python.org/'},
+                {'selector':'[data-val-ref="v1-4"]','tag':'a','text':'Python.org duplicate','href':'https://www.python.org/'},
+            ],
+        }
+        out=_format_browser_snapshot(result,12000)
+        self.assertNotIn('Buscar con la voz',out)
+        self.assertNotIn('Menú',out)
+        self.assertEqual(out.count('https://www.python.org/'),1)
+        self.assertIn('Images:',out)
+        self.assertIn('img=https://python.org/logo.png',out)
+        # CAPTCHA detection returns concise English guidance and hides opaque /sorry/ tokens
+        cap=_format_browser_snapshot({
+            'ok':True,'title':'Google','url':'https://www.google.com/sorry/index?continue=x&q=SECRETTOKEN',
+            'text':'Our systems have detected unusual traffic. reCAPTCHA',
+            'items':[{'selector':'[data-val-ref="v2-1"]','tag':'a','text':'Why?','href':'https://www.google.com/sorry/index?q=SECRETTOKEN'}]
+        },12000)
+        self.assertIn('CAPTCHA',cap)
+        self.assertIn('duckduckgo',cap)
+        self.assertNotIn('SECRETTOKEN',cap)
+
+    def test_browser_tabs_actions_new_tab_and_multi_tab_indicator(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        props=browser['inputSchema']['properties']
+        self.assertIn('tabs',props['action']['enum'])
+        self.assertEqual(set(props['tab_action']['enum']),{'list','new','switch','close'})
+        self.assertIn('tab_index',props)
+        self.assertIn('new_tab',props)
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            if body['action']=='tabs':
+                return {'result':{'active_index':1,'tab_count':2,'tabs':[
+                    {'index':0,'active':False,'title':'One','url':'https://example.org/?utm_source=x'},
+                    {'index':1,'active':True,'title':'Two','url':'https://python.org/'},
+                ]}}
+            if body['action']=='snapshot':
+                return {'result':{'ok':True,'title':'Two','url':'https://python.org/','tab_index':1,'tab_count':2,'text':'body','items':[]}}
+            return {'result':{'open':True,'url':body['args'].get('url',''),'tab_index':1,'tab_count':2}}
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            listed=json.loads(pc_mcp._browser_tool({'action':'tabs'}))
+            self.assertEqual(listed['tabs'][0]['url'],'https://example.org/')
+            pc_mcp._browser_tool({'action':'tabs','tab_action':'switch','tab_index':0})
+            self.assertEqual(bodies[-1]['args'],{'tab_action':'switch','tab_index':0})
+            pc_mcp._browser_tool({'action':'tabs','tab_action':'close','tab_index':1})
+            self.assertEqual(bodies[-1]['args'],{'tab_action':'close','tab_index':1})
+            pc_mcp._browser_tool({'action':'open','url':'https://python.org/','new_tab':True})
+            self.assertTrue(bodies[-1]['args'].get('new_tab'))
+            snap=pc_mcp._browser_tool({'action':'snapshot'})
+            self.assertIn('tab: 2/2',snap)
+        with self.assertRaises(ValueError):
+            pc_mcp._browser_tool({'action':'tabs','tab_action':'switch'})
+        for bad in (-1, True, 'abc'):
+            with self.assertRaises(ValueError):
+                pc_mcp._browser_tool({'action':'tabs','tab_action':'switch','tab_index':bad})
+
+    def test_parallel_open_tabs_read_tabs_queries_and_tab_id_pinning(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        props=browser['inputSchema']['properties']
+        self.assertIn('open_tabs',props['action']['enum'])
+        self.assertIn('read_tabs',props['action']['enum'])
+        self.assertIn('urls',props)
+        self.assertIn('queries',props)
+        self.assertIn('tab_indices',props)
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            if body['action']=='navigate':
+                return {'result':{'open':True,'url':body['args']['url'],'tab_id':'tab9','tab_index':1,'tab_count':2}}
+            if body['action']=='snapshot':
+                return {'result':{'ok':True,'title':'Pinned','url':'https://example.org/','tab_index':1,'tab_count':2,'text':'pinned body','items':[]}}
+            if body['action'] in ('open_tabs','read_tabs'):
+                return {'result':{'tab_count':2,'active_index':0,'results':[
+                    {'ok':True,'tab_index':0,'tab_id':'tab1','title':'Alpha','url':'https://alpha.test/',
+                     'data':{'ok':True,'title':'Alpha','url':'https://alpha.test/','text':'Alpha content','items':[]}},
+                    {'ok':True,'tab_index':1,'tab_id':'tab2','title':'Beta','url':'https://beta.test/',
+                     'data':{'ok':True,'title':'Beta','url':'https://beta.test/','text':'Beta content','items':[]}},
+                ]}}
+            return {'result':{'ok':True}}
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            # Single search pins tab_id so concurrent searches never cross tabs
+            pc_mcp._browser_tool({'action':'search','query':'alpha','new_tab':True})
+            self.assertEqual(bodies[-1]['args'].get('tab_id'),'tab9')
+            # Multi-query search runs via open_tabs and separates results clearly
+            multi_q=pc_mcp._browser_tool({'action':'search','queries':['q1','q2'],'engine':'duckduckgo'})
+            self.assertEqual(bodies[-1]['action'],'open_tabs')
+            self.assertIn('=== TAB 1 (tab_index=0 | search: duckduckgo | query: q1) ===',multi_q)
+            self.assertIn('=== TAB 2 (tab_index=1 | search: duckduckgo | query: q2) ===',multi_q)
+            self.assertIn('Alpha content',multi_q)
+            self.assertIn('Beta content',multi_q)
+            # open_tabs opens & reads multiple URLs cleanly separated
+            opened=pc_mcp._browser_tool({'action':'open_tabs','urls':['https://alpha.test/','https://beta.test/']})
+            self.assertIn('=== TAB 1 (tab_index=0) ===',opened)
+            self.assertIn('=== TAB 2 (tab_index=1) ===',opened)
+            # read_tabs reads selected tabs without switching 1-by-1
+            read_out=pc_mcp._browser_tool({'action':'read_tabs','tab_indices':[0,1],'mode':'text'})
+            self.assertEqual(bodies[-1]['args']['tab_indices'],[0,1])
+            self.assertIn('Alpha content',read_out)
+            self.assertIn('Beta content',read_out)
+            # Direct tab_index targeting on snapshot
+            pc_mcp._browser_tool({'action':'snapshot','tab_index':1})
+            self.assertEqual(bodies[-1]['args']['tab_index'],1)
+        # Missing URL on open/navigate fails immediately in English
+        with self.assertRaises(ValueError):
+            pc_mcp._browser_tool({'action':'open'})
+        # Multi-tab snapshot stays bounded and prints guidance only once
+        heavy={'tab_count':4,'active_index':0,'results':[
+            {'ok':True,'tab_index':i,'title':f'T{i}','url':f'https://t{i}.test/',
+             'data':{'ok':True,'title':f'T{i}','url':f'https://t{i}.test/','text':'z'*8000,
+                     'items':[{'selector':f'[data-val-ref="v-{i}-{j}"]','tag':'a','text':f'Link {j}','href':f'https://t{i}.test/{j}'} for j in range(40)]}}
+            for i in range(4)
+        ]}
+        multi_fmt=pc_mcp._format_multi_tab_results(heavy,'snapshot',12000,'Parallel search results')
+        self.assertLess(len(multi_fmt),13500)
+        self.assertEqual(multi_fmt.count('Pass tab_index with click/snapshot/text'),1)
+        self.assertNotIn('To follow a link, use action="click"',multi_fmt)
+
+    def test_multi_tab_has_no_hard_cap(self):
+        browser=next(tool for tool in pc_mcp.TOOLS if tool['name']=='browser')
+        self.assertNotIn('max_chars',browser['inputSchema']['properties'])
+        # Full page snapshot without max_chars does not choke a 20K page down to 5K
+        big_text='Paragraph content with real facts. '*600
+        full_snap=pc_mcp._format_browser_snapshot({'ok':True,'title':'Long Doc','url':'https://docs.example/guide','text':big_text,'items':[]},None,action='snapshot')
+        self.assertGreater(len(full_snap),18000)
+        self.assertNotIn('[text truncated',full_snap)
+        bodies=[]
+        def fake_local_json(path,body=None,timeout=15):
+            bodies.append(body)
+            urls=body['args'].get('urls') or []
+            return {'result':{'tab_count':len(urls),'active_index':0,'results':[
+                {'ok':True,'tab_index':i,'title':f'P{i}','url':u,
+                 'data':{'ok':True,'title':f'P{i}','url':u,'text':f'Body {i}','items':[]}}
+                for i,u in enumerate(urls)
+            ]}}
+        eight=[f'https://site{i}.test/' for i in range(8)]
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            out=pc_mcp._browser_tool({'action':'open_tabs','urls':eight})
+            self.assertEqual(len(bodies[-1]['args']['urls']),8)
+            self.assertIn('=== TAB 8 (tab_index=7) ===',out)
+            qs=[f'topic {i}' for i in range(6)]
+            pc_mcp._browser_tool({'action':'search','queries':qs,'engine':'duckduckgo'})
+            self.assertEqual(len(bodies[-1]['args']['urls']),6)
+
+    def test_preview_endpoint_serves_inline_html_with_nonceless_csp(self):
+        import http.client
+        from http.server import ThreadingHTTPServer
+        import threading
+        import agent
+        srv=ThreadingHTTPServer(('127.0.0.1',0),agent.Handler)
+        port=srv.server_address[1]
+        t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
+        try:
+            with patch.object(agent,'PORT',port):
+                conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                html='<!doctype html><html><head><style>body{background:#0b0e14}</style></head><body><h1>Hola</h1></body></html>'
+                conn.request('POST','/api/preview',json.dumps({'html':html}),{'Content-Type':'application/json','Origin':'http://tauri.localhost'})
+                res=conn.getresponse();data=json.loads(res.read().decode('utf-8'))
+                self.assertEqual(res.status,200)
+                self.assertTrue(data['url'].startswith('/api/preview/'))
+                self.assertEqual(res.getheader('Access-Control-Allow-Origin'),'http://tauri.localhost')
+                conn.request('GET',data['url'])
+                res2=conn.getresponse();body=res2.read().decode('utf-8')
+                self.assertEqual(res2.status,200)
+                self.assertIn('background:#0b0e14',body)
+                csp=res2.getheader('Content-Security-Policy') or ''
+                self.assertIn("style-src 'unsafe-inline'",csp)
+                self.assertIn("script-src 'unsafe-inline'",csp)
+                self.assertNotIn('nonce-',csp)
+                self.assertIn('frame-ancestors',csp)
+                # Unknown preview token returns 404
+                conn.request('GET','/api/preview/does-not-exist')
+                res3=conn.getresponse();res3.read()
+                self.assertEqual(res3.status,404)
+                # Foreign origin blocked with 403
+                conn.request('POST','/api/preview',json.dumps({'html':'<p>x</p>'}),{'Content-Type':'application/json','Origin':'https://evil.example'})
+                res4=conn.getresponse();res4.read()
+                self.assertEqual(res4.status,403)
+                conn.close()
+        finally:
+            srv.shutdown();srv.server_close()
 
 if __name__=='__main__':unittest.main()

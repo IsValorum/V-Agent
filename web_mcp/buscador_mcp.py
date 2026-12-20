@@ -25,6 +25,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from mcp_options import options
 from doc_extractor import SUPPORTED_EXTENSIONS as _DOC_EXTS, extract_bytes as _extract_doc_bytes, infer_extension as _infer_doc_ext
+from page_clean import clean_page_text as _clean_page_text, strip_html_noise as _strip_html_noise
 from busqueda_local import search, relevant_sections
 
 mcp = FastMCP('WebSearch')
@@ -213,14 +214,14 @@ def read_public_page(url, find_in_page=None):
                 from bs4 import BeautifulSoup
                 page = BeautifulSoup(raw, 'html.parser')
                 title = (page.title.get_text(' ', strip=True) if page.title else '')[:200]
-                for tag in page(['script', 'style', 'nav', 'footer']):
-                    tag.decompose()
+                _strip_html_noise(page)
                 visible = page.get_text('\n', strip=True)
                 # The main-content extractor keeps only the "article": on a short page it dropped the heading and the
                 # links (example.com came back as one sentence, without "Example Domain").  A short page is given
                 # whole; any page starts with its title.
                 if not text or (len(visible) < 4000 and len(text) < 0.6 * len(visible)):
                     text = visible
+                text = _clean_page_text(str(text or ''), page_url=current)
                 core_title = re.split(r'\s+[-|–—·]\s+', title)[0] if title else ''
                 if title and core_title.lower() not in str(text)[:400].lower():
                     text = '# ' + title + '\n\n' + str(text)

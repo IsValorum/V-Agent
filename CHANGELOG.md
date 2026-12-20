@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.25
+
+- **GPU layers, MoE CPU offload and live GPU + RAM memory breakdown:** moved GPU layer controls into **Opciones de llama.cpp** with an `Auto (--fit)` / `Por capas` switch that reads exact layer counts directly from unloaded GGUF files, added MoE CPU offload controls, fixed partial-offload memory estimation, and synced live GPU/RAM/Total estimates in real time across the Model and Engine Options windows.
+- **Redesigned integrated browser & multi-tab intelligence:** added smooth open/hide animations tied to the animation speed setting, rounded controls and refreshed duotone icons (renaming close to **Ocultar navegador**). Upgraded browser DOM extraction and added universal page-noise cleaning (`agent/page_clean.py`), search category tabs (`all|images|news|videos`), parallel multi-query searches (`queries[]`), parallel multi-tab open/read (`open_tabs`, `read_tabs`, `tabs`, `scroll`, `tab_index`), removed hard tab caps and `max_chars` (delivering Antigravity-style 46 KB direct reads with full overflow auto-saved to `outputs/`), and kept all model-facing instructions compact and in English.
+- **Fixed HTML code preview in desktop builds:** served sandboxed previews through a dedicated local `/api/preview/<token>` endpoint with a clean nonceless CSP (preserving `sandbox="allow-scripts allow-modals"`) so inline `<style>` and `<script>` render cleanly and the loading bar clears immediately.
+- **Unified browser status and separated intermediate updates in chat:** collapsed contiguous browser rounds into a single **Usando navegador** status block pinned at the bottom of intermediate updates (showing only the live current action without step-count clutter), and styled intermediate agent progress updates as calm compact blocks with a downward `↓` flow arrow and a subtle divider above the final reply.
+
 ## 1.3.24
 
 - **Display-Hz smooth scrolling and live generation smoothness:** added automatic display refresh-rate detection (60–360 Hz) and a universal frame-rate-independent smooth scrolling engine across the entire interface (chat, Think blocks, code blocks, sidebar, menus, dialogs and floating windows) while keeping precision touchpad inertia native. Throttled redundant live telemetry wakes (including `llama.cpp`), made Think blocks append incrementally at real generation speed without stalling, and paused heavy full-window Liquid Glass blur during generation/dragging so scrolling stays fluid on every GPU and monitor.

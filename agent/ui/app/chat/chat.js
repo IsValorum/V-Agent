@@ -637,19 +637,73 @@ async function openFileHistory(path){
   }catch(error){note(error.message);dialog.close();}
 }
 
-function renderToolTrace(row,trace,full=trace,revealFn=null) {
+function isBrowserTraceCall(call){
+  const full=String(call&&call.name||'');
+  const short=toolName(call);
+  return short==='browser'||full==='pc__browser'||full.startsWith('autobrowser__')||full==='web__download'||short==='download';
+}
+function browserHostHint(url){
+  const raw=String(url||'').trim();
+  if(!raw)return '';
+  try{return new URL(raw).hostname.replace(/^www\./i,'');}catch{return raw.slice(0,48);}
+}
+function browserStepInfo(call){
+  const full=String(call&&call.name||'');
+  const short=toolName(call);
+  const args=call&&call.args&&typeof call.args==='object'?call.args:{};
+  const step=(key,target='')=>({key,verb:uiText(key),target});
+  if(full==='web__download'||short==='download'||full==='autobrowser__browser_download'||String(args.action||'').toLowerCase()==='download'){
+    return step('Descargando',browserHostHint(args.url||args.path));
+  }
+  if(full.startsWith('autobrowser__')){
+    const act=full.slice('autobrowser__'.length).replace(/^browser_/,'');
+    if(act==='open'||act==='navigate')return step('Visitando página',browserHostHint(args.url));
+    if(act==='snapshot'||act==='text')return step('Leyendo página');
+    if(act==='tabs')return step('Gestionando pestañas');
+    if(act==='screenshot')return step('Capturando página');
+    return step('Navegando en la página');
+  }
+  let action=String(args.action||'').toLowerCase();
+  if(!action&&typeof call?.draftText==='string'){
+    const m=/"action"\s*:\s*"([a-z_]+)"/i.exec(call.draftText);
+    if(m)action=m[1].toLowerCase();
+  }
+  if(action==='search'){
+    if(Array.isArray(args.queries)&&args.queries.length>1)return step('Realizando búsquedas',args.queries.length+' · '+String(args.queries[0]||'').slice(0,42));
+    return step('Realizando búsqueda',String(args.query||'').slice(0,56));
+  }
+  if(action==='open_tabs'){
+    const n=Array.isArray(args.urls)?args.urls.length:0;
+    const first=n?browserHostHint(args.urls[0]):'';
+    return step(n>1?'Visitando páginas':'Visitando página',n>1?(n+' '+uiText('páginas')+(first?' · '+first:'')):first);
+  }
+  if(action==='open'||action==='navigate')return step('Visitando página',browserHostHint(args.url));
+  if(action==='read_tabs'){
+    const n=Array.isArray(args.tab_indices)?args.tab_indices.length:0;
+    return step('Leyendo páginas',n?(n+' '+uiText('páginas')):'');
+  }
+  if(action==='snapshot'||action==='text')return step('Leyendo página');
+  if(action==='tabs')return step('Gestionando pestañas');
+  if(action==='upload')return step('Subiendo archivo');
+  if(action==='close'||action==='release')return step('Finalizando navegador');
+  if(['click','fill','press','scroll','back','forward','reload'].includes(action))return step('Navegando en la página');
+  return step('Usando navegador');
+}
+function renderToolTrace(row,trace,full=trace,revealFn=null,browserMeta=null) {
   if(!trace?.length)return null;
   const section=document.createElement('section');section.className='tool-trace';section.setAttribute('aria-label',uiText('Actividad de herramientas'));row.append(section);
-  updateToolTrace(section,trace,full,revealFn);return section;
+  updateToolTrace(section,trace,full,revealFn,browserMeta);return section;
 }
 // trace: the calls this group shows; full: every call of the reply (a file a later group wrote again is no
 // pending draft here).
-function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) {
-  section._trace=trace;section._full=full;
+function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,browserMeta=null) {
+  section._trace=trace;section._full=full;section._browserMeta=browserMeta||null;
+  const browserOnly=Boolean(browserMeta?.browserSession||(trace.length>0&&trace.every(isBrowserTraceCall)));
+  section.classList.toggle('tool-trace-browser',browserOnly);
   let group=section.querySelector(':scope > details.tool-trace-group');
   if(!group){
     group=document.createElement('details');group.className='tool-trace-group';group.open=false;
-    group.addEventListener('toggle',()=>{if(group.open&&section._trace)updateToolTrace(section,section._trace,section._full);});
+    group.addEventListener('toggle',()=>{if(group.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
     const overview=document.createElement('summary');overview.className='tool-overview';overview.title=uiText('Expandir o retraer el historial de herramientas');
     const chevron=document.createElement('span');chevron.className='tool-overview-chevron';chevron.setAttribute('aria-hidden','true');chevron.textContent='▸';
     const label=document.createElement('span');label.className='tool-overview-label';
@@ -660,39 +714,59 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
   }
   const overview=group.querySelector(':scope > .tool-overview'),labelEl=overview.querySelector('.tool-overview-label'),detailEl=overview.querySelector('.tool-overview-detail'),list=group.querySelector(':scope > .tool-trace-list');
   const activeCall=[...trace].reverse().find(call=>['running','drafting','validating','awaiting'].includes(call.status));
-  const running=Boolean(activeCall);
+  const thinkingNow=Boolean(browserOnly&&browserMeta?.thinkingNow&&!activeCall);
+  const running=Boolean(activeCall||thinkingNow);
   const failedCount=trace.filter(call=>call.ok===false||['error','blocked','interrupted','missing'].includes(call.status)).length;
   overview.dataset.running=String(running);
+  overview.dataset.browser=String(browserOnly);
   if(running)section._started=section._started||Date.now();else delete section._started;
   const seconds=section._started?Math.max(0,Math.round((Date.now()-section._started)/1000)):0;
   section._waiting=activeCall?.status==='awaiting';
-  labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
-  if(running&&activeCall){
-    const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
-    const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'')||draftHint(activeCall);
-    const activeChars=activeCall.status==='drafting'&&activeCall.draftChars?' · '+formatTokens(activeCall.draftChars)+' '+uiText('caracteres'):'';
-    detailEl.textContent=toolTitle(activeCall)+(activeHint?' · '+activeHint:'')+activeChars;
+  section._baseLabel=browserOnly?(section._waiting?'Esperando permiso':'Usando navegador'):(section._waiting?'Esperando permiso':'Ejecutando');
+  if(browserOnly){
+    labelEl.textContent=running?(uiText(section._baseLabel)+' · '+seconds+' s'):uiText('Usando navegador');
+    if(thinkingNow){
+      detailEl.textContent=uiText('Pensando…');
+    }else if(running&&activeCall){
+      const step=browserStepInfo(activeCall);
+      detailEl.textContent=step.key==='Usando navegador'?'':(step.verb+(step.target?' · '+step.target:''));
+    }else{
+      detailEl.textContent=failedCount?(failedCount+' '+uiText(failedCount===1?'error':'errores')):'';
+    }
   }else{
-    const counts=new Map();
-    for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
-    const parts=[...counts.entries()].slice(0,4).map(([title,n])=>n>1?`${title} ×${n}`:title);
-    if(counts.size>4)parts.push('+'+(counts.size-4));
-    if(failedCount)parts.push(failedCount+' '+uiText(failedCount===1?'error':'errores'));
-    detailEl.textContent=parts.join(' · ');
+    labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
+    if(running&&activeCall){
+      const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
+      const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'')||draftHint(activeCall);
+      const activeChars=activeCall.status==='drafting'&&activeCall.draftChars?' · '+formatTokens(activeCall.draftChars)+' '+uiText('caracteres'):'';
+      detailEl.textContent=toolTitle(activeCall)+(activeHint?' · '+activeHint:'')+activeChars;
+    }else{
+      const counts=new Map();
+      for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
+      const parts=[...counts.entries()].slice(0,4).map(([title,n])=>n>1?`${title} ×${n}`:title);
+      if(counts.size>4)parts.push('+'+(counts.size-4));
+      if(failedCount)parts.push(failedCount+' '+uiText(failedCount===1?'error':'errores'));
+      detailEl.textContent=parts.join(' · ');
+    }
   }
   detailEl.dataset.error=String(!running&&failedCount>0);
+  section.querySelector(':scope > .browser-trace-note')?.remove();
   trace.forEach((call,index)=>{
     const id=call.id||'legacy-'+index;
     let card=[...list.querySelectorAll(':scope > .tool')].find(element=>element.dataset.traceId===id);
     if(!card){
       card=document.createElement('details');card.className='tool';card.dataset.traceId=id;card.open=false;
-      card.addEventListener('toggle',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full);});
+      card.addEventListener('toggle',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
       const summary=document.createElement('summary'),name=document.createElement('strong'),hint=document.createElement('span'),state=document.createElement('span');name.className='tool-name';hint.className='tool-hint';state.className='tool-status';summary.append(name,hint,state);
       const body=document.createElement('div');body.className='tool-body';card.append(summary,body);list.append(card);
     }
-    card.dataset.status=call.status||'legacy';card.querySelector('.tool-name').dataset.uiLabel=toolTitle(call);card.querySelector('.tool-name').textContent=uiText(toolTitle(call));
+    card.dataset.status=call.status||'legacy';
+    const stepInfo=browserOnly?browserStepInfo(call):null;
+    const cardLabelKey=stepInfo?stepInfo.key:toolTitle(call);
+    card.querySelector('.tool-name').dataset.uiLabel=cardLabelKey;card.querySelector('.tool-name').textContent=stepInfo?stepInfo.verb:uiText(cardLabelKey);
     const args=call.args&&typeof call.args==='object'?call.args:{};
-    card.querySelector('.tool-hint').textContent=String(args.url||args.query||args.path||args.command||'')||draftHint(call);
+    const cardHint=stepInfo?(stepInfo.target||String(args.url||args.query||'')):(String(args.url||args.query||args.path||args.command||'')||draftHint(call));
+    card.querySelector('.tool-hint').textContent=cardHint;
     const progress = call.status === 'drafting' && call.draftChars ? ' · ' + formatTokens(call.draftChars) + ' caracteres' : '';
     const failedState=['error','blocked','interrupted','missing'].includes(call.status);
     const duration=Number.isFinite(call.elapsed_ms)?(call.elapsed_ms<1000?call.elapsed_ms+' ms':uiDecimal(call.elapsed_ms/1000,1)+' s'):'';
@@ -833,7 +907,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null) 
     banner.append(info,buttons);section.append(banner);
   }
 }
-if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
+if(!window.__valToolTicker)window.__valToolTicker=setInterval(()=>{if(document.hidden||!busy)return;for(const section of document.querySelectorAll('#chat .tool-trace')){if(!section._started)continue;const label=section.querySelector('.tool-overview-label');if(label)label.textContent=uiText(section._baseLabel||(section._waiting?'Esperando permiso':'Ejecutando'))+' · '+Math.max(0,Math.round((Date.now()-section._started)/1000))+' s';}},1000);
 // The reply as it happened: text the model wrote, then the tools it ran, then more text... Each call keeps
 // where the text stood when it began (textAt), so updates written between tool rounds show between their
 // groups instead of all tools on top and all text below. Calls with no text between them form one group.
@@ -877,12 +951,65 @@ function thinkBlock(text){
 function renderToolTimeline(row,text,trace,reasoning){
   const layout=thinkingLayout(text,trace,reasoning);
   if(!layout.segments){renderToolTrace(row,trace);return text;}
-  for(const segment of layout.timeline){
-    if(segment.calls)renderToolTrace(row,segment.calls,trace);
+  const compact=collapseBrowserTimeline(layout.timeline,false);
+  for(const segment of compact){
+    if(segment.calls)renderToolTrace(row,segment.calls,trace,null,segment.browserSession?segment:null);
     else if(segment.think!==undefined)row.append(thinkBlock(segment.think));
     else{const update=document.createElement('div');update.className='bubble tool-update';renderRich(update,segment.text.trim());row.append(update);}
   }
   return layout.tail;
+}
+function collapseBrowserTimeline(timeline,liveStreaming=false){
+  if(!Array.isArray(timeline)||!timeline.length)return timeline||[];
+  const out=[];
+  let i=0;
+  while(i<timeline.length){
+    const seg=timeline[i];
+    if(seg.calls&&seg.calls.length&&seg.calls.every(isBrowserTraceCall)){
+      const merged={browserSession:true,calls:[...seg.calls],thinkingNow:false};
+      const updates=[];
+      let j=i+1;
+      while(j<timeline.length){
+        const next=timeline[j];
+        if(next.calls&&next.calls.length&&next.calls.every(isBrowserTraceCall)){
+          merged.calls.push(...next.calls);
+          j+=1;
+          continue;
+        }
+        // Keep intermediate text updates visible ABOVE the unified browser status so
+        // "Usando navegador" always stays pinned at the bottom of the browser work.
+        if(next.think!==undefined||next.text!==undefined){
+          let look=j+1;
+          while(look<timeline.length&&(timeline[look].think!==undefined||timeline[look].text!==undefined))look+=1;
+          const followedByBrowser=look<timeline.length&&timeline[look].calls&&timeline[look].calls.length&&timeline[look].calls.every(isBrowserTraceCall);
+          const liveThinkingAtEnd=liveStreaming&&look===timeline.length&&timeline[timeline.length-1].think!==undefined;
+          if(followedByBrowser){
+            for(let k=j;k<look;k+=1){
+              if(timeline[k].text&&timeline[k].text.trim())updates.push({text:timeline[k].text});
+            }
+            j=look;
+            continue;
+          }
+          if(liveThinkingAtEnd){
+            for(let k=j;k<look;k+=1){
+              if(timeline[k].text&&timeline[k].text.trim())updates.push({text:timeline[k].text});
+            }
+            merged.thinkingNow=true;
+            j=look;
+            continue;
+          }
+        }
+        break;
+      }
+      for(const u of updates)out.push(u);
+      out.push(merged);
+      i=j;
+      continue;
+    }
+    out.push(seg);
+    i+=1;
+  }
+  return out;
 }
 function recordToolEvent(trace,event,textAt,thinkAt) {
   let call=event.id?trace.find(item=>item.id===event.id):null;

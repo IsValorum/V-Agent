@@ -238,9 +238,22 @@ svg .ico-chrome,svg .ico-flap{stroke-opacity:.42;}
 svg .ico-track:not(.ico-fill){stroke-opacity:.34;}
 svg .ico-arc{stroke-width:1.95;}
 #send svg .ico-fill{fill-opacity:.22;}
-:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg *{transform-box:fill-box;transform-origin:center;}
-:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg{--ico-dur:calc(var(--motion-duration,620ms) * .72);transition:transform calc(var(--motion-duration,620ms) * .28) cubic-bezier(.22,1,.36,1);}
-:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send):active:not(:disabled) svg{transform:scale(.91);}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button) svg *{transform-box:fill-box;transform-origin:center;}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button) svg{--ico-dur:calc(var(--motion-duration,620ms) * .72);transition:transform calc(var(--motion-duration,620ms) * .28) cubic-bezier(.22,1,.36,1);}
+:is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button):active:not(:disabled) svg{transform:scale(.91);}
+.ico-play svg.ico-b-plus .b-plus-v,.ico-play svg.ico-b-plus .b-plus-h{transform-origin:12px 12px;transform-box:view-box;animation:icoPlusSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-fs .b-fs-ne{animation:icoFsNe var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-fs .b-fs-sw{animation:icoFsSw var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-hide .b-hide-arrow{animation:icoChevronNudge var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-back .b-arrow{animation:icoBackNudge var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-fwd .b-arrow{animation:icoChevronNudge var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-reload{animation:icoReloadSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-b-star .b-star-shape{animation:icoStarSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.browser-start-tools button.ico-play .browser-card-icon svg{animation:icoShieldPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+@keyframes icoBackNudge{0%,100%{transform:translateX(0);}38%{transform:translateX(-2.8px);}70%{transform:translateX(.6px);}}
+@keyframes icoReloadSpin{0%{transform:rotate(0deg);}100%{transform:rotate(360deg);}}
+@keyframes icoFsNe{0%,100%{transform:translate(0,0);}40%{transform:translate(1.8px,-1.8px);}}
+@keyframes icoFsSw{0%,100%{transform:translate(0,0);}40%{transform:translate(-1.8px,1.8px);}}
 .ico-play svg.ico-search{animation:icoSearchPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-search .ico-glint{animation:icoGlint var(--ico-dur) ease-out;}
 .ico-play svg.ico-search .ico-spark{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
@@ -291,5 +304,5 @@ svg .ico-arc{stroke-width:1.95;}
 @keyframes icoSendLaunch{0%{transform:translateY(0);}35%{transform:translateY(-3px) scale(1.08);}70%{transform:translateY(.8px) scale(.96);}100%{transform:translateY(0) scale(1);}}
 @media(prefers-reduced-motion:reduce){
   .ico-play svg,.ico-play svg *{animation:none!important;}
-  :is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send) svg{transition:none!important;}
+  :is(.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button) svg,.browser-start-tools button,.browser-card-icon,.browser-list-view{transition:none!important;animation:none!important;}
 }

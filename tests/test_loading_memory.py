@@ -230,4 +230,11 @@ class LoadingMemoryTests(unittest.TestCase):
    self.assertGreater(m['weights'],0,kind)
    self.assertGreater(m['gpu_full_offload'],0,kind)
    self.assertGreater(m['buffers'],0,kind)
+ def test_partial_gpu_layers_and_cpu_moe_never_eat_dense_gpu_weights(self):
+  f={'metadata':{'general.architecture':'qwen3moe','qwen3moe.block_count':36,'qwen3moe.embedding_length':2048,'qwen3moe.attention.head_count':16,'qwen3moe.attention.head_count_kv':4},'dense_bytes':4*2**30,'expert_bytes':16*2**30}
+  m_high_moe=estimate_facts(f,8192,'q8_0',{'auto':False,'gpu_layers':10,'cpu_moe':25},kind='llama',gpu_layers='10')
+  m_exact_moe=estimate_facts(f,8192,'q8_0',{'auto':False,'gpu_layers':10,'cpu_moe':10},kind='llama',gpu_layers='10')
+  self.assertEqual(m_high_moe['gpu_bytes'],m_exact_moe['gpu_bytes'])
+  self.assertGreater(m_high_moe['gpu_bytes'],1*2**30)
+  self.assertAlmostEqual(m_high_moe['gpu_bytes']+m_high_moe['ram_bytes'],m_high_moe['total'],delta=64)
 if __name__=='__main__':unittest.main()

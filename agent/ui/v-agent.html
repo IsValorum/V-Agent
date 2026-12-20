@@ -266,36 +266,36 @@ try{
 <aside id="browserDock" class="browser-dock" aria-label="Navegador integrado" hidden>
   <div class="browser-dock-head">
     <div id="browserTabs" class="browser-tabs" role="tablist" aria-label="Pestañas del navegador"></div>
-    <button id="browserNewTab" class="icon-btn" type="button" title="Nueva pestaña" aria-label="Nueva pestaña">+</button>
-    <button id="browserDockFullscreen" class="icon-btn" type="button" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
-    <button id="browserDockClose" class="icon-btn" type="button" title="Cerrar navegador" aria-label="Cerrar navegador">×</button>
+    <button id="browserNewTab" class="icon-btn" type="button" title="Nueva pestaña" aria-label="Nueva pestaña"><svg class="ico-b-plus" viewBox="0 0 24 24" aria-hidden="true"><circle class="ico-fill" cx="12" cy="12" r="8"/><path class="b-plus-v" d="M12 7.5v9"/><path class="b-plus-h" d="M7.5 12h9"/></svg></button>
+    <button id="browserDockFullscreen" class="icon-btn" type="button" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false"><svg class="ico-b-fs" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-fill" x="5" y="5" width="14" height="14" rx="3"/><path class="b-fs-ne" d="M14.5 4.5H19.5V9.5M19.5 4.5L14 10"/><path class="b-fs-sw" d="M9.5 19.5H4.5V14.5M4.5 19.5L10 14"/></svg></button>
+    <button id="browserDockClose" class="icon-btn" type="button" title="Ocultar navegador" aria-label="Ocultar navegador"><svg class="ico-b-hide" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-fill" x="3.5" y="4.5" width="17" height="15" rx="3.5"/><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M14.5 4.5v15"/><path class="b-hide-arrow" d="M8.5 9.2 11.5 12l-3 2.8"/></svg></button>
   </div>
   <div class="browser-toolbar">
-    <button id="browserBack" type="button" title="Atrás" aria-label="Atrás">←</button>
-    <button id="browserForward" type="button" title="Adelante" aria-label="Adelante">→</button>
-    <button id="browserReload" type="button" title="Recargar" aria-label="Recargar">⟳</button>
+    <button id="browserBack" class="icon-btn" type="button" title="Atrás" aria-label="Atrás"><svg class="ico-b-back" viewBox="0 0 24 24" aria-hidden="true"><path class="b-arrow" d="M19 12H6.5M11.5 6.8 6.2 12l5.3 5.2"/></svg></button>
+    <button id="browserForward" class="icon-btn" type="button" title="Adelante" aria-label="Adelante"><svg class="ico-b-fwd" viewBox="0 0 24 24" aria-hidden="true"><path class="b-arrow" d="M5 12h12.5M12.5 6.8 17.8 12l-5.3 5.2"/></svg></button>
+    <button id="browserReload" class="icon-btn" type="button" title="Recargar" aria-label="Recargar"><svg class="ico-b-reload" viewBox="0 0 24 24" aria-hidden="true"><path class="b-spin" d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9"/><path class="b-spin" d="M19.5 4.5V9H15"/></svg></button>
     <input id="browserUrl" type="text" autocomplete="off" spellcheck="false" placeholder="Busca, escribe una URL o una ruta de archivo" aria-label="Dirección web">
     <button id="browserGo" type="button">Abrir</button>
-    <button id="browserBookmark" class="icon-btn" type="button" title="Guardar marcador" aria-label="Guardar marcador">☆</button>
+    <button id="browserBookmark" class="icon-btn" type="button" title="Guardar marcador" aria-label="Guardar marcador" aria-pressed="false"><svg class="ico-b-star" viewBox="0 0 24 24" aria-hidden="true"><path class="ico-fill b-star-shape" d="m12 3.8 2.55 5.16 5.7.83-4.12 4.02.97 5.68L12 16.8l-5.1 2.69.97-5.68-4.12-4.02 5.7-.83L12 3.8Z"/></svg></button>
   </div>
   <div id="browserPage" class="browser-page">
     <div id="browserStart" class="browser-start">
       <div class="browser-start-brand">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18"/></svg>
+        <span class="browser-brand-badge" aria-hidden="true"><svg class="ico-b-hero" viewBox="0 0 24 24"><circle class="ico-fill" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.6 9.2h16.8M3.6 14.8h16.8"/></svg></span>
         <div><h2>Navegador integrado</h2><p>Tú y el agente compartís esta página. No es una ventana aparte.</p></div>
       </div>
       <div class="browser-start-tools">
-        <button id="browserBookmarksCard" type="button"><strong>Marcadores</strong><small>Guardados en este equipo</small></button>
-        <button id="browserHistoryCard" type="button"><strong>Historial</strong><small>Páginas visitadas</small></button>
-        <button id="browserDownloadsCard" type="button"><strong>Descargas</strong><small>Abre los archivos del sistema</small></button>
-        <button id="browserLocalFile" type="button"><strong>Abrir archivo local</strong><small>HTML, imágenes, PDF y más</small></button>
+        <button id="browserBookmarksCard" type="button"><span class="browser-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path class="ico-fill" d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4.2L5 20V6a1.5 1.5 0 0 1 1.5-1.5Z"/><path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4.2L5 20V6a1.5 1.5 0 0 1 1.5-1.5Z"/></svg></span><span class="browser-card-copy"><strong>Marcadores</strong><small>Guardados en este equipo</small></span></button>
+        <button id="browserHistoryCard" type="button"><span class="browser-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="ico-fill" cx="12" cy="12" r="8.5"/><path d="M4.2 9.5a8.5 8.5 0 1 1-.4 4.8"/><path d="M4 5.5v4h4"/><path d="M12 7.8v4.4l3 1.8"/></svg></span><span class="browser-card-copy"><strong>Historial</strong><small>Páginas visitadas</small></span></button>
+        <button id="browserDownloadsCard" type="button"><span class="browser-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect class="ico-fill" x="4" y="14" width="16" height="5.5" rx="2"/><path d="M12 4.5v10.5M8.2 11.2 12 15l3.8-3.8"/><path d="M4.5 16v1.5A2.5 2.5 0 0 0 7 20h10a2.5 2.5 0 0 0 2.5-2.5V16"/></svg></span><span class="browser-card-copy"><strong>Descargas</strong><small>Abre los archivos del sistema</small></span></button>
+        <button id="browserLocalFile" type="button"><span class="browser-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path class="ico-fill" d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z"/><path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z"/><path d="M3.5 10.5h17"/></svg></span><span class="browser-card-copy"><strong>Abrir archivo local</strong><small>HTML, imágenes, PDF y más</small></span></button>
       </div>
       <div class="browser-recent"><h3>Recientes</h3><div id="browserRecentList"></div></div>
       <label class="browser-agent-toggle browser-incognito-toggle"><span><strong>Incógnito para este motor</strong><small>Las pestañas nuevas de este motor no se guardan en el historial y usan una sesión privada.</small></span><input type="checkbox" id="browserIncognito"></label>
       <label class="browser-agent-toggle"><span><strong>Uso del navegador</strong><small>Permite que los modelos controlen el navegador integrado</small></span><input type="checkbox" id="browserAgentUse" checked></label>
     </div>
     <div id="browserListView" class="browser-list-view" hidden>
-      <header><strong id="browserListTitle">Historial</strong><div class="browser-list-head-actions"><button id="browserClearHistory" class="text-btn" type="button" hidden>Borrar historial</button><button id="browserListClose" class="icon-btn" type="button" aria-label="Cerrar lista">×</button></div></header>
+      <header><strong id="browserListTitle">Historial</strong><div class="browser-list-head-actions"><button id="browserClearHistory" class="text-btn" type="button" hidden>Borrar historial</button><button id="browserListClose" class="icon-btn" type="button" aria-label="Cerrar lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div></header>
       <div id="browserListItems"></div>
     </div>
   </div>
@@ -310,7 +310,7 @@ try{
       <button id="browserAgentStop" type="button">Detener y tomar el control</button>
     </div>
   </div>
-  <div class="browser-dock-foot"><span id="browserStatus" role="status">Escribe una dirección o deja que el agente abra una página.</span><span id="browserState" class="browser-state">Cerrado</span></div>
+  <div class="browser-dock-foot"><span id="browserStatus" role="status">Escribe una dirección o deja que el agente abra una página.</span><span id="browserState" class="browser-state">Oculto</span></div>
   <span id="browserDockResize" class="browser-dock-resize" title="Redimensionar" aria-hidden="true"></span>
 </aside>
 <div id="toast" role="status" hidden><span id="toastText" aria-atomic="true"></span><button id="dismissToast" type="button" aria-label="Cerrar notificación" title="Cerrar (Escape)">×</button></div>

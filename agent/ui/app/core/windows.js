@@ -44,25 +44,27 @@
     const top=startTop(),bottom=height-EDGE;
     return {left,top,right:Math.max(left+MIN_WIDTH,right),bottom:Math.max(top+MIN_HEIGHT,bottom)};
   }
-  function naturalHeight(item){
+  function naturalHeight(item,targetWidth){
     const header=item.el.querySelector('.fw-head,.drawer-head,.controls-head,.dlg-head');
     const body=item.el.querySelector('.fw-body');
     if(!body)return null;
-    const prevElH=item.el.style.height,prevBodyH=body.style.height,prevBodyFlex=body.style.flex;
+    const prevElW=item.el.style.width,prevElH=item.el.style.height,prevBodyH=body.style.height,prevBodyFlex=body.style.flex;
+    if(targetWidth)item.el.style.width=targetWidth+'px';
     item.el.style.height='auto';body.style.height='auto';body.style.flex='0 0 auto';
-    const measured=Math.ceil((header?header.offsetHeight:44)+body.scrollHeight+10);
-    item.el.style.height=prevElH;body.style.height=prevBodyH;body.style.flex=prevBodyFlex;
+    const measured=Math.ceil((header?header.offsetHeight:44)+body.scrollHeight+12);
+    item.el.style.width=prevElW;item.el.style.height=prevElH;body.style.height=prevBodyH;body.style.flex=prevBodyFlex;
     return Number.isFinite(measured)&&measured>0?measured:null;
   }
   function sizeFor(id){
     const box=sizes[id]||DEFAULTS[id]||{width:360,height:420};
+    const w=clamp(Math.round(box.width),MIN_WIDTH,Math.max(MIN_WIDTH,vw()-EDGE*2));
     let h=box.height;
     const item=entries.get(id);
     if(AUTO_HEIGHT.has(id)&&item&&!item.userSized&&!sizes[id]&&!item.el.hidden){
-      const nat=naturalHeight(item);
+      const nat=naturalHeight(item,w);
       if(nat)h=nat;
     }
-    return {width:clamp(Math.round(box.width),MIN_WIDTH,Math.max(MIN_WIDTH,vw()-EDGE*2)),height:clamp(Math.round(h),MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-startTop()-EDGE))};
+    return {width:w,height:clamp(Math.round(h),MIN_HEIGHT,Math.max(MIN_HEIGHT,vh()-startTop()-EDGE))};
   }
   function motionDuration(){
     const raw=getComputedStyle(document.documentElement).getPropertyValue('--motion-duration').trim();

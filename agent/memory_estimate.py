@@ -174,28 +174,54 @@ def estimate_facts(facts,context,kv,settings,kind='llama',gpu_layers='auto',caps
     main_table=min(int(split.get('main_table_bytes') or 0),int(facts.get('dense_bytes',0)))
     weights-=main_table
     buffers=max(96*2**20,96*2**20+v['ubatch']*max(embed,1024)*32+v['batch']*max(embed,1024)*4)
+    ratio=1.0
+    eff_gpu_layers=layers
+    eff_cpu_moe=0
     if kind=='strata':
         buffers=max(buffers,int((caps or {}).get('prompt_batch',1024)*1.4*2**20))
         # Expert streaming differs fundamentally from all-weights-on-GPU llama.cpp.
         gpu_weights=max(0,int(facts.get('dense_bytes',weights))-main_table);notes.append('Strata mueve expertos entre RAM y VRAM; la caché de expertos añade consumo variable.')
     else:
-        ratio=0 if str(gpu_layers)=='0' else min(1,max(0,int(gpu_layers))/max(1,layers)) if str(gpu_layers).isdigit() else 1
-        gpu_weights=weights*ratio
+        if str(gpu_layers)=='0':
+            ratio=0.0;eff_gpu_layers=0
+        elif str(gpu_layers).isdigit():
+            eff_gpu_layers=min(layers,max(0,int(gpu_layers))) if layers else int(gpu_layers)
+            ratio=min(1.0,max(0.0,int(gpu_layers))/max(1,layers))
+        else:
+            ratio=1.0;eff_gpu_layers=layers
+        dense_w=max(0,weights-int(facts.get('expert_bytes') or 0))
+        exp_w=min(weights,int(facts.get('expert_bytes') or 0))
         moe=0 if v['auto'] else v.get('cpu_moe',0)
-        if moe and layers and facts.get('expert_bytes'):
-            # --n-cpu-moe keeps the experts of the first N layers in RAM.
-            gpu_weights=max(0,gpu_weights-facts['expert_bytes']*min(1,moe/layers))
+        if moe and layers and exp_w:
+            # --n-cpu-moe keeps the experts of the first N layers in RAM without affecting dense GPU weights.
+            eff_cpu_moe=min(layers,max(0,int(moe)))
+            exp_gpu_ratio=max(0.0,ratio-min(1.0,eff_cpu_moe/layers))
+            gpu_weights=dense_w*ratio+exp_w*exp_gpu_ratio
             notes.append('Parte de los expertos MoE se queda en la RAM (--n-cpu-moe).')
+        else:
+            gpu_weights=weights*ratio
     cpu=str(gpu_layers)=='0';total=None if cache is None else weights+cache+state+buffers
-    gpu=None if total is None else 0 if cpu else gpu_weights+cache+live_state+buffers
+    if total is None:
+        gpu=None;ram=None
+    elif cpu:
+        gpu=0;ram=total
+    elif kind=='llama' and ratio<1.0:
+        gpu_cache=cache*ratio
+        gpu_live=live_state*ratio
+        gpu_buf=buffers*max(0.25,ratio)
+        gpu=gpu_weights+gpu_cache+gpu_live+gpu_buf
+        ram=max(0,total-gpu)
+    else:
+        gpu=gpu_weights+cache+live_state+buffers
+        ram=max(0,total-gpu)
     if split.get('missing'):
-        notes.append('Faltan partes del modelo: '+', '.join(split['missing']));total=None;gpu=None
+        notes.append('Faltan partes del modelo: '+', '.join(split['missing']));total=None;gpu=None;ram=None
     elif split.get('table_bytes'):
         # Qwen4's n-gram table: mapped and read on demand, so it is neither VRAM nor resident RAM.
         notes.append('La tabla n-gram (%.1f GB) se lee del disco bajo demanda y no ocupa VRAM.' % (split['table_bytes']/2**30))  # same unit as every other size in the panel
     elif m.get('split.count',1)>1:notes.append('Archivo GGUF dividido: pesos sumados de todas las partes.')
     notes.append('Buffers aproximados; visión, draft, controladores y asignaciones temporales pueden añadir memoria.')
-    return {'estimated':True,'weights':weights,'kv':cache,'recurrent':state,'buffers':buffers,'total':total,'gpu_full_offload':gpu,'cpu_weights':weights-gpu_weights,'context_per_slot':context,'slots':slots,'kv_type':kv,'effective':v,'notes':notes,'architecture':a,
+    return {'estimated':True,'weights':weights,'kv':cache,'recurrent':state,'buffers':buffers,'total':total,'gpu_full_offload':gpu,'gpu_bytes':gpu,'ram_bytes':ram,'cpu_weights':weights-gpu_weights,'gpu_layers_effective':eff_gpu_layers,'cpu_moe_effective':eff_cpu_moe,'context_per_slot':context,'slots':slots,'kv_type':kv,'effective':v,'notes':notes,'architecture':a,
             'block_count':layers,'moe':bool(facts.get('expert_bytes')),'table_bytes':split.get('table_bytes',0)}
 
 def estimate(model,context,kv,settings,kind,layers,caps=None,*,reclaimable_bytes=0,engine_pids=None):

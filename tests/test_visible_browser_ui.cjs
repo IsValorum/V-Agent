@@ -82,6 +82,12 @@ for(const key of ['El agente está usando el navegador',
   'Cerrar panel','Detener y tomar el control','Has detenido al agente. El navegador vuelve a estar bajo tu control.',
   '¿Cerrar V-Agent mientras el agente trabaja?',
   'Si cierras ahora, se interrumpirá la tarea en curso. ¿Quieres cerrar de todos modos?',
-  'Cerrar de todos modos','Seguir trabajando'])
+  'Cerrar de todos modos','Seguir trabajando','Ocultar navegador'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'browser lock text is translated: '+key);
-console.log('Visible browser: background tab, green pulse and panel independent of the model.');
+assert.match(html,/id="browserDockClose"[^>]*title="Ocultar navegador"/,'browser dock button clearly says Ocultar navegador');
+for(const cls of ['ico-b-plus','ico-b-fs','ico-b-hide','ico-b-back','ico-b-fwd','ico-b-reload','ico-b-star','ico-b-hero']){
+  assert.ok(html.includes(cls),'browser dock includes redesigned duotone icon '+cls);
+}
+assert.match(tools,/function dockMotionMs\(base\)/,'browser dock open/close animation follows --motion-duration');
+assert.match(tools,/dock\.animate\(/,'browser dock animates smoothly when opening and hiding');
+console.log('Visible browser: background tab, green pulse, smooth animations, icons and panel independent of the model.');

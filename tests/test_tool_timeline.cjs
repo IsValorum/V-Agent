@@ -48,4 +48,51 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   // A reasoning shortened afterwards (reasoning_fixed) never cuts past its end.
   assert.deepStrictEqual(toolSegments('',[{id:'1',textAt:0,thinkAt:99}],'Short.').map(kind),['think:Short.','calls','text:']);
 }
+// Contiguous browser rounds (even with intermediate notes/thinking between them) collapse into one unified browser status session.
+{
+  const bStart=source.indexOf('function isBrowserTraceCall(');
+  const bEnd=source.indexOf('\nfunction renderToolTrace(',bStart);
+  const cStart=source.indexOf('function collapseBrowserTimeline(');
+  const cEnd=source.indexOf('\nfunction recordToolEvent(',cStart);
+  assert.ok(bStart>=0&&bEnd>bStart&&cStart>=0&&cEnd>cStart,'browser helpers exist in chat.js');
+  const {isBrowserTraceCall,browserStepInfo,collapseBrowserTimeline}=new Function(
+    'const uiText=s=>s; const toolName=c=>String(c?.name||"").split("__").pop();'
+    +source.slice(bStart,bEnd)+'\n'+source.slice(cStart,cEnd)
+    +'\nreturn {isBrowserTraceCall,browserStepInfo,collapseBrowserTimeline};'
+  )();
+  const mk=(id,action,extra={})=>({id,name:'pc__browser',args:{action,...extra},status:'completed'});
+  assert.strictEqual(isBrowserTraceCall(mk('1','open')),true);
+  assert.strictEqual(isBrowserTraceCall({id:'2',name:'fs_read',args:{}}),false);
+  assert.strictEqual(browserStepInfo(mk('1','open',{url:'https://science.nasa.gov/roman'})).verb,'Visitando página');
+  assert.strictEqual(browserStepInfo(mk('2','search',{queries:['a','b']})).verb,'Realizando búsquedas');
+  assert.strictEqual(browserStepInfo(mk('3','open_tabs',{urls:['https://a.test','https://b.test']})).verb,'Visitando páginas');
+  assert.strictEqual(browserStepInfo({id:'4',name:'web__download',args:{url:'https://a.test/f.pdf'}}).verb,'Descargando');
+  const timeline=[
+    {text:'Voy a abrir la página de NASA.'},
+    {calls:[mk('1','open',{url:'https://nasa.gov/old'})]},
+    {think:'Checking 404'},
+    {text:'Esa URL da 404; busco la correcta.'},
+    {calls:[mk('2','search',{query:'NASA Roman'})]},
+    {text:'Encontré science.nasa.gov; entro.'},
+    {calls:[mk('3','open',{url:'https://science.nasa.gov/mission/roman/'})]},
+    {calls:[mk('4','snapshot')]},
+  ];
+  const collapsed=collapseBrowserTimeline(timeline,false);
+  assert.strictEqual(collapsed.length,4,'all 3 intermediate updates stay visible above; 4 browser rounds collapse into 1 at the bottom');
+  assert.strictEqual(collapsed[0].text,'Voy a abrir la página de NASA.');
+  assert.strictEqual(collapsed[1].text,'Esa URL da 404; busco la correcta.');
+  assert.strictEqual(collapsed[2].text,'Encontré science.nasa.gov; entro.');
+  assert.strictEqual(collapsed[3].browserSession,true,'Usando navegador stays pinned at the bottom');
+  assert.strictEqual(collapsed[3].calls.length,4);
+  // Live streaming thinking (even after an intermediate text update) keeps Usando navegador at the bottom with thinkingNow=true.
+  const live=collapseBrowserTimeline([
+    {calls:[mk('1','search',{query:'x'})]},
+    {text:'Buscando otra fuente.'},
+    {think:'Deciding next page'},
+  ],true);
+  assert.strictEqual(live.length,2);
+  assert.strictEqual(live[0].text,'Buscando otra fuente.');
+  assert.strictEqual(live[1].browserSession,true);
+  assert.strictEqual(live[1].thinkingNow,true);
+}
 console.log(JSON.stringify({tool_timeline:true}));

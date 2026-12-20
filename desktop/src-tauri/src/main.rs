@@ -322,22 +322,31 @@ fn browser_tab_reload(app:AppHandle,label:String)->Result<BrowserState,String>{
 }
 #[tauri::command(rename_all="snake_case")]
 async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Option<String>,text:Option<String>,key:Option<String>,script:Option<String>,max_chars:Option<usize>,files:Option<Vec<BrowserUploadFile>>)->Result<serde_json::Value,String>{
- const ACTIONS:[&str;7]=["snapshot","text","click","fill","press","eval","upload"];
- if !ACTIONS.contains(&action.as_str()){return Err("Acción de navegador no admitida.".into());}
- let view=tab(&app,&label).ok_or("La pestaña del navegador no existe.")?;
+ const ACTIONS:[&str;8]=["snapshot","text","click","fill","press","eval","upload","scroll"];
+ if !ACTIONS.contains(&action.as_str()){return Err("Unsupported browser action.".into());}
+ let view=tab(&app,&label).ok_or("Browser tab does not exist.")?;
  if matches!(action.as_str(),"snapshot"|"text"){
   if let Ok(url)=view.url(){
    if let Some(script)=browser_adblock::page_script(url.as_str()){let _=view.eval(&script);}
   }
  }
- let args=serde_json::json!({"action":action,"selector":selector,"text":text,"key":key,"script":script,"maxChars":max_chars.unwrap_or(12000).clamp(500,20000),"files":files.unwrap_or_default()}).to_string();
+ let args=serde_json::json!({"action":action,"selector":selector,"text":text,"key":key,"script":script,"maxChars":max_chars.unwrap_or(200_000).clamp(1000,300_000),"files":files.unwrap_or_default()}).to_string();
  let js=r#"(({action, selector, text, key, script, maxChars, files}) => {
   try {
     const clean = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
-    const visible = el => {
-      const style = (el.ownerDocument.defaultView || window).getComputedStyle(el);
+    const visible = (el, requireClick = false) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.closest && el.closest('[hidden],[aria-hidden="true"],[inert],template,noscript,script,style')) return false;
+      const win = el.ownerDocument.defaultView || window;
+      const style = win.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+      if (parseFloat(style.opacity || '1') <= 0.01) return false;
+      if (requireClick && style.pointerEvents === 'none') return false;
       const rect = el.getBoundingClientRect();
-      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      if (rect.width < 2 || rect.height < 2) return false;
+      const vw = win.innerWidth || document.documentElement.clientWidth || 1280;
+      if (rect.right <= 0 || rect.left >= vw + 40) return false;
+      return true;
     };
     const collectRoots = (root, out = []) => {
       if (!root) return out;
@@ -363,18 +372,88 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
       }
       return null;
     };
+    if (action === 'scroll') {
+      const dir = String(text || 'down').trim().toLowerCase();
+      const step = Math.max(240, Math.round((window.innerHeight || 720) * 0.8));
+      const maxY = Math.max(0, Math.round((document.documentElement.scrollHeight || 0) - (window.innerHeight || 0)));
+      if (dir === 'top') window.scrollTo(0, 0);
+      else if (dir === 'bottom') window.scrollTo(0, maxY);
+      else if (dir === 'up') window.scrollBy(0, -step);
+      else window.scrollBy(0, step);
+      const y = Math.round(window.scrollY || 0);
+      return {ok: true, scrolled: dir, scrollY: y, maxScrollY: maxY, atBottom: y >= Math.max(0, maxY - 12)};
+    }
     if (action === 'snapshot' || action === 'text') {
       const roots = collectRoots(document);
+      const hrefNow = String(location.href || '');
+      const hostNow = String(location.hostname || '').toLowerCase();
+      const isSearchHost = /(^|\.)(google\.|bing\.com|duckduckgo\.com)/.test(hostNow);
+      const isImagesPage = isSearchHost && (/[?&](ia|iax)=images|[?&]udm=2\b|[?&]tbm=isch\b|\/images\/search/i.test(hrefNow));
+      const mainSel = '#rso, #search, #b_results, .react-results--main, #links, #mw-content-text, main, [role="main"], article';
+      const pickMain = () => {
+        for (const s of ['#rso', '#search', '#b_results', '.react-results--main', '#mw-content-text', 'main', '[role="main"]', 'article']) {
+          const el = document.querySelector(s);
+          if (el && visible(el) && clean(el.innerText || '').length >= 160) return el;
+        }
+        return null;
+      };
+      const mainEl = pickMain();
+      const findActiveModal = () => {
+        const found = [];
+        for (const r of roots) {
+          for (const el of r.querySelectorAll('dialog[open],[aria-modal="true"],[role="dialog"],[role="alertdialog"]')) {
+            if (!visible(el) || clean(el.innerText || '').length < 12) continue;
+            const strictModal = el.tagName === 'DIALOG' || el.getAttribute('aria-modal') === 'true';
+            const rect = el.getBoundingClientRect();
+            if (!strictModal && (rect.width < 160 || rect.height < 48)) continue;
+            found.push(el);
+          }
+        }
+        return found.length ? found[found.length - 1] : null;
+      };
+      const activeModal = findActiveModal();
+      const LINE_NOISE = /^(ir al contenido|skip to (main )?content|comentarios de accesibilidad|accessibility feedback|abrir menú|cerrar menú|open menu|close menu|me gusta|no me gusta|positive feedback|negative feedback|descartar promoción|traducir este resultado|translate this page|escanea el código qr.*|rewards|más tarde|ocultar contenidos|ocultar apariencia|alternar subsección .*|buscar con la voz|buscar con una imagen)$/i;
+      const normalizeText = raw => {
+        const lines = String(raw || '').split(/\r?\n/);
+        const out = [];
+        let prev = '';
+        for (const line of lines) {
+          const t = line.replace(/[\t\u00a0]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+          if (!t) {
+            if (out.length && out[out.length - 1] !== '') out.push('');
+            continue;
+          }
+          if (LINE_NOISE.test(t)) continue;
+          if (t === prev && t.length < 80) continue;
+          prev = t;
+          out.push(t);
+        }
+        return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      };
       const textParts = [], seenText = new Set();
+      let modalText = '';
       const addChunk = raw => {
-        const s = String(raw || '').trim();
+        let s = normalizeText(raw);
+        if (modalText && s.includes(modalText)) s = s.replace(modalText, '').replace(/\n{3,}/g, '\n\n').trim();
         if (s && !seenText.has(s)) { seenText.add(s); textParts.push(s); }
       };
-      addChunk(document.body ? document.body.innerText : '');
+      if (activeModal) {
+        modalText = normalizeText(activeModal.innerText).slice(0, 1200);
+        if (modalText) {
+          seenText.add(modalText);
+          textParts.push('[Active dialog]\n' + modalText);
+        }
+      }
+      if (mainEl) {
+        addChunk(mainEl.innerText);
+      } else {
+        addChunk(document.body ? document.body.innerText : '');
+      }
       for (const r of roots.slice(1)) {
         if (r.host && r.host.shadowRoot === r) {
+          if (!visible(r.host)) continue;
           for (const child of r.childNodes) {
-            if (child.nodeType === 1 && !['SCRIPT','STYLE','TEMPLATE'].includes(child.tagName)) {
+            if (child.nodeType === 1 && !['SCRIPT','STYLE','TEMPLATE'].includes(child.tagName) && visible(child)) {
               addChunk(child.innerText || child.textContent);
             } else if (child.nodeType === 3) {
               addChunk(child.nodeValue);
@@ -384,34 +463,141 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           addChunk(r.body.innerText);
         }
       }
-      let pageText = textParts.join('\n').slice(0, maxChars);
+      let pageText = textParts.join('\n\n').slice(0, maxChars);
       const items = [];
+      const images = [];
+      if (action === 'snapshot' && isImagesPage) {
+        const seenImg = new Set();
+        const scope = mainEl || document;
+        const isFavicon = (im, src) => /\/ip3\/.*\.ico|favicon/i.test(src) || ((im.naturalWidth || 0) > 0 && (im.naturalWidth || 0) <= 64 && (im.naturalHeight || 0) <= 64);
+        for (const a of scope.querySelectorAll('a[href]')) {
+          if (images.length >= 16) break;
+          if (!visible(a)) continue;
+          const rawHref = String(a.href || '');
+          if (!/^https?:/i.test(rawHref) || /\/(images\/search\?q=|search\?q=)/i.test(rawHref)) continue;
+          const card = a.closest('figure,li,article') || a.parentElement?.parentElement || a.parentElement;
+          const imgs = [...a.querySelectorAll('img'), ...(card ? card.querySelectorAll('img') : [])];
+          let bestImg = null, bestSrc = '', bestArea = -1;
+          for (const im of imgs) {
+            let s = String(im.currentSrc || im.src || im.getAttribute('data-src') || '');
+            if (!/^https?:/i.test(s) || isFavicon(im, s)) continue;
+            const area = (im.naturalWidth || im.width || 1) * (im.naturalHeight || im.height || 1);
+            if (area > bestArea) { bestArea = area; bestImg = im; bestSrc = s; }
+          }
+          if (!bestImg) continue;
+          const alt = clean(bestImg.getAttribute('alt') || a.getAttribute('title') || a.innerText || '').slice(0, 110);
+          if (!alt && !bestSrc) continue;
+          const keyUrl = rawHref.split('#')[0];
+          if (seenImg.has(keyUrl)) continue;
+          seenImg.add(keyUrl);
+          try {
+            const u = new URL(bestSrc);
+            if (u.hostname.endsWith('duckduckgo.com') && u.pathname.startsWith('/iu/') && u.searchParams.get('u')) {
+              bestSrc = u.searchParams.get('u');
+            }
+          } catch (e) {}
+          const entry = {title: alt || 'Image', url: rawHref.slice(0, 260)};
+          if (bestSrc) entry.image = bestSrc.slice(0, 260);
+          if (bestImg.naturalWidth > 64 && bestImg.naturalHeight > 64) entry.size = bestImg.naturalWidth + 'x' + bestImg.naturalHeight;
+          images.push(entry);
+        }
+      }
       if (action === 'snapshot') {
         for (const r of roots) r.querySelectorAll('[data-val-ref]').forEach(el => el.removeAttribute('data-val-ref'));
-        const token = 'val' + Date.now().toString(36);
-        let count = 0;
+        const token = 'v' + (Date.now() % 1679616).toString(36);
+        const NOISE_LABEL = /^(|button|submit|men[uú]|more|m[aá]s|more options|m[aá]s opciones|abrir men[uú]|cerrar men[uú]|open menu|close menu|\.\.\.|•••|ir al contenido|skip to (main )?content|comentarios de accesibilidad|accessibility feedback|buscar con la voz|search by voice|b[uú]squeda por voz|voice search|buscar con una imagen|search by image|google lens|visual search|b[uú]squeda visual|agregar im[aá]genes y creaci[oó]n con ia|microsoft rewards|escanea el c[oó]digo qr.*|me gusta|no me gusta|positive feedback|negative feedback|descartar promoci[oó]n|duck\.ai|expand duck\.ai.*|.*search assist.*|modo de ia|ai mode|copilot|m[aá]s informaci[oó]n sobre el resumen de ia|copiar al portapapeles|copy to clipboard|acciones para este sitio|site actions|nunca|a la carta|a veces|a menudo|navegador (ios|android|mac|windows)|descargar navegador|extensiones de navegador|buscar dominio .*|buscar noticias de .*|search domain .*|iniciar sesi[oó]n|sign in|crear una cuenta|create account|donaciones|donate|privacidad|privacy|t[eé]rminos|terms|comentarios|feedback|traducir este resultado|translate this page|ocultar contenidos|ocultar apariencia|alternar subsecci[oó]n .*|configuraci[oó]n de b[uú]squeda|configuraciones y v[ií]nculos r[aá]pidos|privado|todas las regiones|b[uú]squeda segura.*|en cualquier momento|im[aá]genes de ia.*|todos los tama[nñ]os|todos los colores|todos los tipos|todos los dise[nñ]os|todas las licencias|moderada|mostrar u ocultar filtros|p[aá]gina de inicio|temas|ajustes|duckduckgo home|crear|colecciones)$/i;
+        const TAB_LABEL = /^(todo|all|web|im[aá]genes|images|noticias|news|v[ií]deos|videos|mapas|maps|libros|books|shopping|compras)$/i;
+        const PAGE_LABEL = /^(siguiente|next|anterior|previous|m[aá]s resultados|more results|[0-9]{1,2})$/i;
+        const GENERIC_LINK = /^(m[aá]s informaci[oó]n|learn more|read more|ver m[aá]s|show more|https?:\/\/.+|[a-z0-9.-]+\.[a-z]{2,}\s*(›.*)?)$/i;
+        const canonicalHref = raw => {
+          const s = String(raw || '').trim();
+          if (!s || /^(javascript|data|mailto|tel):/i.test(s)) return '';
+          try {
+            const u = new URL(s);
+            u.hash = '';
+            return u.toString();
+          } catch (e) { return s; }
+        };
         const nodes = [];
-        for (const r of roots) for (const el of r.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[role=textbox],[contenteditable=true],[onclick]')) nodes.push(el);
+        for (const r of roots) {
+          for (const el of r.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[role=tab],[role=textbox],[contenteditable=true],[onclick]')) {
+            nodes.push(el);
+          }
+        }
+        const tier0 = [], tier1 = [], tier2 = [], tier3 = [];
+        const byHref = new Map();
+        const scoreLabel = txt => {
+          if (!txt) return 0;
+          if (GENERIC_LINK.test(txt)) return 10;
+          return 30 + Math.min(txt.length, 80);
+        };
         for (const el of nodes) {
-          if (count >= 60) break;
-          if (!visible(el)) continue;
+          if (tier0.length + tier1.length + tier2.length + tier3.length >= 200) break;
+          if (!visible(el, true)) continue;
           const tag = el.tagName.toLowerCase();
-          const type = clean(el.getAttribute('type') || el.getAttribute('role') || '');
-          const label = clean(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.getAttribute('value') || el.getAttribute('placeholder') || '').slice(0, 120);
+          const role = clean(el.getAttribute('role') || '').toLowerCase();
+          const rawType = clean(el.getAttribute('type') || role || '');
+          const typeLower = rawType.toLowerCase();
+          if (tag === 'input' && typeLower === 'hidden') continue;
+          const rawLabel = clean(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.getAttribute('value') || el.getAttribute('placeholder') || '');
+          const label = rawLabel.slice(0, 120);
           const name = clean(el.getAttribute('name') || '');
+          const inModal = Boolean(activeModal && activeModal.contains(el));
+          const isInput = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable || role === 'textbox' || role === 'combobox' || role === 'searchbox';
+          if (inModal) {
+            if (!isInput && /^(|button|submit|\.\.\.|•••)$/i.test(label)) continue;
+          } else if (!isInput && NOISE_LABEL.test(label)) {
+            continue;
+          }
           if (tag === 'a' && !label && !name) continue;
+          const rawHref = el.href ? String(el.href) : '';
+          const isJsHref = /^javascript:/i.test(rawHref.trim());
+          if (tag === 'a' && isJsHref && !label) continue;
+          const href = isJsHref ? '' : rawHref.slice(0, 300);
+          if (!inModal && isSearchHost && tag === 'a' && /bingapp\.microsoft\.com|apps\.apple\.com|play\.google\.com|insideduckduckgo\.substack|duckduckgo\.com\/(mac|windows|settings|duckduckgo-help|compare-privacy|email|newsletter|blog|collaborations|updates)|copilotsearch|ia=chat/i.test(href)) continue;
+          const inNavChrome = Boolean(el.closest && el.closest('nav,aside,footer,[role="navigation"],[role="complementary"],[role="contentinfo"],.vector-appearance,.vector-toc'));
+          const inMain = Boolean(mainEl && mainEl.contains(el)) || (!inNavChrome && Boolean(el.closest && el.closest(mainSel)));
+          const isSearchInput = isInput && (typeLower === 'search' || typeLower === 'combobox' || name === 'q' || /search|buscar/i.test(label));
+          const isSearchTab = (role === 'tab' || (isSearchHost && tag === 'a' && TAB_LABEL.test(label)));
+          const isPagination = PAGE_LABEL.test(label) && (tag === 'a' || tag === 'button');
+          const isImageFilterChip = !inModal && isImagesPage && (
+            (tag === 'a' && /\/images\/search\?q=/i.test(href)) ||
+            (tag === 'button' && !inMain) ||
+            (tag === 'button' && label.length < 30 && !PAGE_LABEL.test(label))
+          );
+          if (href && !isSearchTab && !inModal) {
+            const canon = canonicalHref(href);
+            if (canon && byHref.has(canon)) {
+              const prev = byHref.get(canon);
+              if (scoreLabel(label) > scoreLabel(prev.label)) {
+                prev.el = el; prev.label = label; prev.tag = tag; prev.type = rawType; prev.name = name; prev.href = href;
+              }
+              continue;
+            }
+          }
+          const cand = {el, tag, type: rawType, label, name, href, disabled: !!el.disabled, checked: !!el.checked};
+          if (href && !isSearchTab && !inModal) {
+            const canon = canonicalHref(href);
+            if (canon) byHref.set(canon, cand);
+          }
+          if (inModal) tier0.push(cand);
+          else if (isSearchInput || isSearchTab || isPagination) tier1.push(cand);
+          else if (isImageFilterChip) tier3.push(cand);
+          else if (inMain || (isInput && !inNavChrome)) tier2.push(cand);
+          else tier3.push(cand);
+        }
+        const picked = [...tier0.slice(0, 14), ...tier1.slice(0, 16), ...tier2.slice(0, 32), ...tier3.slice(0, 8)].slice(0, 48);
+        let count = 0;
+        for (const c of picked) {
           const ref = token + '-' + (count + 1);
-          el.setAttribute('data-val-ref', ref);
-          const item = {
-            selector: '[data-val-ref="' + ref + '"]',
-            tag
-          };
-          if (type) item.type = type;
-          if (label) item.text = label;
-          if (name) item.name = name;
-          if (el.href) item.href = String(el.href).slice(0, 300);
-          if (el.disabled) item.disabled = true;
-          if (el.checked) item.checked = true;
+          c.el.setAttribute('data-val-ref', ref);
+          const item = {selector: '[data-val-ref="' + ref + '"]', tag: c.tag};
+          if (c.type && c.type.toLowerCase() !== c.label.toLowerCase() && !(c.tag === 'button' && c.type.toLowerCase() === 'button')) item.type = c.type;
+          if (c.label) item.text = c.label;
+          if (c.name && c.name.toLowerCase() !== c.label.toLowerCase()) item.name = c.name;
+          if (c.href) item.href = c.href;
+          if (c.disabled) item.disabled = true;
+          if (c.checked) item.checked = true;
           items.push(item);
           count += 1;
         }
@@ -426,7 +612,9 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
           }
         } catch (e) {}
       }
-      return {ok: true, title: document.title, url: location.href, text: pageText, items};
+      const out = {ok: true, title: document.title, url: location.href, text: pageText, items};
+      if (images.length) out.images = images;
+      return out;
     }
     if (action === 'eval') {
       const raw = eval(script);
@@ -549,7 +737,7 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
       }
       return {ok: true, pressed: true, submitted};
     }
-    return {ok: false, error: 'Acción no admitida.'};
+    return {ok: false, error: 'Unsupported browser action.'};
   } catch (error) {
     return {ok: false, error: String(error && error.stack || error)};
   }
@@ -558,9 +746,9 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
  let (sender,receiver)=std::sync::mpsc::channel::<String>();
  view.eval_with_callback(js,move|value|{let _=sender.send(value);}).map_err(|error|error.to_string())?;
  let value=tauri::async_runtime::spawn_blocking(move||receiver.recv_timeout(Duration::from_secs(15))).await
-  .map_err(|_|"El navegador no respondió.".to_string())?
-  .map_err(|_|"El navegador no respondió a tiempo.".to_string())?;
- serde_json::from_str(&value).map_err(|error|format!("Respuesta de navegador no válida: {error}"))
+  .map_err(|_|"Browser did not respond.".to_string())?
+  .map_err(|_|"Browser timed out.".to_string())?;
+ serde_json::from_str(&value).map_err(|error|format!("Invalid browser response: {error}"))
 }
 
 fn status(port:u16)->Option<serde_json::Value>{

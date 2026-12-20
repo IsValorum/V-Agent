@@ -125,7 +125,7 @@ function attachLoadSettingsToPanel(){
   const memory=$('#contextMemory'),headline=$('#memoryHeadline');
   if(memory&&headline&&!headline.dataset.bound){
     headline.dataset.bound='1';
-    const copy=()=>{const text=(headline.textContent||'').trim();memory.textContent=text?uiText('Memoria')+' '+text:'';};
+    const copy=()=>{const text=(headline.textContent||'').trim();memory.textContent=!text?'':(text.includes('·')?text:(uiText('Memoria')+' '+text));};
     copy();new MutationObserver(copy).observe(headline,{childList:true,characterData:true,subtree:true});
   }
   arrangeLoadPane();

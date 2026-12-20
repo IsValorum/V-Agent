@@ -362,7 +362,7 @@ def install(a):
                 sources=imported+[item for item in sources if not item.get('path') or os.path.normcase(str(Path(item['path']).resolve())) not in imported_paths]
         else:sources=[{**item,'id':manager.remote_identifier(item),'remote_id':item['id'],'display_name':item.get('display_name') or item['id'],'path':None,'backend':manager.settings.get('api',{}).get('name','API'),'remote':True} for item in manager.remote_models]
         ignored=set(_read_json(a.PROFILE_PATH,{}).get('ignored_models',[]))
-        from draft_models import has_head as draft_has_head, find_mtp_file as draft_find_mtp
+        from draft_models import has_head as draft_has_head, find_mtp_file as draft_find_mtp, model_layers as draft_model_layers
         # A combined model is shown by the name the user gave it (its file is only a link named after its id).
         try:
             import combined_models
@@ -385,7 +385,9 @@ def install(a):
             kv_raw=pref.get('kv','fp16')
             kv_cur=kv_raw if kv_raw in kv_vals else (a.kv_settings._LLAMA_TO_CANON.get(a.kv_settings.map_kv_for_engine('llama',kv_raw,manager.executable()),'fp16') if manager.kind=='llama'
                     else a.kv_settings._RUST_TO_CANON.get(a.kv_settings.map_kv_for_engine('rust',kv_raw,manager.executable()),'fp16') if manager.kind=='rust' else kv_raw)
+            layer_info=draft_model_layers(path) if manager.kind in ('llama','rust') and path else {'block_count':None,'moe':False}
             entries.append({**source,'id':identifier,'config':str(config),'gguf_name':name,'display_name':name,'context':pref['context'] if manager.kind in ('llama','rust') else source.get('context'),
+                'block_count':layer_info['block_count'],'moe':layer_info['moe'],
                 'status':'loaded' if manager.loaded==identifier else 'available','current':manager.loaded==identifier,'agent_profiles':default_profiles,'preferences':pref,
                 'kv':{'current':kv_cur,'options':kv_opts},
                 'draft':{'integrated':(draft_has_head(path) if manager.kind in ('llama','rust') and path else False),'detected_path':(draft_find_mtp(path) if manager.kind=='llama' and path else ''),'available':False,'files':[],'tokens':0,'source':'off'},'vision_settings':{'enabled':bool(saved.get('mmproj')),'mmproj':saved.get('mmproj',''),'supported':manager.kind=='llama','encoder_available':True,'encoder':'Integrado en llama.cpp'},'llama_settings':saved})

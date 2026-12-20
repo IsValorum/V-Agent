@@ -91,4 +91,22 @@ function harness() {
   assert.ok(src.includes("['llama','strata'].includes(activeEngine)"), 'Strata checkpoints input stays editable in automatic mode');
 }
 
+// GPU layers moved out of "Motor y conexión" into "Opciones de llama.cpp" with Auto (--fit) / Por capas slider and unloaded model layer detection.
+{
+  const engineControls = fs.readFileSync(path.join(ROOT, 'agent/ui/app/models/engine-controls.js'), 'utf8');
+  assert.doesNotMatch(engineControls, /id="llamaLayers"/, 'Capas GPU is no longer placed in Motor y conexión');
+  assert.match(src, /id="gpuLayersCard"/, 'Opciones de llama.cpp has a dedicated GPU layers card');
+  assert.match(src, /data-load-auto="true">Auto \(--fit\)<\/button><button type="button" data-load-auto="false">Por capas<\/button>/, 'sliding toggle offers Auto (--fit) and Por capas');
+  assert.match(src, /id="load_gpu_layers_range"/, 'interactive layer slider exists for Por capas mode');
+  assert.match(src, /function selectedModelLayerInfo\(/, 'reads detected model layer count even before loading');
+  const draftModels = fs.readFileSync(path.join(ROOT, 'agent/draft_models.py'), 'utf8');
+  assert.match(draftModels, /def model_layers\(path\):/, 'draft_models exposes cached block_count and moe without loading weights');
+  const runtime = fs.readFileSync(path.join(ROOT, 'agent/desktop_runtime.py'), 'utf8');
+  assert.match(runtime, /'block_count':layer_info\['block_count'\]/, 'model catalog returns block_count for unloaded GGUF models');
+  const memEst = fs.readFileSync(path.join(ROOT, 'agent/memory_estimate.py'), 'utf8');
+  assert.match(memEst, /'gpu_bytes':gpu,'ram_bytes':ram/, 'memory estimate exposes explicit GPU and RAM byte split');
+  assert.match(src, /id="gpuLayersMemoryLive"/, 'Opciones de llama.cpp shows real-time GPU/RAM/Total memory readout');
+  assert.match(src, /id="load_cpu_moe_range"/, 'MoE CPU layers has an interactive range slider');
+}
+
 console.log('ok  load settings check the shape and let the engine decide the values');

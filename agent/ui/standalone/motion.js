@@ -206,7 +206,7 @@
 
 /* Crafted icon click motion for top-bar and composer controls; scales directly with --motion-duration. */
 (()=>{
-  const SELECTOR='.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send';
+  const SELECTOR='.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button';
   const reduce=matchMedia('(prefers-reduced-motion: reduce)'),timers=new WeakMap();
   function durationMs(){
     const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));

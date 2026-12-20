@@ -22,6 +22,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from page_clean import clean_page_text as _clean_page_text
 from runtime_paths import DATA_ROOT, SOURCE_ROOT
 
 mcp = FastMCP("V-Agent Browser")
@@ -366,9 +367,19 @@ _FIND_EL_JS = """const findEl = (sel, root = document) => {
 def _snapshot_js(max_chars: int, max_items: int = 50) -> str:
     return """(() => {
       const clean = value => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim();
-      const visible = el => {
-        const style = (el.ownerDocument.defaultView || window).getComputedStyle(el), rect = el.getBoundingClientRect();
-        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      const visible = (el, requireClick = false) => {
+        if (!el || el.nodeType !== 1) return false;
+        if (el.closest && el.closest('[hidden],[aria-hidden="true"],[inert],template,noscript,script,style')) return false;
+        const win = el.ownerDocument.defaultView || window;
+        const style = win.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+        if (parseFloat(style.opacity || '1') <= 0.01) return false;
+        if (requireClick && style.pointerEvents === 'none') return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return false;
+        const vw = win.innerWidth || document.documentElement.clientWidth || 1280;
+        if (rect.right <= 0 || rect.left >= vw + 40) return false;
+        return true;
       };
       const collectRoots = (root, out = []) => {
         if (!root) return out;
@@ -396,11 +407,10 @@ def _snapshot_js(max_chars: int, max_items: int = 50) -> str:
             }
             return u.origin + u.pathname;
           }
-          for (const k of ['fbclid','gclid','msclkid','mc_eid','cvid','rdr','rdrig','pq','sc','sk','sp','lq','form','ved','ei','sa','opi','sca_esv']) {
-            u.searchParams.delete(k);
-          }
+          const drop = new Set(['fbclid','gclid','msclkid','mc_eid','cvid','rdr','rdrig','pq','sc','sk','sp','lq','form','ved','ei','sa','opi','sca_esv','qs','pc','ghsh','ghacc','ghpl','sei','bih','biw','rlz','sclient','gs_lcrp','oq','aqs','sourceid','ie','oe','at','origin','referrer','ref_src','ref_url','spm','igsh']);
           for (const k of [...u.searchParams.keys()]) {
-            if (k.startsWith('utm_')) u.searchParams.delete(k);
+            const lk = k.toLowerCase();
+            if (drop.has(lk) || lk.startsWith('utm_') || lk.startsWith('wmf_')) u.searchParams.delete(k);
           }
           return u.toString().slice(0, 180);
         } catch {
@@ -412,28 +422,32 @@ def _snapshot_js(max_chars: int, max_items: int = 50) -> str:
       const cap = """ + str(int(max_items)) + """;
       const token = 'val' + Date.now().toString(36), items = [], seen = new Set();
       let more = 0;
-      const selector = 'a[href],button,input,select,textarea,[role=button],[role=link],[role=textbox],[contenteditable=true],[onclick]';
+      const selector = 'a[href],button,input,select,textarea,[role=button],[role=link],[role=tab],[role=textbox],[contenteditable=true],[onclick]';
       const nodes = [];
       for (const r of roots) for (const el of r.querySelectorAll(selector)) nodes.push(el);
+      const NOISE_LABEL = /^(|button|submit|men[uú]|more options|m[aá]s opciones|abrir men[uú]|cerrar men[uú]|open menu|close menu|\\.\\.\\.|•••|ir al contenido|skip to (main )?content|comentarios de accesibilidad|accessibility feedback|buscar con la voz|search by voice|voice search|buscar con una imagen|search by image|google lens|microsoft rewards|me gusta|no me gusta|positive feedback|negative feedback|descartar promoci[oó]n)$/i;
       for (const el of nodes) {
-        if (!visible(el)) continue;
+        if (!visible(el, true)) continue;
         const tag = el.tagName.toLowerCase();
         const type = clean(el.getAttribute('type') || el.getAttribute('role') || '');
         const btnVal = (tag === 'input' && /^(submit|button|reset)$/i.test(type)) ? (el.value || '') : '';
         const text = clean(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || btnVal || el.getAttribute('placeholder') || '').slice(0, 120);
         const name = clean(el.getAttribute('name') || '');
-        const href = el.href ? cleanHref(String(el.href)) : '';
+        const isInput = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+        if (!isInput && NOISE_LABEL.test(text)) continue;
+        const rawHref = el.href ? String(el.href) : '';
+        const href = /^javascript:/i.test(rawHref.trim()) ? '' : (rawHref ? cleanHref(rawHref) : '');
         if (tag === 'a' && !text && !name) continue;
-        const sig = tag === 'a' ? (tag + '|' + text + '|' + href) : '';
+        const sig = tag === 'a' && href ? (tag + '|' + href.split('#')[0]) : '';
         if (sig && seen.has(sig)) continue;
         if (sig) seen.add(sig);
         if (items.length >= cap) { more += 1; continue; }
         const ref = token + '-' + (items.length + 1);
         el.setAttribute('data-val-ref', ref);
         const item = {selector: '[data-val-ref="' + ref + '"]', tag};
-        if (type) item.type = type;
+        if (type && type.toLowerCase() !== text.toLowerCase() && !(tag === 'button' && type.toLowerCase() === 'button')) item.type = type;
         if (text) item.text = text;
-        if (name) item.name = name;
+        if (name && name.toLowerCase() !== text.toLowerCase()) item.name = name;
         if (href) item.href = href;
         if (el.disabled) item.disabled = true;
         if (el.checked) item.checked = true;
@@ -441,18 +455,22 @@ def _snapshot_js(max_chars: int, max_items: int = 50) -> str:
       }
       const collectPageText = () => {
         const cap = """ + str(int(max_chars)) + """;
-        const base = document.body ? (document.body.innerText || '') : '';
-        if (roots.length <= 1) return base.slice(0, cap);
+        let mainEl = null;
+        for (const s of ['#rso', '#search', '#b_results', '.react-results--main', '#mw-content-text', 'main', '[role="main"]', 'article']) {
+          const cand = document.querySelector(s);
+          if (cand && visible(cand) && clean(cand.innerText || '').length >= 160) { mainEl = cand; break; }
+        }
         const parts = [], seenText = new Set();
         const addChunk = raw => {
           const s = String(raw || '').trim();
           if (s && !seenText.has(s)) { seenText.add(s); parts.push(s); }
         };
-        addChunk(base);
+        addChunk(mainEl ? mainEl.innerText : (document.body ? (document.body.innerText || '') : ''));
         for (const r of roots.slice(1)) {
           if (r.host && r.host.shadowRoot === r) {
+            if (!visible(r.host)) continue;
             for (const child of r.childNodes) {
-              if (child.nodeType === 1 && !['SCRIPT','STYLE','TEMPLATE'].includes(child.tagName)) {
+              if (child.nodeType === 1 && !['SCRIPT','STYLE','TEMPLATE','NOSCRIPT','SVG'].includes(child.tagName) && visible(child)) {
                 addChunk(child.innerText || child.textContent);
               } else if (child.nodeType === 3) {
                 addChunk(child.nodeValue);
@@ -615,11 +633,13 @@ def navigate(url: str) -> str:
 
 
 @mcp.tool(annotations=READ)
-def snapshot(max_chars: int = 12000, max_items: int = 50) -> str:
-    """Return page title, URL, text excerpt and compact interactive selectors (capped by max_items and budget)."""
-    chars_cap = max(500, min(int(max_chars), 20000))
+def snapshot(max_items: int = 50) -> str:
+    """Return page title, URL, full clean page text and compact interactive selectors."""
+    chars_cap = 200000
     items_cap = max(1, min(int(max_items), 150))
     data = _page().evaluate(_snapshot_js(chars_cap, items_cap))
+    if isinstance(data, dict) and isinstance(data.get("text"), str):
+        data["text"] = _clean_page_text(data["text"], page_url=str(data.get("url") or ""))
     if isinstance(data, dict) and isinstance(data.get("items"), list):
         items = data["items"]
         total_links = sum(1 for item in items if isinstance(item, dict) and item.get("tag") == "a")
@@ -634,21 +654,37 @@ def snapshot(max_chars: int = 12000, max_items: int = 50) -> str:
 
 
 @mcp.tool(annotations=READ)
-def text(max_chars: int = 12000) -> str:
-    """Read visible page text."""
-    cap = max(500, min(int(max_chars), 20000))
+def text() -> str:
+    """Read full clean visible page text."""
+    cap = 200000
     page = _page()
     extracted = page.evaluate("""(() => {
       const parts = [];
       const seenDocs = new Set();
+      const skipTags = new Set(['SCRIPT','STYLE','TEMPLATE','NOSCRIPT','SVG']);
       const walk = (root) => {
         if (!root || seenDocs.has(root)) return;
         seenDocs.add(root);
-        if (root.body && root.body.innerText) parts.push(root.body.innerText);
+        let mainEl = null;
+        if (root.querySelector) {
+          for (const s of ['#rso','#search','#b_results','.react-results--main','#mw-content-text','main','[role="main"]','article']) {
+            const c = root.querySelector(s);
+            if (c && c.innerText && c.innerText.trim().length >= 160) { mainEl = c; break; }
+          }
+        }
+        if (mainEl) parts.push(mainEl.innerText);
+        else if (root.body && root.body.innerText) parts.push(root.body.innerText);
         for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot && el.shadowRoot.textContent) {
-            const st = String(el.shadowRoot.textContent || '').trim();
-            if (st) parts.push(st);
+          if (el.shadowRoot) {
+            for (const child of el.shadowRoot.childNodes) {
+              if (child.nodeType === 1 && !skipTags.has(child.tagName)) {
+                const st = String(child.innerText || '').trim();
+                if (st) parts.push(st);
+              } else if (child.nodeType === 3) {
+                const st = String(child.nodeValue || '').trim();
+                if (st) parts.push(st);
+              }
+            }
           }
           if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
             try { if (el.contentDocument) walk(el.contentDocument); } catch {}
@@ -659,10 +695,12 @@ def text(max_chars: int = 12000) -> str:
       return parts.join('\\n').slice(0, """ + str(cap) + """);
     })()""")
     head, blen, links = _gate_body_info(page)
+    cur_url = page.evaluate("location.href")
+    cleaned = _clean_page_text(extracted, page_url=str(cur_url or "")) if isinstance(extracted, str) else head
     return _result(_with_gate_hint({
-        "url": page.evaluate("location.href"),
+        "url": cur_url,
         "title": page.evaluate("document.title"),
-        "text": extracted if isinstance(extracted, str) else head,
+        "text": cleaned,
     }, head, link_count=links, body_len=blen))
 
 

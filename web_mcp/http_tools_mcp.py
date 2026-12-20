@@ -30,6 +30,11 @@ import trafilatura
 from bs4 import BeautifulSoup
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+import sys
+_AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
+if str(_AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(_AGENT_DIR))
+from page_clean import clean_page_text as _clean_page_text, strip_html_noise as _strip_html_noise
 from runtime_paths import DATA_ROOT
 
 mcp = FastMCP("VAL HTTP")
@@ -291,18 +296,17 @@ def _response_encoding(content_type: str, encoding: str | None) -> str:
     return "utf-8"
 
 
-def _decode_text(raw: bytes, content_type: str, encoding: str | None) -> str:
+def _decode_text(raw: bytes, content_type: str, encoding: str | None, page_url: str = "") -> str:
     text = raw.decode(_response_encoding(content_type, encoding), errors="replace")
     ct = (content_type or "").lower()
     if "html" not in ct and not raw.lstrip()[:64].lower().startswith((b"<!doctype html", b"<html")):
         return text
-    extracted = trafilatura.extract(raw, output_format="markdown", include_links=True, include_tables=True)
+    extracted = trafilatura.extract(raw, url=page_url or None, output_format="markdown", include_links=True, include_tables=True)
     if extracted:
-        return extracted
+        return _clean_page_text(extracted, page_url=page_url)
     soup = BeautifulSoup(text, "html.parser")
-    for tag in soup(["script", "style", "noscript", "svg", "template", "nav", "footer"]):
-        tag.decompose()
-    return soup.get_text("\n", strip=True)
+    _strip_html_noise(soup)
+    return _clean_page_text(soup.get_text("\n", strip=True), page_url=page_url)
 
 
 def _build_headers(headers: dict | None, default_accept: str = "*/*") -> dict[str, str]:
@@ -411,7 +415,7 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None,
                     text = raw.decode(enc, errors="replace")
                 elif text_like or ext or fmt in ("text", "readability", "markdown"):
                     if ext in ("readability", "markdown") or (not ext and fmt in ("auto", "markdown", "readability")):
-                        text = _decode_text(raw, content_type, enc)
+                        text = _decode_text(raw, content_type, enc, page_url=response.url)
                         if not text and byte_truncated:
                             text = raw.decode(enc, errors="replace")
                     else:

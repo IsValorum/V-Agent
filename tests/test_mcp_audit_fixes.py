@@ -595,7 +595,7 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
             self.assertIn('pc__web_render', clean_html['runtime_note'])
         fmt_text = pc_mcp._format_browser_snapshot({'title': 'T', 'url': 'https://a.test', 'text': 'X' * 20000, 'items': []}, 12000, action='text')
         self.assertNotIn("use action='text'", fmt_text)
-        self.assertIn("action='eval'", fmt_text)
+        self.assertIn("[text truncated]", fmt_text)
 
     def test_fs_manage_harness_case_rename_exdev_history_and_conflicts(self):
         import errno

@@ -474,8 +474,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       fullscreenBtn.setAttribute('aria-pressed',String(fullscreen));
       fullscreenBtn.setAttribute('aria-label',label);fullscreenBtn.title=label;
       fullscreenBtn.innerHTML=fullscreen
-        ?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>'
-        :'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+        ?'<svg class="ico-b-fs" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-fill" x="6" y="6" width="12" height="12" rx="2.5"/><path class="b-fs-sw" d="M4.5 14.5H9.5V19.5M9.5 14.5L4.5 19.5"/><path class="b-fs-ne" d="M19.5 9.5H14.5V4.5M14.5 9.5L19.5 4.5"/></svg>'
+        :'<svg class="ico-b-fs" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-fill" x="5" y="5" width="14" height="14" rx="3"/><path class="b-fs-ne" d="M14.5 4.5H19.5V9.5M19.5 4.5L14 10"/><path class="b-fs-sw" d="M9.5 19.5H4.5V14.5M4.5 19.5L10 14"/></svg>';
     }
     function applyWidth(){
       const width=currentWidth();
@@ -499,7 +499,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     }
     async function syncBounds(){
       const tab=active();
-      if(!open||!tab||!tab.view||!hasTauri())return;
+      if(!open||dock.dataset.motion==='1'||!tab||!tab.view||!hasTauri())return;
       const rect=page.getBoundingClientRect();
       if(rect.width<40||rect.height<40)return;
       try{await tauri('browser_tab_bounds',{label:tab.label,...windowBox(rect)});}catch{}
@@ -527,8 +527,10 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     function renderBookmark(){
       const tab=active();const bookmarked=!!tab&&!!tab.url&&bookmarks.some(item=>item.url===tab.url);
       const button=document.getElementById('browserBookmark');
-      button.textContent=bookmarked?'★':'☆';
-      button.title=bookmarked?'Quitar marcador':'Guardar marcador';
+      button.classList.toggle('is-bookmarked',bookmarked);
+      button.setAttribute('aria-pressed',String(bookmarked));
+      const label=uiText(bookmarked?'Quitar marcador':'Guardar marcador');
+      button.title=label;button.setAttribute('aria-label',label);
       button.disabled=!tab||!tab.url;
     }
     function renderRecent(){
@@ -607,21 +609,21 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       renderTabs();renderInput();
       if(tab.view){
         start.hidden=true;listView.hidden=true;
-        tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{tab.view=false;showStart();});
+        if(open&&dock.dataset.motion!=='1')tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{tab.view=false;showStart();});
         guardPage(tab,agentControlLocked);
-        setState(agentControlLocked?'Agente':'Abierta');
+        setState(uiText(!open?'Oculto':agentControlLocked?'Agente':'Visible'));
       }else{
-        showStart();setState(agentControlLocked?'Agente':'Abierta');
+        showStart();setState(uiText(!open?'Oculto':agentControlLocked?'Agente':'Visible'));
       }
     }
-    function closeTab(id){
+    function closeTab(id,background=false){
       const tab=tabs.find(item=>item.id===id);if(!tab)return;
       if(tab.view)tauri('browser_tab_close',{label:tab.label}).catch(()=>{});
       const index=tabs.indexOf(tab);tabs.splice(index,1);
       if(activeId===id){
         const next=tabs[index]||tabs[index-1]||null;
         if(next){activeId=next.id;activateTab(next.id);}
-        else{activeId=null;newTab();}
+        else{activeId=null;newTab('',background||!open);}
       }
       renderTabs();renderInput();
       window.VALWindows?.arrange();
@@ -694,20 +696,74 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       tab.skipHistory=false;
       try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
     }
+    let dockAnim=null;
+    function dockMotionMs(base){
+      const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
+      const factor=Number.isFinite(raw)&&raw>0?raw/620:1;
+      return Math.max(90,Math.min(700,Math.round(base*factor)));
+    }
+    function cancelDockAnim(){
+      if(dockAnim){try{dockAnim.cancel();}catch{}dockAnim=null;}
+      delete dock.dataset.motion;
+    }
     function openDock(){
       if(open)return;
-      open=true;dock.hidden=false;document.body.classList.add('browser-open');document.body.classList.toggle('browser-fullscreen',fullscreen);applyWidth();syncFullscreenButton();setState('Abierta');
+      const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const willAnimate=!reduce&&Boolean(dock.animate);
+      cancelDockAnim();
+      open=true;dock.hidden=false;if(willAnimate)dock.dataset.motion='1';
+      document.body.classList.add('browser-open');document.body.classList.toggle('browser-fullscreen',fullscreen);applyWidth();syncFullscreenButton();setState(uiText(agentControlLocked?'Agente':'Visible'));
       if(!tabs.length)newTab();else activateTab(activeId||tabs[0].id);
       if(agentControlLocked)applyAgentControlUi();
-      setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
+      if(willAnimate){
+        const dur=dockMotionMs(260);
+        const rtl=document.documentElement.dir==='rtl';
+        const shift=rtl?'-26px':'26px';
+        const anim=dock.animate(
+          [{opacity:0,transform:`translate3d(${shift},0,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],
+          {duration:dur,easing:'cubic-bezier(.22,1,.36,1)'}
+        );
+        dockAnim=anim;
+        const done=()=>{
+          if(dockAnim!==anim)return;
+          dockAnim=null;delete dock.dataset.motion;
+          const tab=active();
+          if(open&&tab&&tab.view&&listView.hidden){
+            tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
+          }else{
+            syncBounds();
+          }
+          window.VALWindows?.arrange();
+        };
+        anim.onfinish=done;anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
+      }else{
+        setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
+      }
       clearInterval(pollTimer);pollTimer=setInterval(()=>{const tab=active();if(tab&&tab.view&&listView.hidden&&!bridgeActive)refreshTab(tab);},1400);
     }
     function closeDock(){
       if(!open)return;
-      open=false;fullscreen=false;dock.hidden=true;document.body.classList.remove('browser-open','browser-fullscreen');syncFullscreenButton();setState('Cerrado');
+      const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cancelDockAnim();
+      open=false;fullscreen=false;document.body.classList.remove('browser-open','browser-fullscreen');syncFullscreenButton();setState(uiText('Oculto'));
       const tab=active();if(tab&&tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
       clearInterval(pollTimer);pollTimer=0;
       window.VALWindows?.arrange();
+      if(!reduce&&dock.animate){
+        const dur=dockMotionMs(200);
+        dock.dataset.motion='1';
+        const rtl=document.documentElement.dir==='rtl';
+        const shift=rtl?'-26px':'26px';
+        const anim=dock.animate(
+          [{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${shift},0,0)`}],
+          {duration:dur,easing:'cubic-bezier(.32,0,.67,0)',fill:'forwards'}
+        );
+        dockAnim=anim;
+        anim.onfinish=()=>{if(dockAnim!==anim)return;dockAnim=null;delete dock.dataset.motion;if(!open)dock.hidden=true;try{anim.cancel();}catch{}};
+        anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
+      }else{
+        dock.hidden=true;
+      }
     }
     function toggleDock(){
       open?closeDock():openDock();
@@ -780,6 +836,46 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     applyWidth();renderTabs();renderRecent();renderInput();
     if(typeof S!=='undefined'&&S.functions)agentUse.checked=!!S.functions.browser;
 
+    function tabsSnapshot(){
+      const activeIdx=tabs.findIndex(item=>item.id===activeId);
+      return {
+        active_index:activeIdx>=0?activeIdx:0,
+        tab_count:tabs.length,
+        tabs:tabs.map((item,index)=>({index,active:item.id===activeId,title:(item.title&&item.title!=='Nueva pestaña'?item.title:hostOf(item.url)||'New tab'),url:item.url||''})),
+      };
+    }
+    function resolveTargetTab(args){
+      if(args.tab_id){
+        const byId=tabs.find(item=>item.id===args.tab_id);
+        if(!byId)throw new Error('Target browser tab no longer exists.');
+        return byId;
+      }
+      if(args.tab_index!=null){
+        const idx=Number(args.tab_index);
+        if(!Number.isInteger(idx)||idx<0||idx>=tabs.length)throw new Error('Tab index out of range (0..'+(Math.max(0,tabs.length-1))+').');
+        return tabs[idx];
+      }
+      return active();
+    }
+    async function loadTabParallel(tab,rawUrl,showThis){
+      const url=normalUrl(rawUrl);
+      if(!url)throw new Error('Invalid URL: '+String(rawUrl||''));
+      tab.skipHistory=false;tab.url=url;tab.title=hostOf(url);
+      const rect=page.getBoundingClientRect();
+      const bounds=(open&&rect.width>=40&&rect.height>=40)?windowBox(rect):{x:0,y:0,w:1200,h:800};
+      const show=Boolean(open&&showThis);
+      if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
+      else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show,incognito:!!tab.incognito});tab.view=true;}
+      await waitReady(tab);
+      const meta=await tauri('browser_tab_dom',{label:tab.label,action:'eval',script:'({title:document.title,url:location.href})',selector:null,text:null,key:null,max_chars:null}).catch(()=>null);
+      if(meta&&meta.ok&&meta.value){
+        tab.url=String(meta.value.url||tab.url);
+        tab.title=String(meta.value.title||hostOf(tab.url));
+      }
+      if(agentControlLocked)guardPage(tab,true);
+      record(tab.url,tab.title,tab);
+      return tab;
+    }
     window.__VAL_BRIDGE.tauri=hasTauri();
     async function bridgeCommand(item){
       let result=null,error=null;const action=item.action,args=item.args||{};
@@ -789,30 +885,126 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       }
       bridgeActive=true;bridgeCurrent=item;
       try{
-        if(!S.functions.browser)throw new Error('El uso del navegador por el agente está desactivado.');
-        if(!hasTauri())throw new Error('La ventana de escritorio no está disponible.');
+        if(!S.functions.browser)throw new Error('Agent browser use is disabled in settings.');
+        if(!hasTauri())throw new Error('Desktop browser window is not available.');
         if(action==='release'){
           setAgentControl(false);markAgentUse(false);result={released:true};
         }else{
           markAgentUse(true);
           if(!agentControlLocked)setAgentControl(true);
           if(action==='open'||action==='navigate'){
-            if(open)setState('Agente');
-            let tab=active();
-            if(!tab||!!tab.incognito!==incognitoActive())tab=newTab('',true);
+            if(open)setState(uiText('Agente'));
+            const explicitTarget=args.tab_index!=null||Boolean(args.tab_id);
+            let tab=args.new_tab?newTab('',true):(explicitTarget?resolveTargetTab(args):active());
+            if(!tab||(!explicitTarget&&!!tab.incognito!==incognitoActive()))tab=newTab('',true);
             const ok=await navigateTab(tab,String(args.url||''),true);
-            if(!ok)throw new Error(status.textContent||'No se pudo abrir la página.');
-            result={open:true,url:tab.url};
-            if(open&&!agentControlLocked)setState('Abierta');
+            if(!ok)throw new Error('Could not open page: '+String(args.url||''));
+            const idx=tabs.indexOf(tab);
+            result={open:true,url:tab.url,title:tab.title||'',tab_id:tab.id,tab_index:idx>=0?idx:0,tab_count:tabs.length};
+            if(open&&!agentControlLocked)setState(uiText('Visible'));
+          }else if(action==='open_tabs'){
+            const urls=Array.isArray(args.urls)?args.urls.filter(Boolean):[];
+            if(!urls.length)throw new Error('open_tabs requires a non-empty urls list.');
+            if(open){start.hidden=true;listView.hidden=true;setState(uiText('Agente'));}
+            const mode=(args.mode==='snapshot'||args.mode==='none')?args.mode:'text';
+            const created=urls.map(()=>{
+              const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false,incognito:incognitoActive()};
+              nextId+=1;tabs.push(tab);return tab;
+            });
+            localStorage.setItem(COUNTER_KEY,String(nextId));
+            if(created.length){
+              activeId=created[0].id;
+              for(const other of tabs){if(other.view&&other.id!==activeId)tauri('browser_tab_hide',{label:other.label}).catch(()=>{});}
+            }
+            renderTabs();
+            const entries=new Array(created.length);
+            const WAVE=6;
+            for(let startIdx=0;startIdx<created.length;startIdx+=WAVE){
+              const slice=created.slice(startIdx,startIdx+WAVE);
+              await Promise.all(slice.map(async(tab,offset)=>{
+                const i=startIdx+offset;
+                try{
+                  await loadTabParallel(tab,urls[i],i===0);
+                  const idx=tabs.indexOf(tab);
+                  if(mode==='none'){entries[i]={ok:true,tab_index:idx,tab_id:tab.id,title:tab.title,url:tab.url};return;}
+                  const dom=await tauri('browser_tab_dom',{label:tab.label,action:mode,selector:null,text:null,key:null,script:null,max_chars:null,files:null});
+                  entries[i]={ok:true,tab_index:idx,tab_id:tab.id,title:tab.title,url:tab.url,data:dom};
+                }catch(err){
+                  entries[i]={ok:false,tab_index:tabs.indexOf(tab),tab_id:tab.id,url:String(urls[i]||''),error:String(err&&err.message||err)};
+                }
+              }));
+            }
+            renderTabs();renderInput();if(open)syncBounds();
+            if(open&&!agentControlLocked)setState(uiText('Visible'));
+            result={tab_count:tabs.length,active_index:tabs.findIndex(t=>t.id===activeId),results:entries};
+          }else if(action==='read_tabs'){
+            const mode=args.mode==='snapshot'?'snapshot':'text';
+            let targets=[];
+            if(Array.isArray(args.tab_indices)&&args.tab_indices.length){
+              for(const rawIdx of args.tab_indices){
+                const idx=Number(rawIdx);
+                if(!Number.isInteger(idx)||idx<0||idx>=tabs.length)throw new Error('Tab index out of range (0..'+(Math.max(0,tabs.length-1))+').');
+                if(!targets.includes(tabs[idx]))targets.push(tabs[idx]);
+              }
+            }else{
+              targets=tabs.filter(t=>t.view);
+            }
+            if(!targets.length)throw new Error('No loaded browser tabs are open to read.');
+            if(open)setState(uiText('Agente'));
+            const entries=await Promise.all(targets.map(async tab=>{
+              const idx=tabs.indexOf(tab);
+              if(!tab.view)return {ok:false,tab_index:idx,tab_id:tab.id,title:tab.title||'',url:tab.url||'',error:'Tab has no loaded page.'};
+              try{
+                const dom=await tauri('browser_tab_dom',{label:tab.label,action:mode,selector:null,text:null,key:null,script:null,max_chars:null,files:null});
+                return {ok:true,tab_index:idx,tab_id:tab.id,title:tab.title||dom?.title||'',url:tab.url||dom?.url||'',data:dom};
+              }catch(err){
+                return {ok:false,tab_index:idx,tab_id:tab.id,title:tab.title||'',url:tab.url||'',error:String(err&&err.message||err)};
+              }
+            }));
+            if(open&&!agentControlLocked)setState(uiText('Visible'));
+            result={tab_count:tabs.length,active_index:tabs.findIndex(t=>t.id===activeId),results:entries};
+          }else if(action==='tabs'){
+            const tabAction=String(args.tab_action||'list').toLowerCase();
+            if(tabAction==='list'){
+              result=tabsSnapshot();
+            }else if(tabAction==='new'){
+              const tab=newTab('',true);
+              if(args.url){
+                const ok=await navigateTab(tab,String(args.url),true);
+                if(!ok)throw new Error('Could not open page: '+String(args.url||''));
+              }else{
+                activateTab(tab.id);
+              }
+              result={created:true,url:tab.url||'',...tabsSnapshot()};
+            }else if(tabAction==='switch'){
+              const idx=Number(args.tab_index);
+              if(!Number.isInteger(idx)||idx<0||idx>=tabs.length)throw new Error('Tab index out of range (0..'+(Math.max(0,tabs.length-1))+').');
+              const target=tabs[idx];
+              activateTab(target.id);
+              if(target.view){await refreshTab(target);if(agentControlLocked)guardPage(target,true);}
+              result={switched:true,title:target.title||'',url:target.url||'',...tabsSnapshot()};
+            }else if(tabAction==='close'){
+              const idx=args.tab_index==null?tabs.findIndex(t=>t.id===activeId):Number(args.tab_index);
+              if(!Number.isInteger(idx)||idx<0||idx>=tabs.length)throw new Error('Tab index out of range (0..'+(Math.max(0,tabs.length-1))+').');
+              closeTab(tabs[idx].id,true);
+              result={closed:true,...tabsSnapshot()};
+            }else{
+              throw new Error('Unsupported tab action. Use list, new, switch, or close.');
+            }
           }else if(action==='close'){
             closeDock();setAgentControl(false);result={open:false,url:'',released:true};
           }else{
-            const tab=active();
-            if(!tab||!tab.view)throw new Error('No hay una página abierta en el navegador integrado.');
-            if(open)setState('Agente');
-            if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'||action==='upload'){
+            const tab=resolveTargetTab(args);
+            if(!tab||!tab.view)throw new Error('No page is open in that browser tab. Use action="open" or action="search" first.');
+            if(open)setState(uiText('Agente'));
+            if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'||action==='upload'||action==='scroll'){
               const prevUrl=tab.url||'';
-              result=await tauri('browser_tab_dom',{label:tab.label,action,selector:args.selector??null,text:args.text??null,key:args.key??null,script:args.script??null,max_chars:args.max_chars??null,files:args.files??null});
+              const domText=action==='scroll'?(args.direction??args.text??'down'):(args.text??null);
+              result=await tauri('browser_tab_dom',{label:tab.label,action,selector:args.selector??null,text:domText,key:args.key??null,script:args.script??null,max_chars:args.max_chars??null,files:args.files??null});
+              const idx=tabs.indexOf(tab);
+              if((action==='snapshot'||action==='text')&&result&&typeof result==='object'&&tabs.length>1&&idx>=0){
+                result.tab_index=idx;result.tab_count=tabs.length;
+              }
               if(action==='upload'){await new Promise(resolve=>setTimeout(resolve,200));if(agentControlLocked)guardPage(tab,true);}
               if(action==='click'||(action==='press'&&(!args.key||args.key==='Enter'))){
                 await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);
@@ -824,16 +1016,16 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
               }
             }else if(action==='back'||action==='forward'||action==='reload'){
               await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);if(open)syncBounds();
-              result={open:true,url:tab.url};
-            }else throw new Error('Acción de navegador no admitida.');
-            if(open&&!agentControlLocked)setState('Abierta');
+              result={open:true,url:tab.url,tab_index:tabs.indexOf(tab),tab_count:tabs.length};
+            }else throw new Error('Unsupported browser action.');
+            if(open&&!agentControlLocked)setState(uiText('Visible'));
           }
         }
         if(agentControlStopped&&stoppedBridgeId===item.id)return;
       }catch(caught){
         if(agentControlStopped&&stoppedBridgeId===item.id)return;
         error=String(caught&&caught.message||caught);
-        if(open&&!agentControlLocked)setState('Abierta');
+        if(open&&!agentControlLocked)setState(uiText('Visible'));
       }
       finally{
         bridgeActive=false;bridgeCurrent=null;

@@ -446,9 +446,24 @@ function previewViewer(){
   const monitor='<script>(()=>{const send=(state,detail="")=>parent.postMessage({strataPreview:'+JSON.stringify(ticket)+',state,detail},"*");window.addEventListener("error",e=>send("error",e.message||"Error al ejecutar el código"));window.addEventListener("unhandledrejection",e=>send("error",String(e.reason?.message||e.reason||"Promesa rechazada")));window.addEventListener("DOMContentLoaded",()=>{const body=document.body,visible=body&&[...body.querySelectorAll("*")].some(e=>!e.matches("script,style,link,meta,template")&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0);send(visible||body?.innerText.trim()?"ready":"empty");});})();'+closeScript;
   const opening=/<head\b[^>]*>/i.exec(doc)||/<html\b[^>]*>/i.exec(doc)||/<!doctype\b[^>]*>/i.exec(doc);
   doc=opening?doc.slice(0,opening.index+opening[0].length)+monitor+doc.slice(opening.index+opening[0].length):monitor+doc;
-  viewerURL=URL.createObjectURL(new Blob([doc],{type:'text/html;charset=utf-8'}));
-  $('#vframe').src=viewerURL;$('#vframe').style.display='block';previewStatus(uiText('Cargando vista previa…'));
+  const frame=$('#vframe');
+  frame.style.display='block';
+  previewStatus(uiText('Cargando vista previa…'));
   viewerPreviewCode=viewerCode;$('#vtabPrev').textContent=uiText('Vista previa');
+  frame.onload=()=>{setTimeout(()=>{if(viewerTicket===ticket&&$('#vstatus').dataset.error!=='true'&&!$('#vstatus').hidden)previewStatus();},600);};
+  // Serve via the local preview endpoint so Tauri's parent nonce CSP is not inherited by a blob: iframe
+  // (which blocked inline <style> and <script> tags); sandbox="allow-scripts allow-modals" keeps an opaque origin.
+  fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({html:doc})})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('preview_endpoint')))
+    .then(data=>{
+      if(viewerTicket!==ticket||!data?.url)return;
+      frame.src=(window.VAL_CORE_BASE||'')+data.url;
+    })
+    .catch(()=>{
+      if(viewerTicket!==ticket)return;
+      viewerURL=URL.createObjectURL(new Blob([doc],{type:'text/html;charset=utf-8'}));
+      frame.src=viewerURL;
+    });
 }
 window.addEventListener('message',event=>{
   if(event.source!==$('#vframe').contentWindow||event.data?.strataPreview!==viewerTicket||!viewerTicket)return;

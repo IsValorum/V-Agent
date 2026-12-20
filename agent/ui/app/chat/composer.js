@@ -218,6 +218,10 @@ function activityPhase(generation){
   const call=[...(generation.trace||[])].reverse().find(item=>['running','drafting','validating','awaiting'].includes(item.status));
   if(call){
     const key=call.id||call;if(!generation.callSince.has(key))generation.callSince.set(key,Date.now());
+    if(isBrowserTraceCall(call)){
+      const step=browserStepInfo(call);
+      return {text:uiText('Usando navegador')+' · '+step.verb+(step.target?' · '+step.target.slice(0,48):''),since:generation.callSince.get(key)};
+    }
     const args=call.args&&typeof call.args==='object'?call.args:{};
     const hint=String(args.path||args.url||args.query||args.command||'').split(/\r?\n/)[0].slice(0,60);
     return {text:(call.status==='drafting'?uiText('Redactando')+': ':'')+toolTitle(call)+(hint?' · '+hint:''),since:generation.callSince.get(key)};
@@ -546,8 +550,9 @@ async function generateResponse(replaceIndex=null) {
     // goes on with what the model writes next (as the saved reply shows it, see renderToolTimeline).  Thinking done
     // after a tool round shows as its own block after those tools; the top block keeps the first round's.
     const layout=thinkingLayout(finalText,toolTrace,finalReasoning);
-    const timeline=layout.segments?layout.timeline:toolTrace.length?[{calls:toolTrace}]:[];
+    const rawTimeline=layout.segments?layout.timeline:toolTrace.length?[{calls:toolTrace}]:[];
     const tail=layout.tail;
+    const timeline=typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,!streamComplete&&!tail.trim()):rawTimeline;
     const topReasoning=layout.top;
     const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
@@ -555,17 +560,26 @@ async function generateResponse(replaceIndex=null) {
     {
       const callsChanged = traceDirty;
       traceDirty = false;
+      let recycledBrowser = null;
       timeline.forEach((segment,index)=>{
         const kind=segment.calls?'calls':segment.think!==undefined?'think':'text';
         let view=traceViews[index];
-        if(view&&view._kind!==kind){for(const old of traceViews.splice(index))old.remove();view=null;}
+        if(view&&view._kind!==kind){
+          for(const old of traceViews.splice(index)){
+            if(!recycledBrowser&&old._browserMeta?.browserSession)recycledBrowser=old;
+            else old.remove();
+          }
+          view=null;
+        }
+        const bMeta=segment.browserSession?segment:null;
         if(!view){
           const holder=document.createElement('div');
-          if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace,revealed);
+          if(kind==='calls'&&bMeta&&recycledBrowser){view=recycledBrowser;recycledBrowser=null;updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);}
+          else if(kind==='calls')view=renderToolTrace(holder,segment.calls,toolTrace,revealed,bMeta);
           else if(kind==='think'){view=thinkBlock('');bindThinkScroll(view.querySelector('.think-body'));view.addEventListener('toggle',()=>{if(view.open&&activeGeneration===generation)queuePaint();});}
           else{view=document.createElement('div');view.className='bubble tool-update';}
           view._kind=kind;bubble.before(view);traceViews[index]=view;
-        }else if(kind==='calls'&&(callsChanged||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed);
+        }else if(kind==='calls'&&(callsChanged||Boolean(bMeta?.thinkingNow)!==Boolean(view._browserMeta?.thinkingNow)||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&segment.calls.some(c=>c.status==='drafting')&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);
         if(kind==='text'){
           const liveText=!streamComplete&&index===timeline.length-1&&!tail.trim()&&!toolsRunning;
           const shownText=liveText?revealed('text-'+index,segment.text):segment.text;
@@ -588,6 +602,7 @@ async function generateResponse(replaceIndex=null) {
         }
       });
       for(const old of traceViews.splice(timeline.length))old.remove();
+      if(recycledBrowser)recycledBrowser.remove();
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;

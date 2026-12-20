@@ -129,7 +129,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     backdrop-filter:var(--glass-filter)!important;
   }
 }
-:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block){
+:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar){
   background:var(--glass-fill-strong)!important;
   border-color:var(--liquid-well-edge)!important;
   border-radius:16px!important;
@@ -539,11 +539,17 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 #engineOptions .engine-option-note>strong{display:block;font-size:12px;font-weight:600;margin-bottom:2px;}
 #engineOptions .engine-option-note>.engine-option-help{display:block;}
 
-/* A reply as it happened: short updates between the groups of tools they introduce (renderToolTimeline). */
-#chat .msg.assistant .bubble.tool-update{margin:2px 0;padding-block:0;}
-#chat .msg.assistant .bubble.tool-update>:first-child{margin-top:0;}
-#chat .msg.assistant .bubble.tool-update>:last-child{margin-bottom:0;}
+/* A reply as it happened: short updates between the groups of tools they introduce (renderToolTimeline).
+   Styled as a calm, compact step block with a subtle downward flow arrow and a gentle divider before the final answer. */
+:root[data-solid-responses] #chat .msg.assistant>.bubble.tool-update,
+#chat .msg.assistant>.bubble.tool-update{position:relative;margin:4px 0;padding:6px 12px 6px 28px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--border) 68%,transparent);border-inline-start:2px solid color-mix(in srgb,var(--accent) 44%,var(--border));background:color-mix(in srgb,var(--text) 2.8%,transparent);font-size:calc(var(--chat-font,14px) * .88);line-height:1.5;color:color-mix(in srgb,var(--text) 80%,var(--muted));}
+#chat .msg.assistant>.bubble.tool-update::before{content:"↓";position:absolute;inset-inline-start:10px;top:6px;font-size:11.5px;line-height:1.5;font-weight:600;color:color-mix(in srgb,var(--accent) 82%,var(--muted));pointer-events:none;}
+#chat .msg.assistant>.bubble.tool-update>:first-child{margin-top:0;}
+#chat .msg.assistant>.bubble.tool-update>:last-child{margin-bottom:0;}
 #chat .msg.assistant .tool-trace+.tool-trace{margin-top:2px;}
+:root[data-solid-responses] #chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]),
+#chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]){margin-top:8px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--border) 72%,transparent);}
+:root[data-ui-style=cli] #chat :is(.tool-trace-browser>details.tool-trace-group>summary.tool-overview,.msg.assistant>.bubble.tool-update){border-radius:0!important;}
 
 /* "Authorize tool" as a calm card: icon by kind of tool, name, target chip, framed preview, Deny set apart. */
 .tool-approval.tool-approval-card{width:min(540px,calc(100vw - 32px));padding:0!important;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;}
@@ -627,7 +633,8 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   #projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,
   #sidebar #newchat,#sidebar #newTempChat,#sidebar .sidebar-extra,#sidebar .sidebar-extra .extra-count,#sidebar .chrome-status .connection,#sidebar .conv,#sidebar #convSearch,#sidebar .engine-card,#sidebar #gear,
   #chatwrap .topbar .icon-btn,.settings-navigation button,#settingsNav button,.ui-scale-presets button,
-  .settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.plugin-card,.deco-palette-card,.palette-reset,
+  .settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.plugin-card,.deco-palette-card,.palette-reset,.engine-load-card,.engine-profile-bar,.gpu-layers-badge,.gpu-mem-pill,.memory-total.memory-total-split .memory-stat,
+  .browser-tab,.browser-tab-close,.browser-brand-badge,.browser-start-tools button,.browser-card-icon,.browser-agent-toggle,.browser-agent-toggle input,.browser-agent-toggle input::after,.browser-recent-item,.browser-list-item,#browserUrl,#browserGo,#browserAgentClose,#browserAgentStop,
   .model-option,.hub-item,.file-chip,.chip,.tool-approval-card,.tool-approval-icon,.tool-approval-target,.tool-approval-preview,.tool-approval-raw pre,
   .drawer-head,.controls-head,.fw-head,.dlg-head,.fw-resize::before,.telemetry-track,.telemetry-track>span,.context-usage-bar,.context-usage-bar>span,
   #updateStack .update-card,.update-more-row,#appUpdateNotice,#toast,.tour-card
@@ -913,7 +920,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   #chatwrap:not([data-empty="false"][data-strip-docked="left"]) #chat{padding-inline:max(24px,calc((100% - var(--chat-width)) / 2));}
 }
 /* Let Tamaño de texto (--chat-font / --font-scale) scale all generated markdown, code, thinking & UI text cleanly. */
-#chat .msg .bubble,#chat .msg.assistant>.bubble,#chat .msg.user>.bubble{font-size:var(--chat-font);}
+#chat .msg .bubble:not(.tool-update),#chat .msg.assistant>.bubble:not(.tool-update),#chat .msg.user>.bubble{font-size:var(--chat-font);}
 #chat .md h2{font-size:calc(var(--chat-font) * 1.45);}
 #chat .md h3{font-size:calc(var(--chat-font) * 1.25);}
 #chat .md h4{font-size:calc(var(--chat-font) * 1.1);}

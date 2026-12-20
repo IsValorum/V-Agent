@@ -27,13 +27,22 @@ def _inspect_cached(path_str, size, modified):
         info = inspect(Path(path_str))
         meta = info.get('metadata') or {}
         arch = meta.get('general.architecture')
+        raw_blocks = meta.get(f'{arch}.block_count') if arch else None
+        try:
+            blocks = int(raw_blocks) if raw_blocks is not None else None
+        except (TypeError, ValueError):
+            blocks = None
+        if blocks is not None and blocks <= 0:
+            blocks = None
         return {
             'head': bool(info.get('head')),
             'arch': arch,
+            'block_count': blocks,
+            'moe': bool(info.get('expert_bytes')),
             'signature': (arch, meta.get(f'{arch}.embedding_length'), meta.get(f'{arch}.expert_count')),
         }
     except Exception:  # a truncated or corrupt GGUF (struct.error, …) must not break the model list
-        return {'head': False, 'arch': None, 'signature': None}
+        return {'head': False, 'arch': None, 'block_count': None, 'moe': False, 'signature': None}
 
 
 def _facts(path):
@@ -51,6 +60,14 @@ def has_head(path):
     """True when the GGUF at `path` contains built-in MTP / NextN layers."""
     facts = _facts(path)
     return bool(facts and facts['head'])
+
+
+def model_layers(path):
+    """Cached GGUF layer count and MoE flag without loading weights."""
+    facts = _facts(path)
+    if not facts:
+        return {'block_count': None, 'moe': False}
+    return {'block_count': facts.get('block_count'), 'moe': bool(facts.get('moe'))}
 
 
 def find_mtp_file(model_path):
