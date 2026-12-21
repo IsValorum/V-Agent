@@ -17,10 +17,18 @@ async function waitForCore(){
 // Interface fixes published through the signed minor-updates channel: a stylesheet and a script
 // served by the core (empty when no update is applied), loaded on top of the bundled interface.
 function loadUiPatch(force=false){
-  const base=window.VAL_CORE_BASE||'',stamp=Date.now();
-  let style=document.getElementById('uiPatchCss');
-  if(!style){style=document.createElement('link');style.rel='stylesheet';style.id='uiPatchCss';document.head.append(style);}
-  style.href=base+'/assets/ui-patch.css?t='+stamp;
+  const stamp=Date.now();
+  const cssReq=(loadUiPatch.cssRequest=(loadUiPatch.cssRequest||0)+1);
+  fetch('/assets/ui-patch.css?t='+stamp,{cache:'no-store'}).then(response=>response.ok?response.text():'').then(css=>{
+    if(cssReq!==loadUiPatch.cssRequest)return;
+    let style=document.getElementById('uiPatchCss');
+    if(!css.trim()){if(style)style.remove();return;}
+    if(!style||style.tagName!=='STYLE'){
+      if(style)style.remove();
+      style=document.createElement('style');style.id='uiPatchCss';document.head.append(style);
+    }
+    style.textContent=css;
+  }).catch(()=>{});
   const existing=document.getElementById('uiPatchJs');
   if(existing&&!force)return;
   const request=(loadUiPatch.request=(loadUiPatch.request||0)+1);
@@ -30,7 +38,7 @@ function loadUiPatch(force=false){
     if(!code.trim()){if(force&&current)current.remove();return;}
     if(current&&!force)return;
     if(current)current.remove();
-    const script=document.createElement('script');script.id='uiPatchJs';script.src=base+'/assets/ui-patch.js?t='+stamp;document.body.append(script);
+    const script=document.createElement('script');script.id='uiPatchJs';script.textContent=code;document.body.append(script);
   }).catch(()=>{});
 }
 // Every notification card (V-Agent update, maintainer notices, engine updates) lives in one column at the top
