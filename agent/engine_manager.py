@@ -843,14 +843,22 @@ class EngineManager:
             except OSError:return False
             return any(line.startswith('loaded ') for line in text.splitlines())
         if self.kind=='llama':
+            import http.client
+            conn=None
             try:
-                req=urllib.request.Request('http://127.0.0.1:19383/health',headers={'Authorization':'Bearer '+self.llama_key,'Accept':'application/json'})
-                with urllib.request.urlopen(req,timeout=1.2) as response:
-                    if response.status!=200:return False
-                    health=json.load(response)
-                    if isinstance(health,dict) and health.get('status') not in ('ok',None):return False
-            except (OSError,ValueError,urllib.error.URLError):
+                conn=http.client.HTTPConnection('127.0.0.1',19383,timeout=1.2)
+                conn.request('GET','/health',headers={'Authorization':'Bearer '+self.llama_key,'Accept':'application/json'})
+                response=conn.getresponse()
+                body=response.read()
+                if response.status!=200:return False
+                health=json.loads(body.decode('utf-8','replace')) if body else {}
+                if isinstance(health,dict) and health.get('status') not in ('ok',None):return False
+            except (OSError,ValueError,http.client.HTTPException):
                 return False
+            finally:
+                if conn:
+                    try:conn.close()
+                    except OSError:pass
             try:return bool(self.get('/models',timeout=1).get('data'))
             except (OSError,ValueError):return False
         try:return bool(self.get('/models',timeout=1).get('data'))

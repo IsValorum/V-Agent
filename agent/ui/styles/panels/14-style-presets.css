@@ -76,7 +76,7 @@
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
 }
-:root[data-ui-style=liquid] #composerBox :is(.composer-control,#attach){
+:root[data-ui-style=liquid] #composerBox :is(.composer-control:not(#searchToggle[aria-pressed=true]),#attach){
   background:color-mix(in srgb,var(--panel) calc(var(--composer-alpha,.60) * 55%),transparent)!important;
   border-color:var(--glass-edge)!important;
   box-shadow:var(--liquid-rim)!important;
@@ -97,7 +97,7 @@
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
 }
-:root[data-ui-style=liquid][data-composer-glass=off] #composerBox :is(.composer-control,#attach){
+:root[data-ui-style=liquid][data-composer-glass=off] #composerBox :is(.composer-control:not(#searchToggle[aria-pressed=true]),#attach){
   background:color-mix(in srgb,var(--text) 5%,var(--panel))!important;
   box-shadow:none!important;
 }
@@ -112,21 +112,21 @@
   border-radius:var(--message-radius,16px) var(--message-radius,16px) max(5px,calc(var(--message-radius,16px) * .3)) var(--message-radius,16px)!important;
 }
 :root[data-ui-style=liquid][data-solid-responses=false] #chatwrap #chat .msg.assistant{
-  background:linear-gradient(155deg,color-mix(in srgb,#fff 10%,transparent) 0%,transparent 46%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.68) * 100%),transparent)!important;
+  background:color-mix(in srgb,var(--panel) calc(var(--response-opacity,.68) * 100%),transparent)!important;
   border:1px solid var(--glass-edge)!important;
   box-shadow:var(--liquid-rim)!important;
   -webkit-backdrop-filter:blur(max(var(--response-blur,8px),var(--blur,7px))) saturate(175%)!important;
   backdrop-filter:blur(max(var(--response-blur,8px),var(--blur,7px))) saturate(175%)!important;
 }
 :root[data-ui-style=liquid] #chatwrap #chat .msg.user .bubble{
-  background:linear-gradient(155deg,color-mix(in srgb,#fff 14%,transparent) 0%,transparent 52%),color-mix(in srgb,var(--userBg,var(--accent)) calc(var(--composer-alpha,.60) * 100%),transparent)!important;
+  background:color-mix(in srgb,var(--userBg,var(--accent)) calc(var(--composer-alpha,.60) * 100%),transparent)!important;
   border:1px solid color-mix(in srgb,var(--accent) 34%,var(--glass-edge))!important;
   box-shadow:var(--liquid-rim)!important;
   -webkit-backdrop-filter:var(--glass-filter)!important;
   backdrop-filter:var(--glass-filter)!important;
 }
 :root[data-ui-style=glass][data-solid-responses=false] #chatwrap #chat .msg.assistant{
-  background:linear-gradient(160deg,color-mix(in srgb,#fff 7%,transparent) 0%,transparent 42%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.76) * 100%),transparent)!important;
+  background:color-mix(in srgb,var(--panel) calc(var(--response-opacity,.76) * 100%),transparent)!important;
   border:1px solid var(--glass-edge)!important;
   box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 14%,transparent)!important;
   -webkit-backdrop-filter:saturate(170%) blur(max(var(--response-blur,8px),var(--blur,16px)))!important;
@@ -144,7 +144,7 @@
   box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 7%,transparent)!important;
 }
 :root[data-ui-style=deco][data-solid-responses=false] #chatwrap #chat .msg.assistant{
-  background:linear-gradient(165deg,color-mix(in srgb,var(--accent) 6%,transparent) 0%,transparent 48%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.88) * 100%),transparent)!important;
+  background:color-mix(in srgb,var(--panel) calc(var(--response-opacity,.88) * 100%),transparent)!important;
   border:1px solid color-mix(in srgb,var(--accent) 44%,var(--border))!important;
   box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--bg) 52%,transparent),inset 0 0 0 4px color-mix(in srgb,var(--accent) 24%,transparent)!important;
 }

@@ -495,7 +495,7 @@ syncThemeControls();
     if(!active){imgEl.style.backgroundImage='';return;}
     imgEl.style.backgroundImage=`url("${imgUrl}")`;
     const fit=cfg.fit||'cover',zoom=Math.max(50,Math.min(300,Number(cfg.zoom)||100));
-    const x=Math.max(0,Math.min(100,Number(cfg.posX)??50)),y=Math.max(0,Math.min(100,Number(cfg.posY)??50));
+    const x=Math.max(0,Math.min(100,Number(cfg.posX??50))),y=Math.max(0,Math.min(100,Number(cfg.posY??50)));
     if(fit==='tile'){
       imgEl.style.backgroundRepeat='repeat';
       imgEl.style.backgroundSize=zoom===100?'auto':`${Math.round(zoom*2.5)}px auto`;
@@ -514,7 +514,7 @@ syncThemeControls();
     const pad=blur>0?Math.min(40,Math.ceil(blur*1.5)):0;
     imgEl.style.inset=pad?`-${pad}px`:'0';
     imgEl.style.filter=`blur(${blur}px) brightness(${bright}%) saturate(${sat}%)`;
-    const veilPct=Math.max(0,Math.min(90,Number(cfg.veil)??25));
+    const veilPct=Math.max(0,Math.min(90,Number(cfg.veil??25)));
     const tone=cfg.veilTone==='light'?'255 255 255':cfg.veilTone==='dark'?'8 11 16':null;
     const baseVeil=tone?`rgb(${tone} / ${veilPct}%)`:`color-mix(in srgb,var(--bg) ${veilPct}%,transparent)`;
     if(cfg.liquidGlass){
