@@ -27,7 +27,7 @@ class EngineProfilesTests(unittest.TestCase):
                 self.assertEqual(saved['name'], f'Preset {eng}')
                 self.assertEqual(saved['engine'], {'threads': 8})
                 if eng in ('strata', 'llama'):
-                    self.assertFalse(saved['load']['auto'])
+                    self.assertTrue(saved['load']['auto'])
                     self.assertEqual(saved['load']['checkpoints'], 4)
                 else:
                     self.assertEqual(saved['load'], {})

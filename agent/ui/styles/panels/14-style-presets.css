@@ -107,6 +107,59 @@
   backdrop-filter:var(--glass-filter)!important;
   border-radius:clamp(2px,var(--radius,18px),24px)!important;
 }
+/* Refined conversation bubbles: honor Liquid Glass, Glass, Soft, Art Deco and Terminal styles + sliders. */
+:root:not([data-ui-style=cli]) #chatwrap #chat .msg.user .bubble{
+  border-radius:var(--message-radius,16px) var(--message-radius,16px) max(5px,calc(var(--message-radius,16px) * .3)) var(--message-radius,16px)!important;
+}
+:root[data-ui-style=liquid][data-solid-responses=false] #chatwrap #chat .msg.assistant{
+  background:linear-gradient(155deg,color-mix(in srgb,#fff 10%,transparent) 0%,transparent 46%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.68) * 100%),transparent)!important;
+  border:1px solid var(--glass-edge)!important;
+  box-shadow:var(--liquid-rim)!important;
+  -webkit-backdrop-filter:blur(max(var(--response-blur,8px),var(--blur,7px))) saturate(175%)!important;
+  backdrop-filter:blur(max(var(--response-blur,8px),var(--blur,7px))) saturate(175%)!important;
+}
+:root[data-ui-style=liquid] #chatwrap #chat .msg.user .bubble{
+  background:linear-gradient(155deg,color-mix(in srgb,#fff 14%,transparent) 0%,transparent 52%),color-mix(in srgb,var(--userBg,var(--accent)) calc(var(--composer-alpha,.60) * 100%),transparent)!important;
+  border:1px solid color-mix(in srgb,var(--accent) 34%,var(--glass-edge))!important;
+  box-shadow:var(--liquid-rim)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+}
+:root[data-ui-style=glass][data-solid-responses=false] #chatwrap #chat .msg.assistant{
+  background:linear-gradient(160deg,color-mix(in srgb,#fff 7%,transparent) 0%,transparent 42%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.76) * 100%),transparent)!important;
+  border:1px solid var(--glass-edge)!important;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 14%,transparent)!important;
+  -webkit-backdrop-filter:saturate(170%) blur(max(var(--response-blur,8px),var(--blur,16px)))!important;
+  backdrop-filter:saturate(170%) blur(max(var(--response-blur,8px),var(--blur,16px)))!important;
+}
+:root[data-ui-style=glass] #chatwrap #chat .msg.user .bubble{
+  background:color-mix(in srgb,var(--userBg,var(--accent)) calc(var(--composer-alpha,.68) * 100%),transparent)!important;
+  border:1px solid color-mix(in srgb,var(--accent) 28%,var(--glass-edge))!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
+}
+:root[data-ui-style=soft][data-solid-responses=false] #chatwrap #chat .msg.assistant{
+  background:color-mix(in srgb,var(--panel) calc(var(--response-opacity,.88) * 100%),transparent)!important;
+  border:1px solid var(--soft-line)!important;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 7%,transparent)!important;
+}
+:root[data-ui-style=deco][data-solid-responses=false] #chatwrap #chat .msg.assistant{
+  background:linear-gradient(165deg,color-mix(in srgb,var(--accent) 6%,transparent) 0%,transparent 48%),color-mix(in srgb,var(--panel) calc(var(--response-opacity,.88) * 100%),transparent)!important;
+  border:1px solid color-mix(in srgb,var(--accent) 44%,var(--border))!important;
+  box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--bg) 52%,transparent),inset 0 0 0 4px color-mix(in srgb,var(--accent) 24%,transparent)!important;
+}
+:root[data-ui-style=deco] #chatwrap #chat .msg.user .bubble{
+  border:1px solid color-mix(in srgb,var(--accent) 46%,var(--border))!important;
+  box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--bg) 48%,transparent),inset 0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)!important;
+}
+:root[data-ui-style=cli][data-solid-responses=false] #chatwrap #chat .msg.assistant{
+  border-radius:0!important;
+  border:1px solid var(--cli-line)!important;
+  background:var(--panel)!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
 /* Notification cards keep the opaque base fill so the column stays visually uniform. */
 :root[data-ui-style=glass] :is(#updateStack .update-card,.update-more-row),
 :root[data-ui-style=liquid] :is(#updateStack .update-card,.update-more-row){
@@ -155,7 +208,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     backdrop-filter:var(--glass-filter)!important;
   }
 }
-:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar){
+:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar,#engineSettings,.combined-card,.plugin-card,#modelLibrary,.console-output){
   background:var(--glass-fill-strong)!important;
   border-color:var(--liquid-well-edge)!important;
   border-radius:clamp(2px,calc(var(--radius,20px) * .8),22px)!important;
@@ -183,19 +236,6 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
 :root[data-ui-style=liquid][data-composer-glass=off] :is(#projectBtn,#agentModeSegments){
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
-}
-:root[data-ui-style=liquid] #chatwrap[data-generating="true"] .topbar .icon-btn:not(.agent-active){
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
-}
-/* While generating or dragging/resizing floating windows in Liquid Glass, pause full-panel live
-   backdrop blur so scrolling menus, settings, models, tools and chat stays locked at native display Hz
-   without competing with the GPU inference engine. */
-:root[data-ui-style=liquid] body[data-generating="true"] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer,.agent-small-menu,#composerAddMenu,#toast),
-:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow):is(.fw-dragging,.fw-resizing){
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
-  background:color-mix(in srgb,var(--panel) 88%,transparent)!important;
 }
 :root[data-ui-style=liquid] .seg-pill{
   background:var(--liquid-pill-active)!important;
@@ -884,7 +924,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 }
 #chatwrap[data-empty="false"][data-strip-docked="left"] .compose-inner>.project-strip{
   position:absolute;
-  inset-inline-end:calc(100% + var(--strip-gap));
+  inset-inline-end:calc(100% + var(--strip-gap,10px) + 6px);
   bottom:calc(var(--strip-bottom,31px) + 11px);
   width:var(--strip-width);
   margin:0;
@@ -892,7 +932,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   display:flex;
   flex-direction:column;
   align-items:stretch;
-  gap:4px;
+  gap:7px;
   z-index:1;
 }
 #chatwrap[data-empty="false"][data-strip-docked="left"] #projectBtn{

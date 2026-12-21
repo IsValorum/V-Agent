@@ -747,13 +747,16 @@ class EngineManager:
             shards=[str(item) for item in (model.get('parts') or []) if str(item).strip()]
             if shards and ('--ple' in help_txt or '--shard' in help_txt):
                 for item in shards:argv+=['--ple',item]
-            # Quantized KV caches in llama.cpp require Flash Attention: enable it automatically when the user left it at default.
-            if llama_kv not in ('f16','bf16','f32') and options.get('flash_attn') is None and '--flash-attn' in help_txt:
-                options['flash_attn']='on'
+            # Flash Attention: quantized KV caches require 'on'; on GPU builds default to 'auto' (safe across
+            # Nvidia/AMD/Intel) when the user left Flash Attention at Auto so prefill and VRAM stay optimal.
+            if options.get('flash_attn') is None and '--flash-attn' in help_txt:
+                if llama_kv not in ('f16','bf16','f32'):options['flash_attn']='on'
+                elif cfg.get('variant')!='cpu':options['flash_attn']='auto'
             argv+=engine_options.arguments('llama',options,help_txt)
             # Qwen4's n-gram table (the second file of its quants) stays on disk and off the GPU.
             import engram
-            argv+=engram.llama_arguments(model['path'],options,help_txt)
+            engram_args=engram.llama_arguments(model['path'],options,help_txt)
+            argv+=engram_args
         if self.kind=='rust':
             argv=[str(exe),'serve','--model',model['path'],'--addr','127.0.0.1:19383','--gpu','--ctx',str(context),'--kv',rust_kv]
             # Strata Rust streams the reasoning inside the reply text: whether this model's turn starts in a
@@ -839,6 +842,17 @@ class EngineManager:
                     stream.seek(start);text=stream.read().decode('utf-8','replace')
             except OSError:return False
             return any(line.startswith('loaded ') for line in text.splitlines())
+        if self.kind=='llama':
+            try:
+                req=urllib.request.Request('http://127.0.0.1:19383/health',headers={'Authorization':'Bearer '+self.llama_key,'Accept':'application/json'})
+                with urllib.request.urlopen(req,timeout=1.2) as response:
+                    if response.status!=200:return False
+                    health=json.load(response)
+                    if isinstance(health,dict) and health.get('status') not in ('ok',None):return False
+            except (OSError,ValueError,urllib.error.URLError):
+                return False
+            try:return bool(self.get('/models',timeout=1).get('data'))
+            except (OSError,ValueError):return False
         try:return bool(self.get('/models',timeout=1).get('data'))
         except (OSError,ValueError):return False
 

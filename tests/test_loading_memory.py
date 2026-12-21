@@ -8,8 +8,11 @@ import gguf_catalog
 class LoadingMemoryTests(unittest.TestCase):
  def test_auto_uses_one_slot_checkpoints_and_engine_batches(self):
   caps={'checkpoints':True,'fit':True,'batch':1024,'ubatch':256}
-  a=arguments({},8192,caps);self.assertEqual(a,['--ctx-size','8192','--parallel','1','--ctx-checkpoints','8','--fit','on'])
-  self.assertEqual(effective({},caps)['ubatch'],256)
+  a=arguments({},8192,caps)
+  self.assertEqual(a,['--ctx-size','8192','--parallel','1','--batch-size','2048','--ubatch-size','2048','--ctx-checkpoints','8','--fit','on'])
+  self.assertEqual(effective({},caps)['ubatch'],2048)
+  # Older builds without --fit fall back to the engine's own probed ubatch default.
+  self.assertEqual(effective({},{'checkpoints':True,'fit':False,'batch':1024,'ubatch':256})['ubatch'],256)
  def test_automatic_mode_keeps_prompt_reuse_for_hybrid_models(self):
   # Issue #2: automatic mode uses llama's 8 checkpoints and Strata's own engine default (probed from --help,
   # 6 in v0.2.20-poly.12), while any explicit count (0, 1, 4…) is preserved.
@@ -39,7 +42,12 @@ class LoadingMemoryTests(unittest.TestCase):
   caps={'checkpoints':True,'fit':True,'fit_target':True,'cpu_moe':True}
   self.assertEqual(gpu_layers({},'all'),'auto')  # --fit cannot move layers that are pinned
   a=arguments({'fit_target':2048},8192,caps);self.assertEqual(a[-4:],['--fit','on','--fit-target','2048'])
-  self.assertNotIn('--fit-target',arguments({},8192,caps))
+  # Default Auto uses 256 MiB margin + 2048 batch/ubatch for high prefill across GPUs.
+  self.assertEqual(arguments({},8192,caps)[-4:],['--fit','on','--fit-target','256'])
+  # Personalizado can keep Auto (--fit) enabled while selectively overriding batch/ubatch/parallel/checkpoints.
+  selective=arguments({'auto':True,'parallel':2,'batch':1024,'ubatch':256,'checkpoints':4,'fit_target':512},8192,caps)
+  self.assertEqual(selective,['--ctx-size','16384','--parallel','2','--batch-size','1024','--ubatch-size','256','--ctx-checkpoints','4','--fit','on','--fit-target','512'])
+  self.assertNotIn('--n-cpu-moe',selective)
  def test_manual_mode_sets_layers_and_moe_experts_by_hand(self):
   from load_settings import gpu_layers
   caps={'checkpoints':True,'fit':True,'fit_target':True,'cpu_moe':True}

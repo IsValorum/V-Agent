@@ -2,7 +2,7 @@
 
 const chatView = $("#chat");
 let followStream = true, programScrollTop = null, programScrollAt = 0, selectingChat = false;
-let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,followBtnShown=null,turnNavTimer=0,onFollowResumed=null;
+let scrollIntent=0,scrollIntentUntil=0,touchScrollY=null,userScrollingUntil=0,programFollowUntil=0,followBtnShown=null,turnNavTimer=0,onFollowResumed=null;
 function markUserScrolling(ms=420){userScrollingUntil=Math.max(userScrollingUntil,performance.now()+ms);}
 function userScrollIntent(direction){scrollIntent=direction;scrollIntentUntil=performance.now()+700;markUserScrolling(420);if(direction<0)setFollow(false);}
 chatView.dataset.follow = "true";
@@ -15,8 +15,10 @@ function nearBottom(chat) { return chat.scrollHeight - chat.scrollTop - chat.cli
 function syncFollowButton(knownDist=null) {
   const btn = $("#followBtn");
   if (!btn) return;
+  const maxScroll = Math.max(0, chatView.scrollHeight - chatView.clientHeight);
   const dist = knownDist === null ? (chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight) : knownDist;
-  const show = messages.length > 0 && (busy ? (!followStream && dist >= 40) : dist > 140);
+  const hasOverflow = maxScroll > 60;
+  const show = messages.length > 0 && hasOverflow && performance.now() >= programFollowUntil && (busy ? (!followStream && dist >= 48) : dist > 160);
   if (followBtnShown !== show) { followBtnShown = show; btn.classList.toggle("show", show); }
 }
 function setFollow(value, knownDist=null) {
@@ -75,6 +77,11 @@ function scheduleScrollUi() {
     scrollUiFrame = 0;
     const dist = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight;
     if (!(chatHasSelection() || selectingChat)) {
+      if (performance.now() < programFollowUntil) {
+        if (dist < 40) programFollowUntil = 0;
+        syncFollowButton(0);
+        return;
+      }
       if (scrollIntent > 0 && performance.now() < scrollIntentUntil && dist < 40) setFollow(true, dist);
       else if (dist > 120) setFollow(false, dist);
     } else {
@@ -139,8 +146,10 @@ window.addEventListener("pointercancel", () => { selectingChat = false; });
 window.addEventListener("blur", () => { selectingChat = false; });
 document.addEventListener("selectionchange", () => { if (chatHasSelection()) setFollow(false); });
 $("#followBtn").onclick = () => {
-  setFollow(true);
-  const target = chatView.scrollHeight - chatView.clientHeight;
+  programFollowUntil = performance.now() + 900;
+  setFollow(true, 0);
+  syncFollowButton(0);
+  const target = Math.max(0, chatView.scrollHeight - chatView.clientHeight);
   if (typeof window !== 'undefined' && window.VALSmoothScroll?.scrollTo && target - chatView.scrollTop > 40) {
     window.VALSmoothScroll.scrollTo(chatView, target);
   } else {
@@ -153,7 +162,7 @@ $("#followBtn").onclick = () => {
   move(); if (window.ResizeObserver) new ResizeObserver(move).observe(box); else addEventListener("resize", move); })();
 function renderWelcome() {
   // No greeting or logo in the chat (owner's choice); the composer placeholder carries the hint.
-  $("#chat").replaceChildren();syncWelcomeHint();
+  $("#chat").replaceChildren();syncWelcomeHint();syncFollowButton(0);
 }
 function syncWelcomeHint(){
   const input=$('#input');if(!input)return;

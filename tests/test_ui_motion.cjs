@@ -200,10 +200,10 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
   listeners.pointerdown.forEach(fn => fn({ target: scroller }));
   assert.equal(ctx2.window.VALSmoothScroll.isScrolling(scroller), false, 'pointerdown cancels active glide immediately');
 
-  // 5. Generation state syncs to body so Liquid Glass pauses heavy blur on floating windows/menus while generating.
+  // 5. Generation state syncs to body without breaking Liquid Glass transparency when dragging or generating.
   const composerSrc = fs.readFileSync(path.join(__dirname, '../agent/ui/app/chat/composer.js'), 'utf8');
   const presetsSrc = fs.readFileSync(path.join(__dirname, '../agent/ui/styles/panels/14-style-presets.css'), 'utf8');
   assert.match(composerSrc, /document\.body\.dataset\.generating\s*=\s*String\(Boolean\(value\)\)/, 'setBusy mirrors generating state onto document.body');
-  assert.match(presetsSrc, /:root\[data-ui-style=liquid\] body\[data-generating="true"\] :is\(\.fw,#drawer,#composerControls/, 'Liquid Glass pauses full-window live blur while generating');
+  assert.doesNotMatch(presetsSrc, /:root\[data-ui-style=liquid\][\s\S]*:is\(\.fw-dragging,\.fw-resizing\)/, 'Liquid Glass keeps transparency while dragging or resizing windows');
 }
 console.log('Menu entry/exit, interrupted closing, reduced motion, settings drawer fade and display-Hz smooth scroll passed.');

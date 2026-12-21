@@ -27,15 +27,34 @@ function applyEngineProfileMode(mode){
     engineCurrent={};
   }else if(mode==='custom'){
     engineProfileMode='custom';
-    const detected=selectedModelLayerInfo().layers;
-    const nextLayers=activeEngine==='llama'&&loadCurrent.gpu_layers<0?(detected||999):loadCurrent.gpu_layers;
-    loadCurrent={...loadCurrent,auto:false,gpu_layers:nextLayers};
+    // Keep Auto (--fit) enabled by default in Personalizado so the user can edit individual options
+    // while letting --fit manage GPU layers unless they explicitly switch to "Por capas".
+    loadCurrent={...LOAD_DEFAULTS,...loadCurrent};
   }else{
     const prof=activeEngineProfiles().find(p=>p.id===mode);
     if(!prof)return;
     engineProfileMode=prof.id;
-    loadCurrent={...LOAD_DEFAULTS,...(prof.load||{}),auto:false};
+    loadCurrent={...LOAD_DEFAULTS,...(prof.load||{})};
     engineCurrent=structuredClone(prof.engine||{});
+  }
+  if(prevModel){
+    modelPreferences[prevModel]={...modelPreferences[prevModel],load:structuredClone(loadCurrent),engine:structuredClone(engineCurrent),engine_profile:engineProfileMode};
+  }
+  queueModelPreferences();
+  typeof markModelReloadNeeded==='function'&&markModelReloadNeeded();
+  syncLoadSettings();
+  if(window.VALWindows?.isOpen('engineOptions'))window.VALWindows.arrange();
+}
+function setGpuLayersAuto(isAuto){
+  const prevModel=document.getElementById('model')?.value;
+  if(isAuto){
+    // Turning Auto (--fit) on does not kick the user out of Personalizado or a saved profile.
+    loadCurrent={...loadCurrent,auto:true};
+  }else{
+    if(isEngineAutoMode())engineProfileMode='custom';
+    const detected=selectedModelLayerInfo().layers;
+    const nextLayers=activeEngine==='llama'&&loadCurrent.gpu_layers<0?(detected||999):loadCurrent.gpu_layers;
+    loadCurrent={...loadCurrent,auto:false,gpu_layers:nextLayers};
   }
   if(prevModel){
     modelPreferences[prevModel]={...modelPreferences[prevModel],load:structuredClone(loadCurrent),engine:structuredClone(engineCurrent),engine_profile:engineProfileMode};
@@ -113,7 +132,7 @@ function setupLoadSettings(){
       +'</div>'
       +'<p id="gpuLayersMemoryWarn" class="mini gpu-layers-mem-warn" role="status" hidden></p>'
       +'<p id="gpuLayersAutoHint" class="mini gpu-layers-hint"></p>'
-      +makeRow(['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 1024 MiB.'])
+      +makeRow(['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 256 MiB.'])
       +'<div id="gpuLayersSliderBox" class="gpu-layers-slider-box" hidden>'
         +'<div class="gpu-layers-readout-row" data-load-field="gpu_layers"><label for="load_gpu_layers_range" id="gpuLayersReadout" class="gpu-layers-readout"></label><input id="load_gpu_layers" class="gpu-layers-num" inputmode="numeric" autocomplete="off" placeholder="Auto" aria-label="Capas en GPU" title="Cuántas capas van a la VRAM (-ngl). Escribe un número o Todas; Auto usa el ajuste del motor."></div>'
         +'<input id="load_gpu_layers_range" type="range" min="0" max="99" step="1" value="99" aria-label="Capas en GPU">'
@@ -138,7 +157,7 @@ function setupLoadSettings(){
   const contextBlock=document.getElementById('contextBlock'),contextWarn=document.getElementById('contextMemoryWarning');
   if(contextBlock){if(contextWarn)contextWarn.before(memory);else contextBlock.append(memory);}else pane.prepend(memory);
   pane.prepend(group);
-  for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{applyEngineProfileMode(button.dataset.loadAuto==='true'?'auto':'custom');};
+  for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{setGpuLayersAuto(button.dataset.loadAuto==='true');};
   const gpuRange=document.getElementById('load_gpu_layers_range');
   if(gpuRange){
     const applyRange=(commit)=>{
@@ -280,13 +299,12 @@ function syncLoadSettings(estimate=true){
       engineProfileMode=savedProfile;
     }else if(currentModel!==engineProfileModel){
       const hasEngineCustom=Object.values(savedEngine).some(v=>v!==null&&v!==undefined);
-      const hasLoadCustom=['llama','strata'].includes(activeEngine)&&!loadCurrent.auto;
+      const hasLoadCustom=['llama','strata'].includes(activeEngine)&&(!loadCurrent.auto||loadCurrent.fit_target>0||loadCurrent.checkpoints>=0||(loadCurrent.parallel>0&&loadCurrent.parallel!==1)||loadCurrent.batch>0||loadCurrent.ubatch>0);
       engineProfileMode=(hasEngineCustom||hasLoadCustom)?'custom':'auto';
     }
     engineProfileModel=currentModel;
   }
   if(isEngineAutoMode()){loadCurrent={...LOAD_DEFAULTS,auto:true};}
-  else if(['llama','strata'].includes(activeEngine)){loadCurrent={...loadCurrent,auto:false};}
   const savedDraft=modelPreferences[currentModel]?.draft;
   const hasIntegratedMtp=modelHasIntegratedMtp(currentModel);
   const detectedMtp=activeEngine==='llama'?(modelDrafts[currentModel]?.detected_path||''):'';
@@ -386,10 +404,14 @@ function syncLoadSettings(estimate=true){
   if(batchTitle)batchTitle.textContent=uiText(activeEngine==='strata'?'Carga del motor':'Contexto y lotes');
   for(const key of ['parallel','batch','ubatch','checkpoints']){
     const input=document.getElementById('load_'+key);
-    const hideInAuto=isLlama&&loadCurrent.auto&&key!=='checkpoints';
+    const hideInAuto=isLlama&&isEngineAutoMode()&&key!=='checkpoints';
     input.closest('.setting-row').hidden=isRust||hideInAuto||(activeEngine==='strata'&&key!=='checkpoints');
-    if(document.activeElement!==input)input.value=loadCurrent.auto&&key!=='checkpoints'?uiText('Auto'):loadCurrent[key]===0&&key!=='checkpoints'?uiText('Auto'):key==='checkpoints'?shownCheckpoints(loadCurrent):loadCurrent[key];
-    input.disabled=isEngineAutoMode()||loadCurrent.auto||busy||engineBusy||(key==='checkpoints'&&isLlama&&loadCapabilities?.checkpoints===false);
+    if(document.activeElement!==input){
+      if(isEngineAutoMode()&&key!=='checkpoints')input.value=uiText('Auto');
+      else if(key==='checkpoints')input.value=loadCurrent.checkpoints<0?(isEngineAutoMode()?shownCheckpoints(loadCurrent):uiText('Auto')):loadCurrent.checkpoints;
+      else input.value=loadCurrent[key]===0?uiText('Auto'):loadCurrent[key];
+    }
+    input.disabled=isEngineAutoMode()||busy||engineBusy||(key==='checkpoints'&&isLlama&&loadCapabilities?.checkpoints===false);
   }
   // llama.cpp: the VRAM margin belongs to automatic (--fit); layers and MoE experts to Por capas.
   for(const key of LOAD_LLAMA_FIELDS){
@@ -403,10 +425,11 @@ function syncLoadSettings(estimate=true){
       else input.value=value?value:uiText('Auto');
     }
     input.placeholder=key==='gpu_layers'&&layers?String(layers):key==='cpu_moe'&&layers?uiText('Auto')+' · 0–'+layers:uiText('Auto');
-    input.disabled=isEngineAutoMode()||loadCurrent.auto||(key==='gpu_layers'&&isCpuBuild)||busy||engineBusy;
+    const lockedByLayerMode=key==='fit_target'?!loadCurrent.auto:loadCurrent.auto;
+    input.disabled=isEngineAutoMode()||lockedByLayerMode||(key==='gpu_layers'&&isCpuBuild)||busy||engineBusy;
   }
   for(const button of group.querySelectorAll('[data-load-auto]')){
-    button.setAttribute('aria-pressed',String(button.dataset.loadAuto==='true'?isEngineAutoMode():!isEngineAutoMode()));
+    button.setAttribute('aria-pressed',String(button.dataset.loadAuto==='true'?loadCurrent.auto:!loadCurrent.auto));
     button.disabled=busy||engineBusy;
   }
   window.VALSegmented?.scan?.();
@@ -583,7 +606,7 @@ function setupEngineOptions(){
     };
     bar.querySelector('#engineProfileSaveAs').onclick=async()=>{
       if(busy||engineBusy||isEngineAutoMode())return;
-      const engine=activeEngine,load={...loadCurrent,auto:false},options=cleanEngineValues(engineCurrent);
+      const engine=activeEngine,load={...loadCurrent},options=cleanEngineValues(engineCurrent);
       const name=await valConfirm({title:'Añadir nuevo perfil',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
       if(!name||engine!==activeEngine)return;
       try{
@@ -599,7 +622,7 @@ function setupEngineOptions(){
       const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
       const engine=activeEngine;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,id:prof.id,name:prof.name,load:{...loadCurrent,auto:false},engine_options:cleanEngineValues(engineCurrent)})});
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,id:prof.id,name:prof.name,load:{...loadCurrent},engine_options:cleanEngineValues(engineCurrent)})});
         engineProfilesByKind[engine]=res.profiles||[];
         if(engine!==activeEngine)return;
         renderEngineProfileBar();

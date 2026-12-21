@@ -279,7 +279,7 @@ def llama_arguments(path, options, help_text):
     options = options or {}
     help_text = help_text or ''
     args = []
-    if not options.get('override_tensor') and ('-ot,' in help_text or '--override-tensor' in help_text):
+    if not options.get('override_tensor') and '--ple-placement' not in help_text and ('-ot,' in help_text or '--override-tensor' in help_text):
         args += ['-ot', TABLE_TENSOR + '=CPU']
     if not options.get('load_mode') and not options.get('no_mmap') and '--load-mode' in help_text:
         args += ['--load-mode', 'mmap']

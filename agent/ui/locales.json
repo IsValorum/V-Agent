@@ -47143,5 +47143,20 @@
     "tr": "↓ Çıktıyı takip et",
     "vi": "↓ Theo dõi đầu ra",
     "zh": "↓ 跟随输出"
+  },
+  "Burbujas de conversación": {
+    "en": "Conversation bubbles",
+    "pt": "Bolhas de conversa",
+    "fr": "Bulles de conversation",
+    "de": "Gesprächsblasen",
+    "ja": "会話バブル",
+    "zh": "对话气泡",
+    "ko": "대화 말풍선",
+    "hi": "वार्तालाप बबल",
+    "id": "Gelembung percakapan",
+    "vi": "Bong bóng hội thoại",
+    "th": "กรอบข้อความสนทนา",
+    "tr": "Sohbet baloncukları",
+    "ar": "فقاعات المحادثة"
   }
 }

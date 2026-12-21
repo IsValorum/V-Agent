@@ -76,13 +76,11 @@ def _check_name(name):
 
 def _clean_load(load):
     if not load:
-        return {'auto': False}
+        return {'auto': True}
     if not isinstance(load, dict):
         raise ValueError('Ajustes de carga no válidos.')
     from load_settings import validate
-    cleaned = validate({**load, 'auto': False})
-    cleaned['auto'] = False
-    return cleaned
+    return validate(load)
 
 
 def _clean_engine_opts(engine_opts):

@@ -442,7 +442,7 @@ for(const key of [...THEME_COLORS,...Object.keys(THEME_RANGES)]) {
   $('#t_'+key).oninput=()=>{const el=$('#t_'+key);if(key==='uiScale'){setUiScale(Number(el.value));return;}const val=THEME_COLORS.includes(key)?el.value:Number(el.value);TH[TH.mode][key]=val;if(SHARED_LAYOUT_FIELDS.has(key))TH[TH.mode==='night'?'day':'night'][key]=val;applyTheme();const o=$('#o_'+key);if(o)o.textContent=el.value+themeUnit(key);};
 }
 for(const key of Object.keys(THEME_ENUMS))$('#t_'+key).onchange=()=>{TH[TH.mode][key]=$('#t_'+key).value;applyTheme();syncThemeControls();};
-$('#t_solidResponses').onchange=()=>{localStorage.setItem('valSolidResponses',$('#t_solidResponses').checked?'1':'0');applyTheme();};
+$('#t_solidResponses').onchange=()=>{localStorage.setItem('valSolidResponses',$('#t_solidResponses').checked?'0':'1');applyTheme();};
 $('#workspaceName').oninput=()=>{TH.name=$('#workspaceName').value.trim().slice(0,32)||'V-Agent';applyTheme();};
 function setMode(mode){TH.mode=mode;applyTheme();syncThemeControls();}
 $('#themeBtn').onclick=()=>setMode(TH.mode==='night'?'day':'night');

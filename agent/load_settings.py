@@ -15,6 +15,13 @@ DEFAULT={'auto':True,'parallel':1,'batch':0,'ubatch':0,'checkpoints':-1,'gpu_lay
 # - Strata uses its own built-in default (probed from `strata-poly --help`, 6 in v0.2.20-poly.12), and V-Agent
 #   omits `--prompt-cache` so the engine applies its real automatic value instead of forcing 1.
 AUTO_CHECKPOINTS={'llama':8}
+# Universal high-prefill defaults for llama.cpp --fit mode (works on Nvidia, AMD, Intel):
+# - 256 MiB free VRAM margin (instead of llama.cpp's 1024 MiB default) keeps more layers on GPU.
+# - 2048 batch/ubatch boosts MoE & dense prefill throughput (~+65% measured) while --fit accounts for the buffer.
+# Users can override any of these individually in Personalizado while keeping Auto (--fit) enabled.
+AUTO_FIT_TARGET_MIB=256
+AUTO_BATCH_MAX=2048
+AUTO_UBATCH_MAX=2048
 LIMITS={'parallel':(0,32),'batch':(0,65536),'ubatch':(0,8192),'checkpoints':(-1,64),'gpu_layers':(-1,999),'cpu_moe':(0,999),'fit_target':(0,65536)}
 def validate(value,previous=None):
     """The saved shape only: whole numbers and a yes/no.  Whether the engine takes a value (or a batch smaller than
@@ -47,15 +54,18 @@ def effective(value,caps=None,kind='llama'):
     v=validate(value or {});caps=caps or {}
     engine_default=caps.get('checkpoints_default',6 if kind=='strata' else 32)
     if v['auto']:
-        # Automatic places layers and sizes batches; an explicit checkpoint count (>= 0) is kept, while -1 uses
-        # the automatic count (llama: 8 for hybrid reuse, strata: the engine's own --prompt-cache default).
+        # Automatic (--fit on) places layers automatically while honoring any explicit batch/ubatch/parallel/
+        # checkpoints/fit_target the user customized. -1 checkpoints uses the automatic count.
         chosen=v['checkpoints'] if v['checkpoints']>=0 else AUTO_CHECKPOINTS.get(kind,engine_default)
-        v={**DEFAULT,'fit_target':v['fit_target'],'checkpoints':chosen}
+        fit_margin=v['fit_target'] or (AUTO_FIT_TARGET_MIB if kind=='llama' and caps.get('fit_target') else 0)
+        v={**v,'gpu_layers':-1,'cpu_moe':0,'checkpoints':chosen,'fit_target':fit_margin}
     elif v['checkpoints']<0:
         v={**v,'checkpoints':engine_default}
     v['parallel']=v['parallel'] or 1
-    v['batch']=v['batch'] or caps.get('batch',2048)
-    v['ubatch']=min(v['ubatch'] or caps.get('ubatch',512),v['batch'])
+    default_batch=AUTO_BATCH_MAX if (v['auto'] and kind=='llama' and caps.get('fit')) else caps.get('batch',2048)
+    default_ubatch=AUTO_UBATCH_MAX if (v['auto'] and kind=='llama' and caps.get('fit')) else caps.get('ubatch',512)
+    v['batch']=v['batch'] or default_batch
+    v['ubatch']=min(v['ubatch'] or default_ubatch,v['batch'])
     return v
 def gpu_layers(value,engine_layers):
     """The -ngl value llama.cpp gets: 'auto' in automatic mode so --fit can move layers."""
@@ -65,15 +75,23 @@ def gpu_layers(value,engine_layers):
 def arguments(value,context,caps):
     saved=validate(value or {});v=effective(saved,caps)
     args=['--ctx-size',str(context*v['parallel']),'--parallel',str(v['parallel'])]
-    if not saved['auto']:
+    if saved['auto'] and caps.get('fit'):
+        batch_val=saved['batch'] if saved['batch'] else min(AUTO_BATCH_MAX,context)
+        ubatch_val=saved['ubatch'] if saved['ubatch'] else min(AUTO_UBATCH_MAX,batch_val)
+        if batch_val:args+=['--batch-size',str(batch_val)]
+        if ubatch_val:args+=['--ubatch-size',str(ubatch_val)]
+    else:
         if saved['batch']:args+=['--batch-size',str(saved['batch'])]
         if saved['ubatch']:args+=['--ubatch-size',str(saved['ubatch'])]
-        if saved['cpu_moe']:args+=['--n-cpu-moe',str(saved['cpu_moe'])]
+        if not saved['auto'] and saved['cpu_moe']:
+            args+=['--n-cpu-moe',str(saved['cpu_moe'])]
     # Explicit count (>= 0) is always passed (an old build rejects it itself); Auto (-1) in automatic mode sets
     # llama's hybrid-safe count when supported, and in custom mode omits the flag so the engine uses its own default.
     if saved['checkpoints']>=0 or (saved['auto'] and caps.get('checkpoints')):
         args+=['--ctx-checkpoints',str(v['checkpoints'])]
     if caps.get('fit'):
         args+=['--fit','on' if saved['auto'] else 'off']
-        if saved['auto'] and saved['fit_target'] and caps.get('fit_target'):args+=['--fit-target',str(saved['fit_target'])]
+        if saved['auto'] and caps.get('fit_target'):
+            fit_margin=saved['fit_target'] if saved['fit_target'] else AUTO_FIT_TARGET_MIB
+            if fit_margin:args+=['--fit-target',str(fit_margin)]
     return args
