@@ -59,6 +59,20 @@ class EngineProfilesTests(unittest.TestCase):
             self.assertEqual(remaining, [])
             self.assertEqual(len(engine_profiles.list_profiles('llama', path=store)), 1)
 
+    def test_a_profile_stores_only_what_the_user_changed(self):
+        """A profile that sets the batch size must not pin layers, slots or checkpoints."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / 'engine-profiles.json'
+            saved, _ = engine_profiles.save_profile('llama', 'Solo lote', load={'batch': 512}, path=store)
+            self.assertEqual(saved['load'], {'auto': True, 'batch': 512})
+            saved, _ = engine_profiles.save_profile('llama', 'Todo auto', load={'auto': True}, path=store)
+            self.assertEqual(saved['load'], {'auto': True})
+            # Values still pass the same validation as everywhere else.
+            with self.assertRaises(ValueError):
+                engine_profiles.save_profile('llama', 'Malo', load={'batch': 'muchos'}, path=store)
+            with self.assertRaises(ValueError):
+                engine_profiles.save_profile('llama', 'Malo2', load={'unknown': 1}, path=store)
+
     def test_model_preferences_stores_engine_profile_and_clears_removed_engine_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefs = model_preferences.ModelPreferences(Path(tmp) / 'model-preferences.json')

@@ -1781,6 +1781,8 @@ def call(name, args, *, full_access=False, policy=None):
         payload = dict(restored)
         target_name = _restored_target_name(payload)
         payload["target_path"] = target_name
+        payload["where"] = ("The saved draft lives in the internal drafts/ store; this readable copy "
+                            "is under recuperados/ so you can edit it without touching drafts/.")
         try:
             restored_file = policy.path(payload["path"], full_access)
             with open(restored_file, "r", encoding="utf-8-sig", errors="replace") as f:
@@ -1841,6 +1843,15 @@ def call(name, args, *, full_access=False, policy=None):
             if not result.get('checked'):result['project_checks']=diagnostics.inspect(path,root_limit=None if full_access else policy.root)
             if 'errores' in result:result['errors']=result.pop('errores')
             if 'avisos' in result:result['warnings']=result.pop('avisos')
+            info = result.get('info') or {}
+            if isinstance(info, dict) and info.get('runtime_checked') is False:
+                # "runtime_checked" only means "JavaScript was executed in a browser", not
+                # "nothing was checked": the model read it as a failed check. Say what ran.
+                info['checked_by'] = info.get('checker') or info.get('language') or 'static analysis'
+                info['runtime_note'] = (
+                    'runtime_checked is false because no JavaScript ran; the checks above did run'
+                    if str(info.get('language')) == 'html' else
+                    'runtime_checked is false because the code was analysed, not executed; the checks above did run')
             if result.get('errors'):
                 own_lines = [int(m.group(1)) for e in result['errors'][:4]
                              if 'linked script "' not in str(e)

@@ -429,28 +429,62 @@ def deferred_bridges():
         {'type': 'function', 'function': {
             'name': 'tools__search',
             'description': ('Discover available tools. Pass a few words about what you want to do to get matching '
-                            'tools with their parameters. Then run the one you pick with tools__call.'),
+                            'tools with their parameters, or leave query empty (or set group) to list the whole '
+                            'catalog compactly. The result lists every required parameter, including path for file '
+                            'tools. Then run the one you pick with tools__call, filling all of them.'),
             'parameters': {'type': 'object', 'properties': {
                 'query': {'type': 'string'},
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, 'required': ['query']}}},
+                'group': {'type': 'string', 'description': 'pc, search, web, hf, admin, computer, memory, skills or agent'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50}}, 'required': []}}},
         {'type': 'function', 'function': {
             'name': 'tools__call',
             'description': ('Run a tool found with tools__search. Set "name" to the exact tool name returned and '
-                            '"arguments" to the JSON object its parameters describe. Access rules and approvals '
-                            'apply to the real tool.'),
+                            '"arguments" to the JSON object its parameters describe, with every required field '
+                            '(for example path). Access rules and approvals apply to the real tool.'),
             'parameters': {'type': 'object', 'properties': {
                 'name': {'type': 'string'},
                 'arguments': {'type': 'object'}}, 'required': ['name', 'arguments']}}},
     ]
 
 
-def deferred_search(query, limit=8):
-    """Rank the deferred tools by the words of the query (name matches weigh more than the description)."""
+def _compact_parameters(schema):
+    """Names and required flags only: a catalog entry must not cost a full schema."""
+    schema = schema if isinstance(schema, dict) else {}
+    props = schema.get('properties') if isinstance(schema.get('properties'), dict) else {}
+    required = set(schema.get('required') or [])
+    fields = []
+    for name in props:
+        fields.append(name + ('*' if name in required else ''))
+    return {'parameters': ', '.join(fields), 'required': sorted(required)}
+
+
+def deferred_search(query, limit=8, group=None):
+    """Rank the deferred tools by the words of the query (name matches weigh more than the description).
+
+    With no query, or with ``group``, return the compact catalog instead: one line per tool with its
+    required parameters (``*``), so mapping every tool costs one call and not one per category.
+    """
     try:
-        limit = min(max(int(limit), 1), 20)
+        limit = min(max(int(limit), 1), 50)
     except (TypeError, ValueError):
         limit = 8
+    group = str(group or '').strip().lower()
     terms = [part for part in re.findall(r'\w+', str(query or '').lower(), re.UNICODE) if len(part) >= 2]
+    if not terms or group:
+        groups = {}
+        for name, function in sorted(DIFERIDAS.items()):
+            family = name.split('__')[0]
+            if group and family != group:
+                continue
+            entry = {'name': name, 'description': str(function.get('description') or '')[:120]}
+            entry.update(_compact_parameters(function.get('parameters')))
+            groups.setdefault(family, []).append(entry)
+        listed = {family: rows[:limit] for family, rows in groups.items()}
+        result = {'catalog': listed, 'total': sum(len(rows) for rows in listed.values()),
+                  'legend': 'name: description | parameters = every field, * means required'}
+        if not listed:
+            result['hint'] = ('No tool in that group. Omit group to list every group.')
+        return result
     scored = []
     for name, function in DIFERIDAS.items():
         description = str(function.get('description') or '')
@@ -1394,7 +1428,16 @@ def tool_rule(tools, full_access=False):
              if t["function"]["name"] != "agent__ask_user"}
     if not names:
         return ""
-    rule = _tool_rule(names, full_access)
+    deferred = {"search", "call"} <= names
+    # The bridges are not work tools: judge the file rules by what they can discover.
+    work = names - {"search", "call"}
+    if deferred:
+        # Discovery comes first; the file and web rules follow only when there is work to describe.
+        rule = _deferred_rule()
+        if work:
+            rule = (rule + " " + _tool_rule(work, full_access)).strip()
+    else:
+        rule = _tool_rule(names, full_access)
     choice = _web_choice_rule(names)
     return " ".join(part for part in (rule, choice, PROGRESS_RULE) if part)
 
@@ -1406,13 +1449,20 @@ PROGRESS_RULE = ("While working with tools, write one short sentence before each
                  "Keep these updates brief and do not repeat them in the final answer.")
 
 
+def _deferred_rule():
+    """How to use the on-demand catalog, including the required-argument contract."""
+    return (
+        "Additional tools are available on demand: call tools__search with the task keywords (or leave query "
+        "empty / set group to list the catalog), read the parameters it returns, then call tools__call with "
+        "name set to that exact tool name and arguments set to an object holding every required parameter "
+        "(for example path for file tools). Never call a tool with an empty or partial arguments object: if "
+        "a required parameter is missing, the call fails, so send all of them.")
+
+
 def _tool_rule(names, full_access):
     if names <= {"web_search", "web_visit"}:
         return ("Use the web tools listed above when an answer needs current or outside information. "
                 "Search and read the sources instead of guessing. Otherwise answer directly.")
-    if {"search", "call"} <= names and not (names - {"search", "call", "save", "search_sessions", "read_session", "skill", "list", "view"}):
-        return ("Additional tools are available on demand. Call tools__search with keywords to discover matching tools "
-                "and their parameters, then tools__call with the exact tool name. Use tools instead of describing what you would do.")
     fs_names = {"fs_list", "fs_read", "doc_read", "fs_write", "fs_edit", "fs_copy", "fs_search", "fs_manage"}
     if not (names & fs_names):
         return ("When the user's request needs a tool listed above, call it instead of describing what you would do.")
@@ -2470,7 +2520,11 @@ def _run_chat_stream(body, control=None, runtime=None):
     if not DIFERIDAS:
         # Removing ask_user from the deferred store may leave bridges with nothing to discover.
         tools = [t for t in tools if t.get('function', {}).get('name') not in ('tools__search', 'tools__call')]
-    rule = tool_rule(tools, ACCESS.snapshot()["mode"] == "full_pc")
+    # In "on demand" the request only carries the two bridges, but the path/file rule must
+    # describe the tools the model can actually discover; otherwise it loses the working-folder
+    # guidance that used to live in each fs_* schema.
+    rule_tools = tools + [{'function': fn} for fn in DIFERIDAS.values()] if DIFERIDAS else tools
+    rule = tool_rule(rule_tools, ACCESS.snapshot()["mode"] == "full_pc")
     if rule:
         if messages and messages[0].get('role') == 'system':
             messages[0] = {**messages[0], 'content': rule + '\n\n' + messages[0].get('content', '')}
@@ -3191,7 +3245,8 @@ def _run_chat_stream(body, control=None, runtime=None):
                     approval_mode = 'ask'
                 full_pc_access = ACCESS.snapshot()['mode'] == 'full_pc'
                 if name == 'tools__search' and name in allowed:
-                    text = json.dumps(deferred_search(args.get('query'), args.get('limit') or 8), ensure_ascii=False)
+                    text = json.dumps(deferred_search(args.get('query'), args.get('limit') or 8,
+                                                      args.get('group')), ensure_ascii=False)
                     ok = True; status = 'completed'; executed = True; bridge_answered = True
                 elif name == 'tools__call' and name in allowed:
                     inner = str(args.get('name') or '').strip()
@@ -3210,6 +3265,17 @@ def _run_chat_stream(body, control=None, runtime=None):
                         status = 'blocked'; bridge_answered = True
                     else:
                         name = inner; args = inner_args
+                        # The bridges bypassed the normal per-tool check, so a missing path
+                        # reached the server and came back as an opaque failure. Validate the
+                        # real schema here and name the field the model has to send.
+                        deferred_schema = (DIFERIDAS.get(name) or {}).get('parameters') or {}
+                        try:
+                            validate_tool_arguments(deferred_schema, args,
+                                                    strict=name.startswith(("pc__", "hf__", "search__", "web__")))
+                        except ValueError as error:
+                            text = ('error: %s Call tools__search for %s and send every required argument, '
+                                    'then retry tools__call.' % (error, name))
+                            status = 'blocked'; bridge_answered = True
                 if bridge_answered:
                     pass
                 elif denegada:
@@ -3416,7 +3482,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                     limite = pc_cap
             limit_note = nota_presupuesto(rnd, rounds) if i == len(ordered) - 1 else ""
             if len(text) > limite - len(limit_note):
-                if "pc__fs_read" in allowed:
+                if "pc__fs_read" in allowed or "pc__fs_read" in DIFERIDAS:
                     # Como hace Goose (`large_response_handler`): la salida larga no se tira, se vuelca
                     # a un fichero de la carpeta de trabajo y se le dice la ruta. El modelo puede leerla
                     # por partes con fs_read en vez de quedarse con la cabecera truncada.
@@ -3425,8 +3491,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                         limit_note += ("\n[Full output saved at %s: read it with fs_read "
                                        "(whole, or line/end_line) instead of calling the tool again.]" % destino)
                 else:
-                    limit_note += ("\n[Output truncated (%d total characters); file reading "
-                                   "(pc__fs_read) is disabled for this conversation.]" % len(text))
+                    limit_note += ("\n[Output truncated (%d total characters); only this prefix reached you, "
+                                   "the rest was not saved. Ask for a narrower range or use the tool's own "
+                                   "offset/limit parameters.]" % len(text))
             result_limit = max(0, limite - len(limit_note))
             if source_truncated and "outputs/" not in limit_note and name not in ("pc__fs_read", "pc__doc_read"):
                 # El propio servidor MCP recorto la salida (por ejemplo web_visit por paginas): lo que

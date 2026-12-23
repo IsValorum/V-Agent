@@ -25,7 +25,7 @@ class ToolSearchTests(unittest.TestCase):
     def test_bridges_carry_their_own_schemas(self):
         bridges = agent.deferred_bridges()
         self.assertEqual([item['function']['name'] for item in bridges], ['tools__search', 'tools__call'])
-        self.assertEqual(set(bridges[0]['function']['parameters']['required']), {'query'})
+        self.assertEqual(set(bridges[0]['function']['parameters'].get('required') or []), set())
         self.assertEqual(set(bridges[1]['function']['parameters']['required']), {'name', 'arguments'})
 
     def test_search_ranks_names_over_descriptions_and_caps(self):

@@ -860,7 +860,10 @@ class CrossModelAndProfileTests(unittest.TestCase):
                     'messages': [{'role': 'user', 'content': 'Run cmd'}],
                 }))
             shell_res = next(e for e in events_no if e.get('type') == 'tool_result')
-            self.assertIn('pc__fs_read) is disabled', shell_res['model_result'])
+            # fs_read is off here, so the note must not claim it exists and must not tell the
+            # model that reading files is disabled when the tool is simply not offered.
+            self.assertNotIn('pc__fs_read) is disabled', shell_res['model_result'])
+            self.assertIn('only this prefix reached you', shell_res['model_result'])
             self.assertNotIn('Full output saved at outputs/', shell_res['model_result'])
 
 

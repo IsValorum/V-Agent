@@ -4019,7 +4019,7 @@ dependencies = [
 
 [[package]]
 name = "val-agent"
-version = "1.3.30"
+version = "1.3.31"
 dependencies = [
  "adblock",
  "serde",

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T02:54:37Z",
+  "generated_at": "2026-12-23T19:21:33Z",
   "generator": "scripts/update_browser_shields.py",
   "engine": "brave/adblock-rust (crate `adblock`)",
   "sources": [
@@ -7,21 +7,21 @@
       "name": "EasyList",
       "url": "https://easylist.to/easylist/easylist.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 2212504,
-      "sha256": "790a44bb61ba80efc77257316e4a432f62f87fabb02c8ad28ba2f38439d91ab3",
+      "bytes": 2217796,
+      "sha256": "06c4875c90ec6a3f49a5257358f2085664816937bb7cacdb979b1ca14500341e",
       "title": "EasyList",
-      "version": "202612230250",
-      "last_modified": "23 Dec 2026 02:50 UTC"
+      "version": "202612231909",
+      "last_modified": "23 Dec 2026 19:09 UTC"
     },
     {
       "name": "EasyPrivacy",
       "url": "https://easylist.to/easylist/easyprivacy.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 1533790,
-      "sha256": "e30207167c12d1ae413e1e2d5940cd8896c91f376b1684babd14b914fb56592d",
+      "bytes": 1533977,
+      "sha256": "54087e017187365526a8bb222b24d3f767687620f0128e1e95c94ee4a1ccd64a",
       "title": "EasyPrivacy",
-      "version": "202612230242",
-      "last_modified": "23 Dec 2026 02:42 UTC"
+      "version": "202612231909",
+      "last_modified": "23 Dec 2026 19:09 UTC"
     },
     {
       "name": "uBlock filters (Brave mirror)",
@@ -97,8 +97,8 @@
       "name": "Brave Cookie Notice Block Exceptions",
       "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-notice-blocker-exceptions.txt",
       "license": "MPL-2.0",
-      "bytes": 1426,
-      "sha256": "cb6b835910a7cfe5d6ecac91e710a4d427bcac83d373272faa029cc592e6e693",
+      "bytes": 1119,
+      "sha256": "041dbecc4a11ccb326b5bf886401acda3df39529d60650b1253a147212565b1a",
       "title": "Brave cookie notice blocker exceptions",
       "version": "",
       "last_modified": ""
@@ -114,8 +114,8 @@
       "last_modified": ""
     }
   ],
-  "bytes": 5235202,
-  "sha256": "5f2e6fb06d85890bceabad1f3ffde1707626c6963653535963432faaa9141411",
+  "bytes": 5240374,
+  "sha256": "42c6ef2aab1eb923dbf1c715e16e062d2d167e9e2b270f85259b8688d09cbbdf",
   "query_rules": {
     "bytes": 19411,
     "groups": 55

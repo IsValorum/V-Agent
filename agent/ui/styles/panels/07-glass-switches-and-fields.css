@@ -71,6 +71,11 @@ body input[type=checkbox]:not(#browserAgentUse):focus-visible{outline:2px solid 
   background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:none;
   transition:transform min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),width min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),height min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),opacity .16s ease;}
 .seg-pill.seg-instant{transition:none;}
+/* While dragging the selection the pill follows the pointer with no easing, and the whole bar
+   shows it is being dragged rather than clicked. */
+[data-segmented].seg-dragging .seg-pill{transition:none;}
+[data-segmented].seg-dragging{cursor:grabbing;}
+[data-segmented].seg-dragging>button{cursor:grabbing;}
 @media(prefers-reduced-motion:reduce){.seg-pill{transition:none;}}
 
 /* ===================== Fields ===================== */

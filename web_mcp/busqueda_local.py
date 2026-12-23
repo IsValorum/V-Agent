@@ -436,7 +436,10 @@ def relevant_sections(text, find_in_page):
         if (phrase and phrase in normalized) or terms & keywords(paragraph):
             selected.update(range(max(0, i - 1), min(len(paragraphs), i + 2)))
     if not selected:
-        return '[No matches found for find_in_page.]\n\n' + text
-    # Relevant paragraphs and their neighbors precede the rest, before truncation.
-    return '\n\n'.join([paragraphs[i] for i in sorted(selected)] +
-                       [p for i, p in enumerate(paragraphs) if i not in selected])
+        # A filter that silently returned the whole page spent the whole context budget. Say
+        # it found nothing and keep only the opening, which is where headings and intros live.
+        head = '\n\n'.join(paragraphs[:3]).strip()
+        return '[No matches found for find_in_page. Showing the start of the page.]\n\n' + head
+    # Only the relevant paragraphs and their neighbours: the rest was never asked for and
+    # made find_in_page behave like no filter at all.
+    return '\n\n'.join(paragraphs[i] for i in sorted(selected))

@@ -1,8 +1,9 @@
 """Named per-engine configuration profiles (exact load + advanced engine options).
 
 Stored in DATA_ROOT / 'engine-profiles.json'. Each profile belongs to one local engine
-('strata', 'llama', 'rust', 'maya') and saves exact load and engine option values so users
-can switch, update, rename, and delete presets cleanly across all engines.
+('strata', 'llama', 'rust', 'maya') and saves the values the user actually changed: anything
+left at Auto is omitted, so a profile that only sets --batch-size leaves layers, slots and
+checkpoints on the engine's automatic behaviour.
 """
 import copy
 import json
@@ -75,12 +76,25 @@ def _check_name(name):
 
 
 def _clean_load(load):
+    """Keep only what the user changed.
+
+    ``load_settings.validate`` fills every field with its default, which turned a profile that
+    only set the batch size into one that also pinned layers and checkpoints. The sparse shape is
+    stored and the defaults are applied when the model is loaded.
+    """
     if not load:
         return {'auto': True}
     if not isinstance(load, dict):
         raise ValueError('Ajustes de carga no válidos.')
-    from load_settings import validate
-    return validate(load)
+    from load_settings import DEFAULT, LIMITS, validate
+    validate(load)                       # same types and keys as everywhere else
+    sparse = {key: value for key, value in load.items() if key in DEFAULT}
+    for key in list(sparse):
+        default = DEFAULT[key]
+        if key in LIMITS and sparse[key] == default:
+            del sparse[key]              # a field left at its default is not a choice
+    sparse.setdefault('auto', DEFAULT['auto'])
+    return sparse
 
 
 def _clean_engine_opts(engine_opts):

@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.31
+
+- **Tools on demand, revisited:** every required parameter now keeps its description, so `path` is never a bare `string` and `fs_write`/`fs_edit` are no longer called without it. The bridges validate the real schema before running, so a missing argument names the field instead of failing inside the server. `tools__search` can list the whole catalog in one call (or by group) instead of eight searches, and the on-demand prompt keeps the working-folder and file-creation rules instead of replacing them. The `path` contract is identical with on-demand on and off.
+- **Engine profiles for every engine:** the profile bar is now an Automatic / Custom pill, saved profiles are chips with their own rename and delete menu, and only the values you changed are stored, so a profile that sets the batch size leaves layers, slots and checkpoints on Auto. Applying an engine closes the engine window once it is applied.
+- **Drag the pills:** every segmented control (agent mode, local/APIs, engine profile, GPU layers, section tabs) can be dragged with the pointer, with the pill following it and the choice applied on release.
+- **Answer the agent in your own words:** the question dialog always shows a labelled free-answer field with its own send button; with no options, the cursor goes straight to writing. Esc still means "let the agent decide".
+- **The red "Apply and reload" banner is back for every setting:** editing sampling, reasoning or cache switches of an already loaded model used to save silently. Any change now lights the banner and one button applies everything together.
+- **Tool reliability:** `web_visit` with `find_in_page` returns only the matching sections instead of the whole page; `code_check` explains that `runtime_checked: false` means "not executed", not "not checked"; `draft_resume` explains the internal `drafts/` store and the readable `recuperados/` copy; a truncated output no longer claims file reading is disabled.
+
 ## 1.3.30
 
 - **Native planning and delegation tools:** added conversation plan and goal tools, one-shot subagents, model-facing scheduled tasks, and a frontend-only ask-user tool. They follow the selected mode/access switches and approval policy; subagents inherit the workspace, model and permissions without recursing or changing long-lived orchestration state.

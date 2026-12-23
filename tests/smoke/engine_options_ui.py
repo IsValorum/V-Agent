@@ -22,12 +22,17 @@ OUT = ROOT / 'build' / 'engine-options-ui'
 OPEN = """const w=ms=>new Promise(r=>setTimeout(r,ms));const $=id=>document.getElementById(id);
 if(!window.VALWindows?.isOpen('model'))$('modelBtn').click();await w(1200);
 const button=$('mayaQuickAdvanced');if(!button||button.hidden)return {error:'no Advanced settings button'};
-const box=$('engineOptions');if(box.hidden||!box.open)button.click();
+// The options live in their own floating window beside the model window.
+if(!window.VALWindows?.isOpen('engineOptions'))button.click();
+await w(600);
+const win=$('engineOptionsWindow');
+const box=$('engineOptions');
 for(let k=0;k<40&&!document.querySelector('#engineOptionsBody .engine-option');k++)await w(250);
-const rect=box.getBoundingClientRect(),card=document.querySelector('.engine-quick').getBoundingClientRect();
+const rect=box.getBoundingClientRect(),modelWin=$('controls-model').getBoundingClientRect();
 return {visible:!!box.offsetParent&&rect.height>40,rows:document.querySelectorAll('#engineOptionsBody .engine-option').length,
   groups:[...document.querySelectorAll('#engineOptionsBody h5')].map(h=>h.textContent),title:$('engineOptionsTitle').textContent,
-  first:document.querySelector('#engineOptionsBody .engine-option label')?.textContent,below_card:rect.top>=card.bottom-1,
+  first:document.querySelector('#engineOptionsBody .engine-option label')?.textContent,
+  floating:!!win&&!win.hidden&&rect.height>40, beside_model:rect.left>=modelWin.right-1,
   expanded:button.getAttribute('aria-expanded'),button:button.textContent.trim()};"""
 
 
@@ -49,8 +54,9 @@ async def run(core, model):
             document.getElementById('modelChooser').click();await w(400);
             document.querySelector('#modelResults .model-option')?.click();await w(500);""")
         state = await browser.run(OPEN)
-        check('the engine card has "Advanced settings" for llama.cpp and it opens the options under it',
-              state.get('rows', 0) > 20 and state.get('visible') and state.get('below_card') and state.get('expanded') == 'true', state)
+        check('the engine card has "Advanced settings" for llama.cpp and it opens the options window beside the model',
+              state.get('rows', 0) > 20 and state.get('visible') and state.get('floating') and state.get('beside_model')
+              and state.get('expanded') == 'true', state)
         await shot('es-dark')
         # A change is saved; an invalid value is marked and not saved.
         result = await browser.run("""const w=ms=>new Promise(r=>setTimeout(r,ms));const $=id=>document.getElementById(id);
@@ -70,12 +76,66 @@ async def run(core, model):
         state = await browser.run(OPEN + "")
         values = await browser.run("return {fa:document.getElementById('engopt_flash_attn').value,threads:document.getElementById('engopt_threads').value};")
         check('after reloading, the saved values are shown', values == {'fa': 'on', 'threads': '6'}, values)
+        # The profile bar: one pill for Automatic / Custom (same look in every engine), saved
+        # profiles as chips with their own menu, and "Save changes" only for a saved profile.
+        # Back to Automatic first: the checks above already changed options, which moves the bar to Custom.
+        await browser.run("document.querySelector('#engineProfileBar [data-profile-mode=\"auto\"]').click();")
+        await asyncio.sleep(1)
+        profile = await browser.run("""const $=id=>document.getElementById(id);
+            const bar=$('engineProfileBar');
+            return {bar:!!bar,mode:[...document.querySelectorAll('#engineProfileBar [data-profile-mode]')].map(b=>({text:b.textContent.trim(),pressed:b.getAttribute('aria-pressed')})),
+              pill:!!bar?.querySelector(':scope>.engine-profile-mode .seg-pill'),hint:$('engineProfileHint')?.textContent||'',
+              save:$('engineProfileSaveAs')?.textContent||'',saveDisabled:!!$('engineProfileSaveAs')?.disabled,
+              update:!!$('engineProfileUpdate')&&!$('engineProfileUpdate').hidden,
+              chips:document.querySelectorAll('.engine-profile-chip').length};""")
+        check('the profile bar shows the Automatic / Custom pill with a hint and "Save as profile" (disabled while Automatic)',
+              profile['bar'] and [item['text'] for item in profile['mode']] == ['Automático', 'Personalizado']
+              and profile['mode'][0]['pressed'] == 'true' and profile['pill'] and profile['hint']
+              and profile['save'] == 'Guardar como perfil' and profile['saveDisabled'] and not profile['update'], profile)
+        # Dragging from the active option to the other one selects it (the pill follows the pointer).
+        await browser.run("""window.__dragDone=null;(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));
+            const group=document.querySelector('.engine-profile-mode');
+            const buttons=[...group.querySelectorAll(':scope>button')];
+            const start=buttons[0],target=buttons[1];
+            const a=start.getBoundingClientRect(),b=target.getBoundingClientRect();
+            start.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:5,button:0,buttons:1,clientX:a.left+a.width/2,clientY:a.top+a.height/2}));
+            await w(25);
+            target.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerId:5,button:0,buttons:1,clientX:b.left+b.width/2,clientY:b.top+b.height/2}));
+            await w(25);
+            const dragging=group.classList.contains('seg-dragging');
+            target.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerId:5,button:0,buttons:0,clientX:b.left+b.width/2,clientY:b.top+b.height/2}));
+            await w(700);
+            window.__dragDone={dragging,pressed:[...group.querySelectorAll(':scope>button')].map(x=>x.getAttribute('aria-pressed')),
+              hint:document.getElementById('engineProfileHint')?.textContent||''};})();true;""")
+        for _ in range(30):
+            dragged = await browser.run('return window.__dragDone')
+            if dragged:
+                break
+            await asyncio.sleep(0.2)
+        check('dragging across the profile pill selects the option under the pointer',
+              dragged['dragging'] and dragged['pressed'] == ['false', 'true'] and 'Auto' in dragged['hint'], dragged)
+        # Applying an engine closes the engine window once it has been applied.
+        await browser.run("""window.__applyDone=null;(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));const $=id=>document.getElementById(id);
+            if(!window.VALWindows?.isOpen('engineConfig'))$('engineQuickSettings')?.click();
+            await w(900);
+            const openBefore=!!($('engineConfigWindow')&&!$('engineConfigWindow').hidden);
+            const variant=$('llamaVariant');variant.value=variant.value==='cpu'?'vulkan':'cpu';variant.onchange?.();
+            await w(300);$('applyEngine')?.click();await w(4000);
+            window.__applyDone={openBefore,openAfter:!!($('engineConfigWindow')&&!$('engineConfigWindow').hidden)};})();true;""")
+        for _ in range(40):
+            applied = await browser.run('return window.__applyDone')
+            if applied:
+                break
+            await asyncio.sleep(0.25)
+        check('applying an engine closes the engine window once it is applied',
+              applied['openBefore'] and not applied['openAfter'], applied)
         # Languages.
-        for lang, expect in (('en', 'Engine options'), ('de', 'Engine-Optionen'), ('fr', 'Options du moteur')):
+        # The window title is "llama.cpp · <translated "Opciones de {}" with the engine name>".
+        for lang, expect in (('en', 'llama.cpp options'), ('de', 'llama.cpp-Optionen'), ('fr', 'Options de llama.cpp')):
             await browser.run("""const w=ms=>new Promise(r=>setTimeout(r,ms));const l=document.getElementById('uiLanguage');
                 l.value=%s;l.dispatchEvent(new Event('change',{bubbles:true}));await w(1200);""" % json.dumps(lang))
             state = await browser.run(OPEN)
-            check(f'texts follow the language ({lang})', state.get('title') == expect and state.get('first') and
+            check(f'texts follow the language ({lang})', expect in (state.get('title') or '') and state.get('first') and
                   all(not g.startswith(('Rendimiento', 'Memoria')) for g in state.get('groups', [])), state)
             if lang == 'en':
                 await shot('en-dark')

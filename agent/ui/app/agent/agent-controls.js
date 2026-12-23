@@ -157,8 +157,13 @@ function showAgentQuestion(event){
   const title=document.createElement('h3');title.textContent=uiText('El agente necesita tu respuesta');
   const question=document.createElement('p');question.className='agent-question-text';question.textContent=String(event.question||'');
   const options=document.createElement('div');options.className='agent-question-options';
+  // The free answer is a first-class choice, not a footnote: it sits right under the options,
+  // labelled, and the send button says what it does.
+  const fieldLabel=document.createElement('label');fieldLabel.className='agent-question-answer-label';
+  fieldLabel.textContent=uiText('O escribe tu propia respuesta');
   const field=document.createElement('textarea');field.className='agent-question-answer';field.rows=3;field.maxLength=4000;
-  field.placeholder=uiText('Escribe tu respuesta…');field.setAttribute('aria-label',uiText('Tu respuesta'));
+  field.placeholder=uiText('Escribe aquí lo que quieras responder…');field.setAttribute('aria-label',uiText('Tu respuesta'));
+  fieldLabel.htmlFor=field.id='agentQuestionAnswer';
   const status=document.createElement('p');status.className='mini agent-question-status';status.setAttribute('role','status');
   const actions=document.createElement('div');
   let sent=false;
@@ -173,12 +178,20 @@ function showAgentQuestion(event){
   const send=document.createElement('button');send.type='button';send.className='soft-btn primary';send.textContent=uiText('Enviar respuesta');send.onclick=()=>reply(field.value);
   const close=document.createElement('button');close.type='button';close.className='soft-btn';close.textContent=uiText('Cerrar');close.onclick=()=>{try{dialog.close();}catch{}dialog.remove();};
   field.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();reply(field.value);}});
-  actions.append(decide,send,close);
-  dialog.append(title,question,...(options.childElementCount?[options]:[]),field,status,actions);
+  actions.append(decide,close);
+  dialog.append(title,question,...(options.childElementCount?[options]:[]),fieldLabel,field,status,actions);
+  // Without options there is nothing to choose between: the label would read as a second option.
+  if(!options.childElementCount){fieldLabel.remove();field.placeholder=uiText('Escribe tu respuesta…');}
+  // The free answer has its own primary action, next to the field it sends.
+  const answerRow=document.createElement('div');answerRow.className='agent-question-answer-row';
+  answerRow.append(send);field.after(answerRow);
   // Esc means "let the agent decide", never a silent stop of the turn.
   dialog.addEventListener('cancel',e=>{e.preventDefault();reply(null,true);});
   activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});
-  document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);(options.querySelector('button')||field).focus();
+  document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);
+  // With options, the first one is the quick answer; without them, the cursor goes straight to writing.
+  const firstChoice=options.querySelector('button');
+  (firstChoice||field).focus();
 }
 
 window.dismissAgentDialogs=()=>{for(const dialog of document.querySelectorAll('dialog.tool-approval-card,dialog.agent-question')){try{if(dialog.open)dialog.close();}catch{}dialog.remove();}};

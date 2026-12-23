@@ -359,6 +359,12 @@ await runMayaAction('uninstall');
       const okMsg=connect?uiText('Conectado')+' · '+engineSnapshot.models.length+' '+uiText('modelos disponibles'):'';
       $('#engineHint').textContent=okMsg;
       if(connect&&$('#apiConnectionHelp'))$('#apiConnectionHelp').textContent=okMsg;
+      // The engine is already applied (and its models listed): the window that changed it has done
+      // its job, so it closes instead of staying over the model list. A failure keeps it open with
+      // the reason in engineHint.
+      if(!connect&&selectedKind!=='api'){
+        if(window.VALWindows?.isOpen('engineConfig'))window.VALWindows.close('engineConfig');
+      }
     }catch(error){
       // Refused (e.g. a model is loaded): the selector goes back to the engine that is really active.
       if(!connect&&$('#engineKind').value!==activeEngine){$('#engineKind').value=activeEngine;$('#engineKind').onchange?.();}

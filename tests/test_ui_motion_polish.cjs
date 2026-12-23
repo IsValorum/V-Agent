@@ -205,7 +205,7 @@ function target(connected=true){return {isConnected:connected,dataset:{}};}
   assert.match(read('agent/ui/styles/base/01-foundation.css'),/dialog\[open\]::backdrop \{ animation:valBackdropIn/);
   assert.match(read('agent/ui/styles/panels/05-sheets-and-tool-windows.css'),/\.usage-bar-fill\{[^}]*transition:width/);
   assert.match(read('agent/ui/styles/base/03-chrome.css'),/\.telemetry-track>span \{[^}]*transition:width/);
-  assert.match(read('agent/ui/app/core/window-chrome.js'),/\.mode-toggle,\.add-mode'/);
+  assert.match(read('agent/ui/app/core/window-chrome.js'),/\.mode-toggle,\.add-mode,\.engine-profile-mode'/);
   assert.match(read('agent/ui/styles/panels/09-models-window.css'),/#addModelDialog \.add-mode\{position:relative;display:flex/);
 
   // Dropdown audit: every disclosure uses the shared height animation (except live-streaming thought),

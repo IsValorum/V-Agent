@@ -15,7 +15,8 @@ TOOLS = [
                      'action="view": read one skill\'s full steps (requires name); '
                      'action="save": create/update a skill (requires name and content, optional one-line description).'),
      'inputSchema': {'type': 'object', 'properties': {
-         'action': {'type': 'string', 'enum': ['list', 'view', 'save'], 'default': 'list'},
+         'action': {'type': 'string', 'enum': ['list', 'view', 'save'], 'default': 'list',
+                    'description': 'list, view one skill, or save.'},
          'name': {'type': 'string', 'description': 'Lowercase skill name (e.g. "release-checklist"); required for view/save.'},
          'description': {'type': 'string', 'description': 'One-line summary (optional for save).'},
          'content': {'type': 'string', 'description': 'Markdown procedure steps (required for save).'}},
@@ -35,7 +36,9 @@ TOOLS = [
                      'to save a reusable procedure; never save on your own otherwise. name is short and lowercase '
                      '(e.g. "release-checklist"); description is one line; content is the procedure in Markdown.'),
      'inputSchema': {'type': 'object', 'properties': {
-         'name': {'type': 'string'}, 'description': {'type': 'string'}, 'content': {'type': 'string'}},
+         'name': {'type': 'string', 'description': 'Short lowercase skill name, e.g. "release-checklist".'},
+         'description': {'type': 'string', 'description': 'One-line summary.'},
+         'content': {'type': 'string', 'description': 'Procedure steps in Markdown.'}},
          'required': ['name', 'content']}},
 ]
 

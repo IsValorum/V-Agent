@@ -85,34 +85,125 @@ async function loadEngineProfiles(force=false){
   }catch{}
   renderEngineProfileBar();
 }
+function engineProfileStatus(text){
+  const status=document.getElementById('engineProfileStatus');
+  if(status)status.textContent=text||'';
+}
+// Only the values the user changed: an untouched field stays on Auto in the saved profile.
+function currentProfileLoad(){
+  const load={};
+  for(const [key,value] of Object.entries(loadCurrent||{})){
+    if(value===null||value===undefined)continue;
+    if(key==='auto'){load.auto=value!==false;continue;}
+    if(!(key in LOAD_DEFAULTS)||value===LOAD_DEFAULTS[key])continue;
+    load[key]=value;
+  }
+  load.auto=load.auto!==false;
+  return load;
+}
+async function saveNewEngineProfile(){
+  if(busy||engineBusy||isEngineAutoMode())return;
+  const engine=activeEngine,load=currentProfileLoad(),options=cleanEngineValues(engineCurrent);
+  const name=await valConfirm({title:'Guardar perfil',message:'Se guardan solo los ajustes que has cambiado; lo que sigue en Auto no se fija.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
+  if(!name||engine!==activeEngine)return;
+  try{
+    const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,name,load,engine_options:options})});
+    engineProfilesByKind[engine]=res.profiles||[];engineProfilesLoaded=true;
+    if(engine!==activeEngine)return;
+    engineProfileMode=res.profile.id;
+    queueModelPreferences();syncLoadSettings();
+    engineProfileStatus(uiText('Perfil guardado.'));
+  }catch(error){if(engine===activeEngine)engineProfileStatus(uiText(error.message));}
+}
+async function openEngineProfileMenu(anchor,prof){
+  if(busy||engineBusy||!prof)return;
+  const menu=document.createElement('div');menu.className='engine-profile-menu';
+  const rename=document.createElement('button');rename.type='button';rename.textContent=uiText('Renombrar…');
+  const remove=document.createElement('button');remove.type='button';remove.className='danger';remove.textContent=uiText('Eliminar…');
+  menu.append(rename,remove);
+  const box=anchor.getBoundingClientRect();
+  menu.style.left=Math.max(8,Math.min(window.innerWidth-190,box.left))+'px';
+  menu.style.top=(box.bottom+6)+'px';
+  document.body.append(menu);
+  const close=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
+  const outside=event=>{if(!menu.contains(event.target))close();};
+  const escape=event=>{if(event.key==='Escape')close();};
+  document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',escape,true);
+  rename.onclick=async()=>{
+    close();
+    const engine=activeEngine;
+    const name=await valConfirm({title:'Renombrar perfil',confirm:'Guardar',input:{label:'Nombre del perfil',value:prof.name,maxLength:80}});
+    if(!name||name===prof.name||engine!==activeEngine)return;
+    try{
+      const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rename',engine,id:prof.id,name})});
+      engineProfilesByKind[engine]=res.profiles||[];
+      if(engine!==activeEngine)return;
+      renderEngineProfileBar();
+      engineProfileStatus(uiText('Perfil renombrado.'));
+    }catch(error){if(engine===activeEngine)engineProfileStatus(uiText(error.message));}
+  };
+  remove.onclick=async()=>{
+    close();
+    const engine=activeEngine;
+    if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Eliminar',danger:true}))return;
+    if(engine!==activeEngine)return;
+    try{
+      const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine,id:prof.id})});
+      engineProfilesByKind[engine]=res.profiles||[];
+      if(engine!==activeEngine)return;
+      engineProfileMode='custom';
+      queueModelPreferences();syncLoadSettings();
+      engineProfileStatus(uiText('Perfil eliminado.'));
+    }catch(error){if(engine===activeEngine)engineProfileStatus(uiText(error.message));}
+  };
+}
 function renderEngineProfileBar(){
   const bar=document.getElementById('engineProfileBar');if(!bar)return;
   const visible=ENGINE_OPTION_KINDS.includes(activeEngine);
   bar.hidden=!visible;if(!visible)return;
-  const sel=document.getElementById('engineProfileSelect');
   const profiles=activeEngineProfiles();
   if(engineProfileMode!=='auto'&&engineProfileMode!=='custom'&&!profiles.some(p=>p.id===engineProfileMode)){
     engineProfileMode=loadCurrent.auto&&!engineOptionsChanged()?'auto':'custom';
   }
-  if(sel){
-    sel.replaceChildren(
-      new Option(uiText('Automático (predeterminado del motor)'),'auto'),
-      new Option(uiText('Personalizado'),'custom'),
-      ...profiles.map(p=>new Option(p.name,p.id))
-    );
-    sel.value=engineProfileMode;
-    sel.disabled=busy||engineBusy;
-  }
   const prof=currentEngineProfile();
   const isAuto=isEngineAutoMode();
+  const mode=isAuto?'auto':'custom';   // a saved profile is an explicit configuration too
+  for(const button of bar.querySelectorAll('[data-profile-mode]')){
+    button.setAttribute('aria-pressed',String(button.dataset.profileMode===mode));
+    button.disabled=busy||engineBusy;
+  }
+  // The saved profiles are chips: clicking one applies it, and it can be renamed or deleted
+  // straight from its own menu instead of selecting it first.
+  const chips=bar.querySelector('#engineProfileChips');
+  if(chips){
+    chips.hidden=!profiles.length;
+    chips.replaceChildren(...profiles.map(item=>{
+      const chip=document.createElement('button');
+      chip.type='button';chip.className='engine-profile-chip';chip.dataset.profile=item.id;
+      chip.setAttribute('aria-pressed',String(item.id===engineProfileMode));
+      chip.disabled=busy||engineBusy;
+      chip.append(document.createTextNode(item.name));
+      const menu=document.createElement('span');
+      menu.className='engine-profile-chip-more';menu.setAttribute('aria-hidden','true');menu.textContent='⋯';
+      chip.append(menu);
+      chip.onclick=event=>{
+        if(event.target.closest('.engine-profile-chip-more')){openEngineProfileMenu(chip,item);return;}
+        applyEngineProfileMode(item.id);
+        engineProfileStatus(engineProfileMode===item.id?uiText('Perfil aplicado. Se usará en la próxima carga.'):'');
+      };
+      return chip;
+    }));
+  }
   const saveAs=document.getElementById('engineProfileSaveAs');
+  // In Automatic nothing is set, so there is no configuration to save yet.
+  if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Guardar como perfil');}
   const upd=document.getElementById('engineProfileUpdate');
-  const ren=document.getElementById('engineProfileRename');
-  const del=document.getElementById('engineProfileDelete');
-  if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Añadir nuevo');}
-  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Guardar');}
-  if(ren){ren.hidden=!prof;ren.disabled=busy||engineBusy||!prof;ren.textContent=uiText('Renombrar');}
-  if(del){del.hidden=!prof;del.disabled=busy||engineBusy||!prof;del.textContent=uiText('Eliminar');}
+  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Guardar cambios');}
+  const hint=bar.querySelector('#engineProfileHint');
+  if(hint)hint.textContent=isAuto
+    ?uiText('El motor decide todos los ajustes; no se le pasa nada por tu cuenta.')
+    :prof?uiText('Perfil «{}». Lo que cambies se guarda en él con «Guardar cambios».').replace('{}',prof.name)
+    :uiText('Cambia solo lo que quieras; todo lo demás sigue en Auto.');
   const title=bar.querySelector('h4');
   if(title)title.textContent=uiText('Perfil de configuración');
 }
@@ -166,7 +257,7 @@ function setupLoadSettings(){
       const picked=Math.max(0,Math.min(maxLayers,Math.round(Number(gpuRange.value)||0)));
       const stored=(!info.layers&&picked>=maxLayers)?999:picked;
       const id=document.getElementById('model')?.value;
-      if(isEngineAutoMode())engineProfileMode='custom';
+      if(typeof isEngineAutoMode==='function'&&isEngineAutoMode())engineProfileMode='custom';
       loadCurrent={...loadCurrent,auto:false,gpu_layers:stored};
       if(id)modelPreferences[id]={...modelPreferences[id],load:structuredClone(loadCurrent),engine_profile:engineProfileMode};
       const numInput=document.getElementById('load_gpu_layers');
@@ -203,6 +294,8 @@ function setupLoadSettings(){
       const all=key==='gpu_layers'&&['todas','all',uiText('Todas').toLowerCase()].includes(text);
       const value=all?999:automatic?((key==='checkpoints'||key==='gpu_layers')?-1:0):Number(text);const valid=Number.isSafeInteger(value);
       input.setAttribute('aria-invalid',String(!valid));if(!valid){document.getElementById('loadSettingsStatus').textContent=uiText('Escribe Auto o un número válido.');return;}
+      // Editing a load field is leaving full Auto; otherwise the next load would reset it.
+      if(typeof isEngineAutoMode==='function'&&isEngineAutoMode())engineProfileMode='custom';
       loadCurrent={...loadCurrent,[key]:value};queueModelPreferences();typeof markModelReloadNeeded==='function'&&markModelReloadNeeded();syncLoadSettings();};
     input.onblur=()=>{if(input.getAttribute('aria-invalid')!=='true')syncLoadSettings(false);};
   }
@@ -597,63 +690,37 @@ function setupEngineOptions(){
   const host=document.getElementById('engineOptions')||win.querySelector('.fw-body');
   if(host&&!document.getElementById('engineProfileBar')){
     const bar=document.createElement('section');bar.id='engineProfileBar';bar.className='sec engine-profile-bar';
-    bar.innerHTML='<h4>Perfil de configuración</h4><div class="engine-profile-row"><select id="engineProfileSelect" aria-label="Perfil de configuración"></select></div><div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Añadir nuevo</button><button type="button" id="engineProfileUpdate" hidden>Guardar</button><button type="button" id="engineProfileRename" hidden>Renombrar</button><button type="button" id="engineProfileDelete" class="soft-btn danger" hidden>Eliminar</button></div><p id="engineProfileStatus" class="mini" role="status"></p>';
+    bar.innerHTML=
+      '<h4>Perfil de configuración</h4>'
+      +'<div class="engine-profile-mode" role="group" aria-label="Modo del perfil"><button type="button" data-profile-mode="auto">Automático</button><button type="button" data-profile-mode="custom">Personalizado</button></div>'
+      +'<p id="engineProfileHint" class="mini engine-profile-hint"></p>'
+      +'<div id="engineProfileChips" class="engine-profile-chips" role="group" aria-label="Perfiles guardados"></div>'
+      +'<div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Guardar como perfil</button><button type="button" id="engineProfileUpdate" hidden>Guardar cambios</button></div>'
+      +'<p id="engineProfileStatus" class="mini" role="status"></p>';
     host.prepend(bar);
+    window.VALSegmented?.scan();
     const status=bar.querySelector('#engineProfileStatus');
-    bar.querySelector('#engineProfileSelect').onchange=ev=>{
-      applyEngineProfileMode(ev.target.value);
-      status.textContent=ev.target.value==='auto'?uiText('Modo Automático: el motor decide.'):ev.target.value==='custom'?uiText('Modo Personalizado: puedes editar los valores.'):uiText('Perfil aplicado. Se usará en la próxima carga.');
-    };
-    bar.querySelector('#engineProfileSaveAs').onclick=async()=>{
-      if(busy||engineBusy||isEngineAutoMode())return;
-      const engine=activeEngine,load={...loadCurrent},options=cleanEngineValues(engineCurrent);
-      const name=await valConfirm({title:'Añadir nuevo perfil',message:'Guarda los valores actuales exactos para este motor.',confirm:'Guardar',input:{label:'Nombre del perfil',value:'',maxLength:80}});
-      if(!name||engine!==activeEngine)return;
-      try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,name,load,engine_options:options})});
-        engineProfilesByKind[engine]=res.profiles||[];engineProfilesLoaded=true;
-        if(engine!==activeEngine)return;
-        engineProfileMode=res.profile.id;
-        queueModelPreferences();syncLoadSettings();
-        status.textContent=uiText('Perfil guardado.');
-      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
-    };
+    for(const button of bar.querySelectorAll('[data-profile-mode]')){
+      button.onclick=()=>{
+        if(button.dataset.profileMode==='auto')applyEngineProfileMode('auto');
+        else applyEngineProfileMode('custom');
+        engineProfileStatus(button.dataset.profileMode==='auto'
+          ?uiText('Modo Automático: el motor decide; nada se le pasa por tu cuenta.')
+          :uiText('Modo Personalizado: cambia solo lo que quieras; el resto sigue en Auto.'));
+      };
+    }
+    bar.querySelector('#engineProfileSaveAs').onclick=()=>saveNewEngineProfile();
     bar.querySelector('#engineProfileUpdate').onclick=async()=>{
       const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
       const engine=activeEngine;
       try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,id:prof.id,name:prof.name,load:{...loadCurrent},engine_options:cleanEngineValues(engineCurrent)})});
+        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',engine,id:prof.id,name:prof.name,load:currentProfileLoad(),engine_options:cleanEngineValues(engineCurrent)})});
         engineProfilesByKind[engine]=res.profiles||[];
         if(engine!==activeEngine)return;
+        engineProfileMode=prof.id;
+        queueModelPreferences();
         renderEngineProfileBar();
         status.textContent=uiText('Perfil actualizado.');
-      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
-    };
-    bar.querySelector('#engineProfileRename').onclick=async()=>{
-      const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
-      const engine=activeEngine;
-      const name=await valConfirm({title:'Renombrar perfil',confirm:'Guardar',input:{label:'Nombre del perfil',value:prof.name,maxLength:80}});
-      if(!name||name===prof.name||engine!==activeEngine)return;
-      try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rename',engine,id:prof.id,name})});
-        engineProfilesByKind[engine]=res.profiles||[];
-        if(engine!==activeEngine)return;
-        renderEngineProfileBar();
-        status.textContent=uiText('Perfil renombrado.');
-      }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
-    };
-    bar.querySelector('#engineProfileDelete').onclick=async()=>{
-      const prof=currentEngineProfile();if(!prof||busy||engineBusy)return;
-      const engine=activeEngine;
-      if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Eliminar',danger:true}))return;
-      if(engine!==activeEngine)return;
-      try{
-        const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine,id:prof.id})});
-        engineProfilesByKind[engine]=res.profiles||[];
-        if(engine!==activeEngine)return;
-        engineProfileMode='custom';
-        queueModelPreferences();syncLoadSettings();
-        status.textContent=uiText('Perfil eliminado.');
       }catch(error){if(engine===activeEngine)status.textContent=uiText(error.message);}
     };
   }
@@ -715,12 +782,16 @@ async function loadEngineOptions(){
   renderEngineOptions();
 }
 function engineOptionSet(option,value){
+  // Editing any option means the user left full Auto: otherwise the next load would ignore the
+  // change because the automatic profile passes nothing.
+  if(isEngineAutoMode())engineProfileMode='custom';
   engineCurrent={...engineCurrent,[option.key]:value};
   // The value is already on screen: mark it drawn so saving it does not redraw the list.
   const box=document.getElementById('engineOptions'),model=document.getElementById('model')?.value;
   box.dataset.signature=JSON.stringify([activeEngine,model,engineProfileMode,engineCurrent,!!engineOptionsCatalog,busy||engineBusy,!!window.VALWindows?.isOpen('engineOptions')]);
   queueModelPreferences();
   syncEngineOptionsButton();
+  renderEngineProfileBar();
   typeof markModelReloadNeeded==='function'&&markModelReloadNeeded();
   document.getElementById('engineOptionsStatus').textContent=uiText('Se aplicará en la próxima carga del modelo.');
 }

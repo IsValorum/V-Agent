@@ -192,6 +192,7 @@ DESCRIPTIONS.update({
 # Names, types, defaults, enums, limits and required lists stay untouched.
 PARAMETER_DESCRIPTIONS = {
     'pc__browser': {
+        'action': "open or navigate (url), search (query), open_tabs (urls), read_tabs (tab_indices), tabs (tab_action), snapshot, text, scroll (direction), click or fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release or close.",
         'url': "URL or local path for open, navigate or tabs new. Workspace policy applies.",
         'urls': "For open_tabs. Runs parallel. 2-6 is faster with less context.",
         'queries': "For search. One per parallel tab. 2-4 is faster.",
@@ -211,20 +212,36 @@ PARAMETER_DESCRIPTIONS = {
         'script': "JavaScript expression for eval.",
         'timeout': "Seconds, default 40.",
     },
-    'pc__file_history': {
-        'destination': "Restored copy path. Leaves path unchanged (e.g. copy_2.html).",
-    },
     'pc__fs_edit': {
+        'path': "File to change. Relative to the working folder, or absolute with Full-PC.",
+        'old_text': "Exact existing text to replace.",
         'new_text': "Replacement. Empty deletes.",
         'all': "Replace every match. Default false.",
-        'edits': "Atomic replacements, up to 12 per call.",
+        'edits': "Atomic replacements, at most 12 per call.",
     },
     'pc__fs_read': {
-        'path': "Must be a file. fs_list for directories.",
+        'path': "Must be a file. Relative to the working folder, or absolute with Full-PC. Use fs_list for directories.",
         'line': "First line, 1-based. Omit both line and end_line for the whole file.",
         'end_line': "Last line, inclusive. Default end of file.",
     },
+    'pc__fs_write': {
+        'path': "File to create or overwrite. Relative to the working folder, or absolute with Full-PC.",
+        'content': "UTF-8 text.",
+    },
+    'pc__fs_list': {
+        'path': "Directory to list. Default '.'. Relative to the working folder, or absolute with Full-PC.",
+    },
+    'pc__doc_read': {
+        'path': "Document to extract. Relative to the working folder, or absolute with Full-PC.",
+        'pages': "1-based page, slide or sheet range, e.g. '1-5' or '1,3,6'.",
+        'mode': "Extraction format override.",
+        'offset': "Starting character offset. Default 0.",
+        'max_chars': "Max characters. 0 unlimited. Omit to use MCP Options.",
+    },
     'pc__fs_manage': {
+        'action': "mkdir, delete, move, copy or stat. move and copy need path and destination.",
+        'path': "File or directory to act on. Relative to the working folder, or absolute with Full-PC.",
+        'destination': "Target for move or copy.",
         'recursive': "Required for non-empty directory delete or copy.",
         'overwrite': "Replace existing file.",
     },
@@ -237,17 +254,108 @@ PARAMETER_DESCRIPTIONS = {
         'max_results': "Default 80.",
         'max_file_bytes': "Skip larger files. Default 2 MB.",
     },
-    'pc__doc_read': {
-        'pages': "1-based page, slide or sheet range, e.g. '1-5' or '1,3,6'.",
-        'mode': "Extraction format override.",
-        'offset': "Starting character offset. Default 0.",
-        'max_chars': "Max characters. 0 unlimited. Omit to use MCP Options.",
+    'pc__code_check': {
+        'path': "File or directory to check. Relative to the working folder, or absolute with Full-PC.",
+        'check': "Check ID from a directory listing. With run=true, runs that project check.",
+        'run': "Run the check instead of only reading it. Full-PC only.",
+        'timeout': "Seconds for a run. Default set by the project.",
+    },
+    'pc__file_history': {
+        'path': "File whose saved versions to list or restore. Relative to the working folder, or absolute with Full-PC.",
+        'revision': "Version id to restore in place.",
+        'destination': "Restored copy path. Leaves path unchanged (e.g. copy_2.html).",
+    },
+    'pc__project_map': {
+        'path': "Directory to map. Default '.'. Relative to the working folder, or absolute with Full-PC.",
     },
     'pc__web_render': {
-        'path': "May include ?query and #fragment.",
+        'path': "HTML file to run. Relative to the working folder, or absolute with Full-PC. May include ?query and #fragment.",
         'wait_ms': "Default 2200 ms.",
         'sample_pixels': "Sample canvas pixels. Slower.",
         'diagnostics': "Scene geometry and transforms. Default true.",
+    },
+    'hf__hf_transfer': {
+        'action': "download or upload.",
+        'repo_id': "Remote repository, e.g. owner/name. Required.",
+        'path': "Local source or destination, relative to the conversation or absolute with Full-PC.",
+        'filename': "Remote file or folder path in the repository.",
+        'repo_type': "model (default), dataset or space.",
+        'revision': "Branch, tag or commit. Default main.",
+        'message': "Commit message for upload.",
+    },
+    'hf__hf_cli': {
+        'args': "CLI arguments as an array without the leading hf, e.g. [\"repo\", \"info\", \"owner/name\"].",
+        'timeout': "Seconds before cancelling.",
+    },
+    'computer__ocr_image': {
+        'path': "PNG or JPEG to read. Relative to the working folder, or absolute with Full-PC.",
+    },
+    'search__web_visit': {
+        'url': "Public HTTP(S) URL to read.",
+        'find_in_page': "Optional keyword or phrase to focus. Only matching sections are returned.",
+        'offset': "Character offset for pagination. Default 0.",
+        'page_id': "Opaque page id returned by a previous call on the same URL and focus.",
+    },
+    'search__web_search': {
+        'query': "Search words. Required unless repeating a result by url.",
+        'url': "Optional direct URL to read instead of searching.",
+        'find_in_page': "Optional keyword or phrase to focus on the page.",
+        'offset': "Character offset for a page read. Default 0.",
+        'page_id': "Page id from a previous read of the same URL and focus.",
+    },
+    'web__http_request': {
+        'url': "Target URL.",
+        'method': "HTTP method. Default GET.",
+        'headers': "Optional HTTP headers.",
+        'body': "Optional request body text.",
+        'timeout': "Seconds before cancelling.",
+        'max_bytes': "Maximum response size. Default uses settings.",
+        'allow_redirects': "Follow redirects. Default true.",
+        'allow_private': "Allow private/local addresses (Full-PC only).",
+        'format': "Response format override.",
+        'extract': "Extract readable content instead of raw response.",
+        'save_path': "Optional file to save the response to.",
+    },
+    'web__download': {
+        'url': "File URL to download.",
+        'path': "Local destination file.",
+        'headers': "Optional HTTP headers.",
+        'timeout': "Seconds before cancelling.",
+        'max_bytes': "Maximum download size.",
+        'allow_private': "Allow private/local addresses (Full-PC only).",
+    },
+    'memory__save': {
+        'action': "list, add, replace or remove.",
+        'target': "memory for lasting facts, profile for the user. Default memory.",
+        'text': "Note text for add/replace.",
+        'old_text': "Exact existing note text for replace/remove.",
+    },
+    'memory__search_sessions': {
+        'query': "Words to search for in past conversations.",
+        'limit': "Maximum results. Default from settings.",
+    },
+    'memory__read_session': {
+        'id': "Conversation id from memory__search_sessions.",
+        'max_chars': "Maximum characters to return.",
+    },
+    'skills__skill': {
+        'action': "list, view or save.",
+        'name': "Lowercase skill name, e.g. \"release-checklist\". Required for view/save.",
+        'description': "One-line summary. Optional for save.",
+        'content': "Markdown procedure steps. Required for save.",
+    },
+    'agent__plan': {
+        'todos': "Complete ordered array of objects with content and status (pending, in_progress, completed). At most one in_progress.",
+    },
+    'agent__goal': {
+        'goal': "Concrete objective. Required for set.",
+    },
+    'agent__schedule': {
+        'name': "Short task name, up to 80 characters.",
+        'prompt': "Instructions sent to the agent on each run.",
+        'daily_at': "Daily local time in HH:MM format.",
+        'every_minutes': "Repeat interval in minutes (5-1440), for recurring tasks.",
+        'action': "list, create, update, delete, enable, disable or run.",
     },
     'pc__shell_run': {
         'timeout': "Seconds. Omit to use user settings.",
@@ -258,6 +366,7 @@ PARAMETER_DESCRIPTIONS = {
         'timeout': "Seconds. Default 90.",
     },
     'pc__job': {
+        'action': "wait (default), status, list or stop.",
         'job_id': "Job ID from shell_run. Required for wait, status and stop.",
         'timeout': "For wait, seconds. Default 60.",
         'until': "For wait, stop when new output contains this text, e.g. 'ready'.",
@@ -275,8 +384,8 @@ PARAMETER_DESCRIPTIONS = {
         'limit': "Max windows to list.",
     },
     'computer__keyboard': {
-        'action': "type text, or key for shortcut.",
-        'text': "Required for type.",
+        'action': "type types text verbatim, or key for a shortcut.",
+        'text': "Text to type verbatim. Required for type.",
         'keys': "Required for key, e.g. Enter, Tab, Ctrl+L, Alt+F4.",
     },
     'computer__mouse': {
@@ -285,12 +394,7 @@ PARAMETER_DESCRIPTIONS = {
         'y': "Physical pixel Y. Required for click/move.",
         'button': "For click.",
         'clicks': "1-3, default 1.",
-        'amount': "For wheel scroll. Positive up, negative down, e.g. 120 or -120.",
-    },
-    'skills__skill': {
-        'name': "Lowercase skill name, e.g. \"release-checklist\". Required for view/save.",
-        'description': "One-line summary. Optional for save.",
-        'content': "Markdown procedure steps. Required for save.",
+        'amount': "Wheel scroll delta. Required for scroll. Positive up, negative down, e.g. 120 or -120.",
     },
 }
 _HOST_ONLY_PROPERTIES = ('pc_access_key', 'pc_workspace', '_pc_access_key', '_pc_workspace', 'download_dir')
@@ -745,7 +849,15 @@ def _lean_schema(schema):
         if text:
             out['description'] = text
         else:
-            del out['description']
+            # Never leave a field without its label: a bare "path: string" was ignored by the
+            # model, which then called fs_write/fs_edit without it. The generic sentence still
+            # collapses to a short, concrete one instead of disappearing.
+            kept = out['description'].strip().rstrip('.')
+            if kept:
+                out['description'] = 'Path' if re.fullmatch(
+                    r'Relative to the working folder.*', kept, re.I) else kept
+            else:
+                del out['description']
     return out
 
 

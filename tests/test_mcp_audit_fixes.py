@@ -567,7 +567,8 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
 
         rule_no_fs = agent._tool_rule({'save', 'http_request'}, False)
         self.assertNotIn('file tools', rule_no_fs.lower())
-        rule_defer = agent._tool_rule({'search', 'call'}, False)
+        rule_defer = agent.tool_rule([
+            {'function': {'name': 'tools__search'}}, {'function': {'name': 'tools__call'}}], False)
         self.assertIn('tools__search', rule_defer)
 
         # 5. mcp_prompt guards cross-tool references when sibling tools are disabled

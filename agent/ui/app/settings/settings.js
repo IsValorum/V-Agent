@@ -1,5 +1,9 @@
 /* ---------- ajustes ---------- */
-function markCustomProfile() { queueModelPreferences(); S.profile="custom"; $("#workProfile").value="custom"; $("#profileNote").textContent="Tus valores personalizados."; }
+// Any edit to a setting of an already loaded model leaves the loaded copy stale, so it lights the
+// red "Aplicar y recargar" banner: one button then applies every pending change at once instead of
+// reloading once per field.
+function markSettingsChangedForReload() { window.markModelReloadNeeded?.(); }
+function markCustomProfile() { queueModelPreferences(); S.profile="custom"; $("#workProfile").value="custom"; $("#profileNote").textContent="Tus valores personalizados."; markSettingsChangedForReload(); }
 function bindSampling(id, out, key, fmt) {
   const el = $("#p_" + id), o = $("#o_" + out);
   el.value = S.sampling[key];
@@ -36,11 +40,11 @@ $("#effort").onchange = () => { S.effort = $("#effort").value; markCustomProfile
 $("#preserveThinking").checked = S.preserve_thinking !== false;
 $("#preserveThinking").onchange = () => { S.preserve_thinking = $("#preserveThinking").checked; markCustomProfile(); saveSettings(); };
 $("#keepCurrentThinking").checked = S.keep_current_thinking === true;
-$("#keepCurrentThinking").onchange = () => { S.keep_current_thinking = $("#keepCurrentThinking").checked; saveSettings(); };
+$("#keepCurrentThinking").onchange = () => { S.keep_current_thinking = $("#keepCurrentThinking").checked; markSettingsChangedForReload(); saveSettings(); };
 $("#allowLocalSubagentCacheReset").checked = S.allow_local_subagent_cache_reset === true;
-$("#allowLocalSubagentCacheReset").onchange = () => { S.allow_local_subagent_cache_reset = $("#allowLocalSubagentCacheReset").checked; saveSettings(); };
+$("#allowLocalSubagentCacheReset").onchange = () => { S.allow_local_subagent_cache_reset = $("#allowLocalSubagentCacheReset").checked; markSettingsChangedForReload(); saveSettings(); };
 $("#keepToolsOnWrapUp").checked = S.keep_tools_on_wrap_up !== false;
-$("#keepToolsOnWrapUp").onchange = () => { S.keep_tools_on_wrap_up = $("#keepToolsOnWrapUp").checked; saveSettings(); };
+$("#keepToolsOnWrapUp").onchange = () => { S.keep_tools_on_wrap_up = $("#keepToolsOnWrapUp").checked; markSettingsChangedForReload(); saveSettings(); };
 
 for (const k of Object.keys(DEF_FUNCS)) {
   const el = $("#f_" + k);

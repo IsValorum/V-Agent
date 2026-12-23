@@ -20,7 +20,9 @@ PLAN_TOOL = {'type': 'function', 'function': {
         "pending, in_progress or completed, with at most one in_progress. Mark an item completed as "
         "soon as done. Skip for trivial replies."),
     'parameters': {'type': 'object', 'properties': {
-        'todos': {'type': 'array', 'maxItems': MAX_TODOS, 'items': {
+        'todos': {'type': 'array', 'maxItems': MAX_TODOS,
+                  'description': "Complete ordered list of steps. Each item has content and status (pending, in_progress, completed), with at most one in_progress.",
+                  'items': {
             'type': 'object', 'properties': {
                 'content': {'type': 'string', 'description': 'Short, concrete step.'},
                 'status': {'type': 'string', 'enum': list(STATUSES)},

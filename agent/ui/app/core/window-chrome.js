@@ -80,19 +80,82 @@ setupWindowFrame();
 // Segmented controls (pick one of a few): a pill slides to the chosen option, iOS style. One helper
 // for every group so they all look and move the same; it follows aria-pressed / aria-selected.
 function setupSegmentedSliders(){
-  const groups='#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode';
-  const place=group=>{
+  const groups='#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode,.engine-profile-mode';
+  const place=(group,override)=>{
     const pill=group.querySelector(':scope>.seg-pill');if(!pill)return;
-    const active=[...group.children].find(el=>el.tagName==='BUTTON'&&(el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true'));
+    const active=override||[...group.children].find(el=>el.tagName==='BUTTON'&&(el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true'));
     if(!active||!active.offsetWidth){pill.style.opacity='0';return;}
     pill.style.opacity='1';pill.style.width=active.offsetWidth+'px';pill.style.height=active.offsetHeight+'px';
     pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';
+  };
+  // Drag the selection: press anywhere on the bar, slide over an option and release to choose it.
+  // The pill follows the pointer; the real click only happens after release, so a mode that asks
+  // for confirmation does not open it halfway through the gesture.
+  const enableDrag=(group,place)=>{
+    let drag=null;
+    const done=()=>{drag=null;document.removeEventListener('pointermove',move,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',cancel,true);group.classList.remove('seg-dragging');};
+    // A pointerup can be lost (another handler swallowed it, the window lost focus mid-gesture).
+    // Without this the next press would find `drag` still set and ignore the whole gesture.
+    const stale=gesture=>setTimeout(()=>{if(drag===gesture)done();},4000);
+    // The browser fires a click right after pointerup; that one must not trigger the action,
+    // because the gesture chose its target itself. Only the trusted click is discarded, so the
+    // selection below can still run.
+    const suppressNextClick=()=>{
+      const swallow=event=>{
+        if(event.isTrusted){event.preventDefault();event.stopPropagation();}
+        group.removeEventListener('click',swallow,true);
+      };
+      group.addEventListener('click',swallow,true);
+      setTimeout(()=>group.removeEventListener('click',swallow,true),120);
+    };
+    const targetAt=(x,y)=>{
+      const element=document.elementFromPoint(x,y);
+      const button=element&&element.closest('button');
+      return button&&button.parentElement===group&&!button.disabled?button:null;
+    };
+    function move(event){
+      if(!drag||event.pointerId!==drag.pointerId)return;
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!drag.active){
+        if(Math.abs(dx)<6&&Math.abs(dy)<6)return;
+        if(Math.abs(dy)>Math.abs(dx)*1.25){suppressNextClick();done();return;}
+        drag.active=true;group.classList.add('seg-dragging');
+        try{group.setPointerCapture(event.pointerId);}catch{}
+      }
+      event.preventDefault();
+      const target=targetAt(event.clientX,event.clientY);
+      if(target&&target!==drag.target){drag.target=target;place(group,target);}
+    }
+    function up(event){
+      if(!drag||event.pointerId!==drag.pointerId)return;
+      const chosen=drag.target,active=drag.active,start=drag.start;
+      if(active)suppressNextClick();
+      done();
+      // Applied after the native click that follows this pointerup, so it is not swallowed.
+      if(active&&chosen&&chosen!==start)setTimeout(()=>{if(chosen.isConnected&&!chosen.disabled)chosen.click();},30);
+    }
+    function cancel(){if(drag){suppressNextClick();done();}}
+    group.addEventListener('pointerdown',event=>{
+      if(event.button!==0||event.buttons===0)return;
+      // A lost pointerup leaves the previous gesture open; a new press on the same pointer starts over
+      // instead of being ignored until the fallback timer fires.
+      if(drag){if(event.pointerId!==drag.pointerId)return;done();}
+      const button=event.target.closest('button');
+      if(!button||button.parentElement!==group||button.disabled||event.target.closest('.engine-profile-chip-more'))return;
+      drag={pointerId:event.pointerId,x:event.clientX,y:event.clientY,start:button,target:button,active:false};
+      stale(drag);
+      document.addEventListener('pointermove',move,true);
+      document.addEventListener('pointerup',up,true);
+      document.addEventListener('pointercancel',cancel,true);
+      window.addEventListener('blur',cancel,true);
+    });
   };
   const attach=group=>{
     if(group.dataset.segmented)return;group.dataset.segmented='1';
     const pill=document.createElement('span');pill.className='seg-pill';pill.setAttribute('aria-hidden','true');group.prepend(pill);
     new MutationObserver(()=>place(group)).observe(group,{subtree:true,attributes:true,attributeFilter:['aria-pressed','aria-selected']});
     if(window.ResizeObserver)new ResizeObserver(()=>place(group)).observe(group);
+    enableDrag(group,place);
     // First placement without a slide from the left edge.
     pill.classList.add('seg-instant');place(group);requestAnimationFrame(()=>requestAnimationFrame(()=>pill.classList.remove('seg-instant')));
   };

@@ -143,7 +143,7 @@ class PromptHygieneTests(unittest.TestCase):
         for bridge in agent.deferred_bridges():
             fn = bridge['function']
             texts.append(fn['description'])
-            texts.extend(strings_in(fn['parameters']))
+            texts.extend(text for _label, text in strings_in(fn['parameters']))
         for text in texts:
             self.assertIsNone(SPANISH_WORDS.search(text), text[:200])
             self.assertIsNone(SPANISH_ACCENTS.search(text), text[:200])
