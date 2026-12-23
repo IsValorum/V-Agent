@@ -228,7 +228,13 @@
     the conversation has paused for 5 minutes or more on providers that support that tier (Anthropic and
     OpenRouter); scheduled tasks and other unattended runs stay on 5 minutes. You can also pin 5 minutes or
     1 hour explicitly. OpenAI's official endpoint receives a stable per-conversation cache key for models that
-    document it.</p>
+    document it; a plain API request without a conversation id gets the same affinity from its initial prefix.</p>
+    <p><b>Preserve reasoning</b> is on by default and keeps the prefix stable. Turning it off sends no reasoning
+    at all, which saves context and keeps the cache warm; the optional <b>Keep only the current task's
+    reasoning</b> restores the older current-turn-only behaviour at the cost of a prefix reread. <b>Allow local
+    subagents even if they may reread the cache</b> is off by default: local subagents are offered only when
+    Strata's parked-conversation cache is enabled, unless you allow them explicitly. <b>Keep tools when forcing
+    the final answer</b> is on by default so the last recovery round does not invalidate the cached tools block.</p>
   </section>
 
   <section id="tools" data-title="Tools, MCP and plugins">

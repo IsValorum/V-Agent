@@ -754,7 +754,7 @@ function renderHardwareStats(s) {
   setText($('#st-speed'),dec===null?'—':uiDecimal(dec,1));
   setText($('#st-prefill'),pre===null?'—':pre.toLocaleString(window.VALI18n?.locale||'es-ES',{maximumFractionDigits:pre<100?1:0}));
   const liveBox=activeGeneration?.box?.isConnected?activeGeneration.box:null;
-  if(liveBox&&activeGeneration?.modelConfirmed&&active&&s.model===activeGeneration.provenance.model){const liveRates={};if(number(live.tok_s)>0)liveRates.predicted_per_second=live.tok_s;if(live.state==='reading'&&number(live.prefill)>0)liveRates.prompt_per_second=live.prefill;updateResponsePerformance(activeGeneration,liveRates,true);showResponseMetrics(liveBox,activeGeneration.performance);}
+  if(liveBox&&activeGeneration?.modelConfirmed&&active&&s.model===activeGeneration.provenance.model){const liveRates={};if(number(live.tok_s)>0)liveRates.predicted_per_second=live.tok_s;if(live.state==='reading'&&number(live.prefill)>0)liveRates.prompt_per_second=live.prefill;updateResponsePerformance(activeGeneration,liveRates,true);showLiveResponseMetrics(activeGeneration,liveBox);}
   function memory(id,used,total) {
     used=number(used);total=number(total);
     const known=used!==null&&total>0, meter=$('#'+id+'-meter');

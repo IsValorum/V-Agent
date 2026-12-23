@@ -431,6 +431,35 @@ class PromptCacheWireTests(unittest.TestCase):
   finally:
    server.shutdown();server.server_close()
 
+ def test_stateless_requests_share_a_prompt_cache_scope(self):
+  bodies=[];scopes=[]
+  class Handler(BaseHTTPRequestHandler):
+   def log_message(self,*args):pass
+   def do_POST(self):
+    bodies.append(json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}'))
+    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+    self.wfile.write(b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  server=ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+  try:
+   self.manager.configure({'engine':'api','protocol':'openai','provider_preset':'openai',
+                           'base_url':f'http://127.0.0.1:{server.server_port}/v1',
+                           'api_key':'local','new_connection':True})
+   base={'model':'gpt-5.2','_cache_stateless_scope':True,
+         'messages':[{'role':'system','content':'rules'},{'role':'user','content':'hi'}]}
+   grown={**base,'messages':base['messages']+[{'role':'assistant','content':'ok'},
+                                              {'role':'user','content':'next'}]}
+   def key(*args):
+    scopes.append(args[2])
+    return 'va_test_key'
+   with patch.object(engine_manager.prompt_cache,'openai_cache_key',side_effect=key):
+    b''.join(self.manager.stream(base,self.Control(),conversation_id='api-one'))
+    b''.join(self.manager.stream(grown,self.Control(),conversation_id='api-two'))
+   self.assertEqual(scopes[0],scopes[1])
+   self.assertTrue(scopes[0].startswith('stateless-'))
+   self.assertEqual(bodies[-1].get('prompt_cache_key'),'va_test_key')
+  finally:
+   server.shutdown();server.server_close()
+
  def test_openai_stream_receives_stable_prompt_cache_key(self):
   bodies=[]
   class Handler(BaseHTTPRequestHandler):

@@ -2,9 +2,9 @@
 
 const AGENT_MODES={
   text:{name:'Chat',short:'Chat',desc:'Conversación con búsqueda web opcional (botón del mundo) y archivos adjuntos. Sin carpeta de trabajo, permisos ni otras herramientas.'},
-  light:{name:'Agente ligero',short:'Ligero',desc:'Herramientas esenciales, comandos y consola. El acceso y las aprobaciones se eligen por separado.'},
-  balanced:{name:'Agente estándar',short:'Estándar',desc:'Punto intermedio: añade navegador, HTTP/API, descargas y Hugging Face. El acceso y las aprobaciones se eligen por separado.'},
-  advanced:{name:'Agente completo',short:'Completo',desc:'Todas las herramientas normales activadas por defecto, incluidas consola, navegador, control del equipo y administrador. Los extras opcionales siguen apagados. El acceso y las aprobaciones se eligen por separado.'}
+  light:{name:'Agente ligero',short:'Ligero',desc:'Herramientas esenciales, plan opcional, comandos y consola. El acceso y las aprobaciones se eligen por separado.'},
+  balanced:{name:'Agente estándar',short:'Estándar',desc:'Punto intermedio: añade navegador, HTTP/API, descargas, Hugging Face, plan y subagentes opcionales. El acceso y las aprobaciones se eligen por separado.'},
+  advanced:{name:'Agente completo',short:'Completo',desc:'Todas las herramientas normales y de planificación activadas por defecto, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales. El acceso y las aprobaciones se eligen por separado.'}
 };
 const AGENT_MODE_ORDER=['text','light','balanced','advanced'];
 function agentModeKey(){return AGENT_MODES[S.agentProfile]?S.agentProfile:'balanced';}
@@ -15,6 +15,7 @@ function syncFunctionControls(){
   const dock=document.getElementById('browserAgentUse');if(dock)dock.checked=!!S.functions.browser&&modeAllowsFunc('browser');
   const search=document.getElementById('s_ddg');if(search){const count=['search','visit'].filter(key=>effectiveFunc(key)).length;search.checked=count===2;search.indeterminate=count===1;}
   const pc=document.getElementById('s_pc');if(pc){const keys=['files','shell','sys'].filter(key=>funcAccessReady(key));const count=keys.filter(key=>effectiveFunc(key)).length;pc.checked=keys.length>0&&count===keys.length;pc.indeterminate=count>0&&count<keys.length;}
+  if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();
 }
 function syncAgentModeSeat(){
   const key=agentModeKey(),meta=AGENT_MODES[key],button=document.getElementById('agentModeBtn');
@@ -43,7 +44,7 @@ function syncAgentModeSeat(){
 function showAgentModeWarning(){
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog');dialog.id='agentModeWarning';dialog.className='tool-approval agent-mode-warning';
-    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales, incluidas consola, navegador, control del equipo y administrador. Los extras opcionales siguen apagados y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». El administrador elevado solo actúa si el agente lo usa; Windows solicitará UAC.</p><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
+    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales y de planificación, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». El administrador elevado solo actúa si el agente lo usa; Windows solicitará UAC.</p><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
     const finish=value=>{if(!dialog.open&&!dialog.isConnected)return;if(dialog.open)dialog.close();dialog.remove();resolve(value==='activate');};
     dialog.querySelector('[data-cancel]').onclick=()=>finish('cancel');
     dialog.querySelector('[data-confirm]').onclick=()=>finish('activate');

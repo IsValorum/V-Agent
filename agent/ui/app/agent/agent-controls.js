@@ -25,6 +25,7 @@ function syncAgentControls(){
   const learningBox=document.getElementById('f_learning');if(learningBox)learningBox.disabled=busy||engineBusy||!modeAllowsFunc('learning')||!extrasAccessReady();
   const browserUse=document.getElementById('browserAgentUse');if(browserUse)browserUse.disabled=busy||engineBusy||!modeAllowsFunc('browser');
   syncAgentModeSeat();
+  if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();
 }
 function bindAgentMenuKeyboard(menu){
   if(menu._keyboardBound)return;

@@ -4,7 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/chat.js
 const start=source.indexOf('function toolSegments(');
 const end=source.indexOf('\nfunction renderToolTimeline(',start);
 assert.ok(start>=0&&end>start,'toolSegments is in chat.js');
-const {toolSegments,thinkingLayout}=new Function(source.slice(start,end)+'\nreturn {toolSegments,thinkingLayout};')();
+const {toolSegments,thinkingLayout,isLiveUpdateTail}=new Function(source.slice(start,end)+'\nreturn {toolSegments,thinkingLayout,isLiveUpdateTail};')();
 
 const text='Reading the config. Found the port; now writing. Done: the port is 8080.';
 const first=text.indexOf('Found'),second=text.indexOf('Done');
@@ -109,4 +109,16 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   assert.strictEqual(liveTyping[0].history[1].think,'Deciding next page');
   assert.strictEqual(liveTyping[0].history[1].live,false);
 }
+
+// A short update after any tool is a live tool-update from its first character, exactly like
+// browser updates already were; long or multi-paragraph text keeps the ordinary tail.
+assert.strictEqual(isLiveUpdateTail('Short intermediate update.'),true);
+assert.strictEqual(isLiveUpdateTail(''),false);
+assert.strictEqual(isLiveUpdateTail('x'.repeat(321)),false);
+assert.strictEqual(isLiveUpdateTail('one\n\ntwo'),false);
+assert.strictEqual(isLiveUpdateTail('```js\nx\n```'),false);
+const composer=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
+assert.match(composer,/const liveTailShape=Boolean\(layout\.segments\)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail\(tail\);/);
+assert.match(composer,/if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
+assert.match(composer,/timeline\.splice\(bIdx>=0\?bIdx:timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';/);
 console.log(JSON.stringify({tool_timeline:true}));

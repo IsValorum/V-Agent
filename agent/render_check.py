@@ -38,6 +38,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 TIEMPO_CARGA_MS = int(os.environ.get("STRATA_AGENT_RENDER_MS", "2200"))
@@ -384,7 +385,22 @@ def _navega(url, espera_ms, captura, pintura=False, segundos=TECHO_S, diagnostic
             if vista_previa:
                 inyectado = (await llama("Page.addScriptToEvaluateOnNewDocument",
                                          {"source": SANDBOX_VISTA_PREVIA}, escucha=escucha)).get("identifier")
-            await llama("Page.navigate", {"url": url}, escucha=escucha)
+            navegacion = await llama("Page.navigate", {"url": url}, escucha=escucha)
+            if isinstance(navegacion, dict) and "loaderId" not in navegacion and not navegacion.get("_error") \
+                    and "errorText" not in navegacion and "#" in url:
+                # Same-document navigation (only the #fragment changed) returns without loaderId and
+                # does not fire load: the page would keep the state of the previous URL. Wait for
+                # the URL to commit (the response arrives before it) and reload the document so
+                # the code runs again and reads the new fragment.
+                commit = "location.href===" + json.dumps(url)
+                for _ in range(80):
+                    actual = await llama("Runtime.evaluate", {"expression": commit, "returnByValue": True},
+                                        escucha=escucha)
+                    if (actual.get("result") or {}).get("value"):
+                        break
+                    await asyncio.sleep(.03)
+                cargado[0] = False
+                await llama("Runtime.evaluate", {"expression": "location.reload()"}, escucha=escucha)
             # Se espera al loadEventFired real, no un numero fijo de segundos: con el navegador
             # todavia ocupado por la captura anterior, el sondeo caia en un documento vacio
             # (nodos 0) y la prueba salia como rota si no estaba.
@@ -554,7 +570,8 @@ def render(url, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantene
         if destino:
             try:
                 pathlib.Path(destino).mkdir(parents=True, exist_ok=True)
-                nombre = pathlib.Path(urllib.request.url2pathname(url.split("file://")[-1])).stem[:48] or "page"
+                page_url = urllib.parse.urlsplit(url).path
+                nombre = pathlib.Path(urllib.request.url2pathname(page_url)).stem[:48] or "page"
                 archivo = pathlib.Path(destino) / (nombre + ".jpg")
                 archivo.write_bytes(base64.b64decode(resultado["captura"]))
                 salida["captura"] = str(archivo)
@@ -637,17 +654,25 @@ def sintaxis_js(codigo, module=False, mantener=False):
     return resultado
 
 
-def render_de_archivo(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False):
+def render_de_archivo(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False,
+                      query=None, fragment=None):
     p = pathlib.Path(ruta)
     if not p.exists():
         return {"ok": False, "error": "file does not exist: %s" % ruta}
-    return render(p.resolve().as_uri(), espera_ms=espera_ms, captura=captura, pintura=pintura,
+    url = p.resolve().as_uri()
+    if query:
+        url += "?" + str(query)
+    if fragment:
+        url += "#" + str(fragment)
+    return render(url, espera_ms=espera_ms, captura=captura, pintura=pintura,
                   mantener=mantener,diagnostics=diagnostics)
 
 
-def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False, page_output=False):
+def resumen(ruta, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None, diagnostics=False,
+            page_output=False, query=None, fragment=None):
     """La evidencia en tres lineas cortas, para devolversela al modelo sin inflar el contexto."""
-    r = render_de_archivo(ruta, espera_ms=espera_ms, captura=captura, pintura=pintura, mantener=mantener,diagnostics=diagnostics)
+    r = render_de_archivo(ruta, espera_ms=espera_ms, captura=captura, pintura=pintura, mantener=mantener,
+                          diagnostics=diagnostics, query=query, fragment=fragment)
     from verification_evidence import evidence
     if r.get("error"):
         return evidence({"ok": False, "error": r["error"], "resumen": "Runtime verification inconclusive: %s. This does not prove the page is broken." % r["error"]},"runtime")
@@ -737,7 +762,7 @@ Path(sys.argv[2]).write_text(json.dumps(result, ensure_ascii=False), encoding='u
 
 
 def resumen_sandbox(ruta, root, espera_ms=TIEMPO_CARGA_MS, captura=False, pintura=False, mantener=None,
-                    diagnostics=False, page_output=False):
+                    diagnostics=False, page_output=False, query=None, fragment=None):
     """Run the same headless check inside the Windows MXC process container.
 
     Chrome and the Python worker live inside the container: filesystem access is the Sandbox
@@ -788,7 +813,8 @@ def resumen_sandbox(ruta, root, espera_ms=TIEMPO_CARGA_MS, captura=False, pintur
         result = work / "result.json"
         job.write_text(json.dumps({"path": str(page), "espera_ms": int(espera_ms), "captura": bool(captura),
                                    "pintura": bool(pintura), "mantener": mantener, "diagnostics": bool(diagnostics),
-                                   "page_output": bool(page_output)}, ensure_ascii=False), encoding="utf-8")
+                                   "page_output": bool(page_output), "query": query, "fragment": fragment},
+                                  ensure_ascii=False), encoding="utf-8")
         interpreter = Path(sys.executable)
         if not interpreter.name.lower().startswith("python"):
             # In the packaged core sys.executable is v-agent-core.exe. The isolated renderer

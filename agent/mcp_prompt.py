@@ -12,7 +12,7 @@ DESCRIPTIONS = {
     'pc__fs_read': 'Read a UTF-8 text file with numbered lines (relative or absolute path; for directories use fs_list). With only path you get the whole file. To look at just one block, for example the one you will edit, give line and end_line. Also reads saved outputs/ files.',
     'pc__doc_read': 'Extract text, tables and metadata from PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, RTF, HTML, XML and CSV (relative or absolute path).',
     'pc__fs_write': 'Create or overwrite a UTF-8 file (relative or absolute path); creates parent directories.',
-    'pc__fs_edit': 'Replace exact blocks in an existing file: one old_text/new_text, or edits=[{old_text,new_text},...] (all or nothing). old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
+    'pc__fs_edit': 'Replace exact blocks in an existing file: one old_text/new_text, or edits=[{old_text,new_text},...] (up to 12 per call; all or nothing). old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
     'pc__fs_copy': 'Copy or move selected text lines (UTF-8) between files without retyping (for copying/moving whole files or directories untouched, prefer fs_manage). mode selects new, insert_before, insert_after, or replace (with anchor); cut=true moves lines.',
     'pc__fs_search': 'Search files by glob and/or literal/regex text in path (default ".", or any directory path); returns paths and line matches.',
     'pc__fs_manage': 'Create, delete, move, rename, copy or inspect whole files/directories (text or binary). Pass overwrite=true to replace an existing file; set recursive=true for directories. For partial text edits/pastes use fs_edit or fs_copy.',
@@ -33,7 +33,7 @@ DESCRIPTIONS = {
     'computer__mouse_click': 'Click absolute screen coordinates.',
     'computer__keyboard_type': 'Type Unicode text into the focused control.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
-    'pc__web_render': 'Execute HTML and report runtime errors, log output, visible text and available scene diagnostics. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
+    'pc__web_render': 'Execute HTML and report runtime errors, log output, visible text and available scene diagnostics. The path may include ?query and #fragment. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
     'pc__shell_run': 'Run a Windows cmd command (not bash: no ls/cat/which). With limited access it runs CMD built-ins plus Windows PowerShell (shell="powershell") and python inside the Windows process container, offline; background jobs need Full-PC access. Use fs_list/fs_read for files. background=true starts a job for pc__job(action="wait|status|list|stop"). Environment is not kept between calls; use console for a persistent session.',
     'pc__job': 'Manage background jobs from shell_run(background=true). action: wait (for finish or until="ready text"), status (new output), list (all jobs), stop (kill job).',
     'admin__admin': 'Manage or run commands in the elevated Administrator session (auto-starts Windows UAC once on first run/start). action: run (needs command), status, start, stop.',
@@ -45,6 +45,255 @@ DESCRIPTIONS = {
     'pc__browser': 'Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.',
     'pc__console': 'Use the visible persistent shell session; cwd and environment survive between calls. Full-PC only; Light mode requires approval for each execution. For background jobs use shell_run. Exit 0 only confirms the command completed.',
 }
+
+# Concise model-facing contracts. Every rule, limit and cross-tool preference
+# from the original server descriptions is kept; only wording and punctuation
+# that cost tokens without adding information are condensed.
+DESCRIPTIONS.update({
+    'pc__file_history': (
+        "List previous versions of a file or restore one. Omit revision to list versions. "
+        "Pass revision to restore path in place. Add destination to save that revision "
+        "elsewhere without changing path or losing current changes."),
+    'pc__code_check': (
+        "Check a file without running it (omit check and run). Returns JSON with syntax and static-analysis "
+        "results. ok=false means a real checker found errors. ok=null means languages without a compiler "
+        "here got only a generic syntax read, advisory. Python checks undefined names, unused imports and "
+        "missing modules. HTML/CSS/JS also report missing local files and page IDs scripts look up that the "
+        "page lacks. Passing syntax or one check does not prove completion. For a directory pass only path "
+        "to list its checks without running them. Pass run=true with a check ID to run one, full-PC only."),
+    'pc__draft_resume': (
+        "Resume the latest saved draft (drafts/) in this conversation. No arguments. Restores a "
+        "readable path (recuperados/...) with tail preview and no code regeneration. Finish fast "
+        "with fs_copy(source=..., destination=..., mode=\"new\") then fs_edit. Never read drafts/ "
+        "directly with fs_read."),
+    'search__web_search': (
+        "Use this first for web search. Returns a JSON list with title, link and snippet. When "
+        "results look relevant, read the 1-3 best URLs with search__web_visit before answering. "
+        "Snippets may be stale or incomplete."),
+    'search__web_visit': (
+        "Read a public URL. Returns content, page_id, next_offset and has_more. Use it on relevant "
+        "URLs instead of answering from snippets alone. Continue only if needed, with same url or "
+        "page_id and offset=next_offset. find_in_page focuses keywords."),
+    'pc__fs_list': (
+        "List a directory. \".\" is the working folder. Accepts relative or absolute directory paths."),
+    'pc__fs_read': (
+        "Read a UTF-8 text file numbered by line. Relative or absolute path, or fs_list for "
+        "directories. Only path returns the whole file. For one block, e.g. the part you will edit, "
+        "pass line and end_line. Also reads saved outputs/ files."),
+    'pc__doc_read': (
+        "Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint "
+        "(.pptx), OpenDocument, EPUB, RTF, HTML, XML and CSV."),
+    'pc__fs_write': (
+        "Create or overwrite a UTF-8 file (relative or absolute path). Creates parent directories."),
+    'pc__fs_edit': (
+        "Replace exact blocks in an existing file with one old_text/new_text pair or "
+        "edits=[{old_text,new_text},...], up to 12 per call, all or nothing. old_text must match "
+        "verbatim and appear once. Else widen it or set all=true. fs_write creates."),
+    'pc__fs_copy': (
+        "Copy or move selected text lines (UTF-8) between files without retyping. To copy or move "
+        "whole files or directories unchanged, prefer fs_manage. mode new creates or replaces destination. "
+        "insert_before and insert_after insert around anchor. replace replaces anchor. cut=true "
+        "moves lines. Omit line and end_line for all lines."),
+    'pc__fs_search': (
+        "Search files under path by glob and/or text/regex. Default path is \".\", any directory with "
+        "Full-PC. Skips binaries and symlinks. Returns bounded path and line matches."),
+    'pc__fs_manage': (
+        "Create, delete, move, rename, copy or inspect whole files and directories, text or binary. "
+        "Set action to copy or move and pass path and destination. overwrite=true replaces an existing file. "
+        "Non-empty directory delete or copy requires recursive=true. For partial line edits or "
+        "pastes use fs_edit or fs_copy."),
+    'pc__web_render': (
+        "Execute HTML. Reports runtime errors, log output, visible text and scene diagnostics. Path "
+        "may include ?query and #fragment. In Sandbox the headless renderer runs inside the Windows "
+        "process container, network blocked, workspace files only. In Full-PC it runs normally. "
+        "Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions "
+        "or requirements."),
+    'pc__shell_run': (
+        "Run a Windows cmd command by default or shell=\"powershell\". Not bash. No ls, cat, grep or "
+        "which. Cmd quoting uses double quotes, single quotes are literal. Use %VAR% not $VAR, & or "
+        "&& between commands. No interactive input. Pass flags like -y. Multiple lines run as a "
+        "script. Timeout 60 s default, max 300. With limited access it runs CMD built-ins, Windows "
+        "PowerShell and python inside the Windows process container, offline. Background jobs need "
+        "Full-PC. Use pc__fs_list or pc__fs_read for files. For servers, watchers and long builds "
+        "use background=true, then pc__job(action=\"wait\", job_id=..., until=\"ready text\"). Each "
+        "call starts in the working folder. cd/set are not kept. Use pc__console for a persistent "
+        "session."),
+    'pc__job': (
+        "Manage background jobs from shell_run(background=true). wait waits for finish or "
+        "until='ready text'. status reads new output without waiting. list lists all jobs. stop "
+        "terminates a job."),
+    'pc__project_map': (
+        "List project files and key symbols on demand, without reading whole files into context."),
+    'pc__console': (
+        "Use the visible persistent terminal session. Working directory and environment survive "
+        "between calls. Full-PC only. Light mode requires approval for each execution. Exit 0 only "
+        "confirms completion."),
+    'pc__browser': (
+        "Visible V-Agent browser, works with panel closed. Use actions open or navigate (url, new_tab, "
+        "tab_index), search (query, engine, queries, tab), open_tabs (urls), read_tabs "
+        "(tab_indices), tabs (tab_action, url, tab_index), snapshot, text, scroll (direction), click or "
+        "fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, "
+        "release, close. Local URLs follow workspace policy. Use tab_index for any tab. open_tabs, "
+        "read_tabs and queries[] run in parallel with === TAB === blocks. snapshot gives clean text, "
+        "modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. "
+        "Search results may redirect. Click selector, report final url in reply, never decode redirects "
+        "with eval. On CAPTCHA, switch engine or ask user. Agent keeps control until turn end. Closing "
+        "the panel does not release it. End with release (panel stays) or close (hides and releases). "
+        "eval only for specific advanced extraction."),
+    'web__http_request': (
+        "Fetch one URL or call an API directly with explicit method, headers, cookies and body. Not "
+        "a search engine. Does not execute page JavaScript. Reading truncates cleanly at max_bytes. "
+        "format=\"readability\" or extract=\"readability\" gives clean text. For large files use "
+        "web__download."),
+    'web__download': (
+        "Stream a URL to a file atomically. Returns path, bytes and sha256. No session cookies, "
+        "execution or validation."),
+    'admin__admin': (
+        "Manage or run commands in the elevated Administrator session. Windows UAC appears once on "
+        "first run or start."),
+    'computer__screen_capture': (
+        "Capture the full desktop as PNG (saved under data/screenshots) and return the active "
+        "window and the OCR text, each line followed by [x,y], the screen point at its centre to "
+        "use with computer__mouse(action='click')."),
+    'computer__ocr_image': (
+        "Run Windows OCR on an existing PNG/JPEG and return its text, each line followed by [x,y] "
+        "in image pixels."),
+    'computer__window': (
+        "Manage desktop windows. list lists open windows. focus brings a window matching "
+        "title_contains to foreground."),
+    'computer__mouse': (
+        "Control the desktop mouse in physical screen pixels from computer__screen_capture OCR "
+        "[x,y]. click clicks x,y with button and clicks. move moves to x,y. scroll turns the wheel "
+        "by amount, positive up, negative down, e.g. 120 or -120."),
+    'computer__keyboard': (
+        "Type Unicode text or press a shortcut in the focused window. type types text verbatim. key "
+        "presses a key or combo, e.g. Enter, Tab, Ctrl+L, Alt+F4."),
+    'hf__hf_account': (
+        "Read the authenticated HF username and organizations. Never returns tokens."),
+    'hf__hf_cli': (
+        "Official HF CLI for repos, models, datasets, Spaces, collections and discussions. args omit "
+        "hf. Use --help for exact syntax. Use hf__hf_transfer for local uploads/downloads. Never use "
+        "auth/token/login/logout."),
+    'hf__hf_transfer': (
+        "Upload/download HF files or folders. path is a conversation-relative local source or "
+        "destination. Full-PC permits other paths. filename sets the remote repo file or folder path "
+        "for download or upload."),
+    'memory__search_sessions': (
+        "Search past conversations by words (full text). Use ONLY when the user explicitly asks to "
+        "recall an earlier conversation, e.g. \"what did we say...\". Never for greetings, identity "
+        "questions or ordinary requests. Returns id, title, timestamp and a snippet. Read with "
+        "memory__read_session before answering."),
+    'memory__read_session': (
+        "Read a past conversation found by memory__search_sessions only when the user asked about "
+        "that earlier conversation. Returns messages with roles, up to about 16000 characters."),
+})
+
+# Parameter prose for the tools whose field labels carry most of the schema cost.
+# Names, types, defaults, enums, limits and required lists stay untouched.
+PARAMETER_DESCRIPTIONS = {
+    'pc__browser': {
+        'url': "URL or local path for open, navigate or tabs new. Workspace policy applies.",
+        'urls': "For open_tabs. Runs parallel. 2-6 is faster with less context.",
+        'queries': "For search. One per parallel tab. 2-4 is faster.",
+        'new_tab': "Open in new tab instead of the active tab (open, navigate, search).",
+        'tab_action': "For tabs. list, new, switch, close. Optional url or tab_index.",
+        'tab_index': "0-based tab index. Works with any tab action.",
+        'tab_indices': "For read_tabs. 0-based. Omit for all loaded tabs.",
+        'mode': "text (default), snapshot (selectors), none (open_tabs only).",
+        'query': "Search query. Not a URL.",
+        'engine': "google (default), bing, duckduckgo.",
+        'tab': "all (default), images, news, videos.",
+        'direction': "down (default), up, top, bottom.",
+        'selector': "CSS selector, usually from snapshot.",
+        'text': "Fill value, visible <select> label, or 'true'/'false' for checkbox/radio.",
+        'paths': "Upload files. Relative or absolute with Full-PC.",
+        'key': "Key for press, e.g. Enter.",
+        'script': "JavaScript expression for eval.",
+        'timeout': "Seconds, default 40.",
+    },
+    'pc__file_history': {
+        'destination': "Restored copy path. Leaves path unchanged (e.g. copy_2.html).",
+    },
+    'pc__fs_edit': {
+        'new_text': "Replacement. Empty deletes.",
+        'all': "Replace every match. Default false.",
+        'edits': "Atomic replacements, up to 12 per call.",
+    },
+    'pc__fs_read': {
+        'path': "Must be a file. fs_list for directories.",
+        'line': "First line, 1-based. Omit both line and end_line for the whole file.",
+        'end_line': "Last line, inclusive. Default end of file.",
+    },
+    'pc__fs_manage': {
+        'recursive': "Required for non-empty directory delete or copy.",
+        'overwrite': "Replace existing file.",
+    },
+    'pc__fs_search': {
+        'path': "Directory or file. Default '.'",
+        'glob': "e.g. **/*.py. Default **/*.",
+        'contains': "Literal text or regex in text files.",
+        'regex': "contains is a regex.",
+        'case_sensitive': "Default false.",
+        'max_results': "Default 80.",
+        'max_file_bytes': "Skip larger files. Default 2 MB.",
+    },
+    'pc__doc_read': {
+        'pages': "1-based page, slide or sheet range, e.g. '1-5' or '1,3,6'.",
+        'mode': "Extraction format override.",
+        'offset': "Starting character offset. Default 0.",
+        'max_chars': "Max characters. 0 unlimited. Omit to use MCP Options.",
+    },
+    'pc__web_render': {
+        'path': "May include ?query and #fragment.",
+        'wait_ms': "Default 2200 ms.",
+        'sample_pixels': "Sample canvas pixels. Slower.",
+        'diagnostics': "Scene geometry and transforms. Default true.",
+    },
+    'pc__shell_run': {
+        'timeout': "Seconds. Omit to use user settings.",
+        'background': "Start without waiting (Full-PC access only).",
+    },
+    'pc__console': {
+        'command': "Command. May span lines.",
+        'timeout': "Seconds. Default 90.",
+    },
+    'pc__job': {
+        'job_id': "Job ID from shell_run. Required for wait, status and stop.",
+        'timeout': "For wait, seconds. Default 60.",
+        'until': "For wait, stop when new output contains this text, e.g. 'ready'.",
+    },
+    'admin__admin': {
+        'action': "run command, status checks helper, start opens UAC early, stop closes session.",
+        'command': "Required for run.",
+        'shell': "For run, powershell or cmd.",
+        'timeout': "For run, seconds, 1-3600.",
+        'cwd': "Optional working directory for run.",
+    },
+    'computer__window': {
+        'action': "list open windows, or focus by title_contains.",
+        'title_contains': "Window title substring. Required for focus.",
+        'limit': "Max windows to list.",
+    },
+    'computer__keyboard': {
+        'action': "type text, or key for shortcut.",
+        'text': "Required for type.",
+        'keys': "Required for key, e.g. Enter, Tab, Ctrl+L, Alt+F4.",
+    },
+    'computer__mouse': {
+        'action': "click, move or scroll.",
+        'x': "Physical pixel X. Required for click/move.",
+        'y': "Physical pixel Y. Required for click/move.",
+        'button': "For click.",
+        'clicks': "1-3, default 1.",
+        'amount': "For wheel scroll. Positive up, negative down, e.g. 120 or -120.",
+    },
+    'skills__skill': {
+        'name': "Lowercase skill name, e.g. \"release-checklist\". Required for view/save.",
+        'description': "One-line summary. Optional for save.",
+        'content': "Markdown procedure steps. Required for save.",
+    },
+}
+_HOST_ONLY_PROPERTIES = ('pc_access_key', 'pc_workspace', '_pc_access_key', '_pc_workspace', 'download_dir')
 
 def compact_schema(schema):
     """Preserve complete parameter descriptions and schema instructions."""
@@ -70,34 +319,35 @@ def compact_schema(schema):
 
 def _skills_description(name, learning):
     if name == 'skills__skill':
-        text = ('List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" '
-                '(needs name); action="save" (needs name, content, optional one-line description): use it when the '
-                'user asks you to remember how to do something or teaches a process')
+        text = ('List, view or save reusable skills for recurring tasks. action list shows them. view needs '
+                'name. save needs name, content and optional one-line description. Use when the user asks '
+                'to remember how to do something or teaches a process')
         if learning:
             text += ', or when the system prompt learning rule asks you to save a reusable procedure'
-        return text + '; never save on your own otherwise.'
+        return text + '. Never save on your own otherwise.'
     text = ('Create or update a skill: a reusable procedure worth keeping for future chats (a checklist, the steps '
             'for a recurring task, a house style). Use it when the user asks you to remember how to do something or '
             'teaches a process')
     if learning:
         text += ', or when the system prompt learning rule asks you to save a reusable procedure'
-    return (text + '; never save on your own otherwise. name is short and lowercase (e.g. "release-checklist"); '
-            'description is one line; content is the procedure in Markdown.')
+    return (text + '. Otherwise never save on your own. name is short and lowercase (e.g. "release-checklist"). '
+            'description is one line. content is the procedure in Markdown.')
 
 
 def _memory_save_description(learning):
-    text = ('Read or update the assistant\'s long-term notes, shared by every chat. Actions: "list" (the saved notes '
-            'with their ids and limits), "add" (save "text" as a new note), "replace" (change the note that contains '
-            '"old_text" to "text"), "remove" (delete the notes that contain "old_text"). target "memory" = durable '
-            'facts and preferences (max 2200 characters); target "profile" = stable facts about the user (max 1375). '
+    text = ('Read or update the assistant\'s long-term notes, shared by every chat. "list" shows saved '
+            'notes with ids and limits. "add" saves "text" as a new note. "replace" changes a note '
+            'containing "old_text" to "text". "remove" deletes notes containing "old_text". '
+            'target "memory" holds durable facts and preferences (max 2200 characters). '
+            'target "profile" holds stable user facts (max 1375 characters). '
             'Save only lasting facts and preferences, not procedures or secrets. ')
     if learning:
-        text += ('Save on your own only when the system prompt learning rule asks you to; otherwise save only when '
-                 'the user explicitly asks. ')
+        text += ('Save on your own only if the system prompt learning rule asks. Otherwise save only on '
+                 'explicit user request. ')
     else:
-        text += 'Save only when the user explicitly asks you to; never save on your own. '
-    return text + ('Never store secrets, API keys, passwords or one-off task details. Action "list" shows notes '
-                   'saved earlier in this chat too.')
+        text += 'Save only on explicit user request. Never save on your own. '
+    return text + ('Never store secrets, API keys, passwords or one-off task details. '
+                   '"list" also shows notes saved earlier in this chat too.')
 
 
 def _dynamic_description(name, enabled_names, learning=False):
@@ -115,9 +365,10 @@ def _dynamic_description(name, enabled_names, learning=False):
                    if has_browser else
                    'Search-engine result pages need JavaScript and often block direct HTTP. ')
         return (
-            'Fetch one known URL or call an API directly, with explicit method, headers, cookies and body. '
-            + priority + 'This tool is not a search engine and does not execute page JavaScript. ' + blocked +
-            'Truncates cleanly at max_bytes when reading; pass format="readability" or extract="readability" for clean text.'
+            'Fetch one known URL or call an API directly with explicit method, headers, cookies and body. '
+            + priority + 'This tool is not a search engine. It does not execute page JavaScript. ' + blocked +
+            'Reading truncates cleanly at max_bytes. Pass format="readability" or '
+            'extract="readability" for clean text.'
             + (' For large files use web__download.' if 'web__download' in enabled_names else '')
         )
     if name == 'autobrowser__open':
@@ -134,9 +385,7 @@ def _dynamic_description(name, enabled_names, learning=False):
             return DESCRIPTIONS['search__web_search']
         return 'Use this first for a web search request. Returns a JSON list with title, link and snippet for each result.'
     if name == 'search__web_visit':
-        return ('Read a public URL. Returns content, page_id, next_offset and has_more. Use it on relevant URLs '
-                'instead of answering from snippets alone. Continue only as needed: same url/page_id, '
-                'offset=next_offset. find_in_page focuses keywords.')
+        return DESCRIPTIONS['search__web_visit']
     if name == 'pc__browser':
         if 'search__web_search' in enabled_names:
             lead = 'For a web search, use search__web_search first. '
@@ -148,12 +397,11 @@ def _dynamic_description(name, enabled_names, learning=False):
         return lead + DESCRIPTIONS['pc__browser']
     if name == 'pc__console':
         bg = ' For background jobs use pc__shell_run.' if 'pc__shell_run' in enabled_names else ''
-        return ('Use the visible persistent terminal session; cwd and environment survive between calls. '
-                f'Full-PC only; Light mode requires approval for each execution.{bg} Exit 0 only confirms the command completed.')
+        return DESCRIPTIONS['pc__console'] + bg
     if name == 'web__download':
         if 'autobrowser__browser_download' in enabled_names:
             return DESCRIPTIONS['web__download']
-        return 'Stream a URL to a file atomically; returns path, bytes and sha256. No session cookies. Does not execute or validate the file.'
+        return DESCRIPTIONS['web__download']
     if name == 'pc__shell_run':
         # What models trained on Linux transcripts get wrong in a Windows shell, said once up front
         # (the tool also notes or hints each of these when it happens).
@@ -165,24 +413,40 @@ def _dynamic_description(name, enabled_names, learning=False):
             limit = int(options('pc').get('command_timeout') or 60)
         except Exception:
             limit = 60
-        fs_hint = '; use pc__fs_list/pc__fs_read for files' if ({'pc__fs_list', 'pc__fs_read'} <= enabled_names) else ''
+        fs_hint = (' Use pc__fs_list or pc__fs_read for files.'
+                   if {'pc__fs_list', 'pc__fs_read'} <= enabled_names else '')
         parts = [
-            'Run a Windows cmd command (default) or shell="powershell"; not bash: no ls/cat/grep/which, quote with "double '
-            'quotes" (single quotes are literal in cmd), %VAR% not $VAR, & or && between commands. No interactive input: pass '
-            'flags such as -y. Several lines run as a script. Default time limit LIMIT s (timeout up to 300). With limited '
-            'access it runs CMD built-ins plus Windows PowerShell (shell="powershell") and python inside the Windows '
-            'process container, offline; background jobs need Full-PC accessFSHINT.'.replace('LIMIT', str(limit)).replace('FSHINT', fs_hint)
+            'Run a Windows cmd command by default or shell="powershell". Not bash. No ls, cat, grep or which. '
+            'Cmd quoting uses double quotes, single quotes are literal. Use %VAR% not $VAR, & or && between '
+            'commands. No interactive input. Pass flags like -y. Multiple lines run as a script. Timeout '
+            'LIMIT s default, max 300. With limited access it runs CMD built-ins, Windows PowerShell and '
+            'python inside the Windows process container, offline. Background jobs need Full-PC access.'
+            + fs_hint
         ]
+        parts[0] = parts[0].replace('LIMIT', str(limit))
         if 'pc__job' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true, then pc__job(action="wait", job_id=..., until="ready text").')
         elif 'pc__job_wait' in enabled_names:
-            parts.append('For servers, watchers and long builds use background=true, then job_wait (until="ready text").')
+            parts.append('For servers, watchers and long builds, use background=true then job_wait(until="ready text").')
         if 'pc__console' in enabled_names:
-            parts.append('Each call starts in the working folder and cd/set are not kept; use console for a persistent session.')
+            parts.append('Each call starts in the working folder. cd/set are not kept. Use pc__console for a persistent session.')
         else:
-            parts.append('Each call starts in the working folder and cd/set are not kept: chain with &&.')
+            parts.append('Each call starts in the working folder. cd/set are not kept, so chain commands with &&.')
         return ' '.join(parts)
     return DESCRIPTIONS[name]
+
+
+def _strip_field_periods(value):
+    """Field labels are sentence fragments, so a trailing period costs a token and adds nothing."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == 'description' and isinstance(item, str) and item.endswith('.') and not item.endswith('..'):
+                value[key] = item[:-1]
+            else:
+                _strip_field_periods(item)
+    elif isinstance(value, list):
+        for item in value:
+            _strip_field_periods(item)
 
 
 def compact_tools(tools, learning=False):
@@ -196,20 +460,17 @@ def compact_tools(tools, learning=False):
             fn['parameters'] = compact_schema(fn['parameters'])
         schema = fn.get('parameters') or {}
         props = schema.get('properties') or {}
-        if name=='web__http_request':props.pop('download_dir',None)
+        for hidden in _HOST_ONLY_PROPERTIES:
+            props.pop(hidden, None)
+        required = schema.get('required')
+        if isinstance(required, list):
+            required[:] = [key for key in required if key not in _HOST_ONLY_PROPERTIES]
         if name == 'memory__save':
             fn['description'] = _memory_save_description(learning)
         elif name in ('skills__skill', 'skills__save'):
             fn['description'] = _skills_description(name, learning)
         elif name in DESCRIPTIONS:
-            orig_desc = str(fn.get('description') or '').strip()
-            dyn_desc = _dynamic_description(name, enabled_names, learning)
-            # Never shorten an existing MCP description when no dynamic routing adjustment applies.
-            if name in ('web__http_request', 'pc__browser', 'autobrowser__open', 'web__download', 'pc__shell_run', 'search__web_search',
-                        'search__web_visit', 'pc__console', 'pc__web_render'):
-                fn['description'] = dyn_desc
-            else:
-                fn['description'] = orig_desc if len(orig_desc) > len(dyn_desc) else dyn_desc
+            fn['description'] = _dynamic_description(name, enabled_names, learning)
             if name == 'search__web_search' and {'query', 'region', 'timelimit'} <= props.keys() and not set(schema.get('required') or []) - {'query'}:
                 # The search server also carries an old URL-reader alias. Visit owns
                 # reading/pagination in this agent, so preserve full search parameter schemas without 'url'.
@@ -220,13 +481,19 @@ def compact_tools(tools, learning=False):
                 # string left models guessing values such as "10s" that the server refuses.
                 fn['parameters']['properties']['timelimit'] = {
                     'type': 'string', 'enum': ['d', 'w', 'm', 'y'],
-                    'description': 'Only results from the past day, week, month or year; omit for any date.'}
+                    'description': 'Only results from the past day, week, month or year. Omit for any date.'}
                 fn['parameters']['properties']['region'] = {
-                    'type': 'string', 'description': 'Results region, e.g. wt-wt (global), us-en, es-es; omit for the default.'}
+                    'type': 'string', 'description': 'Results region, e.g. wt-wt (global), us-en, es-es. Omit for the default.'}
+                schema = fn['parameters']
+                props = schema.get('properties') or {}
         if name == 'pc__shell_run':
             background = props.get('background')
             if isinstance(background, dict):
                 background['description'] = 'Start without waiting (Full-PC access only).'
+        for prop, text in PARAMETER_DESCRIPTIONS.get(name, {}).items():
+            field = props.get(prop)
+            if isinstance(field, dict):
+                field['description'] = text
         output.append(item)
     return output
 
@@ -287,9 +554,11 @@ LEGACY_ARGUMENTS = {
     'pc__fs_read': {'linea': 'line', 'hasta': 'end_line'},
     'pc__fs_copy': {'desde': 'source', 'destino': 'destination', 'linea': 'line', 'hasta': 'end_line',
                     'ancla': 'anchor', 'modo': 'mode', 'cortar': 'cut'},
+    'pc__fs_edit': {'original_text': 'old_text', 'old_string': 'old_text', 'new_string': 'new_text'},
     'pc__web_render': {'espera_ms': 'wait_ms', 'pintura': 'sample_pixels'},
 }
 LEGACY_COPY_MODES = {'nuevo': 'new', 'pegar_antes': 'insert_before', 'pegar_despues': 'insert_after', 'reemplazar': 'replace'}
+FS_EDIT_ITEM_ALIASES = {'original_text': 'old_text', 'old_string': 'old_text', 'new_string': 'new_text'}
 
 
 def modern_tool_arguments(name, args):
@@ -321,6 +590,15 @@ def modern_tool_arguments(name, args):
             args.pop(gone, None)
     if name == 'pc__fs_copy' and args.get('mode') in LEGACY_COPY_MODES:
         args['mode'] = LEGACY_COPY_MODES[args['mode']]
+    if name == 'pc__fs_edit' and isinstance(args.get('edits'), list):
+        for edit in args['edits']:
+            if not isinstance(edit, dict):
+                continue
+            for old, new in FS_EDIT_ITEM_ALIASES.items():
+                if old in edit:
+                    value = edit.pop(old)
+                    if new not in edit or edit[new] is None:
+                        edit[new] = value
     return args
 
 
@@ -480,5 +758,6 @@ def lean_tools(tools):
         if isinstance(fn.get('parameters'), dict):
             fn['parameters'] = _lean_schema(fn['parameters'])
             fn['parameters'].setdefault('type', 'object')
+            _strip_field_periods(fn['parameters'])
         lean.append(item)
     return lean

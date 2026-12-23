@@ -896,7 +896,10 @@ class EngineManager:
             body['max_tokens']=ceiling;auto_max=True
         cfg=self.settings.get('api',{}) if self.kind=='api' else {};claude=self.kind=='api' and cfg.get('protocol')=='anthropic'
         if self.kind=='api':
-            cache_key=None if claude else prompt_cache.openai_cache_key(self.base(),body.get('model'),conv_id,cfg.get('provider_preset','auto'))
+            cache_conversation=conv_id
+            if payload.get('_cache_stateless_scope'):
+                cache_conversation=prompt_cache.stateless_cache_scope(body.get('messages')) or conv_id
+            cache_key=None if claude else prompt_cache.openai_cache_key(self.base(),body.get('model'),cache_conversation,cfg.get('provider_preset','auto'))
             body=openai_payload(body,self.base(),cfg.get('send_sampling',False),prompt_cache_key=cache_key)
         if self.kind in ('llama','rust','maya') and isinstance(body.get('messages'),list):
             body['messages']=normalize_orphan_tool_messages(body['messages'])
@@ -914,7 +917,7 @@ class EngineManager:
             tracker=getattr(self,'cache_sessions',None)
             if tracker is None:
                 tracker=prompt_cache.PromptCacheSessionTracker();self.cache_sessions=tracker
-            ttl=tracker.ttl_for(conv_id,configured=cfg.get('cache_ttl','auto'),source=payload.get('_cache_source'),
+            ttl=tracker.ttl_for(cache_conversation,configured=cfg.get('cache_ttl','auto'),source=payload.get('_cache_source'),
                                 provider_preset=preset,base_url=self.base(),model=model_for_cache)
             static_prefix=payload.get('_cache_static_prefix')
             body=claude_payload(body,cfg.get('api_version',DEFAULT_ANTHROPIC_VERSION),remote_cfg.get('max_output_tokens'),
@@ -923,7 +926,7 @@ class EngineManager:
         elif self.kind in ('rust','maya') or self.kind=='api' and cfg.get('include_usage',True):body['stream_options']={'include_usage':True}
         target=urllib.parse.urlsplit(self.url('/messages' if claude else '/chat/completions'));decoder=ClaudeStream() if claude else None
         timeout=cfg.get('timeout',180) if self.kind=='api' else 1800
-        session_id=self.session_uuid(conv_id) if self.kind=='api' else None
+        session_id=self.session_uuid(cache_conversation) if self.kind=='api' else None
         req_headers=self.headers(stream=bool(body.get('stream',True)),session_id=session_id)
         connection=(http.client.HTTPSConnection(target.hostname,target.port or 443,timeout=timeout,context=ssl.create_default_context())
                     if target.scheme=='https' else http.client.HTTPConnection(target.hostname,target.port or 80,timeout=timeout))

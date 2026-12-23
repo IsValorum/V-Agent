@@ -33,11 +33,19 @@ $("#p_seed").value = S.sampling.seed;
 $("#p_seed").oninput = () => { S.sampling.seed = Number($("#p_seed").value) || 0; markCustomProfile(); saveSettings(); };
 $("#effort").value = S.effort;
 $("#effort").onchange = () => { S.effort = $("#effort").value; markCustomProfile(); saveSettings(); syncComposerLabels(); };
+$("#preserveThinking").checked = S.preserve_thinking !== false;
+$("#preserveThinking").onchange = () => { S.preserve_thinking = $("#preserveThinking").checked; markCustomProfile(); saveSettings(); };
+$("#keepCurrentThinking").checked = S.keep_current_thinking === true;
+$("#keepCurrentThinking").onchange = () => { S.keep_current_thinking = $("#keepCurrentThinking").checked; saveSettings(); };
+$("#allowLocalSubagentCacheReset").checked = S.allow_local_subagent_cache_reset === true;
+$("#allowLocalSubagentCacheReset").onchange = () => { S.allow_local_subagent_cache_reset = $("#allowLocalSubagentCacheReset").checked; saveSettings(); };
+$("#keepToolsOnWrapUp").checked = S.keep_tools_on_wrap_up !== false;
+$("#keepToolsOnWrapUp").onchange = () => { S.keep_tools_on_wrap_up = $("#keepToolsOnWrapUp").checked; saveSettings(); };
 
 for (const k of Object.keys(DEF_FUNCS)) {
   const el = $("#f_" + k);
   el.checked = !!S.functions[k];
-  el.onchange = () => { S.functions[k] = el.checked; if(k==='admin'&&!el.checked)requestJSON('/api/harness/admin/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)}).catch(()=>{}); syncServerSwitches(); saveSettings(); };
+  el.onchange = () => { S.functions[k] = el.checked; if(k==='admin'&&!el.checked)requestJSON('/api/harness/admin/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)}).catch(()=>{}); if(typeof syncFunctionControls==='function')syncFunctionControls(); syncServerSwitches(); if(typeof syncAgentControls==='function')syncAgentControls(); saveSettings(); };
 }
 const learningBox = document.getElementById('f_learning');
 if (learningBox) {
@@ -45,6 +53,7 @@ if (learningBox) {
   learningBox.onchange = () => {
     S.learning = learningBox.checked; saveSettings();
     const other = document.getElementById('autoLearning'); if (other) other.checked = S.learning;
+    if (typeof syncCapabilityPolicyUI === 'function') syncCapabilityPolicyUI();
   };
 }
 function syncServerSwitches() {
@@ -53,6 +62,7 @@ function syncServerSwitches() {
   for(const [id,keys] of [['s_ddg',['search','visit']],['s_pc',['files','shell','sys'].filter(funcAccessReady)]]) {
     const count=keys.filter(key=>effectiveFunc(key)).length;$('#'+id).checked=keys.length>0&&count===keys.length;$('#'+id).indeterminate=count>0&&count<keys.length;
   }
+  if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();
 }
 $("#s_ddg").onchange = () => {
   S.functions.search = S.functions.visit = $("#s_ddg").checked;
@@ -108,6 +118,10 @@ function syncProfileControls() {
     $("#p_"+id).value=S.sampling[key]; $("#o_"+id).textContent=digits?uiDecimal(S.sampling[key],digits):String(Number(S.sampling[key]));
   }
   $("#p_max").value=S.sampling.max_tokens;$("#p_seed").value=S.sampling.seed;$("#p_rounds").value=S.rounds;$("#effort").value=S.effort;
+  $("#preserveThinking").checked=S.preserve_thinking!==false;
+  $("#keepCurrentThinking").checked=S.keep_current_thinking===true;
+  $("#allowLocalSubagentCacheReset").checked=S.allow_local_subagent_cache_reset===true;
+  $("#keepToolsOnWrapUp").checked=S.keep_tools_on_wrap_up!==false;
   $("#workProfile").value=S.profile;
   for(const k of Object.keys(DEF_FUNCS)) $("#f_"+k).checked=!!S.functions[k];
   syncServerSwitches();syncComposerLabels();
@@ -204,7 +218,7 @@ function updateToolCount() {
     consultarToolCost();
     return;
   }
-  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3};
+  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3, ask_user:1, plan:1, subagent:1, goal:1, schedule:1};
   const profile = currentAgentMode();
   $("#toolCount").textContent = Object.entries(S.functions).filter(([k,v]) =>
     k !== "date" && v && modeAllowsFunc(k, profile) && funcAccessReady(k)

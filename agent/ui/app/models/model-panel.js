@@ -206,7 +206,8 @@ function updateCreatorNotice(){
 }
 function restoreModelPreferences(){
   const pref=modelPreferences[$('#model').value];if(!pref)return;
-  S.sampling={...DEF_SAMPLING,...(pref.sampling||{})};S.effort=pref.effort??S.effort;S.rounds=pref.rounds??S.rounds;S.profile='custom';
+  S.sampling={...DEF_SAMPLING,...(pref.sampling||{})};S.effort=pref.effort??S.effort;S.rounds=pref.rounds??S.rounds;
+  S.preserve_thinking=pref.preserve_thinking!==false;S.profile='custom';
   S.model=$('#model').value;syncProfileControls();syncContextSelection();syncKVSettings();syncVisionSettings();updateCreatorNotice();syncLoadSettings();
 }
 function syncKVSettings(){
@@ -230,7 +231,7 @@ window.refreshModelPanelTranslations=()=>{
 };
 function queueModelPreferences(){
   const id=$('#model').value;if(!id)return;
-  const settings={sampling:{...S.sampling},effort:S.effort,rounds:S.rounds,
+  const settings={sampling:{...S.sampling},effort:S.effort,rounds:S.rounds,preserve_thinking:S.preserve_thinking!==false,
     context:pendingModelContexts.get(id)??modelPreferences[id]?.context??modelContexts[id]??16384};
   // The KV cache exists only on local engines; with an API its select keeps the last local value.
   if(activeEngine!=='api'&&$('#kvCache')?.value)settings.kv=$('#kvCache').value;

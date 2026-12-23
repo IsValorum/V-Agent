@@ -25,8 +25,8 @@ const events=read('agent/ui/app/core/events.js');
 assert.match(events,/f_learning:\['Aprendizaje continuo'/,'continuous learning has a help card in the tools window');
 assert.match(events,/f_history:\['Buscar en chats'/,'past-chat search has a help card in the tools window');
 const modes=read('agent/ui/app/agent/agent-modes.js');
-assert.match(startup,/light: \['search','visit','files','shell','sys','console','memory','skills'\]/,'past-chat search is not offered in Light mode');
-assert.match(startup,/balanced: \['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history'\]/,'Standard is the middle tier and allows past-chat search');
+assert.match(startup,/light: \['search','visit','files','shell','sys','console','memory','skills','ask_user','plan'\]/,'past-chat search/subagents are not offered in Light; asking and optional planning are');
+assert.match(startup,/balanced: \['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history','ask_user','plan','subagent','goal','schedule'\]/,'Standard is the middle tier and allows past-chat search plus opt-in orchestration');
 assert.match(startup,/advanced: \[[^\]]*'computer','admin'/,'desktop control and administrator belong to Complete');
 
 const agentSrc=read('agent/agent.py');

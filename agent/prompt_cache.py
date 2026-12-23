@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 # index, so the prompt plus the latest note is always the complete record the model was given.
 SKILL_NOTE_PREFIX = "System note: this chat's skill list changed after its system prompt was fixed."
 _ADDED_HEAD = "Skills now available (load one with skills__skill, action 'view', when it fits the task):"
+_UPDATED_HEAD = "Skills updated:"
 _REMOVED_HEAD = "Skills no longer available:"
 _ACCURATE_AGAIN = " The system prompt's skill list is current again; earlier skill notes are superseded."
 _ROW = "  - "
@@ -65,8 +66,18 @@ def _message_text(message) -> str:
     return ""
 
 
-def announced_skills_delta(messages) -> tuple[frozenset[str], frozenset[str]]:
-    """Names added/removed by the newest skills-change note in the transcript (empty when none)."""
+def instructions_update_seen(messages, marker) -> bool:
+    """Whether a client echoed the instruction-update note identified by ``marker``."""
+    if not marker:
+        return False
+    for message in reversed(messages or []):
+        if isinstance(message, dict) and message.get("role") == "user" and marker in _message_text(message):
+            return True
+    return False
+
+
+def _announced_skills_state(messages):
+    """Rows added/updated and names removed by the newest skills-change note."""
     for message in reversed(messages or []):
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
@@ -76,33 +87,50 @@ def announced_skills_delta(messages) -> tuple[frozenset[str], frozenset[str]]:
             continue
         tail = text[at + len(SKILL_NOTE_PREFIX):]
         if _ACCURATE_AGAIN.strip() in tail:
-            return frozenset(), frozenset()
-        added: set[str] = set()
+            return {}, set(), {}
+        added: dict[str, str] = {}
+        updated: dict[str, str] = {}
         removed: set[str] = set()
+        section = None
         for line in tail.splitlines():
             clean = line.strip()
             if clean.endswith("]"):
                 clean = clean[:-1].rstrip()
             if clean == _ADDED_HEAD:
+                section = "added"
+                continue
+            if clean == _UPDATED_HEAD:
+                section = "updated"
                 continue
             if clean.startswith(_REMOVED_HEAD):
                 removed = {name.strip() for name in clean[len(_REMOVED_HEAD):].split(",") if name.strip()}
+                section = None
                 continue
-            if clean.startswith("- "):
+            if clean.startswith("- ") and section in ("added", "updated"):
                 name = clean[2:].split(": ", 1)[0].strip()
                 if name:
-                    added.add(name)
-        return frozenset(added), frozenset(removed)
-    return frozenset(), frozenset()
+                    (added if section == "added" else updated)[name] = clean[2:].strip()
+        return added, removed, updated
+    return {}, set(), {}
 
 
-def _render_skills_note(added: dict[str, str], removed: set[str]) -> str:
-    if not added and not removed:
+def announced_skills_delta(messages) -> tuple[frozenset[str], frozenset[str]]:
+    """Names added or updated, and names removed, by the newest skills-change note."""
+    added, removed, updated = _announced_skills_state(messages)
+    return frozenset(set(added) | set(updated)), frozenset(removed)
+
+
+def _render_skills_note(added: dict[str, str], removed: set[str], updated: dict[str, str] | None = None) -> str:
+    updated = updated or {}
+    if not added and not removed and not updated:
         return f"{SKILL_NOTE_PREFIX}{_ACCURATE_AGAIN}"
     parts = [SKILL_NOTE_PREFIX]
     if added:
         parts.append(_ADDED_HEAD)
         parts.extend(_ROW + added[name] for name in sorted(added))
+    if updated:
+        parts.append(_UPDATED_HEAD)
+        parts.extend(_ROW + updated[name] for name in sorted(updated))
     if removed:
         parts.append(f"{_REMOVED_HEAD} {', '.join(sorted(removed))}")
     return "\n".join(parts)
@@ -113,14 +141,19 @@ def skills_change_note(messages, baseline: dict[str, str], current: dict[str, st
 
     Nothing is returned when the model already knows the current set (the frozen index plus
     the newest note in ``messages``) or when there is no difference to announce."""
-    stored = baseline if isinstance(baseline, dict) else {}
-    now = current if isinstance(current, dict) else {}
-    told_added, told_removed = announced_skills_delta(messages)
-    if (set(stored) | told_added) - told_removed == set(now):
+    stored = dict(baseline) if isinstance(baseline, dict) else {}
+    now = dict(current) if isinstance(current, dict) else {}
+    told_added, told_removed, told_updated = _announced_skills_state(messages)
+    known = {**stored, **told_added, **told_updated}
+    known = {name: row for name, row in known.items() if name not in told_removed}
+    if known == now:
         return None
-    added = {name: row for name, row in now.items() if name not in stored}
-    removed = set(stored) - set(now)
-    return _render_skills_note(added, removed)
+    if now == stored and not told_removed:
+        return _render_skills_note({}, set())
+    added = {name: row for name, row in now.items() if name not in known}
+    removed = set(known) - set(now)
+    updated = {name: row for name, row in now.items() if name in known and known[name] != row}
+    return _render_skills_note(added, removed, updated)
 
 
 # ------------------------------------------------------------------ frozen system prompts
@@ -371,3 +404,31 @@ def openai_cache_key(base_url, model, conversation_id, provider_preset="auto"):
         return None
     digest = hashlib.sha256(f"v-agent|{host}|{bare}|{conversation_id}".encode("utf-8")).hexdigest()[:32]
     return "va_" + digest
+
+
+def stateless_cache_scope(messages):
+    """Stable affinity scope for a plain API request with no conversation id.
+
+    Only the first system and first user message take part: the prefix stays equal as the
+    client appends later turns. It is not a conversation id and is never persisted or shown.
+    """
+    if not isinstance(messages, list) or not messages:
+        return None
+    first_system = ""
+    first_user = None
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "system" and not first_system:
+            first_system = message.get("content") or ""
+        elif message.get("role") == "user":
+            first_user = message.get("content")
+            break
+    if first_user is None:
+        return None
+    try:
+        payload = json.dumps([first_system, first_user], ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        return None
+    return "stateless-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]

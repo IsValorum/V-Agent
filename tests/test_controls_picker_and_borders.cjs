@@ -22,7 +22,7 @@ assert.match(modeBlock,/\/api\/harness\/permission-mode/,'the live choice reache
 assert.match(modeBlock,/conversation_id:conversation,mode/,'the live update names the active conversation');
 const agentPy=read('agent/agent.py');
 assert.match(agentPy,/from tool_approvals import APPROVALS,needs_approval,live_mode/,'the tool loop reads the live approval mode');
-assert.match(agentPy,/mode=live_mode\(chat_id,body\.get\('permission_mode','ask'\)\)/,'a running turn uses the latest approval choice');
+assert.match(agentPy,/mode=live_mode\(approval_chat_id,body\.get\('permission_mode','ask'\)\)/,'a running turn (and its subagents) uses the latest approval choice');
 assert.match(agentPy,/clear_live_mode\(body\.get\('conversation_id'\)\)/,'the live choice is cleared when the turn ends');
 const runtime=read('agent/desktop_runtime.py');
 assert.match(runtime,/'\/api\/harness\/permission-mode'/,'the core exposes the live approval endpoint');

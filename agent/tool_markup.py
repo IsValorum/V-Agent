@@ -21,6 +21,15 @@ PATTERN = re.compile(
 )
 _JSON = json.JSONDecoder(strict=False)
 _ATTRIBUTE_CALL = re.compile(r'^<\s*name\s*=\s*"([^"]+)"\s*,?\s*"?arguments"?\s*:\s*(\{.*\})$', re.S)
+_THINK_CLOSE = "</" + "think" + ">"
+# Models can glue the template's closing reasoning marker (or a call itself) to a code-fence
+# closer. The fence then no longer ends its line, so _PROTECTED would swallow the call as an
+# example. Give that line its own end before classifying the text; an ordinary fence closing on
+# its own line, and every example inside a fence, stays untouched.
+_FENCE_CALL = re.compile(
+    r"(?m)^([ \t]*(?:`{3,}|~{3,})[ \t]*)(?:" + re.escape(_THINK_CLOSE) + r"[ \t]*)?"
+    + r"(?=[ \t]*" + re.escape(OPEN) + r")"
+)
 
 
 def _partial_suffix(buf, word):
@@ -160,6 +169,7 @@ def recover_text_calls(content, allowed, *, terminal=False, eof_drafts=None, ali
     schemas = allowed if isinstance(allowed, dict) else {name: {} for name in allowed or ()}
     aliases = aliases or {}
     content = content or ""
+    content = _FENCE_CALL.sub(r"\1\n", content)
     calls, chunks = [], []
     pos = scan = 0
     attempted = False

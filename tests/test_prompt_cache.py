@@ -100,6 +100,32 @@ class PromptCacheModuleTests(unittest.TestCase):
                                              {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,YQ=='}}]}
         self.assertEqual(pc.announced_skills_delta([parts]), (frozenset({'tests'}), frozenset()))
 
+    def test_skills_delta_tracks_removals_and_changed_descriptions(self):
+        base = pc.parse_skills_index('## Skills\n- deploy: Deploy the app\n')
+        added = pc.parse_skills_index('## Skills\n- deploy: Deploy the app\n- tests: Run tests\n')
+        note = pc.skills_change_note([], base, added)
+        echoed = {'role': 'user', 'content': 'hi\n\n[' + note + ']'}
+
+        # A skill added after the freeze must also be announced when it later disappears.
+        empty_note = pc.skills_change_note([echoed], base, {})
+        self.assertIn('Skills no longer available: deploy, tests', empty_note)
+
+        # Removing a baseline skill and re-adding it must announce it as available again.
+        removed_note = pc.skills_change_note([], base, {})
+        removed_echo = {'role': 'user', 'content': 'hi\n\n[' + removed_note + ']'}
+        current = pc.parse_skills_index('## Skills\n- deploy: Deploy it again\n- images: Edit images\n')
+        readded = pc.skills_change_note([removed_echo], base, current)
+        self.assertIn('deploy: Deploy it again', readded)
+        self.assertIn('images: Edit images', readded)
+
+        # A changed description is a real change even when the skill name stays the same.
+        changed = pc.parse_skills_index('## Skills\n- deploy: Deploy with tests\n')
+        update = pc.skills_change_note([], base, changed)
+        self.assertIn('Skills updated:', update)
+        self.assertIn('deploy: Deploy with tests', update)
+        update_echo = {'role': 'user', 'content': 'hi\n\n[' + update + ']'}
+        self.assertIsNone(pc.skills_change_note([update_echo], base, changed))
+
     def test_adaptive_cache_tier_and_route_clamps(self):
         tracker = pc.PromptCacheSessionTracker()
         base = dict(configured='auto', source=None, provider_preset='anthropic',
@@ -202,17 +228,17 @@ class AgentLearningTests(unittest.TestCase):
     def test_learning_rule_and_periodic_notes(self):
         self.assertEqual(agent.learning_rule(False, False, False), '')
         manual = agent.learning_rule(False, True, True)
-        self.assertIn('only call', manual)
+        self.assertIn('Call memory__save or skills__skill (action \'save\') only when', manual)
         self.assertIn("memory__save or skills__skill (action 'save')", manual)
         skills_only = agent.learning_rule(False, True, False)
-        self.assertIn("only call skills__skill (action 'save')", skills_only)
+        self.assertIn("Call skills__skill (action 'save') only when", skills_only)
         self.assertNotIn('memory__save', skills_only)
         memory_only = agent.learning_rule(False, False, True)
-        self.assertIn('only call memory__save', memory_only)
+        self.assertIn('Call memory__save only when', memory_only)
         self.assertNotIn('skills__skill', memory_only)
         both = agent.learning_rule(True, True, True)
-        self.assertIn('Learning:', both)
-        self.assertIn("skills__skill, action 'save'", both)
+        self.assertIn('Learning.', both)
+        self.assertIn("skills__skill (action 'save')", both)
         self.assertIn('memory__save', both)
         self.assertNotIn('memory__save', agent.learning_rule(True, True, False))
         self.assertNotIn('skills__skill', agent.learning_rule(True, False, True))
@@ -365,6 +391,45 @@ class ChatStreamCacheTests(unittest.TestCase):
                                                    {'role': 'user', 'content': 'two'}]}, insights)
         self.assertIn('likes coffee', third['messages'][0]['content'])
 
+    def test_first_memory_note_does_not_rebuild_the_frozen_system(self):
+        memory_tool = [tool('memory__save', 'notes')]
+        insights = {'skills': '', 'memory': '', 'tools': memory_tool}
+        functions = {'skills': False, 'memory': True, 'date': False}
+        body = {'model': 'test', 'conversation_id': 'cache-first-memory', 'agent_profile': 'balanced',
+                'permission_mode': 'run', 'functions': functions, 'learning': False}
+        self.addCleanup(agent.invalidate_prompt_cache, 'cache-first-memory')
+        _, first = self._run({**body, 'messages': [{'role': 'user', 'content': 'one'}]}, insights)
+        insights['memory'] = 'Agent memory:\n- likes tea'
+        _, second = self._run({**body, 'messages': [{'role': 'user', 'content': 'one'},
+                                                    {'role': 'assistant', 'content': 'ok'},
+                                                    {'role': 'user', 'content': 'two'}]}, insights)
+        self.assertEqual(second['messages'][0]['content'], first['messages'][0]['content'])
+        self.assertNotIn('likes tea', second['messages'][0]['content'])
+
+    def test_date_changes_and_tool_schemas_keep_the_conversation_prefix(self):
+        insights = {'skills': '', 'memory': '', 'tools': [tool('pc__fs_read', 'read a file')]}
+        functions = {'files': True, 'date': True}
+        body = {'model': 'test', 'conversation_id': 'cache-date-prefix', 'agent_profile': 'balanced',
+                'permission_mode': 'run', 'functions': functions, 'learning': False}
+        self.addCleanup(agent.invalidate_prompt_cache, 'cache-date-prefix')
+        with patch.object(agent, 'date_line', side_effect=['[date one]', '[date two]', '[date three]']):
+            _, first = self._run({**body, 'messages': [{'role': 'user', 'content': 'first'}]}, insights)
+            self.assertIn('[date one]', first['messages'][-1]['content'])
+            carry = first['messages'][1:] + [{'role': 'assistant', 'content': 'ok'},
+                                             {'role': 'user', 'content': 'second'}]
+            _, second = self._run({**body, 'messages': carry}, insights)
+            self.assertEqual(second['messages'][:len(first['messages'])], first['messages'])
+            self.assertEqual(second['tools'], first['tools'])
+            self.assertIn('[date one]', second['messages'][1]['content'])
+            self.assertNotIn('[date two]', second['messages'][1]['content'])
+            self.assertIn('[date two]', second['messages'][-1]['content'])
+            carry = second['messages'][1:] + [{'role': 'assistant', 'content': 'ok'},
+                                              {'role': 'user', 'content': 'third'}]
+            _, third = self._run({**body, 'messages': carry}, insights)
+            self.assertEqual(third['messages'][:len(second['messages'])], second['messages'])
+            self.assertEqual(third['tools'], first['tools'])
+            self.assertIn('[date three]', third['messages'][-1]['content'])
+
     def test_learning_enabled_sends_rule_and_nudges_on_complex_turn(self):
         insights = {'skills': '## Skills\n- alpha: First skill', 'memory': '', 'tools': []}
         calls = [{'id': f'c{i}', 'type': 'function', 'function': {'name': 'pc__fs_read', 'arguments': '{}'}}
@@ -376,7 +441,7 @@ class ChatStreamCacheTests(unittest.TestCase):
             'messages': [{'role': 'user', 'content': 'first'},
                          {'role': 'assistant', 'content': '', 'tool_calls': calls},
                          {'role': 'user', 'content': 'follow-up'}]}, insights)
-        self.assertIn('Learning: ', payload['messages'][0]['content'])
+        self.assertIn('Learning. ', payload['messages'][0]['content'])
         self.assertIn("skills__skill (action 'save'", payload['messages'][-1]['content'])
         suffix = next(e['text'] for e in events if e.get('type') == 'prompt_suffix')
         self.assertIn('reusable procedure', suffix)
@@ -407,19 +472,32 @@ class ChatStreamCacheTests(unittest.TestCase):
             self.assertIn(agent.INSTRUCTIONS_CHANGED_PREFIX, suffix)
             self.assertEqual(second['messages'][1], {'role': 'user', 'content': 'first'})
             self.assertIn('NEW RULE', second['messages'][-1]['content'])
-            # The interface stores the suffix on the second user message; the next turn carries it and
-            # the updated signature, so the update is not staged again and the system prefix is stable.
-            third_events, third = self._run({'model': 'test', 'conversation_id': chat_id,
-                                              'agent_profile': 'balanced', 'permission_mode': 'run',
-                                              'functions': functions, 'learning': False,
-                                              'messages': [{'role': 'user', 'content': 'first'},
-                                                           {'role': 'assistant', 'content': 'ok'},
-                                                           {'role': 'user', 'content': 'second' + suffix},
-                                                           {'role': 'assistant', 'content': 'ok'},
-                                                           {'role': 'user', 'content': 'third'}]}, insights)
-            self.assertEqual(third['messages'][0]['content'], system_first)
-            self.assertEqual(third['messages'][-1]['content'], 'third')
-            self.assertFalse(any(e.get('type') == 'prompt_suffix' for e in third_events))
+            # A client that does not send the suffix back (plain API history) gets the same
+            # append-only update again, still without rewriting the cached system prefix.
+            missing_events, missing = self._run({'model': 'test', 'conversation_id': chat_id,
+                                                  'agent_profile': 'balanced', 'permission_mode': 'run',
+                                                  'functions': functions, 'learning': False,
+                                                  'messages': [{'role': 'user', 'content': 'first'},
+                                                               {'role': 'assistant', 'content': 'ok'},
+                                                               {'role': 'user', 'content': 'second'},
+                                                               {'role': 'assistant', 'content': 'ok'},
+                                                               {'role': 'user', 'content': 'third'}]}, insights)
+            self.assertEqual(missing['messages'][0]['content'], system_first)
+            self.assertIn('NEW RULE', missing['messages'][-1]['content'])
+            retry_suffix = next(e['text'] for e in missing_events if e.get('type') == 'prompt_suffix')
+            self.assertIn('Instruction update ref ', retry_suffix)
+
+            # Once that suffix travels back on its user message, the update is not staged again.
+            echoed_events, echoed = self._run({'model': 'test', 'conversation_id': chat_id,
+                                               'agent_profile': 'balanced', 'permission_mode': 'run',
+                                               'functions': functions, 'learning': False,
+                                               'messages': [{'role': 'user', 'content': 'first'},
+                                                            {'role': 'assistant', 'content': 'ok'},
+                                                            {'role': 'user', 'content': 'second' + suffix},
+                                                            {'role': 'assistant', 'content': 'ok'},
+                                                            {'role': 'user', 'content': 'third' + retry_suffix}]}, insights)
+            self.assertEqual(echoed['messages'][0]['content'], system_first)
+            self.assertFalse(any(e.get('type') == 'prompt_suffix' for e in echoed_events))
 
 
 if __name__ == '__main__':

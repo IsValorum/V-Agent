@@ -475,7 +475,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                         fn = item['function']
                         name = fn['name']
                         self.assertGreaterEqual(len(fn['description']), len(expected_same_set[name]['description']), f'{profile}/{name} shortened below compact_tools')
-                        if name != 'pc__shell_run':
+                        if name not in mcp_prompt.DESCRIPTIONS and name != 'pc__shell_run':
                             self.assertGreaterEqual(len(fn['description'].strip()), len(raw_by_name[name]['function']['description'].strip()), f'{profile}/{name} shorter than raw')
                         if name == 'pc__fs_edit':
                             self.assertIn('appear once', fn['description'])

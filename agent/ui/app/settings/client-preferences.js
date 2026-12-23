@@ -9,6 +9,7 @@ async function restoreClientPreferences(){
   }catch{}
   S.agentProfile=uiPreferences.agent_profile||S.agentProfile||'balanced';if($('#agentProfile')){$('#agentProfile').value=S.agentProfile;$('#agentProfile').dispatchEvent(new Event('val-profile-restored'));}syncAgentModeSeat();
   if(S.modeToolsVersion!==1){S.modeToolSelections={};initModeTools(agentModeKey(),{preserveExtras:true});S.modeToolsVersion=1;S.functionsVersion=3;saveSettings();}
+  if(S.capabilityPolicyVersion!==1){applyNewCapabilityDefaults();S.capabilityPolicyVersion=1;saveSettings();}
   if(!['ask','auto','run'].includes(S.permissionMode)){S.permissionMode='ask';saveSettings();}
   syncFunctionControls();if(typeof syncAccessControls==='function')syncAccessControls();
   if(typeof pollMCP==='function')pollMCP();

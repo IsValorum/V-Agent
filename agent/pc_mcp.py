@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from file_versions import VERSIONS
-from access_policy import AccessDenied, AccessPolicy, unsafe_tree_entries, workspace_signature
+from access_policy import AccessDenied, AccessPolicy, split_web_render_target, unsafe_tree_entries, workspace_signature
 from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url, extract_clean_html as _extract_clean_html
 
 POLICY = AccessPolicy()
@@ -109,20 +109,20 @@ TOOLS = [
     # unica, asi que el modelo no puede limitarse a vomitar otra version del fichero entero.
     # Lote todo-o-nada: varios cambios en una sola llamada ahorran rondas de prefill, y si uno no
     # cuadra no se escribe nada (así lo hace Unsloth con edits:[{old_string,new_string}]).
-    {"name": "fs_edit", "description": "Replace exact blocks in an existing file. Use old_text/new_text or atomic edits=[{old_text,new_text}]. Match once, or set all=true.",
+    {"name": "fs_edit", "description": "Replace exact blocks in an existing file. Use old_text/new_text or atomic edits=[{old_text,new_text}] (up to 12 per call). Match once, or set all=true.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. notes.txt), or an absolute PC path when Full-PC access is enabled."},
          "old_text": {"type": "string", "description": "Exact text to replace."},
          "new_text": {"type": "string", "description": "Replacement; empty to delete."},
          "all": {"type": "boolean", "description": "Replace every match; default false."},
-         "edits": {"type": "array", "maxItems": 12, "description": "Atomic list of replacements.",
+         "edits": {"type": "array", "maxItems": 12, "description": "Atomic list of replacements; at most 12 per call.",
                    "items": {"type": "object", "properties": {
                        "old_text": {"type": "string"}, "new_text": {"type": "string"},
                        "all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}}},
          "required": ["path"]}},
-    {"name": "web_render", "description": "Render HTML. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Reports runtime errors, log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
+    {"name": "web_render", "description": "Render HTML. The path may include ?query and #fragment. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Reports runtime errors, log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
      "inputSchema": {"type": "object", "properties": {
-         "path": {"type": "string", "description": "Relative to the working folder (e.g. index.html), or an absolute PC path when Full-PC access is enabled."},
+         "path": {"type": "string", "description": "Relative to the working folder (e.g. index.html), or an absolute PC path when Full-PC access is enabled. May include ?query and #fragment."},
          "wait_ms": {"type": "integer", "minimum": 500, "maximum": 40000,
                      "description": "Wait in milliseconds; default 2200."},
          "sample_pixels": {"type": "boolean", "description": "Sample canvas pixels; slower."},
@@ -2038,7 +2038,7 @@ def call(name, args, *, full_access=False, policy=None):
         if not isinstance(lote, list) or not lote:
             raise ValueError('edits must be a non-empty list of {"old_text","new_text"}')
         if len(lote) > 12:
-            raise ValueError("too many edits in a single batch (maximum 12)")
+            raise ValueError("too many edits in a single batch (maximum 12); split them into batches of at most 12")
         path = policy.path(args["path"], full_access)
         if os.path.isdir(path):
             raise ValueError(f"{path} is a directory, not a file; pass a file path to fs_edit.")
@@ -2220,7 +2220,11 @@ def call(name, args, *, full_access=False, policy=None):
     if name == "web_render":
         if not isinstance(args.get("path"), str) or not args["path"].strip():
             raise ValueError("path must contain a file path")
-        path = policy.path(args["path"], full_access)
+        raw_path = args["path"].strip()
+        page_path, query, fragment = split_web_render_target(raw_path)
+        if not page_path.strip():
+            raise ValueError("path must contain a file path before ?query or #fragment")
+        path = policy.path(page_path.strip(), full_access)
         if not os.path.exists(path):
             raise ValueError("%s does not exist; create the page first with fs_write" % path)
         suf = os.path.splitext(str(path))[1].lower()
@@ -2233,7 +2237,7 @@ def call(name, args, *, full_access=False, policy=None):
         raw_wait = args.get("espera_ms")
         info_args = dict(espera_ms=int(2200 if raw_wait is None else raw_wait),
                          pintura=bool(args.get("pintura")), diagnostics=args.get('diagnostics', True) is not False,
-                         page_output=True)
+                         page_output=True, query=query, fragment=fragment)
         informe = (render_check.resumen(path, **info_args) if full_access
                    else render_check.resumen_sandbox(path, policy.root, **info_args))
         texto = informe.get("resumen") or json.dumps(informe, ensure_ascii=False)[:600]

@@ -21,6 +21,10 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     # "Automatic" (run) is the user's explicit choice: no profile adds prompts behind it.
     if mode=='run':return False
     args=args if isinstance(args,dict) else {}
+    # Internal planning and delegation are safe wrappers: a subagent's real tool calls
+    # still follow this same approval policy. Scheduling does change future actions.
+    if name in ('agent__plan','agent__goal','agent__subagent'):return False
+    if name=='agent__schedule':return str(args.get('action') or 'list')!='list'
     # Chat mode offers only web search and page reading, switched on with the globe button: that switch is the
     # permission (the access and approval menu is locked in this mode).
     if agent_profile=='text' and name.split('__')[-1] in ('web_search','web_visit'):return False
@@ -93,4 +97,3 @@ def live_mode(conversation,fallback='ask'):
     return fallback if fallback in _VALID_MODES else 'ask'
 def clear_live_mode(conversation):
     with _LIVE_LOCK:_LIVE_MODES.pop(conversation,None)
-

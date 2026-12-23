@@ -8,7 +8,7 @@ PROFILES={
 LIGHT_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
  'web_render','draft_resume','file_history','code_check','project_map','sys_info','console','shell_run',
- 'save','skill','list','view',
+ 'save','skill','list','view','plan','ask_user',
 }
 # Text only: a conversation that may look things up on the web and read attached text (no folder, tools or extras).
 TEXT_TOOLS={'web_search','web_visit'}
@@ -17,6 +17,7 @@ ALL_TOOLS={
  'web_render','draft_resume','file_history','code_check','project_map','browser','console','shell_run',
  'http_request','download','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key',
  'sys_info','hf_account','hf_cli','hf_transfer','save','search_sessions','read_session','skill','list','view',
+ 'plan','goal','subagent','schedule','ask_user',
 }
 ADMIN_TOOLS={'admin','start','status','run','stop'}
 COMPUTER_TOOLS={'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click',

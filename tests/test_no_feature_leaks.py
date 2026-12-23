@@ -74,6 +74,9 @@ BASE = {'search': True, 'visit': True, 'files': True, 'shell': True, 'sys': True
         'console': True, 'web': True, 'autobrowser': True, 'computer': True, 'admin': True, 'date': True,
         'memory': False, 'skills': False, 'history': False}
 ALL_OPTIONAL = {'memory': True, 'skills': True, 'history': True}
+NATIVE = {'plan': 'agent__plan', 'goal': 'agent__goal', 'subagent': 'agent__subagent',
+          'schedule': 'agent__schedule', 'ask_user': 'agent__ask_user'}
+ALL_NATIVE_OFF = dict(BASE, plan=False, goal=False, subagent=False, schedule=False, ask_user=False)
 
 
 class NoFeatureLeakTests(unittest.TestCase):
@@ -128,7 +131,7 @@ class NoFeatureLeakTests(unittest.TestCase):
         self.assertIn('skills__skill', [t['function']['name'] for t in tools])
         # With learning on, the rule and tool descriptions may mention it; with it off they may not.
         learning_tools, learning_text = self._request_text(dict(BASE, **ALL_OPTIONAL), learning=True)
-        self.assertIn('Learning:', learning_text)
+        self.assertIn('Learning.', learning_text)
         self.assertIn('learning rule', json.dumps(learning_tools))
         self.assertIn('memory__save', [t['function']['name'] for t in learning_tools])
         self.assertIn('skills__skill', [t['function']['name'] for t in learning_tools])
@@ -184,6 +187,38 @@ class NoFeatureLeakTests(unittest.TestCase):
         self.assertNotIn('browser', by_name['web__http_request']['description'].lower())
         self.assertNotIn('browser', by_name['web__download']['description'].lower())
         self.assertNotIn('console', by_name['pc__shell_run']['description'].lower())
+
+    def test_each_native_switch_only_injects_its_own_schema_and_guidance(self):
+        all_off, off_text = self._request_text(ALL_NATIVE_OFF)
+        self.assertEqual([name for name in NATIVE.values() if name in off_text], [])
+        for flag, name in NATIVE.items():
+            with self.subTest(flag=flag):
+                tools, text = self._request_text(dict(ALL_NATIVE_OFF, **{flag: True}))
+                names = [tool['function']['name'] for tool in tools]
+                self.assertIn(name, names)
+                for other in set(NATIVE.values()) - {name}:
+                    self.assertNotIn(other, text)
+                    self.assertNotIn(other, names)
+
+    def test_native_capabilities_respect_chat_and_light_levels(self):
+        text_profile = dict(ALL_NATIVE_OFF, **{flag: True for flag in NATIVE})
+        tools, text = self._request_text(text_profile, profile='text')
+        for name in NATIVE.values():
+            self.assertNotIn(name, [tool['function']['name'] for tool in tools])
+            self.assertNotIn(name, text)
+        light_tools, light_text = self._request_text(text_profile, profile='light')
+        light_names = {tool['function']['name'] for tool in light_tools}
+        self.assertIn('agent__plan', light_names)
+        self.assertIn('agent__ask_user', light_names)
+        for unavailable in ('agent__subagent', 'agent__goal', 'agent__schedule'):
+            self.assertNotIn(unavailable, light_names)
+            self.assertNotIn(unavailable, light_text)
+        for flag, name in NATIVE.items():
+            if name in ('agent__plan', 'agent__ask_user'):
+                continue
+            only = self._request_text(dict(ALL_NATIVE_OFF, **{flag: True}), profile='light')
+            self.assertNotIn(name, [tool['function']['name'] for tool in only[0]])
+            self.assertNotIn(name, only[1])
 
 
 class StaleStoredNoteTests(unittest.TestCase):

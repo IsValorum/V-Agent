@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17T22:19:56Z",
+  "generated_at": "2026-12-23T02:54:37Z",
   "generator": "scripts/update_browser_shields.py",
   "engine": "brave/adblock-rust (crate `adblock`)",
   "sources": [
@@ -7,21 +7,21 @@
       "name": "EasyList",
       "url": "https://easylist.to/easylist/easylist.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 2170505,
-      "sha256": "5d07dba2c1d193b6eba7dbc58b57ecb262e15c4ae2fed73ee8eee79bfdd1c41f",
+      "bytes": 2212504,
+      "sha256": "790a44bb61ba80efc77257316e4a432f62f87fabb02c8ad28ba2f38439d91ab3",
       "title": "EasyList",
-      "version": "202612172204",
-      "last_modified": "17 Dec 2026 22:04 UTC"
+      "version": "202612230250",
+      "last_modified": "23 Dec 2026 02:50 UTC"
     },
     {
       "name": "EasyPrivacy",
       "url": "https://easylist.to/easylist/easyprivacy.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 1532367,
-      "sha256": "36fa6b0c54c32eaf0317aab8895e1b5241a5e3ee78838b066bb299a0661e4794",
+      "bytes": 1533790,
+      "sha256": "e30207167c12d1ae413e1e2d5940cd8896c91f376b1684babd14b914fb56592d",
       "title": "EasyPrivacy",
-      "version": "202612172204",
-      "last_modified": "17 Dec 2026 22:04 UTC"
+      "version": "202612230242",
+      "last_modified": "23 Dec 2026 02:42 UTC"
     },
     {
       "name": "uBlock filters (Brave mirror)",
@@ -114,8 +114,8 @@
       "last_modified": ""
     }
   ],
-  "bytes": 5191780,
-  "sha256": "eed97f75327519bfdc14e60599ef879ef58ad172b641b111a0c8a289995e0c03",
+  "bytes": 5235202,
+  "sha256": "5f2e6fb06d85890bceabad1f3ffde1707626c6963653535963432faaa9141411",
   "query_rules": {
     "bytes": 19411,
     "groups": 55

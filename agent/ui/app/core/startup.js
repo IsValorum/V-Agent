@@ -14,13 +14,29 @@ const DEF_SAMPLING = { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repet
 // Fresh installs start in Standard (the default mode): Light essentials plus commands, console, visible
 // browser, HTTP and Hugging Face. Standard and Light defaults are all the tools those modes allow;
 // Complete adds desktop control and the elevated administrator. Optional extras stay off by default.
-const DEF_FUNCS = { search: true, visit: true, files: true, shell: true, sys: true, hf:true, date: true, browser: true, console: true, web:true, computer:false, admin:false, memory:false, skills:false, history:false };
+const DEF_FUNCS = { search: true, visit: true, files: true, shell: true, sys: true, hf:true, date: true, browser: true, console: true, web:true, computer:false, admin:false, memory:false, skills:false, history:false, ask_user:true, plan:true, subagent:false, goal:false, schedule:false };
+const NEW_CAPABILITY_KEYS = ['ask_user','plan','subagent','goal','schedule'];
 const BASE_FUNCS = ['search','visit','files','shell','sys','hf','browser','console','web','computer','admin'];
 const MODE_ALLOWED_FUNCS = {
   text: ['search','visit'],
-  light: ['search','visit','files','shell','sys','console','memory','skills'],
-  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history'],
-  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','memory','skills','history']
+  light: ['search','visit','files','shell','sys','console','memory','skills','ask_user','plan'],
+  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history','ask_user','plan','subagent','goal','schedule'],
+  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','memory','skills','history','ask_user','plan','subagent','goal','schedule']
+};
+// Allowed is not the same as on. A capability can be offered at a level yet start off,
+// so it stays opt-in there and on-by-default only where its risk/utility justifies it.
+const MODE_DEFAULT_FUNCS = {
+  text: ['search','visit'],
+  light: ['search','visit','files','shell','sys','console','ask_user'],
+  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','ask_user','plan'],
+  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','ask_user','plan','subagent','goal','schedule']
+};
+// The UI explains each locked row from this minimum; backend filtering mirrors the same offering.
+const CAPABILITY_MIN_MODE = {
+  search:'text', visit:'text', files:'light', shell:'light', sys:'light', console:'light',
+  memory:'light', skills:'light', plan:'light', ask_user:'light', learning:'light',
+  browser:'balanced', web:'balanced', hf:'balanced', history:'balanced', subagent:'balanced', goal:'balanced', schedule:'balanced',
+  computer:'advanced', admin:'advanced'
 };
 let activeEngine='strata',engineSnapshot=null;
 let selectedProject=null,selectedProjectChat=null,projectAssignments={},projectNames={};
@@ -48,7 +64,8 @@ function effectiveFunc(key, mode){
 }
 function modeDefaultFunctions(mode){
   const allowed = MODE_ALLOWED_FUNCS[mode] || MODE_ALLOWED_FUNCS.balanced;
-  return Object.fromEntries(BASE_FUNCS.map(key => [key, allowed.includes(key)]));
+  const defaults = new Set(MODE_DEFAULT_FUNCS[mode] || MODE_DEFAULT_FUNCS.balanced);
+  return Object.fromEntries(allowed.map(key => [key, defaults.has(key)]));
 }
 function modeSelectableKeys(mode){
   return Object.keys(DEF_FUNCS).filter(key => key !== 'date' && modeAllowsFunc(key, mode));
@@ -81,7 +98,9 @@ function initModeTools(mode, {preserveExtras = false} = {}){
   for (const key of Object.keys(DEF_FUNCS)) {
     if (key === 'date') continue;
     if (!modeAllowsFunc(key, mode)) { S.functions[key] = false; continue; }
-    if (Object.prototype.hasOwnProperty.call(defaults, key)) S.functions[key] = defaults[key];
+    if (Object.prototype.hasOwnProperty.call(defaults, key)) {
+      if (!preserveExtras || defaults[key]) S.functions[key] = !!defaults[key];
+    }
     else if (!preserveExtras) S.functions[key] = false;
   }
   if (!modeAllowsFunc('learning', mode)) S.learning = false;
@@ -103,6 +122,12 @@ function resetModeTools(mode){
   if (typeof syncAccessControls === 'function') syncAccessControls();
   toolCostRequestKey = '';
   if (typeof consultarToolCost === 'function') consultarToolCost();
+}
+function applyNewCapabilityDefaults(){
+  const defaults = modeDefaultFunctions(currentAgentMode());
+  for (const key of NEW_CAPABILITY_KEYS) {
+    S.functions[key] = Object.prototype.hasOwnProperty.call(defaults, key) ? !!defaults[key] : false;
+  }
 }
 // Última medición del coste del bloque de tools. Declarado aquí arriba porque en la carga se llega
 // desde syncServerSwitches() -> updateToolCount() -> consultarToolCost().
@@ -156,7 +181,7 @@ function writeStorage(key, value) {
 }
 let savedSettings = readStorage(LS.set, {});
 if (!savedSettings || typeof savedSettings !== "object") savedSettings = {};
-let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', learning: false, ...savedSettings,
+let S = { effort: "high", profile:"code", rounds:50, model: null, permissionMode:'ask', learning: false, preserve_thinking: true, keep_current_thinking: false, allow_local_subagent_cache_reset: false, keep_tools_on_wrap_up: true, ...savedSettings,
   sampling: { ...DEF_SAMPLING, ...savedSettings.sampling }, functions: { ...DEF_FUNCS, ...savedSettings.functions } };
 // Reset earlier automatic profile permissions once; later checkbox choices persist.
 if(S.roundsVersion!==2){S.rounds=50;S.roundsVersion=2;}
@@ -178,6 +203,10 @@ if (!S.pcAccessMode && legacyFullAccess) S.pcAccessMode = "full_pc";
 if (S.pcAccessMode === "full_pc" || S.pcAccessMode === "sandbox") pcAccess.mode = S.pcAccessMode;
 // Any level name a model's template uses; syncAgentControls fits it to the selected model.
 if (typeof S.effort !== "string" || !/^[A-Za-z][\w.-]{0,31}$/.test(S.effort)) S.effort = "high";
+if (typeof S.preserve_thinking !== "boolean") S.preserve_thinking = true;
+if (typeof S.keep_current_thinking !== "boolean") S.keep_current_thinking = false;
+if (typeof S.allow_local_subagent_cache_reset !== "boolean") S.allow_local_subagent_cache_reset = false;
+if (typeof S.keep_tools_on_wrap_up !== "boolean") S.keep_tools_on_wrap_up = true;
 let modelProfiles={},baseProfiles={},profilesReady=false;
 const modelPreferences={},pendingPreferences=new Map();let preferencesTimer=null,preferencesSaving=null;
 let modelContexts={},modelKV={};

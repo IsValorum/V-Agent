@@ -237,6 +237,22 @@ def sync_strata_load_args(args, saved):
     return cleaned
 
 
+def strata_parking_configured(args):
+    """Whether Strata's parked-conversation cache is on for these launch arguments.
+
+    ``--conversation-cache-dir`` implies the RAM cache too (desktop_runtime adds its
+    automatic budget), while a zero MiB budget or an absent flag leaves one active
+    conversation only.
+    """
+    values = list(args or [])
+    for index, flag in enumerate(values[:-1]):
+        if flag == '--conversation-cache-mib':
+            value = str(values[index + 1]).strip().lower()
+            if value not in ('', '0', 'off', 'false', 'none'):
+                return True
+    return '--conversation-cache-dir' in values
+
+
 def install(a):
     from app_preferences import AppPreferences
     from mcp_options import OPTIONS
@@ -723,6 +739,20 @@ def install(a):
         return result
     a.PROMPT_TOKEN_COUNTER=lambda messages,tools:(a.count_local_prompt_tokens(messages,tools) if manager.kind=='strata' else manager.count_prompt_tokens(messages,tools))
     manager.on_live=getattr(a,'notify_stats',None)
+    def _local_subagent_cache_ok():
+        """True when Strata has parked-conversation memory, so a child does not evict the parent."""
+        if manager.kind != 'strata':
+            return False
+        try:
+            name = manager.loaded or a.current_model()[0]
+            if not name:
+                return False
+            item = a.selected_model(name)
+            cfg = json.loads(Path(item.get('config') or '').read_text(encoding='utf-8-sig'))
+            return strata_parking_configured(cfg.get('args'))
+        except Exception:
+            return False
+    a.LOCAL_SUBAGENT_CACHE_OK=_local_subagent_cache_ok
     a.REMOTE_ENGINE=lambda:manager.kind=='api';a.installed_models=annotated_models;a.selected_model=selected;a.engine_health=health;a.load_agent_model=load;a.require_loaded_model=require;a.change_context=context;a.engine_chat_stream=stream;a.stats=stats
     a.current_model=lambda:original['current_model']() if manager.kind=='strata' else (manager.loaded,selected(manager.loaded).get('config') if manager.loaded else None)
     def _unload():
@@ -1380,7 +1410,7 @@ def install(a):
                 import skills_store
                 try:
                     body=self._read_json_dict(65536)
-                    if body.get('action')=='delete':skills_store.delete(body.get('name'));a.invalidate_prompt_cache()
+                    if body.get('action')=='delete':skills_store.delete(body.get('name'))
                     elif body.get('action')=='view':self._json(200,skills_store.view(body.get('name')));return
                     elif body.get('action')=='open-folder':
                         folder=skills_store.folder();folder.mkdir(parents=True,exist_ok=True)

@@ -4,6 +4,13 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.30
+
+- **Native planning and delegation tools:** added conversation plan and goal tools, one-shot subagents, model-facing scheduled tasks, and a frontend-only ask-user tool. They follow the selected mode/access switches and approval policy; subagents inherit the workspace, model and permissions without recursing or changing long-lived orchestration state.
+- **Prompt cache, token cost and clarity:** shortened model-facing instructions and tool schemas while keeping required capabilities, limits and English text. Frozen prompts now survive instruction edits until the client confirms them; skill notes cover removals, readditions and updated descriptions; the first memory save no longer rewrites a chat's cached system prompt. Reasoning can be fully off with a stable prefix, tools stay in the final recovery round, local subagents only run when their parent cache is protected or the user opts in, and stateless API chats get stable cache affinity from their initial prefix.
+- **Capability-aware interface:** tools that need another mode, PC access or an optional assistant feature show why they are locked. Each mode keeps its own choices, native tools can be enabled independently, and scheduling exposes its actions through the agent. Updated the user guide and all 13 interface languages.
+- **HTML rendering and tool reliability:** `web_render` accepts `?query` and `#fragment` and reloads same-document fragment navigations; recovered calls glued to a fence or thinking marker keep their tool structure; edit batches report the 12-edit limit clearly; API responses never offer the frontend-only ask-user schema.
+
 ## 1.3.26
 
 - **Fixed multi-tab browser bridge (`open_tabs`, `read_tabs`, `tabs`, `scroll`):** allowed all multi-tab and scroll actions in `/api/harness/browser` and raised `/api/harness/browser/result` to 8 MiB so parallel multi-query searches and multi-tab reads work end-to-end without `Unsupported browser action` or 128 KB payload errors.

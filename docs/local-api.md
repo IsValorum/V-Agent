@@ -17,6 +17,25 @@ The signed conversation ticket resolves the same project in the agent, PC MCP,
 HF transfers, draft recovery and file history. Without a project, each conversation
 retains its independent workspace. Relative paths cannot escape the selected root.
 
+## Prompt cache options
+
+Send a stable `conversation_id` to keep one conversation's frozen system prompt,
+tool list and full history across turns. `/api/v1/turn` stores that history
+(including `model_suffix` notes) for you. A plain `/api/chat` request without a
+`conversation_id` gets a fresh isolated session id, but its provider cache affinity
+is derived from the first system and user message, so growing requests with the
+same initial prefix can still share an OpenAI `prompt_cache_key`. To reuse a
+system prompt with generated dates or notes, send the messages exactly as the
+agent returned them, or supply a stable `conversation_id`.
+
+Three optional request fields let a client choose the cache trade-off:
+
+| Field | Default | Effect |
+|---|---|---|
+| `allow_local_subagent_cache_reset` | `false` | Local subagents stay hidden when the engine cannot park the parent's KV. Set `true` to allow them anyway; API engines and Strata with parked conversations stay available either way. |
+| `keep_current_thinking` | `false` | Only matters with `preserve_thinking: false`: `true` keeps the old current-turn-only reasoning mode (it can force a prefix reread); the default sends no reasoning at all and keeps the prefix stable. |
+| `keep_tools_on_wrap_up` | `true` | Keeps the tool schemas during the final malformed-call recovery round so the cache prefix stays intact. Set `false` to omit them as older versions did. |
+
 ## Diagnostics
 
 `code_check` checks supported file syntax or lists a project's available checks.

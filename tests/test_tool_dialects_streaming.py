@@ -207,6 +207,29 @@ class TextRecoveryTests(unittest.TestCase):
         unknown = '<|channel|>commentary to=functions.erase <|constrain|>json<|message|>{"all":true}<|call|>'
         self.assertEqual(recover_text_calls(unknown, self.ALLOWED)[0], [])
 
+    def test_a_call_glued_to_a_closing_code_fence_is_recovered(self):
+        from tool_markup import recover_text_calls
+        call = next(text for fmt, _, text in CASES if fmt == 'function')
+        think_close = '</' + 'think' + '>'
+        for trailer in ('', think_close):
+            with self.subTest(trailer=trailer):
+                content = 'Replace with:\n\n```js\nconst x = 1;\n```' + trailer + call
+                calls, clean, attempted = recover_text_calls(content, self.ALLOWED, terminal=True)
+                self.assertTrue(attempted)
+                self.assertEqual([(c['name'], c['parsed_args']) for c in calls], [('read', ARGS)])
+                self.assertNotIn('<tool_call>', clean)
+                self.assertNotIn(think_close, clean)
+                self.assertEqual(clean, 'Replace with:\n\n```js\nconst x = 1;\n```\n')
+
+    def test_a_call_after_a_normally_closed_fence_keeps_the_text_intact(self):
+        from tool_markup import recover_text_calls
+        call = next(text for fmt, _, text in CASES if fmt == 'function')
+        content = 'Done:\n```js\nconst x = 1;\n```\n' + call
+        calls, clean, attempted = recover_text_calls(content, self.ALLOWED, terminal=True)
+        self.assertTrue(attempted)
+        self.assertEqual([(c['name'], c['parsed_args']) for c in calls], [('read', ARGS)])
+        self.assertEqual(clean, 'Done:\n```js\nconst x = 1;\n```\n')
+
 
 class ExtraOptionKindsTests(unittest.TestCase):
     HELP = """--poll <0...100>                        polling level (default: 50)

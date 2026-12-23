@@ -216,7 +216,7 @@ const draftViews=new WeakMap();
 function draftHint(call) {
   const raw=call&&typeof call.draftText==='string'?call.draftText:'';
   if(!raw)return '';
-  const head=raw.slice(0,1024);
+  const head=raw.length>3072?raw.slice(0,1024)+'\n'+raw.slice(-2048):raw;
   const jsonMatch=/"(?:path|file|filename|destination|destino|url|query|command|cmd)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(head);
   if(jsonMatch){try{return JSON.parse('"'+jsonMatch[1]+'"');}catch{return jsonMatch[1];}}
   const xmlMatch=/<parameter=(?:path|file|filename|destination|destino|url|query|command|cmd)>\s*([^\n<]{1,240})/.exec(head);
@@ -255,11 +255,31 @@ function readableDraft(call) {
   }
   state.out+=out;state.pos=i;return state.out;
 }
+function readableEditDraft(call) {
+  const raw=call&&call.draftText||'', key=/"new_text"\s*:\s*"/g;
+  const result=[]; let match;
+  while((match=key.exec(raw))){
+    const escapes={n:'\n',t:'\t',r:'\r','"':'"','\\':'\\','/':'/','b':'\b','f':'\f'};
+    let i=key.lastIndex, out='', closed=false;
+    while(i<raw.length){
+      const ch=raw[i];
+      if(ch==='"'){closed=true;i+=1;break;}
+      if(ch!=='\\'){out+=ch;i+=1;continue;}
+      const next=raw[i+1];if(next===undefined)break;
+      if(next==='u'){const hex=raw.slice(i+2,i+6);if(hex.length<4)break;out+=String.fromCharCode(parseInt(hex,16)||0xfffd);i+=6;continue;}
+      out+=escapes[next]??next;i+=2;
+    }
+    result.push(out);
+    if(!closed)break;
+    key.lastIndex=i;
+  }
+  return result.length?result.join('\n\n'):readableDraft(call);
+}
 function toolTitle(call) {
   const full=({memory__save:'Guardar en memoria',memory__search_sessions:'Buscar en chats',memory__read_session:'Leer conversación',skills__skill:'Habilidades',skills__list:'Listar habilidades',skills__view:'Ver habilidad',skills__save:'Guardar habilidad'})[String(call&&call.name||'')];
   if(full)return uiText(full);
   const name=toolName(call);
-  return uiText(({hf_account:'Cuenta de Hugging Face',hf_cli:'Hugging Face CLI',hf_transfer:'Archivos de Hugging Face',web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo'})[name]||name||'Herramienta');
+  return uiText(({hf_account:'Cuenta de Hugging Face',hf_cli:'Hugging Face CLI',hf_transfer:'Archivos de Hugging Face',web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo',plan:'Plan de tareas',subagent:'Subagente',goal:'Objetivo de la tarea',schedule:'Tareas programadas'})[name]||name||'Herramienta');
 }
 // What the agent did on its own (retry, trimmed context) or asked, in the interface language.
 function toolNotice(call) {
@@ -846,7 +866,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
         body.replaceChildren(label, preview);
       }
       if (!group.open || !card.open) return;
-      const rawDraft = readableDraft(call);
+      const rawDraft = toolName(call)==='fs_edit' ? readableEditDraft(call) : readableDraft(call);
       const shownDraft = revealFn ? revealFn('tool-' + id, rawDraft) : rawDraft;
       const follow = preview._followDraft && !chatHasSelection(preview) && !selectingChat;
   setLiveText(preview, shownDraft || uiText('Esperando argumentos…'));
@@ -993,6 +1013,13 @@ function thinkingLayout(text,trace,reasoning){
   const top=!split?(reasoning||''):segments[0]?.think!==undefined?segments[0].think:'';
   const timeline=segments?segments.slice(0,-1).filter((segment,index)=>!(split&&index===0&&segment.think!==undefined)):null;
   return {segments,top,timeline,tail:segments?segments.at(-1).text:text};
+}
+// A short single-paragraph update after a tool is shown already in its tool-update bubble while it
+// streams, not first as a plain reply bubble and only then moved. Browser calls used to be the
+// only case with this treatment; use the same rule for every tool.
+function isLiveUpdateTail(text){
+  const trimmed=String(text||'').trim();
+  return Boolean(trimmed)&&trimmed.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s/.test(trimmed);
 }
 function thinkBlock(text){
   const think=document.createElement('details');think.className='think';
@@ -1152,9 +1179,9 @@ function responseMetricsDetail(performance){
   if(d.finish&&FINISH_LABELS[d.finish])rows.push([uiText('Final'),uiText(FINISH_LABELS[d.finish])]);
   if(!rows.length)return null;
   const box=document.createElement('div');box.className='metrics-detail';box.setAttribute('role','tooltip');box.id='metrics-'+Math.random().toString(36).slice(2,9);
-  const list=document.createElement('dl');
-  for(const [label,value] of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;list.append(dt,dd);}
-  box.append(list);return box;
+  const list=document.createElement('dl');let totalValue=null;
+  for(const [label,value] of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;list.append(dt,dd);if(label===uiText('Total'))totalValue=dd;}
+  box.append(list);if(totalValue)box._totalValue=totalValue;return box;
 }
 function showResponseMetrics(row,performance){
   const valid=value=>typeof value==='number'&&Number.isFinite(value)&&value>0&&value<1e9;
@@ -1173,7 +1200,19 @@ function showResponseMetrics(row,performance){
     if(prefillText&&el._prefillVal&&el._prefillVal.textContent!==prefillText)el._prefillVal.textContent=prefillText;
     return;
   }
-  el._liveSig=liveSig;el._decodeVal=null;el._prefillVal=null;
+  // A live turn calls this several times a second: only the elapsed Total changes between
+  // engine rounds, so update those two text nodes without rebuilding the buttons/detail box.
+  const detailSig=detail?JSON.stringify([performance.detail,decodeText,prefillText,cachedOnly,performance.decode??null,performance.prefill??null],(key,value)=>key==='totalMs'?undefined:value):'';
+  if(detail&&el._detailSig===detailSig){
+    if(Number.isFinite(performance.detail.totalMs)){
+      const totalText=formatSeconds(performance.detail.totalMs);
+      if(el._totalVal&&el._totalVal.textContent!==totalText)el._totalVal.textContent=totalText;
+      if(el._detailTotalVal&&el._detailTotalVal.textContent!==totalText)el._detailTotalVal.textContent=totalText;
+    }
+    return;
+  }
+  const wasOpen=Boolean(el.dataset.open==='true');
+  el._liveSig=liveSig;el._detailSig=detailSig;el._decodeVal=null;el._prefillVal=null;el._totalVal=null;el._detailTotalVal=null;
   el.replaceChildren();
   if(detail){el.dataset.detail='true';el.setAttribute('aria-describedby',detail.id);}else{delete el.dataset.detail;el.removeAttribute('aria-describedby');}
   el.removeAttribute('tabindex');
@@ -1189,13 +1228,31 @@ function showResponseMetrics(row,performance){
   if(detail){
     if(Number.isFinite(performance.detail.totalMs)){
       const group=document.createElement('span'),small=document.createElement('small'),value=document.createElement('strong');
-      small.textContent=uiText('Total');value.textContent=formatSeconds(performance.detail.totalMs);group.append(small,value);el.append(group);
+      small.textContent=uiText('Total');value.textContent=formatSeconds(performance.detail.totalMs);group.append(small,value);el.append(group);el._totalVal=value;
     }
     const more=document.createElement('button');more.type='button';more.className='metrics-more';more.textContent=uiText('Detalle');
     more.setAttribute('aria-expanded','false');more.setAttribute('aria-controls',detail.id);
     more.onclick=event=>{event.stopPropagation();const open=el.dataset.open!=='true';closeMetricsDetails();if(open){el.dataset.open='true';more.setAttribute('aria-expanded','true');}};
+    el._detailTotalVal=detail._totalValue||null;
+    if(wasOpen){el.dataset.open='true';more.setAttribute('aria-expanded','true');}
     el.append(more,detail);
   }
+}
+function liveResponsePerformance(generation,now=performance.now()){
+  if(!generation||(!generation.performance&&!generation.detail))return null;
+  // Before the first engine round there are only live rates: keep the original cheap path and
+  // do not build the aggregate detail yet (it would otherwise be rebuilt as those rates change).
+  if(!generation.detail)return generation.performance;
+  const detail=generation.detail;
+  return {...(generation.performance||{}),detail:{...detail,
+    firstMs:generation.startAt&&generation.firstAt?Math.round(generation.firstAt-generation.startAt):null,
+    totalMs:generation.startAt?Math.max(0,Math.round(now-generation.startAt)):null,
+    tools:Array.isArray(generation.trace)?generation.trace.length:0}};
+}
+function showLiveResponseMetrics(generation,row){
+  if(!generation||!generation.box)return;
+  const snapshot=liveResponsePerformance(generation);
+  if(snapshot)showResponseMetrics(row||generation.box,snapshot);
 }
 function closeMetricsDetails(){for(const open of document.querySelectorAll('.response-metrics[data-open="true"]')){open.dataset.open='false';open.querySelector('.metrics-more')?.setAttribute('aria-expanded','false');}}
 document.addEventListener?.('click',event=>{if(!event.target.closest?.('.response-metrics'))closeMetricsDetails();});

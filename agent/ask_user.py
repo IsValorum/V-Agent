@@ -21,16 +21,16 @@ MAX_ANSWER = 4000
 TOOL = {'type': 'function', 'function': {
     'name': NAME,
     'description': (
-        'Ask the user one short question and wait for the answer. Use it only when you are blocked by something '
-        'only the user can decide or know: a missing requirement, a choice between options with different '
-        'results, a preference, or a value you must not guess (a name, a path outside the working folder, an '
-        'account). Do not use it to ask permission for tools, to confirm a plan you can simply carry out, or for '
-        'anything you can find out with your other tools. When the answer is a choice, give 2-4 short options. '
-        'If the user lets you decide, continue with your best judgment and say which assumption you made.'),
+        'Ask the user one short question and wait for the answer. Use only when blocked by a decision or '
+        'fact only the user can give, e.g. a missing requirement, a choice with different results, a '
+        'preference, or a value you must not guess (a name, a path outside the working folder, an account). '
+        'Do not ask tool permission, confirm a plan you can carry out, or ask what other tools can find. '
+        'For a choice, offer 2-4 short options. If the user lets you decide, continue with your best '
+        'judgment and state the assumption.'),
     'parameters': {'type': 'object', 'properties': {
-        'question': {'type': 'string', 'description': 'The question, in the language the user writes in.'},
+        'question': {'type': 'string', 'description': "In the user's language"},
         'options': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 4,
-                    'description': 'Optional short answers the user can pick; they can still type another answer.'},
+                    'description': 'Optional short choices. User can still type another answer'},
     }, 'required': ['question']},
 }}
 

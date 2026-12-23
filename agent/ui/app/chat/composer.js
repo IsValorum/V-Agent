@@ -240,6 +240,7 @@ function renderActivity(){
   const phase=activityPhase(generation);chip.hidden=false;
   if($('#activityText').textContent!==phase.text)$('#activityText').textContent=phase.text;
   $('#activityTime').textContent=Math.max(0,Math.round((Date.now()-(phase.since||generation.startWall))/1000))+' s';
+  if(typeof showLiveResponseMetrics==='function')showLiveResponseMetrics(generation);
 }
 function startActivity(){if(!activityTimer)activityTimer=setInterval(renderActivity,500);renderActivity();}
 // The same rules as model_history in conversation_codec.py; keep both in step.
@@ -488,7 +489,7 @@ async function generateResponse(replaceIndex=null) {
   const history=replaceIndex===null?messages:messages.slice(0,replaceIndex);
   const requestModel=loadedModel;
   if(activeEngine==='api'&&history.some(message=>Array.isArray(message.images)&&message.images.length)&&modelCatalog.find(item=>item.id===requestModel)?.vision===false){note(uiText('El modelo seleccionado no admite imágenes según la API. Elige otro modelo o cambia Imágenes en su configuración.'));return;}
-  const requestSettings=requestModel===$('#model').value?{sampling:{...S.sampling},effort:S.effort,rounds:S.rounds,profile:S.profile}:structuredClone(modelPreferences[requestModel]||{sampling:DEF_SAMPLING,effort:'high',rounds:50,profile:'code'});
+  const requestSettings=requestModel===$('#model').value?{sampling:{...S.sampling},effort:S.effort,rounds:S.rounds,profile:S.profile,preserve_thinking:S.preserve_thinking!==false}:structuredClone(modelPreferences[requestModel]||{sampling:DEF_SAMPLING,effort:'high',rounds:50,profile:'code',preserve_thinking:true});
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
@@ -556,13 +557,14 @@ async function generateResponse(replaceIndex=null) {
     const tailTrim=tail.trim();
     const lastTraceCall=toolTrace.at(-1);
     const activeBrowserPending=!streamComplete&&Boolean(lastTraceCall&&typeof isBrowserTraceCall==='function'&&isBrowserTraceCall(lastTraceCall)&&!(['close','release'].includes(String(lastTraceCall.args?.action||'').toLowerCase())&&lastTraceCall.status==='completed'));
-    const liveBrowserTail=activeBrowserPending&&Boolean(tailTrim)&&tailTrim.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s/.test(tailTrim);
+    const liveTailShape=Boolean(layout.segments)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail(tail);
+    const liveBrowserTail=activeBrowserPending&&liveTailShape;
     const keepBrowserTrailing=activeBrowserPending&&(!tailTrim||liveBrowserTail);
     const timeline=typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
     let renderTail=tail;
-    if(liveBrowserTail){
-      const bIdx=timeline.findLastIndex(seg=>seg.browserSession);
-      if(bIdx>=0){timeline.splice(bIdx,0,{text:tail,_liveTail:true});renderTail='';}
+    if(!streamComplete&&liveTailShape&&toolTrace.length>0){
+      const bIdx=activeBrowserPending?timeline.findLastIndex(seg=>seg.browserSession):-1;
+      timeline.splice(bIdx>=0?bIdx:timeline.length,0,{text:tail,_liveTail:true});renderTail='';
     }
     const topReasoning=layout.top;
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
@@ -744,7 +746,7 @@ async function generateResponse(replaceIndex=null) {
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
     const activeSystemPrompt=window.VALSystemPrompts?.activeText?.()||'';
-const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:effectiveFunc('learning'),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
+const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:generation.controller.signal,body:JSON.stringify({model:requestModel,model_name:modelNames[requestModel]||requestModel,context_limit:contextCapacity||modelContexts[requestModel],conversation_id:temporaryChat?temporaryId:currentId,...(temporaryChat?{temporary:true}:{}),...(activeSystemPrompt?{system_prompt:activeSystemPrompt}:{}),learning:effectiveFunc('learning'),messages:modelMessages,resume_draft:resumeDraftId,effort:requestSettings.effort,preserve_thinking:requestSettings.preserve_thinking!==false,keep_current_thinking:S.keep_current_thinking===true,allow_local_subagent_cache_reset:S.allow_local_subagent_cache_reset===true,keep_tools_on_wrap_up:S.keep_tools_on_wrap_up!==false,functions,sampling:requestSettings.sampling,profile:requestSettings.profile||"custom",rounds:requestSettings.rounds,permission_mode:S.permissionMode||"ask",agent_profile:S.agentProfile||"balanced",ask_user:true,native_stream:true})});
     if(!response.ok){let data;try{data=await response.json();}catch{}throw new Error(data?.error||'Error HTTP '+response.status);}
     if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('El servidor no devolvió una respuesta de chat válida.');
     generation.runId=response.headers.get('X-Strata-Run-Id');
@@ -771,7 +773,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
         renderHardwareStats(next);
       }else if(Object.keys(liveRates).length){
         updateResponsePerformance(generation,liveRates,true);
-        showResponseMetrics(box,generation.performance);
+        showLiveResponseMetrics(generation,box);
       }
     }
     function consume(chunk) {
@@ -784,7 +786,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
         applyStreamTelemetry({state:'reading',prompt_read:pr,prompt_total:pt,prefill:pm>0&&pr>pc?Math.round((pr-pc)/(pm/1000)*10)/10:null});
         if(!event.choices?.[0]?.delta?.content&&!event.choices?.[0]?.delta?.reasoning_content&&!event.timings&&!event.usage)return;
       }
-      if(event.timings)updateResponsePerformance(generation,event.timings);
+      if(event.timings){updateResponsePerformance(generation,event.timings);showLiveResponseMetrics(generation,box);}
       // First visible output (reasoning, text or a tool call being written), as measured here.
       if(!generation.firstAt&&(event.type==='reasoning'||event.type==='content'||event.type==='tool_draft'||event.type==='tool'||event.choices?.[0]?.delta?.content||event.choices?.[0]?.delta?.reasoning_content))generation.firstAt=performance.now();
       if(Array.isArray(event.choices)){

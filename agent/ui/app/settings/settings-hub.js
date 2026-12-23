@@ -36,7 +36,7 @@ function setupSettingsHub(){
   smoothCheck.onchange=()=>{try{localStorage.setItem('valSmoothStream',smoothCheck.checked?'1':'0');}catch{}window.dispatchEvent(new Event('val:smooth-stream-change'));};
   // Continuous learning: S.learning, sent as "learning" in /api/chat (off by default; enabled only by choice).
   const learningCheck=general.querySelector('#autoLearning');
-  if(learningCheck){const learningAllowed=modeAllowsFunc('learning');learningCheck.checked=effectiveFunc('learning');learningCheck.disabled=!learningAllowed||!extrasAccessReady();learningCheck.onchange=()=>{S.learning=learningCheck.checked;saveSettings();const other=document.getElementById('f_learning');if(other)other.checked=effectiveFunc('learning');};}
+  if(learningCheck){const learningAllowed=modeAllowsFunc('learning');learningCheck.checked=effectiveFunc('learning');learningCheck.disabled=!learningAllowed||!extrasAccessReady();learningCheck.onchange=()=>{S.learning=learningCheck.checked;saveSettings();const other=document.getElementById('f_learning');if(other)other.checked=effectiveFunc('learning');if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();};}
   async function loadGlobalInstructions(){
     try{
       const q=currentId&&!temporaryChat?'?conversation_id='+encodeURIComponent(currentId):'';
@@ -382,7 +382,9 @@ function setupSettingsHub(){
   $('#controls-tools').removeAttribute('data-controls-pane');$('#controls-tools').hidden=false;
   $('#toolsHost').append($('#controls-tools'));
   $('#openToolsWindow').onclick=()=>{if(agentModeKey()==='text'){note(uiText('Modo Chat: sin carpeta de trabajo, permisos ni otras herramientas.'));return;}window.VALWindows?.open('tools');};
-  setupComposerMenu();setupAgentControls();setupAgentProfilesAndUpdates();organizeExecutionSettings();selectSettingsCategory('general');
+  setupComposerMenu();setupAgentControls();setupAgentProfilesAndUpdates();organizeExecutionSettings();
+  if(typeof setupCapabilityPolicyUI==='function')setupCapabilityPolicyUI();
+  selectSettingsCategory('general');
 }
 function selectSettingsCategory(category){
   settingsCategory=category;

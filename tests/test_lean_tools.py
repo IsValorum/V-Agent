@@ -26,8 +26,9 @@ class LeanToolsTests(unittest.TestCase):
         fn = lean_tools([TOOL])[0]['function']
         props = fn['parameters']['properties']
         self.assertEqual(fn['description'], 'Read a UTF-8 text file.')
-        self.assertEqual(props['path'], {'type': 'string', 'description': 'Must be a file; use fs_list for directories.'})
-        self.assertEqual(props['lines'], TOOL['function']['parameters']['properties']['lines'])
+        self.assertEqual(props['path'], {'type': 'string', 'description': 'Must be a file; use fs_list for directories'})
+        self.assertEqual(props['lines'], {**TOOL['function']['parameters']['properties']['lines'],
+                                          'description': 'Number of lines; default 100'})
         self.assertEqual(props['mode']['enum'], ['a', 'b'])
 
     def test_drops_only_what_says_nothing(self):

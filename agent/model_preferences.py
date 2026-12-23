@@ -162,7 +162,7 @@ class ModelPreferences:
             result = {**default, **saved, 'sampling':{**default['sampling'],**saved.get('sampling',{})}}
             return {**result, 'creator':copy.deepcopy(creator), 'saved':bool(saved), 'storage_warning':self.load_error}
 
-    PORTABLE = ('sampling', 'effort', 'rounds', 'context')
+    PORTABLE = ('sampling', 'effort', 'rounds', 'context', 'preserve_thinking')
 
     def _from_other_engine(self, model):
         """The same GGUF under another engine's name (llama--local-H, rust--local-H, rust--X / X):
@@ -179,7 +179,7 @@ class ModelPreferences:
 
     def save(self, model, settings):
         if not isinstance(settings,dict):raise ValueError('Ajustes no válidos.')
-        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine','engine_profile','table','profiles','profile'}
+        allowed = {'sampling','effort','rounds','context','kv','load','draft','engine','engine_profile','table','profiles','profile','preserve_thinking'}
         if set(settings)-allowed:raise ValueError('Ajuste desconocido.')
         with self.lock:
             entry = copy.deepcopy(self.records.get(model, {}))
@@ -235,6 +235,9 @@ class ModelPreferences:
                 elif key=='effort':
                     # Any name a model's template gives its levels (thinking_policy.LEVEL), not a fixed list.
                     if not isinstance(value,str) or not re.match(r'^[A-Za-z][\w.-]{0,31}$',value):raise ValueError('Razonamiento no válido.')
+                    entry[key] = value
+                elif key=='preserve_thinking':
+                    if type(value) is not bool:raise ValueError('Conservar razonamiento no válido.')
                     entry[key] = value
                 elif key=='context':
                     # A whole number of tokens; how many this model and engine take is checked where it is applied

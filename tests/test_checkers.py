@@ -104,3 +104,17 @@ class CanvasRenderTests(unittest.TestCase):
         text = report if isinstance(report, str) else str(report.get('resumen') or report)
         self.assertIn('1 canvas 320x200', text)
         self.assertNotIn('inconclusive', text)
+
+    def test_fragment_only_change_reloads_a_reused_browser(self):
+        page = ('<!doctype html><title>none</title><script>'
+                'document.title=location.hash||"none"</script>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'hash.html'
+            path.write_text(page, encoding='utf-8')
+            try:
+                first = render_check.render_de_archivo(str(path), espera_ms=800, fragment='a', mantener=True)
+                second = render_check.render_de_archivo(str(path), espera_ms=800, fragment='b', mantener=True)
+            finally:
+                render_check.cierra_sesion()
+        self.assertEqual(first.get('titulo'), '#a')
+        self.assertEqual(second.get('titulo'), '#b')

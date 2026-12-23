@@ -18,6 +18,13 @@ _MIGRATION_LOCK = threading.Lock()
 PC_PRIVATE_ARGS = frozenset(("_pc_access_key", "_pc_workspace", "pc_access_key", "pc_workspace"))
 
 
+def split_web_render_target(value):
+    """A local web_render path split as URL: a ? inside #fragment is not a query."""
+    page, hash_mark, fragment = str(value or '').partition('#')
+    page, query_mark, query = page.partition('?')
+    return page, (query if query_mark else ''), (fragment if hash_mark else '')
+
+
 def _merge_tree(source, destination):
     """Move a legacy tree without overwriting current user files."""
     source, destination = Path(source), Path(destination)
@@ -243,7 +250,12 @@ class AccessPolicy:
             core_lock.check_write(self.path(dst, full_access, 'destination'))
         elif name in ('fs_write', 'fs_edit'):
             core_lock.check_write(self.path(args.get('path') or '.', full_access))
-        elif name in ('fs_list', 'fs_read', 'doc_read', 'web_render', 'fs_search'):
+        elif name == 'web_render':
+            # ?query and #fragment address state inside the same page, not another file.
+            page, _query, _fragment = split_web_render_target(args.get('path'))
+            page = page or '.'
+            core_lock.check_read(self.path(page, full_access))
+        elif name in ('fs_list', 'fs_read', 'doc_read', 'fs_search'):
             core_lock.check_read(self.path(args.get('path') or '.', full_access))
         elif name == 'fs_manage':
             # stat only reads; every other action changes the path (and the destination of a copy or move).

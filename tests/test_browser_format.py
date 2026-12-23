@@ -245,13 +245,18 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
     def test_browser_instructions_are_compact_without_losing_requirements(self):
         text=mcp_prompt.DESCRIPTIONS['pc__browser']
         self.assertLess(len(text),1000)
-        for phrase in ('works with panel closed','search (query; google|bing|duckduckgo)','absolute link URLs','then snapshot',
-                       'Search results may redirect','final url in reply','never decode redirects with eval',
-                       'keeps control until turn end','closing panel does not release it','release (panel stays)',
-                       'close (hides and releases)','eval only for specific advanced extraction','upload (selector, paths)',
-                       'auto-handled JS dialogs'):
+        for phrase in ('works with panel closed','Local URLs follow workspace policy','tab_index for any tab',
+                       'open_tabs, read_tabs and queries[] run in parallel','=== TAB === blocks','absolute link URLs',
+                       'auto-handled JS dialogs','then snapshot','Search results may redirect','final url in reply',
+                       'never decode redirects with eval','keeps control until turn end',
+                       'Closing the panel does not release it','release (panel stays)','close (hides and releases)',
+                       'eval only for specific advanced extraction'):
             self.assertIn(phrase,text)
-        self.assertEqual(next(t for t in pc_mcp.TOOLS if t['name']=='browser')['description'],text)
+        self.assertNotIn(';',text)
+        self.assertNotIn(':',text)
+        raw = next(t for t in pc_mcp.TOOLS if t['name']=='browser')
+        compacted = mcp_prompt.compact_tools([{'type':'function','function':{'name':'pc__browser','description':raw['description'],'parameters':raw['inputSchema']}}])[0]['function']['description']
+        self.assertIn(text, compacted)
     def test_browser_file_picker_accepts_any_local_file(self):
         import pick_model_file
         self.assertEqual(pick_model_file._title('browser'),'Abrir archivo local')

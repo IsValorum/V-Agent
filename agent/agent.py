@@ -238,19 +238,24 @@ def tool_is_observational(name, args):
         return args.get('action', 'list') == 'list'
     if name == 'skills__skill':
         return args.get('action', 'list') in ('list', 'view')
+    if name == 'agent__goal':
+        return (args.get('action') or 'get') == 'get'
+    if name == 'agent__schedule':
+        return (args.get('action') or 'list') == 'list'
     return name in READ_ONLY_TOOLS and not (name == 'pc__file_history' and args.get('revision'))
 
 
 def nota_presupuesto(rnd, rounds):
     """El aviso de presupuesto que acompana al ultimo resultado de la ronda.
 
-    Es el patron de Goose (`ops_maxturns.rs`): la nota solo sale cuando se ha gastado la mitad de
-    las rondas, no en cada vuelta, para no gastar contexto ni educar al modelo cada dos mensajes.
+    La nota sale solo durante el ultimo 10 % de las rondas configuradas (minimo una), no en cada
+    vuelta: gastar contexto en avisos desde la mitad no ayudaba al modelo. Con las 50 rondas por
+    defecto empieza en la 45; si se eligen 20 o 100, empieza en la 18 o la 90.
     """
     if rnd == rounds - 2:
         return ("\n[Tool budget reached. Answer now from results; do not call tools. "
                 "Round %d/%d. Do not repeat completed calls.]" % (rnd + 1, rounds))
-    if rounds >= 4 and rnd * 2 >= rounds - 1:
+    if rounds >= 4 and rounds - 1 - rnd <= max(1, rounds // 10):
         return ("\n[Round %d/%d. Finish remaining work; reuse existing results.]" % (rnd + 1, rounds))
     return ""
 
@@ -423,15 +428,15 @@ def deferred_bridges():
     return [
         {'type': 'function', 'function': {
             'name': 'tools__search',
-            'description': ('Check which tools are available: pass a few words about what you want to do and get '
-                            'the matching tools with their parameters. Then run the one you pick with tools__call.'),
+            'description': ('Discover available tools. Pass a few words about what you want to do to get matching '
+                            'tools with their parameters. Then run the one you pick with tools__call.'),
             'parameters': {'type': 'object', 'properties': {
                 'query': {'type': 'string'},
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, 'required': ['query']}}},
         {'type': 'function', 'function': {
             'name': 'tools__call',
-            'description': ('Run a tool found with tools__search. "name" is the exact tool name it returned; '
-                            '"arguments" is the JSON object its parameters describe. Access rules and approvals '
+            'description': ('Run a tool found with tools__search. Set "name" to the exact tool name returned and '
+                            '"arguments" to the JSON object its parameters describe. Access rules and approvals '
                             'apply to the real tool.'),
             'parameters': {'type': 'object', 'properties': {
                 'name': {'type': 'string'},
@@ -521,16 +526,16 @@ def learning_rule(learning, skills_on=True, memory_on=True):
         if not names:
             return ''
         subject = 'Notes and skills' if memory_on and skills_on else ('Skills' if skills_on else 'Memory')
-        return (subject + ': only call ' + ' or '.join(names) + ' when the user explicitly asks you to '
-                'save or remember something; never save on your own.')
+        return (subject + '. Call ' + ' or '.join(names) + ' only when the user explicitly asks you to '
+                'save or remember something. Never save on your own.')
     parts = []
     if skills_on:
-        parts.append("reusable procedures go to skills (skills__skill, action 'save'; load matching ones with "
-                     "skills__skill, action 'view' before starting)")
+        parts.append("Save reusable procedures as skills with skills__skill (action 'save'). Load matching "
+                     "skills with skills__skill (action 'view') before starting.")
     if memory_on:
-        parts.append("durable facts and preferences that apply to every chat go to memory (memory__save; "
-                     "never secrets or one-off task details)")
-    return 'Learning: ' + '; '.join(parts) + '.' if parts else ''
+        parts.append("Save durable facts and preferences for every chat in memory with memory__save. Never "
+                     "store secrets or one-off task details.")
+    return ('Learning. ' + ' '.join(parts)) if parts else ''
 
 
 LEARNING_SKILL_NOTE = (
@@ -798,6 +803,29 @@ def plantilla_en_carga(target):
 def REMOTE_ENGINE():
     """True when the active engine is a remote API (replaced by desktop_runtime.install)."""
     return False
+
+
+def LOCAL_SUBAGENT_CACHE_OK():
+    """Whether a local engine can keep the parent's KV while a subagent runs.
+
+    desktop_runtime.install replaces this with a real check for parked-conversation
+    memory. Without it, subagents stay hidden on local engines unless the user explicitly
+    accepts the cache reset.
+    """
+    return True
+
+
+def gate_local_subagent_cache(functions, body):
+    """Hide local subagents unless their KV cost is safe or the user opted in."""
+    if (functions.get('subagent') and body.get('allow_local_subagent_cache_reset') is not True
+            and not REMOTE_ENGINE() and not LOCAL_SUBAGENT_CACHE_OK()):
+        return {**functions, 'subagent': False}
+    return functions
+
+
+def round_keeps_tools(tools, wrap_up, body):
+    """Keep the stable tools block during wrap-up unless the user prefers the old drop."""
+    return bool(tools) and not (wrap_up and body.get('keep_tools_on_wrap_up') is False)
 
 
 def load_agent_model(name, context=None):
@@ -1349,7 +1377,7 @@ def _web_choice_rule(names):
     if 'browser' in names and 'web_search' in names:
         parts.append('Use pc__browser for interactive pages or when a search or HTTP request is blocked.')
     if 'http_request' in names:
-        parts.append('web__http_request is for a known URL or API, not a web search engine; do not use it for a web search.')
+        parts.append('web__http_request is for a known URL or API, not a web search engine. Never use it for a web search.')
     return ' '.join(parts)
 
 
@@ -1360,7 +1388,10 @@ def tool_rule(tools, full_access=False):
     needed, answer directly") treat "create the file" as "show the code" and never call fs_write.
     Only names tools that are actually offered in this request.
     """
-    names = {t["function"]["name"].split("__")[-1] for t in tools or []}
+    # ask_user is a frontend-only interaction affordance, not a work tool: it must not
+    # turn the web-search or file-writing rules into the generic fallback.
+    names = {t["function"]["name"].split("__")[-1] for t in tools or []
+             if t["function"]["name"] != "agent__ask_user"}
     if not names:
         return ""
     rule = _tool_rule(names, full_access)
@@ -1370,40 +1401,38 @@ def tool_rule(tools, full_access=False):
 
 # The interface shows the reply as it happened (text, then the tools it ran, then more text): a sentence
 # before each group of calls lets the user follow the work while it runs.
-PROGRESS_RULE = ("While you work with tools, write one short sentence before each group of tool calls saying what "
-                 "you are about to do or what you just found (for example: \"Reading the config to find the port.\"). "
+PROGRESS_RULE = ("While working with tools, write one short sentence before each group of tool calls saying what "
+                 "you are about to do or just found (e.g. \"Reading the config to find the port.\"). "
                  "Keep these updates brief and do not repeat them in the final answer.")
 
 
 def _tool_rule(names, full_access):
     if names <= {"web_search", "web_visit"}:
-        return ("You can look things up on the web with the tools listed above. When the answer needs current or outside "
-                "information, search and read the sources instead of guessing; otherwise answer directly.")
+        return ("Use the web tools listed above when an answer needs current or outside information. "
+                "Search and read the sources instead of guessing. Otherwise answer directly.")
     if {"search", "call"} <= names and not (names - {"search", "call", "save", "search_sessions", "read_session", "skill", "list", "view"}):
-        return ("Additional tools are available on demand: call tools__search with keywords to discover matching tools "
-                "and their parameters, then call tools__call with the exact tool name. Use tools instead of describing what you would do.")
+        return ("Additional tools are available on demand. Call tools__search with keywords to discover matching tools "
+                "and their parameters, then tools__call with the exact tool name. Use tools instead of describing what you would do.")
     fs_names = {"fs_list", "fs_read", "doc_read", "fs_write", "fs_edit", "fs_copy", "fs_search", "fs_manage"}
     if not (names & fs_names):
-        return ("Use the appropriate tool listed above when the user's request needs it; call it instead of "
-                "describing what you would do.")
+        return ("When the user's request needs a tool listed above, call it instead of describing what you would do.")
     scope = (
-        "You have full-PC access on the user's computer through the tools listed above: file tools accept both "
-        "relative paths (in the working folder) and absolute paths anywhere on the PC (e.g. C:\\Users\\...)."
+        "You have full-PC access on the user's computer through the tools above. File tools accept relative "
+        "paths in the working folder and absolute paths anywhere on the PC (e.g. C:\\Users\\...)."
         if full_access else
-        "You work inside a folder on the user's computer through the tools listed above: file tools take paths "
+        "You work inside a folder on the user's computer through the tools above. File tools take paths "
         "relative to that working folder (e.g. notes.txt or src/app.py)."
     )
     if "fs_write" not in names:
         return (scope + " When the user's request needs one of them, "
                 "call it instead of describing what you would do.")
     verify = [n for n in ("code_check", "web_render") if n in names]
-    rule = (scope + " When the user asks you to "
-            "create, save or change a file, do it with the tools (pc__fs_write creates or replaces a file"
-            + (", pc__fs_edit changes part of one" if "fs_edit" in names else "")
-            + ") instead of only showing the code in your reply.")
+    rule = (scope + " When the user asks you to create, save or change a file, use the tools instead of only "
+            "showing the code in your reply. pc__fs_write creates or replaces a file"
+            + (", and pc__fs_edit changes part of one" if "fs_edit" in names else "") + ".")
     if verify:
         rule += " After writing, check it with " + " or ".join(verify) + " and fix what the check reports."
-    return rule + " Then tell the user briefly what you created and what the check showed."
+    return rule + " Then briefly tell the user what you created and what the check showed."
 
 
 _CREATE_VERB = re.compile(r"\b(crea|cre[aá]|cr[eé]alo|genera|guarda|escribe|haz|create|make|write|save|generate|"
@@ -1741,6 +1770,31 @@ def tokenizer_del_modelo(model):
     return ruta
 
 
+def native_tools_for(functions, agent_profile="balanced", full_access=False):
+    """Task-level native tools, gated by the same profile/access switches as MCP tools."""
+    from agent_profiles import filter_enabled
+    requested = {name for name in ('subagent', 'plan', 'goal', 'schedule', 'ask_user')
+                 if (functions or {}).get(name) is True}
+    allowed = filter_enabled(requested, agent_profile, full_access)
+    tools = []
+    if 'subagent' in allowed:
+        from subagent import TOOL as subagent_tool
+        tools.append(subagent_tool)
+    if 'plan' in allowed or 'goal' in allowed:
+        from planning_tools import GOAL_TOOL, PLAN_TOOL
+        if 'plan' in allowed:
+            tools.append(PLAN_TOOL)
+        if 'goal' in allowed:
+            tools.append(GOAL_TOOL)
+    if 'schedule' in allowed:
+        from schedule_tool import TOOL as schedule_tool
+        tools.append(schedule_tool)
+    if 'ask_user' in allowed:
+        from ask_user import TOOL as ask_user_tool
+        tools.append(ask_user_tool)
+    return tools
+
+
 def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     deferred_store = {} if probe else DIFERIDAS
     if not probe:
@@ -1771,6 +1825,8 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     enabled.update({"save","search_sessions","read_session","skill","list","view"})
     if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
     if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
+    for key in ('plan', 'goal', 'subagent', 'schedule', 'ask_user'):
+        if fn.get(key): enabled.add(key)
     from agent_profiles import external_allowed,filter_enabled
     enabled=filter_enabled(enabled,agent_profile,full_access)
     external=set()
@@ -1780,7 +1836,7 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     if not enabled and not external:
         return []
     if not HUB:
-        return []
+        return native_tools_for(fn, agent_profile, full_access)
     # The tool servers start in the background while the window opens; the first reply waits for
     # those still starting (each has its own start timeout), as the whole start-up used to.
     HUB.wait(None)
@@ -1790,13 +1846,14 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
         # The shell's own description already says what limited access allows ("CMD built-ins plus
         # Windows PowerShell and python, offline"); the path rule for files is said once in tool_rule.
         for tool in tools:
-            fn = tool['function']
-            if fn['name'] == 'pc__shell_run' and 'limited access' not in str(fn.get('description') or '').lower():
-                fn['description'] = str(fn.get('description') or '').rstrip() + ' (Sandbox: CMD built-ins, Windows PowerShell and python run inside the Windows process container, offline; no background jobs.)'
+            tool_fn = tool['function']
+            if tool_fn['name'] == 'pc__shell_run' and 'limited access' not in str(tool_fn.get('description') or '').lower():
+                tool_fn['description'] = str(tool_fn.get('description') or '').rstrip() + ' (Sandbox: CMD built-ins, Windows PowerShell and python run inside the Windows process container, offline; no background jobs.)'
     from mcp_prompt import lean_tools
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
     tools=distinct_tools(tools_for_profile(tools,agent_profile))
+    tools=tools+native_tools_for(fn, agent_profile, full_access)
     # "Herramientas bajo demanda" (Ajustes → Herramientas): two bridge tools replace the schemas and the
     # model discovers the rest by itself. No instruction is shortened.
     try:
@@ -2019,6 +2076,24 @@ def _responde_huerfanas(mensajes):
                            "not executed: the previous reply was interrupted before calling %s. "
                            "Do not assume it ran; decide whether it is still needed." % nombre})
     return salida
+
+
+def strip_older_reasoning(messages):
+    """Keep a turn's own reasoning, but not reasoning from earlier user turns."""
+    last_user = max((i for i, m in enumerate(messages)
+                     if isinstance(m, dict) and m.get('role') == 'user'), default=-1)
+    if last_user < 0:
+        return messages
+    return [({k: v for k, v in m.items() if k != 'reasoning_content'}
+             if i < last_user and 'reasoning_content' in m else m)
+            for i, m in enumerate(messages)]
+
+
+def strip_all_reasoning(messages):
+    """Payload copy without any prior reasoning; the stored transcript is not changed."""
+    return [({k: v for k, v in m.items() if k != 'reasoning_content'}
+             if isinstance(m, dict) and 'reasoning_content' in m else m)
+            for m in messages]
 
 
 def run_chat_stream(body, control=None):
@@ -2298,21 +2373,30 @@ def _stage_user_attachments(messages, workspace, is_project=False):
     return messages, saved
 
 
-def _run_chat_stream(body, control=None):
+def _run_chat_stream(body, control=None, runtime=None):
     """Genera eventos: reasoning, content, tool, round, done, error."""
     finish_reason = None   # the last round's, reported with "done" (the reply's speed detail shows it)
     control = control or GenerationControl()
+    runtime = runtime or {}
     chat_id = body.get("conversation_id")
-    workspace = PROJECTS.workspace(ACCESS,chat_id) if chat_id is not None else ACCESS
-    ticket = {"id": chat_id, "signature": workspace_signature(PC_ACCESS_KEY, chat_id)} if chat_id is not None else None
+    workspace_chat_id = runtime.get("workspace_chat_id", chat_id)
+    approval_chat_id = runtime.get("approval_chat_id", chat_id)
+    workspace = PROJECTS.workspace(ACCESS,workspace_chat_id) if workspace_chat_id is not None else ACCESS
+    ticket = {"id": workspace_chat_id, "signature": workspace_signature(PC_ACCESS_KEY, workspace_chat_id)} if workspace_chat_id is not None else None
     messages = list(body.get("messages") or [])
+    preserve_thinking = body.get("preserve_thinking") is not False
+    keep_current_thinking = body.get("keep_current_thinking") is True
+    stable_reasoning = not preserve_thinking and not keep_current_thinking
     messages = _responde_huerfanas(messages)
+    if not preserve_thinking and keep_current_thinking:
+        # The local templates read this flag; stripping covers engines/APIs that do not.
+        messages = strip_older_reasoning(messages)
     from plugins import prompt_block
     import instructions
     project_root = None
-    if chat_id is not None:
+    if workspace_chat_id is not None:
         try:
-            snap = PROJECTS.snapshot(chat_id)
+            snap = PROJECTS.snapshot(workspace_chat_id)
             proj = next((p for p in snap['projects'] if p['id'] == snap['selected']), None)
             if proj:
                 project_root = proj.get('path')
@@ -2325,6 +2409,9 @@ def _run_chat_stream(body, control=None):
         project_root = None
     custom_system = str(body.get("system_prompt") or "").strip()[:32000]
     functions = body.get('functions') or {}
+    # Preserve the parent's local KV by default. The user can opt in explicitly to
+    # local subagents that may evict it (or enable the engine's conversation cache).
+    functions = gate_local_subagent_cache(functions, body)
     learning = body.get('learning') is True
     model = body.get("model") or "any"
     plantilla_del_modelo = tokenizer_del_modelo(model)
@@ -2367,6 +2454,22 @@ def _run_chat_stream(body, control=None):
     effort = body.get("effort") or preset["effort"]
     sampling = {**preset["sampling"], **(body.get("sampling") or {})}
     tools = tools_for(functions, agent_profile, False, learning)
+    import ask_user
+    ask_user_allowed = (body.get("ask_user") is True and agent_profile != "text"
+                        and functions.get("ask_user", True) is not False)
+    has_resident_ask_user = any(t.get('function', {}).get('name') == ask_user.NAME for t in tools)
+    has_deferred_ask_user = ask_user.NAME in DIFERIDAS
+    if ask_user_allowed:
+        if not has_resident_ask_user and not has_deferred_ask_user:
+            # Only the interface can answer: API clients never get this tool.
+            tools = tools + [ask_user.TOOL]
+    elif has_resident_ask_user or has_deferred_ask_user:
+        # A tool schema alone never exposes the frontend-only question tool to an API client.
+        tools = [t for t in tools if t.get('function', {}).get('name') != ask_user.NAME]
+        DIFERIDAS.pop(ask_user.NAME, None)
+    if not DIFERIDAS:
+        # Removing ask_user from the deferred store may leave bridges with nothing to discover.
+        tools = [t for t in tools if t.get('function', {}).get('name') not in ('tools__search', 'tools__call')]
     rule = tool_rule(tools, ACCESS.snapshot()["mode"] == "full_pc")
     if rule:
         if messages and messages[0].get('role') == 'system':
@@ -2378,21 +2481,22 @@ def _run_chat_stream(body, control=None):
     # the prefix the local engine or provider already read is never rewritten mid-chat.
     prompt_snapshot = None
     system_static_prefix = ''
-    if chat_id is not None and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
-            and isinstance(messages[0].get('content'), str):
+    if (not runtime.get('ephemeral') and chat_id is not None
+            and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
+            and isinstance(messages[0].get('content'), str)):
         current_system = messages[0]['content']
         current_prefix = current_system[:-len(volatile_text)] if volatile_text and current_system.endswith(volatile_text) else ''
         signature = prompt_cache.system_signature([
             rule or '', client_system_text, stable_plugin, str(project_root or ''), agent_profile,
             bool(skills_on), bool(memory_on), bool(history_on),
-            bool(memory_store.has_enabled()), learning_text,
+            learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
         ])
         instruction_signature = prompt_cache.system_signature([instruction_text])
         settings_signature = prompt_cache.system_signature([
             rule or '', client_system_text, custom_system, language_rule(messages), plugin_text,
             str(project_root or ''), agent_profile, bool(skills_on), bool(memory_on), bool(history_on),
-            bool(memory_store.has_enabled()), learning_text,
+            learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
         ])
         snapshot_meta = {'instructions': instruction_signature, 'settings': settings_signature}
@@ -2402,24 +2506,41 @@ def _run_chat_stream(body, control=None):
             return current_system, baseline, current_prefix
 
         existing_snapshot = prompt_cache.SYSTEM_PROMPTS.get(chat_id)
+        prompt_snapshot = None
         if existing_snapshot is not None and existing_snapshot.get('signature') != signature:
             # DSH-style append-only prefix: a changed instruction file never rewrites the system
             # message the provider already cached. Explicit settings changes still rebuild it.
             previous_meta = existing_snapshot.get('meta') or {}
             only_instructions = previous_meta.get('settings') == settings_signature
             if only_instructions:
+                marker = 'Instruction update ref ' + instruction_signature[:12] + ' ' + secrets.token_hex(4)
+                snapshot_meta['pending_instructions'] = marker
                 updated = current_system
                 if volatile_text and updated.endswith(volatile_text):
                     updated = updated[:-len(volatile_text)].rstrip()
                 messages = attach_turn_note(
                     messages, INSTRUCTIONS_CHANGED_PREFIX + ' The current instructions follow; they replace '
-                    'conflicting earlier instructions while the earlier conversation remains unchanged.\n\n' + updated)
+                    'conflicting earlier instructions while the earlier conversation remains unchanged.\n\n'
+                    + updated + '\n\n[' + marker + ']')
                 prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.refresh_signature(
                     chat_id, signature, meta=snapshot_meta) or existing_snapshot
-            else:
-                prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(
-                    chat_id, signature, build_snapshot, meta=snapshot_meta)
-        else:
+        if (prompt_snapshot is None and existing_snapshot is not None
+                and existing_snapshot.get('signature') == signature):
+            pending = (existing_snapshot.get('meta') or {}).get('pending_instructions')
+            if pending:
+                if prompt_cache.instructions_update_seen(messages, pending):
+                    prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.refresh_signature(
+                        chat_id, signature, meta=snapshot_meta) or existing_snapshot
+                else:
+                    updated = current_system
+                    if volatile_text and updated.endswith(volatile_text):
+                        updated = updated[:-len(volatile_text)].rstrip()
+                    messages = attach_turn_note(
+                        messages, INSTRUCTIONS_CHANGED_PREFIX + ' The current instructions follow; they replace '
+                        'conflicting earlier instructions while the earlier conversation remains unchanged.\n\n'
+                        + updated + '\n\n[' + pending + ']')
+                    prompt_snapshot = existing_snapshot
+        if prompt_snapshot is None:
             prompt_snapshot = prompt_cache.SYSTEM_PROMPTS.get_or_build(
                 chat_id, signature, build_snapshot, meta=snapshot_meta)
         if prompt_snapshot['text'] != current_system:
@@ -2441,10 +2562,6 @@ def _run_chat_stream(body, control=None):
         if not contract['ok']:
             raise RuntimeError('Las herramientas de este modelo no superaron la comprobación de plantilla: ' +
                                contract.get('error', 'protocolo incompatible') + '. El chat sin MCP sigue disponible.')
-    import ask_user
-    if tools and body.get("ask_user") is True and agent_profile != "text":
-        # Only the interface can answer: API clients never get this tool.
-        tools = tools + [ask_user.TOOL]
     if workspace is not ACCESS and (any(t['function']['name'] == 'pc__draft_resume' for t in tools) or 'pc__draft_resume' in DIFERIDAS):
         from draft_recovery import extract_file, pending_draft, resume_draft
         pending = pending_draft(workspace)
@@ -2555,17 +2672,23 @@ def _run_chat_stream(body, control=None):
                 yield from _tarjeta_contexto(rnd, ajuste)
         payload = {
             "model": model,
-            "messages": messages,
+            "messages": strip_all_reasoning(messages) if stable_reasoning else messages,
             "stream": True,
             "return_progress": True,
             "conversation_id": body.get("conversation_id"),
-            "chat_template_kwargs": {"no_date": True, "enable_thinking": effort != "none", "preserve_thinking": True,
+            "chat_template_kwargs": {"no_date": True, "enable_thinking": effort != "none",
+                                     # With all reasoning removed, keep the template's empty
+                                     # think wrappers consistent between turns instead of
+                                     # letting them disappear when the turn becomes history.
+                                     "preserve_thinking": True if stable_reasoning else preserve_thinking,
                                      "compact_tool_prompt": False, "strata_native_tools": True},
         }
         if system_static_prefix:
             payload["_cache_static_prefix"] = system_static_prefix
         if body.get("source"):
             payload["_cache_source"] = body.get("source")
+        if body.get("_stateless_cache_scope"):
+            payload["_cache_stateless_scope"] = True
         for k in ("temperature", "top_p", "top_k", "min_p", "repetition_penalty",
                   "presence_penalty", "frequency_penalty", "max_tokens"):
             v = sampling.get(k)
@@ -2576,7 +2699,7 @@ def _run_chat_stream(body, control=None):
             payload["seed"] = seed
         if effort != "none":
             payload["reasoning_effort"] = effort
-        if tools and not wrap_up:
+        if round_keeps_tools(tools, wrap_up, body):
             payload["tools"] = tools
             payload["strata_tool_drafts"] = True
         if body.get("native_stream") is True and not tools:
@@ -3062,6 +3185,11 @@ def _run_chat_stream(body, control=None):
             firma = (name, hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).digest())
             try:
                 bridge_answered = False
+                from tool_approvals import APPROVALS, needs_approval, live_mode
+                approval_mode = live_mode(approval_chat_id, body.get('permission_mode', 'ask'))
+                if approval_mode not in ('ask', 'auto', 'run', 'full'):
+                    approval_mode = 'ask'
+                full_pc_access = ACCESS.snapshot()['mode'] == 'full_pc'
                 if name == 'tools__search' and name in allowed:
                     text = json.dumps(deferred_search(args.get('query'), args.get('limit') or 8), ensure_ascii=False)
                     ok = True; status = 'completed'; executed = True; bridge_answered = True
@@ -3131,6 +3259,72 @@ def _run_chat_stream(body, control=None):
                             return
                         text, ok, status = ask_user.result_text(outcome, answer), True, "completed"
                         aviso = {"kind": "question", "outcome": outcome, "answer": answer}
+                elif name in ('agent__plan', 'agent__goal', 'agent__schedule', 'agent__subagent'):
+                    schema = allowed.get(name)
+                    if schema is None:
+                        deferred_schema = DIFERIDAS.get(name) or {}
+                        schema = deferred_schema.get('parameters') or deferred_schema
+                    validate_tool_arguments(schema, args, strict=True)
+                    if name == 'agent__plan':
+                        from planning_tools import plan as write_plan
+                        text = write_plan(chat_id, args)
+                        ok = executed = True
+                        status = 'completed'
+                    elif name == 'agent__goal':
+                        from planning_tools import goal as write_goal
+                        text = write_goal(chat_id, args)
+                        ok = executed = True
+                        status = 'completed'
+                    elif name == 'agent__schedule':
+                        from schedule_tool import handle as schedule_action
+                        remember_in = approval_chat_id if agent_profile != 'light' else None
+                        if (needs_approval(approval_mode, name, args, agent_profile, full_pc_access)
+                                and not APPROVALS.granted(remember_in, name)):
+                            approval = APPROVALS.create(name, args, remember_in)
+                            yield approval
+                            if not APPROVALS.wait(approval['id'], control.cancelled):
+                                if not control.cancelled.is_set():
+                                    denegada = name
+                                raise AccessDenied('User denied or cancelled this tool call. Do not retry it without new authorization.')
+                        text = schedule_action(args)
+                        ok = executed = True
+                        status = 'completed'
+                    else:
+                        from subagent import child_body, clean_args as clean_subagent, result_text
+                        task, context, max_rounds = clean_subagent(args)
+                        child_rounds = max(2, min(max_rounds, rounds - rnd - 1))
+                        child = child_body(body, task, context, child_rounds, approval_mode)
+                        saved_deferred = dict(DIFERIDAS)
+                        saved_bucle = control.bucle
+                        child_report, child_error, child_tools = '', '', 0
+                        try:
+                            for child_event in _run_chat_stream(child, control, runtime={
+                                    'workspace_chat_id': workspace_chat_id,
+                                    'approval_chat_id': approval_chat_id,
+                                    'ephemeral': True}):
+                                if not isinstance(child_event, dict):
+                                    continue
+                                kind = child_event.get('type')
+                                if kind in ('approval', 'question'):
+                                    yield child_event
+                                elif kind == 'tool':
+                                    child_tools += 1
+                                elif kind == 'done':
+                                    child_report = str(child_event.get('content') or '')
+                                elif kind == 'error':
+                                    child_error = str(child_event.get('text') or 'The subagent failed.')
+                        finally:
+                            DIFERIDAS.clear()
+                            DIFERIDAS.update(saved_deferred)
+                            if not control.cancelled.is_set():
+                                control.bucle = saved_bucle
+                        if control.cancelled.is_set():
+                            return
+                        if child_error:
+                            raise RuntimeError(child_error)
+                        text = result_text(child_report, child_tools)
+                        ok = executed = True
+                        status = 'completed'
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
                     validate_tool_arguments(allowed.get(name) or DIFERIDAS.get(name) or {}, args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
@@ -3149,11 +3343,11 @@ def _run_chat_stream(body, control=None):
                     if control.cancelled.is_set():
                         return
                     from tool_approvals import APPROVALS,needs_approval,live_mode
-                    mode=live_mode(chat_id,body.get('permission_mode','ask'))
+                    mode=live_mode(approval_chat_id,body.get('permission_mode','ask'))
                     if mode not in ('ask','auto','run','full'):mode='ask'
                     full_pc = ACCESS.snapshot()['mode'] == 'full_pc'
                     # The light profile insists on a prompt per command, so it never keeps grants.
-                    remember_in = chat_id if agent_profile != "light" else None
+                    remember_in = approval_chat_id if agent_profile != "light" else None
                     if needs_approval(mode,name,args,agent_profile,full_pc) and not APPROVALS.granted(remember_in,name):
                         approval=APPROVALS.create(name,args,remember_in)
                         yield approval
@@ -3665,7 +3859,7 @@ class Handler(BaseHTTPRequestHandler):
             info = {**(HUB.status() if HUB else {"servers": [], "tools": 0}), 'access': {**access,'isolation':isolation,'shell_available':access['mode']=='full_pc' or isolation['available']}}
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
             activas = (q.get("on", [None])[0])
-            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":True, "web":True, "browser":True, "console":True, "computer":False, "admin":False, "memory":False, "skills":False, "history":False}
+            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":True, "web":True, "browser":True, "console":True, "computer":False, "admin":False, "memory":False, "skills":False, "history":False, "ask_user":True, "plan":True, "subagent":False, "goal":False, "schedule":False}
             if activas is not None:
                 elegidas = {x.strip() for x in activas.split(",") if x.strip()}
                 funciones = {k: (k in elegidas) for k in funciones}
@@ -4266,9 +4460,11 @@ class Handler(BaseHTTPRequestHandler):
             messages = body.get("messages")
             if messages is not None and not (isinstance(messages, list) and all(isinstance(m, dict) for m in messages)):
                 raise ValueError("«messages» debe ser una lista de mensajes.")
-            if "conversation_id" not in body:
+            auto_conversation = "conversation_id" not in body
+            if auto_conversation:
                 # API clients that do not supply a conversation get a fresh scope.
                 body["conversation_id"] = "api-" + secrets.token_hex(16)
+                body["_stateless_cache_scope"] = True
             conversation_id(body["conversation_id"])
             if body.get("temporary") is not None and (body["temporary"] is not True
                                                       or not body["conversation_id"].startswith("tmp-")):
@@ -4293,6 +4489,7 @@ class Handler(BaseHTTPRequestHandler):
                     path=loaded_entry.get('path'), name=loaded_entry.get('display_name'))
                 body['sampling']={**preferences['sampling'],**(body.get('sampling') or {})}
                 body.setdefault('effort',preferences['effort']);body.setdefault('rounds',preferences['rounds'])
+                body.setdefault('preserve_thinking',preferences.get('preserve_thinking',True))
                 chat=SESSIONS.get(body['conversation_id']) or {'id':body['conversation_id'],'messages':[],'title':'Chat'}
                 text=body.get('text')
                 if not isinstance(text,str) or not text.strip():raise ValueError('Falta el mensaje.')

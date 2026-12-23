@@ -74,11 +74,28 @@ assert.equal(context.effectiveFunc('admin'),true);
 // The Tools window exposes the restore button and the composer sends only effective switches.
 const updates=read('agent/ui/app/models/engines-and-updates.js');
 assert.match(updates,/id="resetModeToolsBtn"/,'Tools window has the restore-defaults button');
+assert.match(updates,/id="resetModeToolsBtn"[^>]*type="button"[^>]*class="soft-btn reset-defaults-btn"[^>]*aria-haspopup="dialog"/,
+  'restore defaults is a real, explicit button that opens a confirmation dialog');
+assert.match(updates,/id="resetModeToolsBtn"[\s\S]*?<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">[\s\S]*?<span>Restaurar herramientas predeterminadas<\/span>/,
+  'restore defaults shows its own icon and label');
+assert.doesNotMatch(updates,/id="resetModeToolsBtn"[^>]*text-btn/,'restore defaults is no longer a faint text link');
 assert.match(updates,/resetModeTools\(\)/,'the button restores the current mode defaults');
+assert.match(updates,/resetTools\.onclick=async\(\)=>\{if\(!await valConfirm\(\{[\s\S]*?\}\)\)return;resetModeTools\(\);/,
+  'restore defaults only runs after the confirmation resolves true');
+for(const expected of ["title:'¿Restaurar herramientas predeterminadas?'",'confirm:\'Restaurar\'','cancel:\'Cancelar\''])
+  assert.ok(updates.includes(expected),'confirmation asks before resetting: '+expected);
+const resetCss=read('agent/ui/styles/panels/12-windows-and-inspectors.css');
+const resetRule=resetCss.slice(resetCss.indexOf('#toolsWindow #resetModeToolsBtn.reset-defaults-btn{'));
+assert.match(resetRule,/background:color-mix\(in srgb,var\(--accent\) 12%,var\(--panel\)\)!important/,'restore button has a visible fill in every theme');
+assert.match(resetRule,/border:1px solid color-mix\(in srgb,var\(--accent\) 48%,var\(--border\)\)!important/,'restore button has a visible boundary');
+assert.match(resetRule,/min-height:34px/,'restore button has a real button target size');
+assert.match(resetRule,/#resetModeToolsBtn\.reset-defaults-btn:hover:not\(:disabled\)\{[\s\S]*?background:color-mix\(in srgb,var\(--accent\) 22%/,'restore button reacts clearly to hover');
+assert.match(resetRule,/#resetModeToolsBtn\.reset-defaults-btn:focus-visible\{outline:2px solid var\(--accent\)/,'restore button shows a keyboard focus ring');
+assert.match(resetRule,/prefers-reduced-motion:reduce\)\{[\s\S]*?#resetModeToolsBtn\.reset-defaults-btn\{transition:none!important;\}/,'restore button motion respects reduced motion');
 assert.match(read('agent/ui/app/agent/agent-modes.js'),/switchModeTools\(previous,key\)/,'switching modes preserves per-mode selections');
 assert.doesNotMatch(read('agent/ui/app/agent/agent-modes.js'),/con aprobación/,'mode descriptions do not promise fixed approvals; the approval level decides');
 assert.match(read('agent/ui/app/chat/composer.js'),/Object\.fromEntries\(Object\.keys\(DEF_FUNCS\)\.map\(key=>\[key,effectiveFunc\(key\)\]\)\)/,'the chat request only sends switches allowed and available in the mode');
 const locales=JSON.parse(read('agent/ui/locales.json'));
-for(const key of ['Restaurar herramientas predeterminadas','Herramientas restablecidas para este modo.','Vuelve a las herramientas activadas por defecto de este modo; los extras opcionales quedan apagados.'])
+for(const key of ['¿Restaurar herramientas predeterminadas?','Restaurar herramientas predeterminadas','Herramientas restablecidas para este modo.','Vuelve a las herramientas activadas por defecto de este modo; los extras opcionales quedan apagados.'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'restore-defaults strings are translated: '+key);
 console.log('Mode tools: capability matrix, per-mode selections and restore defaults are wired.');

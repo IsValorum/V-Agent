@@ -159,6 +159,26 @@ class EditingTests(unittest.TestCase):
                 {'path':'short.txt','end_line':5},
             )
 
+    def test_fs_edit_accepts_original_text_and_old_string_aliases(self):
+        import mcp_prompt
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); path=root/'note.txt'; path.write_text('alpha beta\n',encoding='utf8')
+            policy=AccessPolicy(root)
+            nested=mcp_prompt.modern_tool_arguments('pc__fs_edit',{
+                'path':'note.txt','edits':[{'original_text':'alpha','new_string':'ALPHA'}]})
+            self.assertEqual(nested['edits'], [{'old_text':'alpha','new_text':'ALPHA'}])
+            pc_mcp.call('fs_edit',nested,policy=policy)
+            top=mcp_prompt.modern_tool_arguments('pc__fs_edit',{
+                'path':'note.txt','original_text':'beta','new_text':'BETA'})
+            self.assertIn('old_text',top)
+            self.assertNotIn('original_text',top)
+            pc_mcp.call('fs_edit',top,policy=policy)
+            old_string=mcp_prompt.modern_tool_arguments('pc__fs_edit',{
+                'path':'note.txt','old_string':'ALPHA','new_text':'alpha'})
+            pc_mcp.call('fs_edit',old_string,policy=policy)
+            self.assertEqual(path.read_text(encoding='utf8'),'alpha BETA\n')
+        self.assertIn('12',mcp_prompt.DESCRIPTIONS['pc__fs_edit'])
+
     def test_stopped_draft_preserves_received_content(self):
         with tempfile.TemporaryDirectory() as directory:
             policy=AccessPolicy(Path(directory));write=lambda path,text:(path.parent.mkdir(parents=True,exist_ok=True),path.write_text(text,encoding='utf8'))

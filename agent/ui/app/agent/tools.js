@@ -4,6 +4,13 @@
   const hasTauri=()=>!!window.VALDesktop?.invoke;
   window.__VAL_BRIDGE={polls:0,took:0,last:'',error:'',tauri:hasTauri()};
   const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+  // Pacing yield for a batch of new WebViews: let the UI paint at the monitor's native frame
+  // cadence, but never wait forever if Windows/WebView2 throttles rAF for a hidden window.
+  const paceTabWave=()=>new Promise(resolve=>{
+    if(document.hidden){resolve();return;}
+    let settled=false;const done=()=>{if(settled)return;settled=true;resolve();};
+    requestAnimationFrame(()=>requestAnimationFrame(done));setTimeout(done,100);
+  });
 
   const consoleWindow=document.getElementById('consoleWindow');
   const openConsole=document.getElementById('openConsole');
@@ -597,7 +604,9 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     }
     function newTab(url='',background=false){
       const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false,incognito:incognitoActive()};
+      const previous=active();
       nextId+=1;localStorage.setItem(COUNTER_KEY,String(nextId));tabs.push(tab);activeId=tab.id;
+      if(previous&&previous.id!==tab.id&&previous.view)tauri('browser_tab_hide',{label:previous.label}).catch(()=>{});
       renderTabs();renderInput();
       if(url)navigateTab(tab,url,background?true:false);else if(!background){activateTab(tab.id);showStart();}
       return tab;
@@ -642,9 +651,16 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       if(!tab||!tab.view||refreshing)return;
       refreshing=true;
       try{
-        const value=await tauri('browser_tab_dom',{label:tab.label,action:'eval',script:'({title:document.title,url:location.href})',selector:null,text:null,key:null,max_chars:null});
+        const value=await tauri('browser_tab_dom',{label:tab.label,action:'eval',script:'({title:document.title,url:location.href,guarded:!!(window.__valAgentInputGuard?.block&&document.getElementById(\'val-agent-input-guard\'))})',selector:null,text:null,key:null,max_chars:null});
         if(value&&value.ok&&value.value){
           const url=String(value.value.url||tab.url);const title=String(value.value.title||hostOf(url));
+          const changed=url!==tab.url||title!==tab.title;
+          if(!changed){
+            // A same-URL reload or SPA DOM replacement can discard the input-guard overlay; the
+            // tiny guarded flag comes in the same eval, so reapply it only when it is really gone.
+            if(agentControlLocked&&!value.value.guarded)guardPage(tab,true);
+            return;
+          }
           tab.url=url;tab.title=title;
           if(tab.id===activeId)renderInput();
           renderTabs();record(url,title,tab);
@@ -655,6 +671,8 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     function record(url,title,tab=null){
       if(!url||!/^https?:/i.test(url))return;
       if(tab&&(tab.incognito||tab.skipHistory))return;
+      const top=history[0],nextTitle=title||hostOf(url);
+      if(top&&top.url===url&&top.title===nextTitle)return;
       history=[{url,title:title||hostOf(url),ts:Date.now()},...history.filter(entry=>entry.url!==url)].slice(0,60);
       write(HISTORY_KEY,history);
       renderRecent();
@@ -670,8 +688,12 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       if(!url){if(!background)setStatus('Escribe una dirección web o una ruta de archivo válida.');return false;}
       if(!background&&!open)openDock();
       tab=tab||active()||newTab('',background);
+      const previous=active();
       tab.skipHistory=false;
       activeId=tab.id;listMode='';tab.url=url;tab.title=hostOf(url);
+      // Only the tab being navigated stays visible. Opening a new tab (open/new_tab, tabs new)
+      // used to show the new WebView on top while the previous one kept rendering underneath.
+      if(previous&&previous.id!==tab.id&&previous.view)tauri('browser_tab_hide',{label:previous.label}).catch(()=>{});
       renderTabs();renderInput();
       if(open){start.hidden=true;listView.hidden=true;setStatus('Cargando '+hostOf(url)+'…');}
       const rect=page.getBoundingClientRect();
@@ -753,14 +775,14 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       }else{
         setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
       }
-      clearInterval(pollTimer);pollTimer=setInterval(()=>{const tab=active();if(tab&&tab.view&&listView.hidden&&!bridgeActive)refreshTab(tab);},1400);
+      clearInterval(pollTimer);pollTimer=setInterval(()=>{if(document.hidden)return;const tab=active();if(tab&&tab.view&&listView.hidden&&!bridgeActive)refreshTab(tab);},1400);
     }
     function closeDock(){
       if(!open)return;
       const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
       cancelDockAnim();
       open=false;fullscreen=false;document.body.classList.remove('browser-open','browser-fullscreen');syncFullscreenButton();setState(uiText('Oculto'));
-      const tab=active();if(tab&&tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
+      for(const tab of tabs)if(tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
       clearInterval(pollTimer);pollTimer=0;
       window.VALWindows?.arrange();
       if(!reduce&&dock.animate){
@@ -932,8 +954,13 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
             }
             renderTabs();
             const entries=new Array(created.length);
-            const WAVE=6;
+            // Start at most two child WebViews at once and yield a real display frame between groups:
+            // opening six heavy tabs together (and immediately the next six) starved both the UI and
+            // the pages themselves. This is a pacing yield, not an FPS cap: the browser keeps its own
+            // cadence and rAF follows whatever the monitor reports.
+            const WAVE=2;
             for(let startIdx=0;startIdx<created.length;startIdx+=WAVE){
+              await paceTabWave();
               const slice=created.slice(startIdx,startIdx+WAVE);
               await Promise.all(slice.map(async(tab,offset)=>{
                 const i=startIdx+offset;
@@ -947,6 +974,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
                   entries[i]={ok:false,tab_index:tabs.indexOf(tab),tab_id:tab.id,url:String(urls[i]||''),error:String(err&&err.message||err)};
                 }
               }));
+              await paceTabWave();
             }
             renderTabs();renderInput();if(open)syncBounds();
             if(open&&!agentControlLocked)setState(uiText('Visible'));

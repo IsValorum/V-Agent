@@ -91,7 +91,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
         self.assertNotIn('User likes tea', system)
         self.assertNotIn('Past chats', system)
         self.assertNotIn('memory__search_sessions', system)
-        self.assertNotIn('Learning:', system)
+        self.assertNotIn('Learning.', system)
         self.assertNotIn('notes and skills', system.lower())
         self.assertNotIn('skills__skill', system)
         self.assertEqual(payload['messages'][-1]['content'], 'hola')
@@ -101,7 +101,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
     def test_missing_switches_default_to_off(self):
         payload, names = self._run({'files': True, 'date': False})
         system = payload['messages'][0]['content']
-        for text in ('## Skills', 'Skills and memory', 'Past chats', 'Learning:', 'notes and skills'):
+        for text in ('## Skills', 'Skills and memory', 'Past chats', 'Learning.', 'notes and skills'):
             self.assertNotIn(text, system)
         self.assertFalse([name for name in names if name.startswith(('memory__', 'skills__'))])
 
@@ -112,7 +112,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
         self.assertIn('## Skills', skills_system)
         self.assertIn('deploy-app: How to deploy the app', skills_system)
         self.assertIn('load it with skills__skill (action "view", name)', skills_system)
-        self.assertIn("only call skills__skill (action 'save')", skills_system)
+        self.assertIn("Call skills__skill (action 'save') only when", skills_system)
         self.assertNotIn('Skills and memory', skills_system)
         self.assertNotIn('memory__save', skills_system)
         self.assertNotIn('User likes tea', skills_system)
@@ -126,7 +126,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
         self.assertIn('Memory: memory notes', memory_system)
         self.assertIn('only when the user explicitly asks', memory_system)
         self.assertIn('User likes tea.', memory_system)
-        self.assertIn('only call memory__save', memory_system)
+        self.assertIn('Call memory__save only when', memory_system)
         self.assertNotIn('skills__skill', memory_system)
         self.assertNotIn('## Skills', memory_system)
         self.assertNotIn('deploy-app', memory_system)
@@ -166,7 +166,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
                                                   {'role': 'assistant', 'content': 'ok'},
                                                   {'role': 'user', 'content': 'sigue'}])
         system = payload['messages'][0]['content']
-        for text in ('## Skills', 'User likes tea.', 'Past chats', 'Skills and memory', 'Learning:', 'notes and skills'):
+        for text in ('## Skills', 'User likes tea.', 'Past chats', 'Skills and memory', 'Learning.', 'notes and skills'):
             self.assertNotIn(text, system)
         self.assertFalse([name for name in names if name.startswith(('memory__', 'skills__'))])
         self.assertEqual(payload['messages'][-1]['content'], 'sigue')
@@ -179,17 +179,17 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
                         {'role': 'user', 'content': 'follow-up'}]
         functions = {'files': True, 'memory': False, 'skills': True, 'history': False, 'date': False}
         enabled, _ = self._run(functions, messages=complex_turn, learning=True)
-        self.assertIn('Learning: ', enabled['messages'][0]['content'])
+        self.assertIn('Learning. ', enabled['messages'][0]['content'])
         self.assertIn('skills__skill', enabled['messages'][0]['content'])
         self.assertIn("skills__skill (action 'save'", enabled['messages'][-1]['content'])
 
         disabled, _ = self._run(functions, messages=complex_turn, learning=False)
-        self.assertNotIn('Learning: ', disabled['messages'][0]['content'])
+        self.assertNotIn('Learning. ', disabled['messages'][0]['content'])
         self.assertNotIn('System note:', disabled['messages'][-1]['content'])
 
         unsupported, _ = self._run({'files': True, 'memory': False, 'skills': False, 'history': False,
                                     'date': False}, messages=complex_turn, learning=True)
-        self.assertNotIn('Learning:', unsupported['messages'][0]['content'])
+        self.assertNotIn('Learning.', unsupported['messages'][0]['content'])
         self.assertNotIn('System note:', unsupported['messages'][-1]['content'])
         self.assertEqual(unsupported['messages'][-1]['content'], 'follow-up')
 

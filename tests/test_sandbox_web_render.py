@@ -33,6 +33,37 @@ class SandboxWebRenderRouteTests(unittest.TestCase):
         self.assertEqual(isolated.call_args.kwargs['espera_ms'], 800)
         host.assert_not_called()
 
+    def test_web_render_passes_query_and_fragment_to_the_page(self):
+        report = {'ok': True, 'sandboxed': True, 'resumen': 'same page, other state'}
+        with patch.object(render_check, 'resumen_sandbox', return_value=report) as isolated:
+            pc_mcp.call('web_render', {'path': 'index.html?w=storm&bolt=1#vista'}, full_access=False,
+                        policy=self.policy)
+        self.assertEqual(Path(isolated.call_args.args[0]).resolve(), self.page.resolve())
+        self.assertEqual(isolated.call_args.kwargs['query'], 'w=storm&bolt=1')
+        self.assertEqual(isolated.call_args.kwargs['fragment'], 'vista')
+
+    def test_web_render_keeps_question_marks_inside_the_fragment(self):
+        report = {'ok': True, 'sandboxed': True, 'resumen': 'hash route'}
+        with patch.object(render_check, 'resumen_sandbox', return_value=report) as isolated:
+            pc_mcp.call('web_render', {'path': 'index.html#/map?level=3'}, full_access=False,
+                        policy=self.policy)
+        self.assertEqual(Path(isolated.call_args.args[0]).resolve(), self.page.resolve())
+        self.assertEqual(isolated.call_args.kwargs['query'], '')
+        self.assertEqual(isolated.call_args.kwargs['fragment'], '/map?level=3')
+
+    def test_web_render_full_access_passes_the_same_query(self):
+        with patch.object(render_check, 'resumen', return_value={'ok': True, 'resumen': 'render passed'}) as host:
+            pc_mcp.call('web_render', {'path': 'index.html?w=storm'}, full_access=True, policy=self.policy)
+        self.assertEqual(Path(host.call_args.args[0]).resolve(), self.page.resolve())
+        self.assertEqual(host.call_args.kwargs['query'], 'w=storm')
+        self.assertEqual(host.call_args.kwargs['fragment'], '')
+
+    def test_render_de_archivo_puts_the_query_in_the_file_url(self):
+        with patch.object(render_check, 'render', return_value={'ok': True}) as render:
+            render_check.render_de_archivo(str(self.page), query='w=storm&bolt=1', fragment='vista')
+        url = render.call_args.args[0]
+        self.assertTrue(url.startswith('file:///') and url.endswith('index.html?w=storm&bolt=1#vista'), url)
+
     def test_fs_write_auto_check_also_uses_the_isolated_renderer(self):
         report = {'ok': True, 'sandboxed': True, 'resumen': 'isolated after write'}
         with patch.object(render_check, 'resumen_sandbox', return_value=report) as isolated, \
