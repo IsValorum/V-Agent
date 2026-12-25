@@ -37,6 +37,9 @@ jobs:
       - name: Core tests (Python)
         run: python -m unittest discover -s tests -v
 
+      - name: Install interface test dependency (jsdom)
+        run: npm install --no-fund --no-audit --prefix build/ui-test jsdom@26.1.0
+
       - name: Interface tests (Node)
         shell: bash
         run: for f in tests/*.cjs; do echo "== $f"; node "$f"; done

@@ -15,6 +15,9 @@ for %f in (tests\*.cjs) do node %f
 
 None of them need a model, a GPU or the internet.
 
+`test_native_capabilities_ui.cjs` parses the real interface with jsdom: install it once with
+`npm install --prefix build/ui-test jsdom@26.1.0`. CI runs the same install step.
+
 ## Smoke tests (manual, `smoke/`)
 
 Scripts that drive a running core with a real model or packaged build. Start a core with a
