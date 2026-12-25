@@ -23,14 +23,20 @@ PROGRAM = r"""
 const state = %(state)s;
 const banners = {};
 function el(tag) {
-  return {tagName: tag.toUpperCase(), id: '', className: '', hidden: false, innerHTML: '', _kids: {},
+  return {tagName: tag.toUpperCase(), id: '', className: '', hidden: false, innerHTML: '', _kids: {}, _children: [],
+    parentElement: null, firstElementChild: null,
     setAttribute() {},
     querySelector(sel) { if (!this._kids[sel]) this._kids[sel] = {textContent: '', disabled: false, onclick: null}; return this._kids[sel]; },
-    prepend(node) { banners[node.id] = node; }};
+    prepend(node) {
+      if (node.parentElement) { const at = node.parentElement._children.indexOf(node); if (at >= 0) node.parentElement._children.splice(at, 1); }
+      node.parentElement = this; this._children.unshift(node); this.firstElementChild = this._children[0] || null;
+      banners[node.id] = node;
+    }};
 }
-const hosts = {'controls-model': el('div'), engineOptions: el('div')};
+const hosts = {'controls-body': el('div'), 'controls-model': el('div'), engineOptions: el('div')};
 global.document = {
   getElementById(id) { return hosts[id] || banners[id] || null; },
+  querySelector(sel) { return sel === '#composerControls .controls-body' ? hosts['controls-body'] : null; },
   createElement(tag) { return el(tag); },
   querySelectorAll() { return Object.values(banners); },
 };
@@ -76,6 +82,8 @@ class BannerBehaviourTests(unittest.TestCase):
         out = run(BASE)
         self.assertTrue(out['pending'])
         ids = [item['id'] for item in out['shown']]
+        # One banner in the model window's scrolling body and one in the engine options window:
+        # separate windows, never two banners inside the same one.
         self.assertEqual(ids, ['modelReloadBanner', 'engineOptionsReloadBanner'])
         for item in out['shown']:
             self.assertIn('Hay cambios sin aplicar', item['text'])

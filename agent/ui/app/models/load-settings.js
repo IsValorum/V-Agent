@@ -198,14 +198,19 @@ function renderEngineProfileBar(){
   // In Automatic nothing is set, so there is no configuration to save yet.
   if(saveAs){saveAs.disabled=busy||engineBusy||isAuto;saveAs.textContent=uiText('Guardar como perfil');}
   const upd=document.getElementById('engineProfileUpdate');
-  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Guardar cambios');}
+  if(upd){upd.hidden=!prof;upd.disabled=busy||engineBusy||!prof;upd.textContent=uiText('Guardar en este perfil');}
   const hint=bar.querySelector('#engineProfileHint');
   if(hint)hint.textContent=isAuto
-    ?uiText('El motor decide todos los ajustes; no se le pasa nada por tu cuenta.')
-    :prof?uiText('Perfil «{}». Lo que cambies se guarda en él con «Guardar cambios».').replace('{}',prof.name)
-    :uiText('Cambia solo lo que quieras; todo lo demás sigue en Auto.');
+    ?''
+    :prof?uiText('«{}» está activo. Lo que cambies se guarda en él.').replace('{}',prof.name)
+    :uiText('Solo se envía lo que cambias; el resto sigue en Automático.');
+  if(hint)hint.hidden=!hint.textContent;
   const title=bar.querySelector('h4');
-  if(title)title.textContent=uiText('Perfil de configuración');
+  if(title)title.textContent=uiText('Ajustes del motor');
+  const lead=bar.querySelector('.engine-profile-lead');
+  if(lead)lead.textContent=uiText('Automático usa los valores del motor. Personalizado aplica solo lo que cambies.');
+  const modeGroup=bar.querySelector('.engine-profile-mode');
+  if(modeGroup)modeGroup.setAttribute('aria-label',uiText('Modo de los ajustes'));
 }
 function modelHasIntegratedMtp(id){return ['llama','rust'].includes(activeEngine)&&!!id&&!!modelDrafts[id]?.integrated;}
 function sameModelPath(a,b){if(!a||!b)return false;const norm=value=>String(value).replace(/\//g,'\\').toLowerCase();return norm(a)===norm(b);}
@@ -221,7 +226,6 @@ function setupLoadSettings(){
         +'<div class="gpu-mem-pill"><span id="gpuLiveRamLabel">RAM</span><strong id="gpuLiveRam">—</strong></div>'
         +'<div class="gpu-mem-pill"><span id="gpuLiveTotalLabel">GPU + RAM</span><strong id="gpuLiveTotal">—</strong></div>'
       +'</div>'
-      +'<p id="gpuLayersMemoryWarn" class="mini gpu-layers-mem-warn" role="status" hidden></p>'
       +'<p id="gpuLayersAutoHint" class="mini gpu-layers-hint"></p>'
       +makeRow(['fit_target','Margen de VRAM (MiB)','Memoria que --fit deja libre en la GPU. Auto usa 256 MiB.'])
       +'<div id="gpuLayersSliderBox" class="gpu-layers-slider-box" hidden>'
@@ -244,9 +248,9 @@ function setupLoadSettings(){
       +'<p id="loadSettingsStatus" class="mini" role="status"></p>'
     +'</div>';
   const pane=document.getElementById('model-load-pane');pane.append(group);
-  const memory=document.createElement('details');memory.id='modelMemoryEstimate';memory.className='settings-group';memory.open=false;memory.innerHTML='<summary><span>Desglose de memoria</span><span id="memoryHeadline" class="mini"></span></summary><div class="memory-estimate-body"><div class="memory-total memory-total-split"><div class="memory-stat"><span id="memoryGpuLabel">GPU</span><strong id="memoryGpu">—</strong></div><div class="memory-stat"><span id="memoryRamLabel">RAM</span><strong id="memoryRam">—</strong></div><div class="memory-stat"><span id="memoryTotalLabel">GPU + RAM</span><strong id="memoryTotal">—</strong></div></div><div id="memoryBreakdown"></div><p id="memoryShape" class="mini"></p><p id="memoryWarning" role="status"></p><p id="memoryNotes" class="mini memory-notes"></p></div>';
-  const contextBlock=document.getElementById('contextBlock'),contextWarn=document.getElementById('contextMemoryWarning');
-  if(contextBlock){if(contextWarn)contextWarn.before(memory);else contextBlock.append(memory);}else pane.prepend(memory);
+  const memory=document.createElement('details');memory.id='modelMemoryEstimate';memory.className='settings-group';memory.open=false;memory.innerHTML='<summary><span>Desglose de memoria</span><span id="memoryHeadline" class="mini"></span></summary><div class="memory-estimate-body"><div class="memory-total memory-total-split"><div class="memory-stat"><span id="memoryGpuLabel">GPU</span><strong id="memoryGpu">—</strong></div><div class="memory-stat"><span id="memoryRamLabel">RAM</span><strong id="memoryRam">—</strong></div><div class="memory-stat"><span id="memoryTotalLabel">GPU + RAM</span><strong id="memoryTotal">—</strong></div></div><div id="memoryBreakdown"></div><p id="memoryShape" class="mini"></p><p id="memoryNotes" class="mini memory-notes"></p></div>';
+  const contextBlock=document.getElementById('contextBlock');
+  if(contextBlock)contextBlock.append(memory);else pane.prepend(memory);
   pane.prepend(group);
   for(const button of group.querySelectorAll('[data-load-auto]'))button.onclick=()=>{setGpuLayersAuto(button.dataset.loadAuto==='true');};
   const gpuRange=document.getElementById('load_gpu_layers_range');
@@ -559,30 +563,17 @@ function paintCpuMoeReadout(value,layers){
   const q=document.createElement('span');q.className='load-help';q.setAttribute('aria-hidden','true');q.textContent='?';
   el.append(q);
 }
-function paintLiveEngineMemory(m,exceedsGpu,exceedsTotal,warnText){
+function paintLiveEngineMemory(m){
   const strip=document.getElementById('gpuLayersMemoryLive');
-  const warn=document.getElementById('gpuLayersMemoryWarn');
   if(!strip)return;
-  if(!m||activeEngine!=='llama'){strip.hidden=true;if(warn){warn.hidden=true;warn.textContent='';}return;}
+  if(!m||activeEngine!=='llama'){strip.hidden=true;return;}
   const gpuVal=typeof m.gpu_bytes==='number'?m.gpu_bytes:m.gpu_full_offload;
   const ramVal=typeof m.ram_bytes==='number'?m.ram_bytes:(typeof m.total==='number'&&typeof gpuVal==='number'?Math.max(0,m.total-gpuVal):null);
-  const h=m.hardware||{};
-  const exceedsRam=typeof h.ram_available==='number'&&typeof ramVal==='number'&&ramVal>h.ram_available;
   strip.hidden=false;
   const gEl=document.getElementById('gpuLiveGpu'),rEl=document.getElementById('gpuLiveRam'),tEl=document.getElementById('gpuLiveTotal');
-  if(gEl){gEl.textContent=memoryGiB(gpuVal);gEl.dataset.exceeds=String(Boolean(exceedsGpu));}
-  if(rEl){rEl.textContent=memoryGiB(ramVal);rEl.dataset.exceeds=String(Boolean(exceedsRam));}
-  if(tEl){tEl.textContent=memoryGiB(m.total);tEl.dataset.exceeds=String(Boolean(exceedsTotal));}
-  if(warn){warn.textContent=warnText||'';warn.hidden=!warnText;}
-}
-// A memory warning goes under the context control, where it is seen; the copy inside the folded
-// "Desglose de memoria" is used only when that control is missing.
-function showMemoryWarning(text){
-  const warning=document.getElementById('memoryWarning'),block=document.getElementById('contextBlock');
-  let shown=document.getElementById('contextMemoryWarning');
-  if(!shown&&block){shown=document.createElement('p');shown.id='contextMemoryWarning';shown.className='context-memory-warning';shown.setAttribute('role','status');block.append(shown);}
-  if(shown){shown.textContent=text;shown.hidden=!text;}
-  if(warning){warning.textContent=shown?'':text;warning.hidden=!!shown||!text;}
+  if(gEl)gEl.textContent=memoryGiB(gpuVal);
+  if(rEl)rEl.textContent=memoryGiB(ramVal);
+  if(tEl)tEl.textContent=memoryGiB(m.total);
 }
 function memoryGiB(value){if(typeof value!=='number')return uiText('No disponible');if(value===0)return '0 GB';return '≈ '+(value/2**30).toLocaleString(window.VALI18n?.locale||undefined,{maximumFractionDigits:2})+' GB';}
 function paintMemory(data,resync=true){
@@ -590,16 +581,12 @@ function paintMemory(data,resync=true){
   if(!data.memory){
     document.getElementById('memoryHeadline').textContent=uiText('No disponible');
     for(const id of ['memoryGpu','memoryRam','memoryTotal']){const el=document.getElementById(id);if(el)el.textContent='—';}
-    document.getElementById('memoryGpu').dataset.exceeds='false';
-    if(document.getElementById('memoryRam'))document.getElementById('memoryRam').dataset.exceeds='false';
-    if(document.getElementById('memoryTotal'))document.getElementById('memoryTotal').dataset.exceeds='false';
     document.getElementById('memoryGpuLabel').textContent='GPU';
     document.getElementById('memoryBreakdown').replaceChildren();
-    for(const id of ['memoryShape','memoryNotes','contextMemory','contextMemoryWarning']){
+    for(const id of ['memoryShape','memoryNotes','contextMemory']){
       const element=document.getElementById(id);if(element)element.textContent='';
     }
-    paintLiveEngineMemory(null,false,false,'');
-    showMemoryWarning(uiText(data.reason||''));
+    paintLiveEngineMemory(null);
     return;
   }
   if(resync)syncLoadSettings(false);const m=data.memory,h=m.hardware||{};
@@ -617,21 +604,7 @@ function paintMemory(data,resync=true){
   const ramEl=document.getElementById('memoryRam');if(ramEl)ramEl.textContent=memoryGiB(ramVal);
   const breakdown=document.getElementById('memoryBreakdown');breakdown.replaceChildren();for(const [label,key] of [['Pesos','weights'],['Caché KV','kv'],['Estados y checkpoints','recurrent'],['Buffers','buffers']]){const row=document.createElement('div'),title=document.createElement('span'),value=document.createElement('span');row.className='memory-detail';title.textContent=uiText(label);value.textContent=memoryGiB(m[key]);row.append(title,value);breakdown.append(row);}
   document.getElementById('memoryShape').textContent=m.kv_type+' · '+m.context_per_slot.toLocaleString(window.VALI18n?.locale||undefined)+' tokens/slot · '+m.slots+' slots';
-  const gpu=document.getElementById('memoryGpu'),totalEl=document.getElementById('memoryTotal');
-  const isLlama=activeEngine==='llama';const freeGpu=typeof h.gpu_effective_available==='number'?h.gpu_effective_available:h.gpu_available;
-  const exceedsGpu=isLlama&&typeof freeGpu==='number'&&typeof gpuVal==='number'&&gpuVal>freeGpu;
-  const exceedsRam=typeof h.ram_available==='number'&&typeof ramVal==='number'&&ramVal>h.ram_available;
-  const exceedsTotal=typeof h.ram_available==='number'&&typeof m.total==='number'&&m.total>h.ram_available+(freeGpu||0);
-  gpu.dataset.exceeds=String(exceedsGpu);
-  if(ramEl)ramEl.dataset.exceeds=String(exceedsRam);
-  if(totalEl)totalEl.dataset.exceeds=String(exceedsTotal);
-  const warnText=exceedsTotal
-    ?uiText('Supera la memoria combinada de GPU y RAM. Reduce el contexto o cambia la caché KV.')
-    :exceedsGpu
-      ?uiText(loadCurrent.auto?'Todo en la GPU no cabe en la VRAM libre. Automático puede dejar capas en CPU; la generación será más lenta.':'Supera la VRAM libre de tu GPU. Baja las capas en GPU o pasa expertos MoE a la CPU.')
-      :'';
-  showMemoryWarning(warnText);
-  paintLiveEngineMemory(m,exceedsGpu,exceedsTotal,warnText);
+  paintLiveEngineMemory(m);
   document.getElementById('memoryNotes').textContent=uiText('Estimación, no reserva de memoria.')+' '+m.notes.map(note=>uiText(note)).join(' ');
 }
 window.refreshLoadSettingsTranslations=()=>{syncLoadSettings(false);if(memoryLast&&document.getElementById('modelMemoryEstimate'))paintMemory(memoryLast,false);};
@@ -655,7 +628,7 @@ function requestMemoryEstimate(force=false,delayMs=220){
     const hasPainted=sameModel&&Boolean(document.getElementById('memoryGpu')?.textContent&&document.getElementById('memoryGpu').textContent!=='—');
     if(!hasPainted){
       for(const id of ['memoryGpu','memoryRam','memoryTotal']){const el=document.getElementById(id);if(el)el.textContent='—';}
-      document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';showMemoryWarning('');document.getElementById('memoryHeadline').textContent=uiText('Calculando…');
+      document.getElementById('memoryBreakdown').replaceChildren();document.getElementById('memoryShape').textContent='';document.getElementById('memoryHeadline').textContent=uiText('Calculando…');
     }
     try{
       const result=await requestJSON('/api/harness/memory-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});
@@ -691,8 +664,9 @@ function setupEngineOptions(){
   if(host&&!document.getElementById('engineProfileBar')){
     const bar=document.createElement('section');bar.id='engineProfileBar';bar.className='sec engine-profile-bar';
     bar.innerHTML=
-      '<h4>Perfil de configuración</h4>'
-      +'<div class="engine-profile-mode" role="group" aria-label="Modo del perfil"><button type="button" data-profile-mode="auto">Automático</button><button type="button" data-profile-mode="custom">Personalizado</button></div>'
+      '<h4>Ajustes del motor</h4>'
+      +'<p class="mini engine-profile-lead">Automático usa los valores del motor. Personalizado aplica solo lo que cambies.</p>'
+      +'<div class="engine-profile-mode" role="group" aria-label="Modo de los ajustes"><button type="button" data-profile-mode="auto">Automático</button><button type="button" data-profile-mode="custom">Personalizado</button></div>'
       +'<p id="engineProfileHint" class="mini engine-profile-hint"></p>'
       +'<div id="engineProfileChips" class="engine-profile-chips" role="group" aria-label="Perfiles guardados"></div>'
       +'<div class="engine-profile-actions"><button type="button" id="engineProfileSaveAs">Guardar como perfil</button><button type="button" id="engineProfileUpdate" hidden>Guardar cambios</button></div>'
@@ -793,7 +767,9 @@ function engineOptionSet(option,value){
   syncEngineOptionsButton();
   renderEngineProfileBar();
   typeof markModelReloadNeeded==='function'&&markModelReloadNeeded();
-  document.getElementById('engineOptionsStatus').textContent=uiText('Se aplicará en la próxima carga del modelo.');
+  document.getElementById('engineOptionsStatus').textContent=loadedModel===model
+    ?uiText('Se aplicará al recargar el modelo.')
+    :uiText('Se aplicará en la próxima carga del modelo.');
 }
 function renderEngineOptions(){
   const body=document.getElementById('engineOptionsBody');if(!body)return;

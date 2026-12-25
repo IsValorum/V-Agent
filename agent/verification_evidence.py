@@ -6,7 +6,9 @@ def evidence(report,kind):
         status='passed' if checked and report.get('ok') is True else 'failed' if checked and report.get('ok') is False else 'not_run'
         # A generic parser read the file: something ran, but its verdict is not the compiler's.
         if status=='not_run' and str((report.get('info') or {}).get('checker') or '').startswith('tree-sitter'):status='inconclusive'
-        scope='File syntax only; program behavior and requirements were not tested.'
+        scope=('File syntax, static analysis and one execution; requirements are still not tested.'
+               if report.get('run') else
+               'File syntax only; program behavior and requirements were not tested.')
     elif kind=='project':
         checked=report.get('executed') is True
         status='inconclusive' if checked and report.get('timed_out') else 'passed' if checked and report.get('exit_code')==0 else 'failed' if checked else 'not_run'

@@ -279,7 +279,7 @@ function toolTitle(call) {
   const full=({memory__save:'Guardar en memoria',memory__search_sessions:'Buscar en chats',memory__read_session:'Leer conversación',skills__skill:'Habilidades',skills__list:'Listar habilidades',skills__view:'Ver habilidad',skills__save:'Guardar habilidad'})[String(call&&call.name||'')];
   if(full)return uiText(full);
   const name=toolName(call);
-  return uiText(({hf_account:'Cuenta de Hugging Face',hf_cli:'Hugging Face CLI',hf_transfer:'Archivos de Hugging Face',web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo',plan:'Plan de tareas',subagent:'Subagente',goal:'Objetivo de la tarea',schedule:'Tareas programadas'})[name]||name||'Herramienta');
+  return uiText(({web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo',plan:'Plan de tareas',subagent:'Subagente',goal:'Objetivo de la tarea',schedule:'Tareas programadas'})[name]||name||'Herramienta');
 }
 // What the agent did on its own (retry, trimmed context) or asked, in the interface language.
 function toolNotice(call) {
@@ -759,8 +759,12 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
     }else if(running&&activeCall){
       const step=browserStepInfo(activeCall);
       detailEl.textContent=step.key==='Usando navegador'?'':(step.verb+(step.target?' · '+step.target:''));
+    }else if(failedCount){
+      const errorPart=document.createElement('span');errorPart.className='tool-overview-error';
+      errorPart.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
+      detailEl.replaceChildren(errorPart);
     }else{
-      detailEl.textContent=failedCount?(failedCount+' '+uiText(failedCount===1?'error':'errores')):'';
+      detailEl.textContent='';
     }
   }else{
     labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
@@ -774,10 +778,22 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
       const parts=[...counts.entries()].slice(0,4).map(([title,n])=>n>1?`${title} ×${n}`:title);
       if(counts.size>4)parts.push('+'+(counts.size-4));
-      if(failedCount)parts.push(failedCount+' '+uiText(failedCount===1?'error':'errores'));
-      detailEl.textContent=parts.join(' · ');
+      // Only the failure count is red; successful tool names keep the normal summary colour.
+      // A single data-error on the whole detail used to paint every tool name red.
+      detailEl.replaceChildren();
+      if(parts.length){
+        const namesPart=document.createElement('span');namesPart.className='tool-overview-names';
+        namesPart.textContent=parts.join(' · ')+(failedCount?' · ':'');
+        detailEl.append(namesPart);
+      }
+      if(failedCount){
+        const errorPart=document.createElement('span');errorPart.className='tool-overview-error';
+        errorPart.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
+        detailEl.append(errorPart);
+      }
     }
   }
+  // Keep the data flag for compatibility; CSS paints only .tool-overview-error, not the whole line.
   detailEl.dataset.error=String(!running&&failedCount>0);
   section.querySelector(':scope > .browser-trace-note')?.remove();
   const entries=Array.isArray(browserMeta?.history)&&browserMeta.history.length?browserMeta.history:trace.map(call=>({call}));
@@ -1093,6 +1109,21 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
     }
     out.push(seg);
     i+=1;
+  }
+  // The browser status is a pinned notification, not a chronological turn: keep it as the last
+  // block of the generated reply even when non-browser tools or later rounds follow it.
+  const browserSessions=out.filter(segment=>segment.browserSession);
+  if(browserSessions.length){
+    const session=browserSessions[0];
+    for(const extra of browserSessions.slice(1)){
+      session.calls.push(...extra.calls);
+      session.history.push(...extra.history);
+      if(extra.thinkingNow)session.thinkingNow=true;
+    }
+    const ordered=out.filter(segment=>!segment.browserSession);
+    ordered.push(session);
+    session.historySig=session.history.map(h=>h.call?('c:'+(h.call.id||'')):('t:'+h.id+':'+h.think.length+':'+(h.live?1:0))).join('|');
+    return ordered;
   }
   return out;
 }
@@ -1484,6 +1515,7 @@ function renderChat(skipIndex=-1) {
       row.append(bubble);
     }
     if(message.status){const state=document.createElement('div');state.className='response-state'+(message.status==='error'?' err':'');state.textContent=message.status==='stopped'?uiText('Respuesta detenida.'):message.error||uiText('No se pudo completar la respuesta.');row.append(state);}
+    if(message.role==='assistant')for(const browser of row.querySelectorAll(':scope > .tool-trace.tool-trace-browser'))row.append(browser);
     }
     renderedMessages.set(message,row);
     }

@@ -10,7 +10,7 @@ from pathlib import Path
 
 BASE, DATA, ENGINE, MODEL, OUT = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4], Path(sys.argv[5])
 H = {'Content-Type': 'application/json', 'Origin': BASE}
-FUNCS = {'search': False, 'visit': False, 'files': True, 'shell': False, 'sys': True, 'hf': False, 'date': True,
+FUNCS = {'search': False, 'visit': False, 'files': True, 'shell': False, 'date': True,
          'browser': False, 'console': False, 'web': False, 'autobrowser': False, 'computer': False, 'admin': False}
 
 def post(path, body, timeout=900):

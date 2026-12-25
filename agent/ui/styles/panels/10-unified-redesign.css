@@ -73,6 +73,45 @@ body[data-theme-mode=day]:not([data-ui-style=deco]){
 #chatwrap .topbar .icon-btn:hover:not(:disabled):not(.agent-active){
   color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent)!important;
 }
+/* Active top-bar icons (for example the goal button with an active goal) take the theme accent.
+   #openBrowser is excluded: its own green pulse rule lives in 02-windows-browser-and-notices.css
+   and this selector would otherwise win by specificity and repaint that badge with the accent. */
+#chatwrap .topbar .icon-btn.agent-active:not(#openBrowser){
+  border-radius:var(--control-radius,9px)!important;
+  color:var(--accent)!important;
+  background:color-mix(in srgb,var(--accent) 18%,transparent)!important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent)!important;
+  transition:background .15s ease,color .15s ease,box-shadow .15s ease;
+}
+#chatwrap .topbar .icon-btn.agent-active .ico-orbit{
+  animation:valAgentOrbit 1.6s linear infinite;
+  transform-origin:center;
+}
+@keyframes valAgentOrbit{from{opacity:.35;}50%{opacity:1;}to{opacity:.35;}}
+@media(prefers-reduced-motion:reduce){
+  #chatwrap .topbar .icon-btn.agent-active .ico-orbit{animation:none;opacity:1;}
+}
+/* Goal indicator: yellow while a goal is active, green once it is marked completed. */
+#chatwrap .topbar .icon-btn#openGoal.agent-active.goal-active{
+  color:#eab308!important;
+  background:color-mix(in srgb,#eab308 17%,transparent)!important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,#eab308 62%,transparent),0 0 10px color-mix(in srgb,#eab308 32%,transparent)!important;
+  animation:valGoalGlow 2.2s ease-in-out infinite;
+}
+#chatwrap .topbar .icon-btn#openGoal.agent-active.goal-completed{
+  color:#22c55e!important;
+  background:color-mix(in srgb,#22c55e 17%,transparent)!important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,#22c55e 62%,transparent)!important;
+  animation:none;
+}
+#chatwrap .topbar .icon-btn#openGoal.goal-active .ico-ring,
+#chatwrap .topbar .icon-btn#openGoal.goal-active .ico-core{stroke:currentColor!important;}
+#chatwrap .topbar .icon-btn#openGoal.goal-completed .ico-ring,
+#chatwrap .topbar .icon-btn#openGoal.goal-completed .ico-core{stroke:currentColor!important;}
+@keyframes valGoalGlow{50%{box-shadow:inset 0 0 0 1px color-mix(in srgb,#eab308 78%,transparent),0 0 14px color-mix(in srgb,#eab308 48%,transparent);}}
+@media(prefers-reduced-motion:reduce){
+  #chatwrap .topbar .icon-btn#openGoal.goal-active{animation:none;}
+}
 body.desktop-frame:not(.browser-open) #chatwrap .topbar{padding-inline-end:152px!important;}
 body.desktop-frame.browser-open #chatwrap .topbar{padding-inline-end:16px!important;}
 #chatwrap[data-empty="false"] #chat{padding-top:calc(var(--frame-height,48px) + 18px)!important;}

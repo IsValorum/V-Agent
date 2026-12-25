@@ -14,7 +14,6 @@ import buscador_mcp
 import busqueda_local
 import computer_mcp
 import doc_extractor
-import hf_mcp
 import http_tools_mcp
 from serve import mcp as serve_mcp
 import mcp_prompt
@@ -147,6 +146,19 @@ class McpReadEditAndCapFixesTests(unittest.TestCase):
             pc_mcp.call('fs_copy', {'source': 'self.txt', 'destination': 'self.txt', 'line': 1, 'end_line': 2, 'mode': 'new', 'cut': True}, policy=policy)
             self.assertEqual((root / 'self.txt').read_text(encoding='utf-8'), 'l3\nl4\nl5\nl1\nl2\n')
 
+    def test_fs_copy_same_file_guard_is_case_insensitive_on_windows(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = AccessPolicy(root)
+            (root / 'notes.txt').write_text('one\ntwo\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'same file'):
+                pc_mcp.call('fs_copy', {'source': 'notes.txt', 'destination': 'notes.txt'}, policy=policy)
+            if os.name == 'nt':
+                with self.assertRaisesRegex(ValueError, 'same file'):
+                    pc_mcp.call('fs_copy', {'source': 'notes.txt', 'destination': 'NOTES.TXT'}, policy=policy)
+            self.assertEqual((root / 'notes.txt').read_text(encoding='utf-8'), 'one\ntwo\n')
+
     def test_fs_manage_stat_on_root_console_default_action_and_null_alias(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -181,22 +193,6 @@ class McpReadEditAndCapFixesTests(unittest.TestCase):
 
 
 class OtherMcpAuditFixesTests(unittest.TestCase):
-    def test_hf_mcp_fixes(self):
-        hf_mcp.validate_cli(['-h'])
-        hf_mcp.validate_cli(['auth', 'whoami', '-h'])
-        with tempfile.TemporaryDirectory() as tmp:
-            policy = AccessPolicy(Path(tmp))
-            for bad_name in ('/evil.txt', '\\evil.txt'):
-                with self.assertRaises(AccessDenied):
-                    hf_mcp.call('hf_transfer', {'action': 'download', 'repo_id': 'org/repo', 'path': '.', 'filename': bad_name}, policy=policy)
-            fake_api = MagicMock()
-            fake_api.whoami.return_value = {'name': 'u', 'orgs': [{'name': 'org1'}, {}], 'auth': {'accessToken': None}}
-            with patch.object(hf_mcp, 'get_token', return_value='tok'), patch.object(hf_mcp, '_hf_api', return_value=fake_api):
-                acc = hf_mcp.call('hf_account', {}, policy=policy)
-            self.assertTrue(acc['authenticated'])
-            self.assertIsNone(acc['token_role'])
-            self.assertEqual(acc['organizations'], ['org1'])
-
     def test_admin_mcp_timeout_resets_pipe(self):
         fake_client = MagicMock()
         fake_client.poll.return_value = False
@@ -430,14 +426,12 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
             props = {
                 'search__web_visit': {'url': {'type': 'string'}},
                 'pc__code_check': {'path': {'type': 'string'}},
-                'hf__hf_cli': {'args': {'type': 'array'}},
                 'pc__shell_run': {'command': {'type': 'string'}},
             }
             tools = [{'type': 'function', 'function': {'name': n, 'description': '', 'parameters': {'type': 'object', 'properties': props[n]}}}
                      for n in props]
             big_visit = json.dumps({'url': 'https://example.com', 'page_id': 'p1', 'offset': 0, 'next_offset': None, 'has_more': False, 'content': 'V' * 15000})
             big_diag = json.dumps({'ok': False, 'issues': ['x' * 9000]})
-            big_hf = 'H' * 10000
             big_shell = 'S' * 13000
 
             class SynergyHub:
@@ -445,7 +439,6 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
                     return {
                         'search__web_visit': ('search', 'web_visit'),
                         'pc__code_check': ('pc', 'code_check'),
-                        'hf__hf_cli': ('hf', 'hf_cli'),
                         'pc__shell_run': ('pc', 'shell_run'),
                     }
                 def call(self, name, args, cancel=None):
@@ -453,8 +446,6 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
                         return {'ok': True, 'text': big_visit, 'truncated': False, 'chars': len(big_visit)}
                     if name == 'pc__code_check':
                         return {'ok': True, 'text': big_diag, 'truncated': False, 'chars': len(big_diag)}
-                    if name == 'hf__hf_cli':
-                        return {'ok': True, 'text': big_hf, 'truncated': False, 'chars': len(big_hf)}
                     return {'ok': True, 'text': big_shell, 'truncated': False, 'chars': len(big_shell)}
 
             round_no = {'n': 0}
@@ -464,15 +455,14 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
                     calls = [
                         {'index': 0, 'id': 'c1', 'type': 'function', 'function': {'name': 'search__web_visit', 'arguments': '{"url":"https://example.com"}'}},
                         {'index': 1, 'id': 'c2', 'type': 'function', 'function': {'name': 'pc__code_check', 'arguments': '{"path":"a.py"}'}},
-                        {'index': 2, 'id': 'c3', 'type': 'function', 'function': {'name': 'hf__hf_cli', 'arguments': '{"args":["models","ls"]}'}},
-                        {'index': 3, 'id': 'c4', 'type': 'function', 'function': {'name': 'pc__shell_run', 'arguments': '{"command":"echo hi"}'}},
+                        {'index': 2, 'id': 'c3', 'type': 'function', 'function': {'name': 'pc__shell_run', 'arguments': '{"command":"echo hi"}'}},
                     ]
                     yield ('data: ' + json.dumps({'choices': [{'delta': {'tool_calls': calls}, 'finish_reason': 'tool_calls'}]})).encode()
                 else:
                     yield ('data: ' + json.dumps({'choices': [{'delta': {'content': 'Done.'}, 'finish_reason': 'stop'}]})).encode()
                 yield b'data: [DONE]'
 
-            opts = {'hf': {'max_result_chars': 12000}, 'search': {'max_result_chars': 0}, 'pc': {'max_result_chars': 16000}}
+            opts = {'search': {'max_result_chars': 0}, 'pc': {'max_result_chars': 16000}}
             with patch.object(agent, 'VRAM_AUTO', False), \
                  patch.object(agent, 'tokenizer_del_modelo', lambda _: None), \
                  patch.object(agent, 'tools_for', lambda *a: tools), \
@@ -493,7 +483,6 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
             self.assertEqual(len(by_name['search__web_visit']['model_result']), len(big_visit))
             self.assertFalse(by_name['pc__code_check']['truncated'])
             self.assertEqual(len(by_name['pc__code_check']['model_result']), len(big_diag))
-            self.assertFalse(by_name['hf__hf_cli']['truncated'])
             self.assertFalse(by_name['pc__shell_run']['truncated'])
 
     def test_llm_facing_outputs_are_english_and_redirections_accurate(self):

@@ -9,8 +9,8 @@ sys.path.insert(0, str(ROOT))
 
 import agent_profiles
 
-EVERYTHING = {'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'shell_run', 'sys_info', 'browser', 'console',
-              'http_request', 'download', 'hf_cli', 'screen_capture', 'run'}
+EVERYTHING = {'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'shell_run', 'browser', 'console',
+              'http_request', 'download', 'screen_capture', 'run'}
 
 
 class TextOnlyModeTests(unittest.TestCase):

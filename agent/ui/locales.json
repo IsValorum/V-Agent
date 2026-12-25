@@ -944,6 +944,21 @@
     "vi": "Khởi chạy một phiên Edge headless riêng để duyệt, trích xuất, tải xuống, chụp màn hình và xem nhật ký mạng/bảng điều khiển mà không chiếm cửa sổ trình duyệt của bạn.",
     "zh": "启动专用的无头 Edge 实例来浏览、提取、下载、截图并检查网络/控制台日志，不会占用你的浏览器窗口。"
   },
+  "Abre una conversación para ver su objetivo.": {
+    "ar": "افتح محادثة لرؤية هدفها.",
+    "de": "Öffne ein Gespräch, um sein Ziel zu sehen.",
+    "en": "Open a conversation to see its goal.",
+    "fr": "Ouvrez une conversation pour voir son objectif.",
+    "hi": "लक्ष्य देखने के लिए बातचीत खोलें।",
+    "id": "Buka percakapan untuk melihat tujuannya.",
+    "ja": "会話を開くと目標が表示されます。",
+    "ko": "대화를 열면 목표가 표시됩니다.",
+    "pt": "Abre uma conversa para ver o seu objetivo.",
+    "th": "เปิดการสนทนาเพื่อดูเป้าหมาย",
+    "tr": "Hedefini görmek için bir konuşma açın.",
+    "vi": "Mở cuộc trò chuyện để xem mục tiêu.",
+    "zh": "打开对话以查看其目标。"
+  },
   "Abrir": {
     "ar": "فتح",
     "de": "Öffnen",
@@ -1634,20 +1649,20 @@
     "vi": "Bật hoặc tắt cả tìm kiếm web và đọc trang.",
     "zh": "同时启用或禁用网页搜索和网页阅读。"
   },
-  "Activa o desactiva las herramientas de archivos, comandos e información del equipo.": {
-    "ar": "تفعيل أو تعطيل أدوات الملفات والأوامر ومعلومات النظام على الكمبيوتر.",
-    "de": "Aktiviert oder deaktiviert Werkzeuge für Dateien, Befehle und Systeminformationen.",
-    "en": "Enable or disable computer file, command and system-information tools.",
-    "fr": "Active ou désactive les outils de fichiers, commandes et informations système.",
-    "hi": "कंप्यूटर की फ़ाइल, कमांड और सिस्टम-जानकारी टूल सक्षम या अक्षम करें।",
-    "id": "Aktifkan atau nonaktifkan alat file, perintah, dan informasi sistem komputer.",
-    "ja": "コンピューターのファイル、コマンド、システム情報ツールを有効または無効にします。",
-    "ko": "컴퓨터의 파일, 명령, 시스템 정보 도구를 켜거나 끕니다.",
-    "pt": "Ativa ou desativa ferramentas de arquivos, comandos e informações do sistema.",
-    "th": "เปิดหรือปิดเครื่องมือไฟล์ คำสั่ง และข้อมูลระบบของคอมพิวเตอร์",
-    "tr": "Bilgisayar dosya, komut ve sistem bilgisi araçlarını etkinleştir veya kapat.",
-    "vi": "Bật hoặc tắt các công cụ tệp, lệnh và thông tin hệ thống của máy tính.",
-    "zh": "启用或禁用电脑文件、命令和系统信息工具。"
+  "Activa o desactiva las herramientas de archivos y comandos.": {
+    "ar": "تفعيل أو تعطيل أدوات الملفات والأوامر على الكمبيوتر.",
+    "de": "Aktiviert oder deaktiviert Werkzeuge für Dateien und Befehle.",
+    "en": "Enable or disable computer file and command tools.",
+    "fr": "Active ou désactive les outils de fichiers et de commandes.",
+    "hi": "कंप्यूटर की फ़ाइल और कमांड टूल सक्षम या अक्षम करें।",
+    "id": "Aktifkan atau nonaktifkan alat file dan perintah komputer.",
+    "ja": "コンピューターのファイルとコマンドのツールを有効または無効にします。",
+    "ko": "컴퓨터의 파일 및 명령 도구를 켜거나 끕니다.",
+    "pt": "Ativa ou desativa ferramentas de arquivos e comandos do computador.",
+    "th": "เปิดหรือปิดเครื่องมือไฟล์และคำสั่งของคอมพิวเตอร์",
+    "tr": "Bilgisayar dosya ve komut araçlarını etkinleştir veya kapat.",
+    "vi": "Bật hoặc tắt các công cụ tệp và lệnh của máy tính.",
+    "zh": "启用或禁用电脑文件和命令工具。"
   },
   "Activa todas las herramientas normales, incluidas consola, navegador autónomo, control del equipo y administrador. Los extras opcionales siguen apagados y el alcance y las aprobaciones no cambian.": {
     "ar": "يفعّل جميع الأدوات العادية، بما فيها الطرفية والمتصفح المستقل والتحكم بالحاسوب والمسؤول. تبقى الإضافات الاختيارية معطّلة ولا يتغير الوصول ولا الموافقات.",
@@ -4108,6 +4123,51 @@
     "tr": "Lehçeye göre otomatik",
     "vi": "Tự động theo phương ngữ",
     "zh": "按方言自动"
+  },
+  "Automático usa los valores del motor. Personalizado aplica solo lo que cambies.": {
+    "ar": "تلقائي يستخدم قيم المحرك. مخصص يطبق فقط ما تغيّره.",
+    "de": "Automatisch nutzt die Motor-Standardwerte. Benutzerdefiniert übernimmt nur deine Änderungen.",
+    "en": "Automatic uses the engine defaults. Custom applies only what you change.",
+    "fr": "Automatique utilise les valeurs du moteur. Personnalisé n'applique que vos changements.",
+    "hi": "स्वचालित इंजन के डिफ़ॉल्ट मान uses करता है। कस्टम केवल आपके बदलाव लागू करता है।",
+    "id": "Otomatis memakai nilai bawaan mesin. Kustom hanya menerapkan yang Anda ubah.",
+    "ja": "自動はエンジンの既定値を使います。カスタムは変更した項目だけを適用します。",
+    "ko": "자동은 엔진 기본값을 사용합니다. 사용자 지정은 변경한 항목만 적용합니다.",
+    "pt": "Automático usa os valores do motor. Personalizado aplica apenas o que mudares.",
+    "th": "อัตโนมัติใช้ค่าของเอนจิน กำหนดเองใช้เฉพาะสิ่งที่คุณเปลี่ยน",
+    "tr": "Otomatik motorun varsayılanlarını kullanır. Özel yalnızca değiştirdiklerinizi uygular.",
+    "vi": "Tự động dùng giá trị mặc định của động cơ. Tùy chỉnh chỉ áp dụng phần bạn đổi.",
+    "zh": "自动使用引擎默认值。自定义仅应用你所更改的内容。"
+  },
+  "«{}» está activo. Lo que cambies se guarda en él.": {
+    "ar": "«{}» نشط. التغييرات التي تجريها تُحفظ فيه.",
+    "de": "„{}“ ist aktiv. Änderungen werden darin gespeichert.",
+    "en": "\"{}\" is active. Your changes are saved into it.",
+    "fr": "« {} » est actif. Vos modifications y sont enregistrées.",
+    "hi": "«{}» सक्रिय है। आपके बदलाव इसमें सहेजे जाते हैं।",
+    "id": "\"{}\" aktif. Perubahan Anda disimpan di dalamnya.",
+    "ja": "「{}」が有効です。変更はここに保存されます。",
+    "ko": "\"{}\"이(가) 활성화되어 있습니다. 변경 사항은 여기에 저장됩니다.",
+    "pt": "«{}» está ativo. As tuas alterações ficam guardadas nele.",
+    "th": "เปิดใช้ «{}» อยู่ การเปลี่ยนแปลงจะถูกบันทึกลงในนั้น",
+    "tr": "«{}» etkin. Değişiklikleriniz buraya kaydedilir.",
+    "vi": "\"{}\" đang hoạt động. Các thay đổi của bạn sẽ được lưu vào đó.",
+    "zh": "“{}”当前已启用，你的修改会保存到其中。"
+  },
+  "Solo se envía lo que cambias; el resto sigue en Automático.": {
+    "ar": "يُرسل فقط ما تغيّره؛ ويبقى الباقي تلقائيًا.",
+    "de": "Nur deine Änderungen werden gesendet; der Rest bleibt automatisch.",
+    "en": "Only what you change is sent; the rest stays on Automatic.",
+    "fr": "Seules vos modifications sont envoyées ; le reste reste automatique.",
+    "hi": "केवल आपके बदलाव भेजे जाते हैं; बाकी स्वचालित रहता है।",
+    "id": "Hanya yang Anda ubah yang dikirim; sisanya tetap Otomatis.",
+    "ja": "変更した項目だけが送信され、残りは自動のままです。",
+    "ko": "변경한 항목만 전송되고 나머지는 자동으로 유지됩니다.",
+    "pt": "Só o que mudas é enviado; o resto fica em Automático.",
+    "th": "ส่งเฉพาะสิ่งที่คุณเปลี่ยน ที่เหลือยังเป็นอัตโนมัติ",
+    "tr": "Yalnızca değiştirdikleriniz gönderilir; kalanı Otomatik kalır.",
+    "vi": "Chỉ những gì bạn đổi mới được gửi; phần còn lại giữ tự động.",
+    "zh": "仅发送你修改的内容，其余保持自动。"
   },
   "Automático · según la API": {
     "ar": "تلقائي · وفقًا لواجهة برمجة التطبيقات (API).",
@@ -8008,6 +8068,21 @@
     "tr": "Bildirimi kapat",
     "vi": "Đóng thông báo",
     "zh": "关闭通知"
+  },
+  "Cerrar objetivo": {
+    "ar": "إغلاق الهدف",
+    "de": "Ziel schließen",
+    "en": "Close goal",
+    "fr": "Fermer l'objectif",
+    "hi": "लक्ष्य बंद करें",
+    "id": "Tutup tujuan",
+    "ja": "目標を閉じる",
+    "ko": "목표 닫기",
+    "pt": "Fechar objetivo",
+    "th": "ปิดเป้าหมาย",
+    "tr": "Hedefi kapat",
+    "vi": "Đóng mục tiêu",
+    "zh": "关闭目标"
   },
   "Cerrar opciones del motor": {
     "ar": "إغلاق خيارات المحرك",
@@ -15479,6 +15554,21 @@
     "vi": "Hãy chọn một thư mục có tồn tại.",
     "zh": "请选择一个存在的文件夹。"
   },
+  "Elige una opción o escribe tu respuesta.": {
+    "ar": "اختر خيارًا أو اكتب إجابتك.",
+    "de": "Wähle eine Option oder schreibe deine Antwort.",
+    "en": "Choose an option or type your answer.",
+    "fr": "Choisissez une option ou écrivez votre réponse.",
+    "hi": "कोई विकल्प चुनें या अपना उत्तर लिखें।",
+    "id": "Pilih opsi atau tulis jawaban Anda.",
+    "ja": "選択肢を選ぶか回答を入力してください。",
+    "ko": "옵션을 선택하거나 답변을 입력하세요.",
+    "pt": "Escolhe uma opção ou escreve a tua resposta.",
+    "th": "เลือกตัวเลือกหรือพิมพ์คำตอบของคุณ",
+    "tr": "Bir seçenek seçin veya yanıtınızı yazın.",
+    "vi": "Chọn một tùy chọn hoặc nhập câu trả lời.",
+    "zh": "选择一个选项或输入你的回答。"
+  },
   "Eliminar": {
     "ar": "إلغاء التثبيت",
     "de": "Deinstallieren",
@@ -15658,6 +15748,21 @@
     "tr": "Koyu modda sanat rengini saf siyahın üzerinde tut.",
     "vi": "Ở chế độ tối, giữ màu nghệ thuật trên nền đen tuyền.",
     "zh": "深色模式下，将图案颜色保持在纯黑之上。"
+  },
+  "En pausa": {
+    "ar": "متوقف مؤقتًا",
+    "de": "Pausiert",
+    "en": "Paused",
+    "fr": "En pause",
+    "hi": "रुका हुआ",
+    "id": "Dijeda",
+    "ja": "一時停止",
+    "ko": "일시중지",
+    "pt": "Em pausa",
+    "th": "หยุดชั่วคราว",
+    "tr": "Duraklatıldı",
+    "vi": "Tạm dừng",
+    "zh": "已暂停"
   },
   "En reposo": {
     "ar": "خامل",
@@ -16259,6 +16364,21 @@
     "vi": "Nhập URL của máy chủ MCP.",
     "zh": "请输入 MCP 服务器 URL。"
   },
+  "Escribe tu propia respuesta…": {
+    "ar": "اكتب إجابتك…",
+    "de": "Eigene Antwort eingeben…",
+    "en": "Type your own answer…",
+    "fr": "Écrivez votre propre réponse…",
+    "hi": "अपना उत्तर लिखें…",
+    "id": "Tulis jawaban Anda sendiri…",
+    "ja": "自分の回答を入力…",
+    "ko": "직접 답변 입력…",
+    "pt": "Escreve a tua própria resposta…",
+    "th": "พิมพ์คำตอบของคุณ…",
+    "tr": "Kendi yanıtınızı yazın…",
+    "vi": "Nhập câu trả lời của bạn…",
+    "zh": "输入你自己的回答…"
+  },
   "Escribe tu respuesta…": {
     "ar": "اكتب إجابتك…",
     "de": "Schreib deine Antwort …",
@@ -16378,6 +16498,21 @@
     "tr": "Bu seçimi korumak için bir ad yazın ve Profili kaydet düğmesine basın.",
     "vi": "Nhập tên và nhấn Lưu hồ sơ để giữ lựa chọn này.",
     "zh": "填写名称并点“保存配置集”以保留此选择。"
+  },
+  "Escribe un objetivo.": {
+    "ar": "اكتب هدفًا.",
+    "de": "Schreibe ein Ziel.",
+    "en": "Write a goal.",
+    "fr": "Écrivez un objectif.",
+    "hi": "लक्ष्य लिखें।",
+    "id": "Tulis tujuan.",
+    "ja": "目標を入力してください。",
+    "ko": "목표를 입력하세요.",
+    "pt": "Escreve um objetivo.",
+    "th": "เขียนเป้าหมาย",
+    "tr": "Bir hedef yazın.",
+    "vi": "Hãy viết mục tiêu.",
+    "zh": "请填写目标。"
   },
   "Escribe una URL base sin credenciales ni parámetros.": {
     "ar": "أدخل عنوان URL أساسيًا بلا بيانات اعتماد أو معاملات.",
@@ -20579,6 +20714,21 @@
     "vi": "Lưu trong cuộc trò chuyện này",
     "zh": "保存在此聊天中"
   },
+  "Guardar en este perfil": {
+    "ar": "حفظ في هذا الملف",
+    "de": "In diesem Profil speichern",
+    "en": "Save to this profile",
+    "fr": "Enregistrer dans ce profil",
+    "hi": "इस प्रोफ़ाइल में सहेजें",
+    "id": "Simpan ke profil ini",
+    "ja": "このプロファイルに保存",
+    "ko": "이 프로필에 저장",
+    "pt": "Guardar neste perfil",
+    "th": "บันทึกในโปรไฟล์นี้",
+    "tr": "Bu profile kaydet",
+    "vi": "Lưu vào hồ sơ này",
+    "zh": "保存到此配置"
+  },
   "Guardar en memoria": {
     "ar": "الحفظ في الذاكرة",
     "de": "Im Gedächtnis speichern",
@@ -20668,6 +20818,21 @@
     "tr": "Belleği kaydet",
     "vi": "Lưu bộ nhớ",
     "zh": "保存记忆"
+  },
+  "Guardar objetivo": {
+    "ar": "حفظ الهدف",
+    "de": "Ziel speichern",
+    "en": "Save goal",
+    "fr": "Enregistrer l'objectif",
+    "hi": "लक्ष्य सहेजें",
+    "id": "Simpan tujuan",
+    "ja": "目標を保存",
+    "ko": "목표 저장",
+    "pt": "Guardar objetivo",
+    "th": "บันทึกเป้าหมาย",
+    "tr": "Hedefi kaydet",
+    "vi": "Lưu mục tiêu",
+    "zh": "保存目标"
   },
   "Guardar para próxima carga": {
     "ar": "حفظ للتحميل التالي",
@@ -25454,6 +25619,21 @@
     "vi": "Dấu trang",
     "zh": "书签"
   },
+  "Marcar completado": {
+    "ar": "تعليم كمكتمل",
+    "de": "Als abgeschlossen markieren",
+    "en": "Mark completed",
+    "fr": "Marquer terminé",
+    "hi": "पूर्ण करें",
+    "id": "Tandai selesai",
+    "ja": "完了にする",
+    "ko": "완료로 표시",
+    "pt": "Marcar concluído",
+    "th": "ทำเครื่องหมายเสร็จสิ้น",
+    "tr": "Tamamlandı olarak işaretle",
+    "vi": "Đánh dấu hoàn thành",
+    "zh": "标记完成"
+  },
   "Marcos": {
     "ar": "إطارات",
     "de": "Rahmen",
@@ -26743,6 +26923,21 @@
     "tr": "Varsayılan çıkarma modu",
     "vi": "Chế độ trích xuất mặc định",
     "zh": "默认提取模式"
+  },
+  "Modo de los ajustes": {
+    "ar": "وضع الإعدادات",
+    "de": "Einstellungsmodus",
+    "en": "Settings mode",
+    "fr": "Mode des réglages",
+    "hi": "सेटिंग्स मोड",
+    "id": "Mode pengaturan",
+    "ja": "設定モード",
+    "ko": "설정 모드",
+    "pt": "Modo das definições",
+    "th": "โหมดการตั้งค่า",
+    "tr": "Ayar modu",
+    "vi": "Chế độ cài đặt",
+    "zh": "设置模式"
   },
   "Modo del agente": {
     "ar": "وضع الوكيل",
@@ -29324,6 +29519,21 @@
     "vi": "Không thể xóa lịch sử:",
     "zh": "无法清除历史记录："
   },
+  "No se pudo cambiar el objetivo.": {
+    "ar": "تعذر تغيير الهدف.",
+    "de": "Das Ziel konnte nicht geändert werden.",
+    "en": "The goal could not be changed.",
+    "fr": "Impossible de modifier l'objectif.",
+    "hi": "लक्ष्य बदला नहीं जा सका।",
+    "id": "Tujuan tidak bisa diubah.",
+    "ja": "目標を変更できませんでした。",
+    "ko": "목표를 변경할 수 없습니다.",
+    "pt": "Não foi possível alterar o objetivo.",
+    "th": "เปลี่ยนเป้าหมายไม่ได้",
+    "tr": "Hedef değiştirilemedi.",
+    "vi": "Không đổi được mục tiêu.",
+    "zh": "无法更改目标。"
+  },
   "No se pudo cancelar la preparación de Maya.": {
     "ar": "تعذّر إلغاء إعداد Maya.",
     "de": "Die Maya-Einrichtung konnte nicht abgebrochen werden.",
@@ -30224,6 +30434,21 @@
     "vi": "Không thể đọc tệp.",
     "zh": "无法读取文件。"
   },
+  "No se pudo leer el objetivo.": {
+    "ar": "تعذر قراءة الهدف.",
+    "de": "Das Ziel konnte nicht gelesen werden.",
+    "en": "The goal could not be read.",
+    "fr": "Impossible de lire l'objectif.",
+    "hi": "लक्ष्य पढ़ा नहीं जा सका।",
+    "id": "Tujuan tidak bisa dibaca.",
+    "ja": "目標を読み取れませんでした。",
+    "ko": "목표를 읽을 수 없습니다.",
+    "pt": "Não foi possível ler o objetivo.",
+    "th": "อ่านเป้าหมายไม่ได้",
+    "tr": "Hedef okunamadı.",
+    "vi": "Không đọc được mục tiêu.",
+    "zh": "无法读取目标。"
+  },
   "No se pudo leer el tema.": {
     "ar": "تعذّرت قراءة السمة.",
     "de": "Das Design konnte nicht gelesen werden.",
@@ -30973,6 +31198,21 @@
     "tr": "Taranmış sayfalarda OCR (Windows OCR)",
     "vi": "OCR trang quét (Windows OCR)",
     "zh": "对扫描页进行 OCR（Windows OCR）"
+  },
+  "Objetivo de esta conversación": {
+    "ar": "هدف هذه المحادثة",
+    "de": "Ziel dieses Gesprächs",
+    "en": "Goal of this conversation",
+    "fr": "Objectif de cette conversation",
+    "hi": "इस बातचीत का लक्ष्य",
+    "id": "Tujuan percakapan ini",
+    "ja": "この会話の目標",
+    "ko": "이 대화의 목표",
+    "pt": "Objetivo desta conversa",
+    "th": "เป้าหมายของการสนทนานี้",
+    "tr": "Bu konuşmanın hedefi",
+    "vi": "Mục tiêu của cuộc trò chuyện này",
+    "zh": "此对话的目标"
   },
   "Oculta modelos para que no aparezcan en el selector rápido. No se borran de la API y puedes volver a mostrarlos aquí.": {
     "ar": "إخفاء النماذج حتى لا تظهر في المحدد السريع. ولم يتم حذفها من واجهة برمجة التطبيقات (API) ويمكنك عرضها مرة أخرى هنا.",
@@ -32158,6 +32398,21 @@
     "tr": "Yavaş",
     "vi": "Chậm",
     "zh": "慢"
+  },
+  "Pausar": {
+    "ar": "إيقاف مؤقت",
+    "de": "Pausieren",
+    "en": "Pause",
+    "fr": "Pause",
+    "hi": "रोकें",
+    "id": "Jeda",
+    "ja": "一時停止",
+    "ko": "일시중지",
+    "pt": "Pausar",
+    "th": "หยุดชั่วคราว",
+    "tr": "Duraklat",
+    "vi": "Tạm dừng",
+    "zh": "暂停"
   },
   "Pega un objeto mcpServers en formato JSON. Se guarda desactivado hasta que lo actives.": {
     "ar": "الصق كائن JSON بصيغة mcpServers. يُحفظ معطّلًا حتى تقوم بتفعيله.",
@@ -33523,6 +33778,36 @@
     "tr": "Size bir soru",
     "vi": "Câu hỏi dành cho bạn",
     "zh": "给你的问题"
+  },
+  "Pregunta anterior": {
+    "ar": "السؤال السابق",
+    "de": "Vorherige Frage",
+    "en": "Previous question",
+    "fr": "Question précédente",
+    "hi": "पिछला प्रश्न",
+    "id": "Pertanyaan sebelumnya",
+    "ja": "前の質問",
+    "ko": "이전 질문",
+    "pt": "Pergunta anterior",
+    "th": "คำถามก่อนหน้า",
+    "tr": "Önceki soru",
+    "vi": "Câu hỏi trước",
+    "zh": "上一个问题"
+  },
+  "Pregunta siguiente": {
+    "ar": "السؤال التالي",
+    "de": "Nächste Frage",
+    "en": "Next question",
+    "fr": "Question suivante",
+    "hi": "अगला प्रश्न",
+    "id": "Pertanyaan berikutnya",
+    "ja": "次の質問",
+    "ko": "다음 질문",
+    "pt": "Próxima pergunta",
+    "th": "คำถามถัดไป",
+    "tr": "Sonraki soru",
+    "vi": "Câu hỏi tiếp theo",
+    "zh": "下一个问题"
   },
   "Preguntar": {
     "ar": "اسأل",
@@ -35159,6 +35444,21 @@
     "vi": "Đang thực hiện tìm kiếm",
     "zh": "正在执行多项搜索"
   },
+  "Reanudar": {
+    "ar": "استئناف",
+    "de": "Fortsetzen",
+    "en": "Resume",
+    "fr": "Reprendre",
+    "hi": "फिर शुरू करें",
+    "id": "Lanjutkan",
+    "ja": "再開",
+    "ko": "재개",
+    "pt": "Retomar",
+    "th": "ดำเนินการต่อ",
+    "tr": "Devam et",
+    "vi": "Tiếp tục",
+    "zh": "继续"
+  },
   "Reaplicar del repo": {
     "ar": "إعادة التطبيق من المستودع",
     "de": "Aus Repository erneut anwenden",
@@ -35218,6 +35518,21 @@
     "tr": "Son",
     "vi": "Gần đây",
     "zh": "最近"
+  },
+  "Recomendada": {
+    "ar": "موصى به",
+    "de": "Empfohlen",
+    "en": "Recommended",
+    "fr": "Recommandée",
+    "hi": "अनुशंसित",
+    "id": "Disarankan",
+    "ja": "おすすめ",
+    "ko": "추천",
+    "pt": "Recomendada",
+    "th": "แนะนำ",
+    "tr": "Önerilen",
+    "vi": "Đề xuất",
+    "zh": "推荐"
   },
   "Recomendado": {
     "ar": "موصى به",
@@ -37169,6 +37484,21 @@
     "vi": "Sẽ áp dụng vào lần tải mô hình tiếp theo.",
     "zh": "将在下次加载模型时应用。"
   },
+  "Se aplicará al recargar el modelo.": {
+    "ar": "سيتم تطبيقه عند إعادة تحميل النموذج.",
+    "de": "Wird nach dem Neuladen des Modells angewendet.",
+    "en": "Will be applied when the model is reloaded.",
+    "fr": "Sera appliqué après le rechargement du modèle.",
+    "hi": "मॉडल रीलोड होने पर लागू किया जाएगा।",
+    "id": "Diterapkan saat model dimuat ulang.",
+    "ja": "モデル再読み込み時に適用されます。",
+    "ko": "모델을 다시 불러오면 적용됩니다.",
+    "pt": "Será aplicado ao recarregar o modelo.",
+    "th": "จะมีผลเมื่อโหลดโมเดลใหม่",
+    "tr": "Model yeniden yüklendiğinde uygulanır.",
+    "vi": "Sẽ áp dụng khi tải lại mô hình.",
+    "zh": "重新加载模型后生效。"
+  },
   "Se aplicará en la próxima carga manual del modelo.": {
     "ar": "يُطبّق عند التحميل اليدوي التالي للنموذج.",
     "de": "Wird beim nächsten manuellen Laden des Modells angewendet.",
@@ -38669,6 +38999,21 @@
     "vi": "Chưa tải mô hình",
     "zh": "未加载模型"
   },
+  "Sin objetivo. El agente lo crea cuando la tarea es larga, o escríbelo aquí.": {
+    "ar": "لا هدف. ينشئه الوكيل للمهام الطويلة، أو اكتبه هنا.",
+    "de": "Kein Ziel. Der Agent legt eines für lange Aufgaben an, oder schreibe es hier.",
+    "en": "No goal. The agent creates one for long tasks, or write it here.",
+    "fr": "Aucun objectif. L'agent en crée un pour les tâches longues, ou écrivez-le ici.",
+    "hi": "कोई लक्ष्य नहीं। लंबे कार्य के लिए एजेंट बनाता है, या यहाँ लिखें।",
+    "id": "Belum ada tujuan. Agen membuatnya untuk tugas panjang, atau tulis di sini.",
+    "ja": "目標はありません。長い作業ではエージェントが作成します。ここに書くこともできます。",
+    "ko": "목표가 없습니다. 작업이 길면 에이전트가 만듭니다. 여기에 적어도 됩니다.",
+    "pt": "Sem objetivo. O agente cria um quando a tarefa é longa, ou escreve-o aqui.",
+    "th": "ยังไม่มีเป้าหมาย เอเจนต์จะสร้างเมื่องานยาว หรือเขียนที่นี่",
+    "tr": "Hedef yok. Uzun işlerde ajan oluşturur, ya da buraya yazın.",
+    "vi": "Chưa có mục tiêu. Tác nhân tạo khi việc dài, hoặc viết tại đây.",
+    "zh": "没有目标。任务较长时智能体会创建，也可以在此填写。"
+  },
   "Sin parámetros.": {
     "ar": "لا توجد معلمات.",
     "de": "Keine Parameter.",
@@ -40003,6 +40348,21 @@
     "tr": "Ayrıca şurada:",
     "vi": "Cũng có trong",
     "zh": "也显示在"
+  },
+  "Tarea programada en ejecución: {}": {
+    "ar": "مهمة مجدولة قيد التشغيل: {}",
+    "de": "Geplante Aufgabe läuft: {}",
+    "en": "Scheduled task running: {}",
+    "fr": "Tâche planifiée en cours : {}",
+    "hi": "निर्धारित कार्य चल रहा है: {}",
+    "id": "Tugas terjadwal berjalan: {}",
+    "ja": "予定タスクを実行中: {}",
+    "ko": "예약된 작업 실행 중: {}",
+    "pt": "Tarefa agendada em execução: {}",
+    "th": "กำลังรันงานตามกำหนด: {}",
+    "tr": "Zamanlanmış görev çalışıyor: {}",
+    "vi": "Tác vụ đã lên lịch đang chạy: {}",
+    "zh": "正在运行计划任务：{}"
   },
   "Tarea completada: {}": {
     "ar": "اكتملت المهمة: {}",
@@ -47908,5 +48268,50 @@
     "th": "พิมพ์สิ่งที่คุณต้องการตอบที่นี่…",
     "tr": "Yanıtlamak istediğinizi buraya yazın…",
     "ar": "اكتب هنا ما تريد الإجابة به…"
+  },
+  "Herramientas bajo demanda se aplicará al siguiente mensaje. La respuesta en curso ya tiene sus herramientas.": {
+    "ar": "ستُطبَّق الأدوات عند الطلب على الرسالة التالية. الاستجابة الحالية لديها أدواتها بالفعل.",
+    "de": "Tools bei Bedarf gelten für die nächste Nachricht. Die laufende Antwort hat ihre Tools bereits.",
+    "en": "On-demand tools will apply to the next message. The current response already has its tools.",
+    "fr": "Les outils à la demande s’appliqueront au message suivant. La réponse en cours a déjà ses outils.",
+    "hi": "माँग पर उपलब्ध टूल अगले संदेश पर लागू होंगे। वर्तमान उत्तर के पास पहले से ही अपने टूल हैं।",
+    "id": "Alat sesuai permintaan akan diterapkan pada pesan berikutnya. Respons saat ini sudah memiliki alatnya.",
+    "ja": "オンデマンド ツールは次のメッセージから適用されます。現在の応答にはすでに独自のツールがあります。",
+    "ko": "주문형 도구는 다음 메시지부터 적용됩니다. 현재 응답에는 이미 해당 도구가 포함되어 있습니다.",
+    "pt": "As ferramentas sob demanda serão aplicadas à próxima mensagem. A resposta atual já tem as suas ferramentas.",
+    "th": "เครื่องมือตามต้องการจะมีผลกับข้อความถัดไป การตอบกลับปัจจุบันมีเครื่องมือของตนแล้ว",
+    "tr": "İsteğe bağlı araçlar bir sonraki mesajda uygulanır. Devam eden yanıtın araçları zaten mevcut.",
+    "vi": "Công cụ theo yêu cầu sẽ áp dụng cho tin nhắn tiếp theo. Phản hồi hiện tại đã có công cụ của nó.",
+    "zh": "按需工具将从下一条消息开始生效。当前回复已拥有其工具。"
+  },
+  "Cancelar Computer use": {
+    "ar": "إلغاء استخدام الكمبيوتر",
+    "de": "Computersteuerung abbrechen",
+    "en": "Cancel computer use",
+    "fr": "Annuler l'utilisation de l'ordinateur",
+    "hi": "कंप्यूटर उपयोग रद्द करें",
+    "id": "Batalkan penggunaan komputer",
+    "ja": "コンピューター操作をキャンセル",
+    "ko": "컴퓨터 사용 취소",
+    "pt": "Cancelar uso do computador",
+    "th": "ยกเลิกการใช้คอมพิวเตอร์",
+    "tr": "Bilgisayar kullanımını iptal et",
+    "vi": "Hủy sử dụng máy tính",
+    "zh": "取消计算机使用"
+  },
+  "No se pudo cancelar Computer use.": {
+    "ar": "تعذر إلغاء استخدام الكمبيوتر.",
+    "de": "Die Computersteuerung konnte nicht abgebrochen werden.",
+    "en": "Could not cancel computer use.",
+    "fr": "Impossible d'annuler l'utilisation de l'ordinateur.",
+    "hi": "कंप्यूटर उपयोग रद्द नहीं किया जा सका।",
+    "id": "Tidak dapat membatalkan penggunaan komputer.",
+    "ja": "コンピューター操作をキャンセルできませんでした。",
+    "ko": "컴퓨터 사용을 취소할 수 없습니다.",
+    "pt": "Não foi possível cancelar o uso do computador.",
+    "th": "ไม่สามารถยกเลิกการใช้คอมพิวเตอร์ได้",
+    "tr": "Bilgisayar kullanımı iptal edilemedi.",
+    "vi": "Không thể hủy sử dụng máy tính.",
+    "zh": "无法取消计算机使用。"
   }
 }

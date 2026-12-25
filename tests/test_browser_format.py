@@ -71,6 +71,19 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         self.assertEqual(bodies[1]['action'],'snapshot')
         self.assertIn('search: google',output)
         self.assertIn('Python 3.13 released',output)
+    def test_browser_search_empty_shell_note_only_applies_to_successful_snapshots(self):
+        def fake_local_json(path,body=None,timeout=15):
+            if body['action']=='navigate':
+                return {'result':{'open':True,'url':body['args']['url']}}
+            return {'result':fake_local_json.snapshot}
+        with patch.object(pc_mcp,'_local_json',side_effect=fake_local_json):
+            fake_local_json.snapshot={'ok':True,'title':'Search','url':'https://google.test','text':'','items':[]}
+            empty=pc_mcp._browser_tool({'action':'search','query':'x'})
+            fake_local_json.snapshot={'ok':False,'error':'bridge went away'}
+            failed=pc_mcp._browser_tool({'action':'search','query':'x'})
+        self.assertIn('No readable results',empty)
+        self.assertIn('bridge went away',failed)
+        self.assertNotIn('No readable results',failed)
     def test_browser_search_can_select_bing_or_duckduckgo(self):
         bodies=[]
         def fake_local_json(path,body=None,timeout=15):
@@ -372,7 +385,8 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
             'items':[{'selector':'[data-val-ref="v2-1"]','tag':'a','text':'Why?','href':'https://www.google.com/sorry/index?q=SECRETTOKEN'}]
         },12000)
         self.assertIn('CAPTCHA',cap)
-        self.assertIn('duckduckgo',cap)
+        self.assertIn('change engine parameter',cap)
+        self.assertIn('do not attempt to bypass',cap)
         self.assertNotIn('SECRETTOKEN',cap)
 
     def test_browser_tabs_actions_new_tab_and_multi_tab_indicator(self):

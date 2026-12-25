@@ -16,7 +16,7 @@ import schedule_tool  # noqa: E402
 import test_no_feature_leaks as leaks  # noqa: E402
 
 ALL_FUNCTIONS = {key: True for key in (
-    'search', 'visit', 'files', 'shell', 'sys', 'console', 'browser', 'web', 'hf',
+    'search', 'visit', 'files', 'shell', 'console', 'browser', 'web',
     'computer', 'admin', 'memory', 'skills', 'history', 'date', 'ask_user', 'plan',
     'subagent', 'goal', 'schedule')}
 SPANISH_WORDS = re.compile(
@@ -80,23 +80,18 @@ class PromptHygieneTests(unittest.TestCase):
         first = offered()
         second = offered()
         self.assertEqual(json.dumps(first, ensure_ascii=False), json.dumps(second, ensure_ascii=False))
-        self.assertEqual(len(first), 40)
+        self.assertEqual(len(first), 37)
 
-    def test_active_tool_prose_has_no_semicolons_or_prose_colons(self):
-        texts = []
-        for tool in self.tools:
-            fn = tool['function']
-            texts.append((fn['name'], fn.get('description') or ''))
-            texts.extend(strings_in(fn.get('parameters') or {}, fn['name']))
-        self.assertTrue(texts)
-        for label, text in texts:
-            with self.subTest(label=label):
-                self.assertNotIn(';', text)
-                technical = text.replace('HH:MM', '')
-                self.assertNotIn(':', technical)
+    def test_active_tool_prose_keeps_exact_technical_examples(self):
+        # Punctuation is allowed when it carries meaning: the old ban made descriptions lose
+        # examples such as a .py and default values in order to satisfy a style rule.
         schedule = next(tool['function'] for tool in self.tools if tool['function']['name'] == 'agent__schedule')
         self.assertIn('HH:MM', schedule['parameters']['properties']['daily_at']['description'],
                       'technical time format stays exact')
+        code_check = next(tool['function'] for tool in self.tools if tool['function']['name'] == 'pc__code_check')
+        self.assertIn('a .py', code_check['parameters']['properties']['run']['description'])
+        search = next(tool['function'] for tool in self.tools if tool['function']['name'] == 'pc__fs_search')
+        self.assertIn('(default .)', search['parameters']['properties']['path']['description'])
 
     def test_active_tool_and_system_text_is_english(self):
         texts = []
@@ -116,18 +111,6 @@ class PromptHygieneTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIsNone(SPANISH_WORDS.search(text), text[:200])
                 self.assertIsNone(SPANISH_ACCENTS.search(text), text[:200])
-        for profile in ('text', 'light', 'balanced', 'advanced'):
-            for access in ('sandbox', 'full_pc'):
-                with patch.object(agent, 'HUB', leaks.Hub(self.raw)), \
-                     patch('mcp_options.OPTIONS', Options()), \
-                     patch.object(agent.ACCESS, 'snapshot', return_value={'mode': access}), \
-                     patch('extensions.enabled_configs', return_value={}):
-                    offered = agent.tools_for(dict(ALL_FUNCTIONS), profile, learning=True)
-                rule = agent.tool_rule(offered, access == 'full_pc')
-                rule_without_path = re.sub(r'C:\\[^\s)]*', '', rule)
-                self.assertNotIn(';', rule)
-                self.assertNotIn(':', rule_without_path)
-
     def test_reusable_guides_and_transient_notes_are_english(self):
         texts = [memory_store.GUIDE, memory_store.GUIDE_HISTORY, memory_store.GUIDE_MANUAL,
                  memory_store.GUIDE_MEMORY, memory_store.GUIDE_MEMORY_MANUAL, agent.LANGUAGE_RULE,
@@ -138,8 +121,6 @@ class PromptHygieneTests(unittest.TestCase):
                 for memory in (False, True):
                     draft = agent.learning_rule(learning, skills, memory)
                     texts.append(draft)
-                    self.assertNotIn(';', draft)
-                    self.assertNotIn(':', draft)
         for bridge in agent.deferred_bridges():
             fn = bridge['function']
             texts.append(fn['description'])

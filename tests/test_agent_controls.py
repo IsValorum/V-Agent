@@ -95,15 +95,15 @@ class ControlsTests(unittest.TestCase):
         argv = admin_mcp._helper_argv('val-admin-test')
         self.assertNotIn('--authkey', argv)
         self.assertEqual(argv[-2:], ['--pipe', 'val-admin-test'])
-    def test_hf_mcp_graceful_fallback_on_invalid_token(self):
-        import hf_mcp
-        class BadApi:
-            def whoami(self):
-                raise RuntimeError('401 Client Error: Invalid user token.')
-        with patch.object(hf_mcp, 'get_token', lambda: 'hf_expired'), patch.object(hf_mcp, 'HfApi', BadApi):
-            info = hf_mcp.call('hf_account', {})
-            self.assertFalse(info['authenticated'])
-            self.assertTrue(info['token_invalid'])
+    def test_admin_helper_multiline_cmd_runs_without_echoing_the_script(self):
+        if sys.platform != 'win32':
+            self.skipTest('Windows cmd only')
+        import admin_helper
+        out = admin_helper.execute('echo uno\r\necho dos', 'cmd', 15, None)
+        self.assertTrue(out.get('ok'), out)
+        self.assertIn('uno', out.get('stdout', ''))
+        self.assertIn('dos', out.get('stdout', ''))
+        self.assertNotIn('echo uno', out.get('stdout', ''))
     def test_tool_rule_names_only_offered_tools(self):
         import agent
         tool = lambda name: {'type': 'function', 'function': {'name': 'pc__' + name}}
@@ -113,7 +113,7 @@ class ControlsTests(unittest.TestCase):
             self.assertIn(word, rule)
         only_write = agent.tool_rule([tool('fs_write')])
         self.assertNotIn('fs_edit', only_write); self.assertNotIn('check it with', only_write)
-        self.assertIn('call it instead of describing', agent.tool_rule([tool('sys_info')]))
+        self.assertIn('call it instead of describing', agent.tool_rule([tool('http_request')]))
         full_rule = agent.tool_rule([tool('fs_write'), tool('fs_edit')], full_access=True)
         self.assertIn('You have full-PC access', full_rule)
         self.assertIn('absolute paths anywhere on the PC', full_rule)

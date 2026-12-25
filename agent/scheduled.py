@@ -21,7 +21,7 @@ MIN_INTERVAL = 5
 TICK_SECONDS = 25
 BUSY_RETRY_SECONDS = 15
 BUSY_WAIT_SECONDS = 30 * 60
-FUNCTIONS = {'search': True, 'visit': True, 'files': True, 'browser': True, 'web': True, 'hf': True,
+FUNCTIONS = {'search': True, 'visit': True, 'files': True, 'browser': True, 'web': True,
              # Unattended runs must not write the assistant's notes or create skills on their own.
              'memory': False, 'skills': False}
 

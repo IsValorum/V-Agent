@@ -202,7 +202,11 @@ class Sesion:
                       "--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
                       "--window-size=%d,%d" % VENTANA, "about:blank"]
         try:
+            # Chromium writes debug.log to its working directory; without an explicit cwd that was the
+            # user's project folder, so every render left a stray file next to the page. The profile
+            # directory is the renderer's own place.
             self.proceso = subprocess.Popen(argumentos, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                            cwd=str(PERFIL),
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             threading.Thread(target=_vigilante, name="render-inactivo", daemon=True).start()
         except OSError as error:
@@ -412,17 +416,24 @@ def _navega(url, espera_ms, captura, pintura=False, segundos=TECHO_S, diagnostic
                     pass
                 except Exception:
                     break
-            try:
-                for _ in range(8):
-                    escucha(json.loads(await asyncio.wait_for(ws.recv(), .08)))
-            except Exception:
-                pass
+            # Do not stop at loadEventFired: async JS after load (timers, fetches) needs the rest of
+            # the requested wait_ms budget. Drain CDP events until fin so runtime errors during
+            # those callbacks are recorded too.
+            while time.time() < fin:
+                try:
+                    escucha(json.loads(await asyncio.wait_for(ws.recv(), max(.02, min(.25, fin - time.time())))))
+                except asyncio.TimeoutError:
+                    pass
+                except Exception:
+                    break
 
             # Muchas de estas paginas montan la escena DESPUES del load (el pagoda pinta antes
             # "Growing the garden..." y luego crea el canvas): se sondea hasta que haya canvas o
             # hasta agotar el presupuesto, en vez de mirar una vez y dar por roto lo que va a lo
             # suyo. Medido: sin esto el pagoda salia con 0 canvas y sin WebGL.
             Hay_canvas = "document.querySelectorAll('canvas').length > 0"
+            # The canvas poll keeps its own budget after the load/event drain: pages that mount their
+            # scene after load still get polled until the canvas appears or wait_ms is spent.
             fin_canvas = time.time() + max(1.0, espera_ms / 1000.0)
             while time.time() < fin_canvas:
                 try:

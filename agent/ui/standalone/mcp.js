@@ -24,21 +24,23 @@
       ['include_metadata','Incluir metadatos del documento','checkbox'],
     ],
     pc:[['command_timeout','Comandos · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]]],
-    hf:[['command_timeout','CLI · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]]],
     tools:[['defer','Herramientas bajo demanda','checkbox']],
   };
   async function requestJSON(url,init){const response=await fetch(url,init);const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||('HTTP '+response.status));return data;}
   let loaded=null,loading=null;
   const t=value=>window.VALI18n?.t(value)||value;
+  function applyOptions(data){
+    for(const server in fields){const values=(data&&data[server])||{};for(const [key] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(!input)continue;const value=values[key];if(input.type==='checkbox')input.checked=!!value;else if(value!==undefined)input.value=value;}}
+  }
   async function load(){
     if(loading)return loading;
-    loading=(async()=>{try{loaded=await requestJSON('/api/harness/mcp-options');for(const server in fields)for(const [key] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(input.type==='checkbox')input.checked=loaded[server][key];else input.value=loaded[server][key];}document.getElementById('saveMCPOptions').disabled=false;document.getElementById('mcpOptionsState').textContent='';}catch(error){document.getElementById('mcpOptionsState').textContent=t('No se pudieron cargar los ajustes.')+' '+error.message;}finally{loading=null;}})();return loading;
+    loading=(async()=>{try{const data=await requestJSON('/api/harness/mcp-options');applyOptions(data);loaded=data;document.getElementById('saveMCPOptions').disabled=false;document.getElementById('mcpOptionsState').textContent='';}catch(error){document.getElementById('mcpOptionsState').textContent=t('No se pudieron cargar los ajustes.')+' '+error.message;}finally{loading=null;}})();return loading;
   }
   window.setupMCPOptions=()=>{
     const host=document.createElement('section');host.id='mcpOptions';host.className='mcp-options';
     host.innerHTML='<h4 class="block-title">Configuración de MCPs</h4><div class="mcp-options-body"><p class="mini">Se aplican a las próximas llamadas. No activa herramientas.</p><div id="mcpOptionsFields"></div><div class="mcp-options-actions"><button id="saveMCPOptions" type="button" disabled>Guardar ajustes</button><span id="mcpOptionsState" class="mini" role="status"></span></div></div>';
     document.getElementById('settings-tools').insertBefore(host,document.getElementById('settingsToolsHost'));
-    for(const [server,title] of [['search','Web Search / Web Visit'],['documents','Extractor de PDF y documentos'],['pc','PC · archivos y código'],['hf','Hugging Face'],['tools','Agente · herramientas']]){
+    for(const [server,title] of [['search','Web Search / Web Visit'],['documents','Extractor de PDF y documentos'],['pc','PC · archivos y código'],['tools','Agente · herramientas']]){
       const group=document.createElement('details');group.className='mcp-option-server';const summary=document.createElement('summary');summary.textContent=title;group.append(summary);
       const content=document.createElement('div');content.className='mcp-option-fields';
       for(const [key,label,type,values] of fields[server]){
@@ -60,9 +62,9 @@
     seen.observe(host);
     document.getElementById('saveMCPOptions').onclick=async()=>{
       const button=document.getElementById('saveMCPOptions'),status=document.getElementById('mcpOptionsState'),body={};
-      for(const server in fields){body[server]={};for(const [key,,type] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(!input.checkValidity()){input.reportValidity();return;}body[server][key]=type==='checkbox'?input.checked:type==='number'?Number(input.value):input.value;}}
+            for(const server in fields){body[server]={};for(const [key,,type] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(!input)continue;if(input.checkValidity&&!input.checkValidity()){input.reportValidity?.();return;}body[server][key]=type==='checkbox'?!!input.checked:type==='number'?Number(input.value):input.value;}}
       button.disabled=true;
-try{loaded=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});status.textContent=t('Guardado en este equipo');const deferBtn=document.getElementById('deferToolsBtn');if(deferBtn)deferBtn.setAttribute('aria-checked',String(!!(loaded?.tools&&loaded.tools.defer)));if(typeof window.refreshToolCost==='function')window.refreshToolCost();}
+try{const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});loaded=saved;applyOptions(saved);status.textContent=t('Guardado en este equipo');const deferBtn=document.getElementById('deferToolsBtn');if(deferBtn)deferBtn.setAttribute('aria-checked',String(!!(saved?.tools&&saved.tools.defer)));if(typeof window.refreshToolCost==='function')window.refreshToolCost();}
       catch(error){status.textContent=t('No se pudieron guardar los ajustes.')+(error?.message?' '+error.message:'');}finally{button.disabled=false;}
     };
     window.VALI18n?.observe?.(host);

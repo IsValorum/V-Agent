@@ -222,6 +222,25 @@ class FakeElement {
   chatCtx.messages[0].tool_trace = earlier;
   vm.runInContext('var messages = this.messages;', chatCtx);
   assert.equal(banner(earlier), false, 'a later reply that saved the file also counts as recovered');
+
+  // One failed tool must not colour the names of the successful ones red in the summary.
+  const mixedRow = new FakeElement('div');
+  mixedRow.className = 'msg assistant';
+  chatRoot.appendChild(mixedRow);
+  const mixed = chatCtx.renderToolTrace(mixedRow, [
+    { id: 'ok1', name: 'pc__fs_read', args: { path: 'a.txt' }, status: 'completed', ok: true, result: 'ok' },
+    { id: 'bad1', name: 'web__http_request', args: { url: 'https://example.com' }, status: 'error', ok: false, result: 'error' },
+    { id: 'ok2', name: 'pc__shell_run', args: { command: 'echo ok' }, status: 'completed', ok: true, result: 'ok' },
+  ]);
+  const mixedDetail = mixed.querySelector('.tool-overview-detail');
+  const redPart = mixedDetail.querySelector('.tool-overview-error');
+  assert(redPart, 'the failure count has its own red span');
+  assert.equal(redPart.textContent, '1 error');
+  assert(!redPart.textContent.includes('Leer archivo'), 'successful tool names are not inside the red span');
+  assert(mixedDetail.textContent.includes('Leer archivo'), 'the successful tool names remain in the summary');
+  const summaryCss = fs.readFileSync(path.join(ROOT, 'agent/ui/styles/panels/04-conversation-and-sidebar.css'), 'utf8');
+  assert(!summaryCss.includes('#chat .tool-overview-detail[data-error=true]{color:#d78f86'), 'the whole summary line is not painted red');
+  assert.match(summaryCss, /#chat \.tool-overview-detail \.tool-overview-error\{color:#d78f86!important/, 'only the error span gets the danger colour');
 }
 
 // ---------------------------------------------------------------------------

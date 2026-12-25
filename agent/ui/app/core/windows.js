@@ -1,8 +1,8 @@
 /* Floating, non-modal panels: automatic tiling, persisted sizes and motion. */
 (()=>{
   const MIN_WIDTH=240,MIN_HEIGHT=180,EDGE=12,GAP=12,TOP=64;
-  const DEFAULTS={settings:{width:860,height:660},model:{width:490,height:680},engineConfig:{width:440,height:340},engineOptions:{width:440,height:420},transfer:{width:500,height:440},tools:{width:490,height:620},project:{width:420,height:420},import:{width:500,height:660},console:{width:680,height:450},browser:{width:540,height:700},models:{width:1080,height:720}};
-  const AUTO_HEIGHT=new Set(['engineConfig','engineOptions','transfer']);
+  const DEFAULTS={settings:{width:860,height:660},model:{width:490,height:680},engineConfig:{width:440,height:340},engineOptions:{width:440,height:420},transfer:{width:500,height:440},tools:{width:490,height:620},project:{width:420,height:420},import:{width:500,height:660},console:{width:680,height:450},browser:{width:540,height:700},models:{width:1080,height:720},goal:{width:380,height:320}};
+  const AUTO_HEIGHT=new Set(['engineConfig','engineOptions','transfer','goal']);
   const entries=new Map(),sizes={},dirtySizes=new Set(),animationsMap=new WeakMap(),layoutAnims=new WeakMap(),reduce=matchMedia('(prefers-reduced-motion: reduce)');
   let layer=null,stack=75,saveTimer=0,saving=false,saveAgain=false,prefsLoaded=false,needsSave=false,retried=false,orderCounter=0,layoutTimer=0;
   let animateWindows=true;
@@ -143,14 +143,44 @@
     item.el.style.left=rect.left+'px';item.el.style.top=rect.top+'px';
     item.el.style.width=rect.width+'px';item.el.style.height=rect.height+'px';
   }
+  // The goal panel is a dropdown anchored under its top-bar button, not a tiled window.
+  function placeGoal(item,animate){
+    const box=sizes.goal||DEFAULTS.goal;
+    const width=clamp(Math.round(box.width),MIN_WIDTH,Math.max(MIN_WIDTH,vw()-EDGE*2));
+    let height=box.height;
+    if(AUTO_HEIGHT.has('goal')&&!item.userSized&&!sizes.goal){
+      const nat=naturalHeight(item,width);
+      if(nat)height=nat;
+    }
+    const button=document.getElementById('openGoal');
+    const rect=button&&button.getClientRects?.().length?vrect(button):null;
+    const top=Math.round(rect&&rect.width>0?rect.bottom+8:startTop()+4);
+    let left=Math.round(rect&&rect.width>0?rect.right-width:vw()-EDGE-width);
+    left=clamp(left,EDGE,Math.max(EDGE,vw()-EDGE-width));
+    const maxHeight=Math.max(MIN_HEIGHT,vh()-top-EDGE);
+    height=clamp(Math.round(height),MIN_HEIGHT,maxHeight);
+    const prev=animate&&!item.entering?vrect(item.el):null;
+    item.el.style.width=width+'px';
+    item.el.style.height=height+'px';
+    item.el.style.left=left+'px';
+    item.el.style.top=top+'px';
+    item.el.style.right='auto';item.el.style.bottom='auto';
+    item.el.style.maxWidth='none';item.el.style.maxHeight='none';
+    item.el.style.minHeight=Math.min(160,maxHeight)+'px';
+    if(prev&&prev.width>0&&prev.height>0)animateLayout(item.el,prev,{left,top,width,height});
+  }
   function arrange(animate=true){
     const open=[...entries.values()].filter(item=>!item.el.hidden&&!item.closing);
     if(!animate)for(const item of open)cancelLayout(item.el);
     if(!open.length)return;
     open.sort((a,b)=>(a.order||0)-(b.order||0));
+    const goal=open.find(item=>item.id==='goal');
+    if(goal)placeGoal(goal,animate);
+    const tiled=open.filter(item=>item.id!=='goal');
+    if(!tiled.length)return;
     const box=area(),width=Math.max(MIN_WIDTH,box.right-box.left),height=Math.max(MIN_HEIGHT,box.bottom-box.top);
     const rows=[];let row=null,used=0;
-    for(const item of open){
+    for(const item of tiled){
       const desired=sizeFor(item.id);
       if(row&&used+GAP+desired.width>width){rows.push(row);row=null;used=0;}
       if(!row)row={items:[],widths:[],heights:[],total:0};
@@ -402,7 +432,7 @@
       });
   }
   window.VALWindows={register,open,close,toggle,isOpen,closeTop,raise,reconcile,arrange:scheduleArrange,getSize,setSize,setWindowAnimations,load:loadSizes};
-  for(const [id,element] of [['settings',document.getElementById('drawer')],['model',document.getElementById('composerControls')],['tools',document.getElementById('toolsWindow')],['console',document.getElementById('consoleWindow')]])register(id,element);
+  for(const [id,element] of [['settings',document.getElementById('drawer')],['model',document.getElementById('composerControls')],['tools',document.getElementById('toolsWindow')],['console',document.getElementById('consoleWindow')],['goal',document.getElementById('goalWindow')]])register(id,element);
   window.addEventListener('resize',scheduleResizeArrange);
   window.addEventListener('val:browser-layout',scheduleArrange);
   loadSizes();

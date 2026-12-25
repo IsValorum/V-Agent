@@ -44,7 +44,7 @@ class DefaultToolsTests(unittest.TestCase):
         source = ui_source('startup.js')
         defaults = re.search(r'const DEF_FUNCS = (\{[^}]+\})', source)[1]
         values = dict(re.findall(r'(\w+):\s*(true|false)', defaults))
-        for key in ('files', 'sys', 'search', 'visit', 'shell', 'console', 'hf', 'browser', 'web'):
+        for key in ('files', 'search', 'visit', 'shell', 'console', 'browser', 'web'):
             self.assertEqual(values[key], 'true', key)
         for key in ('admin', 'computer', 'memory', 'skills', 'history'):
             self.assertEqual(values[key], 'false', key)
@@ -108,8 +108,14 @@ class ModelPanelTests(unittest.TestCase):
         self.assertIn("models.find(m=>path&&String(m.path||'').toLowerCase()===path)", controls)
 
     def test_apply_appears_only_for_a_changed_loaded_model(self):
+        # One reload action for the whole window: the per-section button is hidden and the banner
+        # under the title decides when there is something to apply.
         composer = ui_source('composer.js')
-        self.assertIn("$('#ctxApply').hidden=!(loadedModel&&loadedModel===$('#model').value&&pendingModelContexts.has(loadedModel));", composer)
+        self.assertIn("$('#ctxApply').hidden=true;", composer)
+        controls = ui_source('model-controls.js')
+        self.assertIn('function modelHasPendingReload', controls)
+        self.assertIn("modelReloadBanner", controls)
+        self.assertIn("engineOptionsReloadBanner", controls)
 
     def test_reading_from_cache_is_said_not_hidden(self):
         chat = ui_source('chat.js')
@@ -135,8 +141,12 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertIn("$('#engineKind').value=activeEngine", engine)
         self.assertIn('Expulsa el modelo actual antes de cambiar de motor.', engine)
 
-    def test_the_memory_warning_is_shown_under_the_context(self):
-        self.assertIn('contextMemoryWarning', ui_source('load-settings.js'))
+    def test_no_memory_exceeds_warning_is_rendered(self):
+        source = ui_source('load-settings.js')
+        self.assertNotIn('memoryWarning', source)
+        self.assertNotIn('contextMemoryWarning', source)
+        self.assertNotIn('Supera la memoria combinada', source)
+        self.assertNotIn('Supera la memoria libre', ui_source('model-controls.js'))
 
     def test_kv_selector_stays_visible_with_context_controls(self):
         model_panel = ui_source('model-panel.js')
@@ -185,7 +195,7 @@ class StateConsistencyTests(unittest.TestCase):
         load_js = ui_source('load-settings.js')
         panel_js = ui_source('model-panel.js')
         locales = (UI / 'locales.json').read_text(encoding='utf-8')
-        self.assertIn("const freeGpu=typeof h.gpu_effective_available==='number'?h.gpu_effective_available:h.gpu_available;", load_js)
+        self.assertNotIn('memoryWarning', load_js)
         self.assertIn("document.getElementById('contextBlock')", load_js)
         self.assertIn('memory.open=false', load_js)
         self.assertIn('Desglose de memoria', load_js)

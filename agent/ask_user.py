@@ -13,26 +13,87 @@ import uuid
 
 NAME = 'agent__ask_user'
 MAX_PER_TURN = 3
+MAX_QUESTIONS = 4
+MAX_OPTIONS = 4
 WAIT_SECONDS = 15 * 60
 MAX_QUESTION = 600
 MAX_OPTION = 120
+MAX_OPTION_HELP = 200
 MAX_ANSWER = 4000
+
+_OPTION_ITEM_SCHEMA = {
+    'description': 'Option: string or {label (required), detail, recommended}',
+    'anyOf': [
+        {'type': 'string'},
+        {'type': 'object', 'properties': {
+            'label': {'type': 'string', 'description': 'Required. Short label'},
+            'detail': {'type': 'string'},
+            'recommended': {'type': 'boolean'}},
+         'required': ['label']},
+    ],
+}
 
 TOOL = {'type': 'function', 'function': {
     'name': NAME,
     'description': (
-        'Ask the user one short question and wait for the answer. Use only when blocked by a decision or '
-        'fact only the user can give, e.g. a missing requirement, a choice with different results, a '
-        'preference, or a value you must not guess (a name, a path outside the working folder, an account). '
-        'Do not ask tool permission, confirm a plan you can carry out, or ask what other tools can find. '
-        'For a choice, offer 2-4 short options. If the user lets you decide, continue with your best '
-        'judgment and state the assumption.'),
+        'Ask the user on an interactive card and wait for the answer (use this, never plain-text questions, when you must wait for user input). '
+        'Only when blocked by a decision/preference/fact only the user has: not for permission, plan confirmation or tool-findable facts. '
+        'Send EITHER question (+options) OR questions (2-4, one screen each), never both. 2-4 options per question; user can type custom text. '
+        'multi=true allows several choices. If skipped, use best judgment and state assumption.'),
     'parameters': {'type': 'object', 'properties': {
-        'question': {'type': 'string', 'description': "In the user's language"},
-        'options': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 4,
-                    'description': 'Optional short choices. User can still type another answer'},
-    }, 'required': ['question']},
+        'question': {'type': 'string', 'description': "Question in the user's language (required unless you send questions)"},
+        'options': {'type': 'array', 'maxItems': MAX_OPTIONS,
+                    'description': 'Optional choices (strings or {label, detail} objects), max 4',
+                    'items': _OPTION_ITEM_SCHEMA},
+        'multi': {'type': 'boolean', 'description': 'For a single question (with question/options): allow selecting several options.'},
+        'questions': {'type': 'array', 'maxItems': MAX_QUESTIONS,
+                      'description': 'Up to four questions [{question, options, multi}] asked one per screen',
+                      'items': {'type': 'object', 'properties': {
+                          'question': {'type': 'string', 'description': "Required. Question text in the user's language"},
+                          'options': {'type': 'array', 'maxItems': MAX_OPTIONS,
+                                      'description': 'Optional choices (strings or {label, detail, recommended}), max 4',
+                                      'items': _OPTION_ITEM_SCHEMA},
+                          'multi': {'type': 'boolean', 'description': 'Several options may be chosen'},
+                      }, 'required': ['question']}},
+    }},
 }}
+
+
+def _option(value):
+    """One option as {label, detail, recommended}, accepting a bare string or number."""
+    if isinstance(value, str):
+        label, detail, recommended = value, '', False
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        label, detail, recommended = str(value), '', False
+    elif isinstance(value, dict):
+        label = value.get('label') or value.get('text') or value.get('title') or ''
+        detail = value.get('detail') or value.get('description') or value.get('help') or ''
+        recommended = value.get('recommended') is True
+    else:
+        return None
+    label = ' '.join(str(label).split())[:MAX_OPTION]
+    if not label:
+        return None
+    return {'label': label,
+            'detail': ' '.join(str(detail).split())[:MAX_OPTION_HELP],
+            'recommended': recommended}
+
+
+def _options(raw):
+    """Clean, de-duplicated option list; raises for a wrong type."""
+    if raw is None:
+        return []
+    if isinstance(raw, (str, dict)):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise ValueError('"options" must be a list of short strings or {label, detail} objects.')
+    seen, cleaned = set(), []
+    for value in raw:
+        option = _option(value)
+        if option and option['label'].lower() not in seen:
+            seen.add(option['label'].lower())
+            cleaned.append(option)
+    return cleaned[:MAX_OPTIONS]
 
 
 def clean_args(args):
@@ -43,18 +104,35 @@ def clean_args(args):
     if not isinstance(question, str) or not question.strip():
         raise ValueError('"question" must be a non-empty string.')
     question = ' '.join(question.split())[:MAX_QUESTION] if '\n' not in question.strip() else question.strip()[:MAX_QUESTION]
-    options = args.get('options') or []
-    if isinstance(options, str):
-        options = [options]
-    if not isinstance(options, list):
-        raise ValueError('"options" must be a list of short strings.')
-    seen, cleaned = set(), []
-    for option in options:
-        text = ' '.join(str(option).split())[:MAX_OPTION]
-        if text and text.lower() not in seen:
-            seen.add(text.lower())
-            cleaned.append(text)
-    return question, cleaned[:4]
+    return question, _options(args.get('options'))
+
+
+def clean_questions(args):
+    """Normalised question list: [{question, options, multi}].
+
+    Accepts one question with "question"/"options" or several with "questions", because the model
+    alternates between both shapes and a wrong one used to lose the whole dialog.
+    """
+    if not isinstance(args, dict):
+        raise ValueError('arguments must be an object with "question" or "questions".')
+    raw = args.get('questions')
+    if raw is not None and (not isinstance(raw, list) or not raw):
+        raise ValueError('"questions" must be a non-empty array of question objects.')
+    source = raw if raw is not None else [args]
+    questions = []
+    for index, item in enumerate(source, 1):
+        if not isinstance(item, dict):
+            raise ValueError('Question %d must be an object.' % index)
+        text = item.get('question') or item.get('text') or item.get('title') or item.get('prompt')
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError('Question %d needs a non-empty "question" string.' % index)
+        text = ' '.join(text.split())[:MAX_QUESTION]
+        questions.append({'question': text,
+                          'options': _options(item.get('options')),
+                          'multi': item.get('multi') is True or item.get('multiple') is True})
+    if not questions:
+        raise ValueError('"questions" must contain at least one question.')
+    return questions[:MAX_QUESTIONS]
 
 
 def result_text(outcome, answer=None):
@@ -77,12 +155,16 @@ class Questions:
         self.lock = threading.RLock()
         self.pending = {}
 
-    def create(self, question, options, conversation=None):
+    def create(self, questions, conversation=None):
+        """Register a pending dialog. `questions` is the list built by clean_questions."""
         ident = uuid.uuid4().hex
         with self.lock:
             self.pending[ident] = {'event': threading.Event(), 'answer': None, 'skipped': False,
                                    'conversation': conversation}
-        return {'type': 'question', 'id': ident, 'question': question, 'options': options}
+        first = questions[0]
+        return {'type': 'question', 'id': ident, 'questions': questions,
+                'question': first['question'], 'options': first['options'],
+                'multi': first['multi']}
 
     def resolve(self, ident, answer=None, skip=False):
         if not isinstance(ident, str) or not re.fullmatch('[a-f0-9]{32}', ident):

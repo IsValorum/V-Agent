@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.32
+
+- **Computer Use overlay and cancellation:** a native desktop frame marks Computer Use on every monitor and stays above other applications. A user-only Cancel button is excluded from screen captures and ignored by model input; clicking it returns a normal, non-error cancellation to the model instead of an error. `computer__release` ends the session early and the overlay hides automatically when the reply finishes.
+- **Cleaner interface behavior:** removed every memory-exceeds warning from the model panel, made clicks and animations feel immediate, fixed single-click and drag behavior for segmented controls, smoothed mouse-wheel scrolling alongside the precision touchpad, and pinned the browser status after the generated reply. The active goal lights up in the top bar and its panel opens below the goal button, with yellow for active and green for completed goals.
+- **Chat streaming:** intermediate updates render complete Markdown inside their capsule, long live blocks finalize cleanly when streaming ends, and the first update no longer remains as raw text.
+- **Tool contracts and truthful results:** built-in MCP tools report structured failures honestly and return real output, including filtered `web_visit` sections, `code_check` runtime notes, `draft_resume` store guidance, `pc__project_map` support for RTF and PDF documents, and `sys_info` removal because it duplicates shell access. Deferred tools validate their real schema, bridge direct calls, recover a dropped tool name, and accept consistent parameter aliases for keyboard, mouse and browser actions. `pc__browser` clarifies `tab` versus `tab_index`, makes `press` selector optional, and documents that download HTTP errors come from the remote server.
+- **On-demand, browser and engine fixes:** the on-demand tool switch reflects and persists its real state, prompt caches invalidate when tool options change, `pc__code_check` runs with a real Python inside the packaged core, and local tool features stay usable on non-Strata engines in issue #6. Browser search tabs, parallel tab reads, scroll actions and `extract` values are handled consistently.
+- **Interface translations:** all new and changed interface text is translated across the interface languages.
+
 ## 1.3.31
 
 - **Tools on demand, revisited:** every required parameter now keeps its description, so `path` is never a bare `string` and `fs_write`/`fs_edit` are no longer called without it. The bridges validate the real schema before running, so a missing argument names the field instead of failing inside the server. `tools__search` can list the whole catalog in one call (or by group) instead of eight searches, and the on-demand prompt keeps the working-folder and file-creation rules instead of replacing them. The `path` contract is identical with on-demand on and off.

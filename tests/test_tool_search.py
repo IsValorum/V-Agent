@@ -107,9 +107,9 @@ class FamilyToggleTests(unittest.TestCase):
             self.assertEqual(agent.system_tail({'skills': True}), 'SK')
             self.assertEqual(prompt_section.call_args.kwargs,
                              {'history': False, 'memory': True, 'learning': False, 'skills': False})
-            self.assertEqual(prompt_index.call_args.kwargs, {'learning': False})
+            self.assertEqual(prompt_index.call_args.kwargs, {'learning': False, 'defer': False})
             agent.system_tail({'skills': True}, learning=True)
-            self.assertEqual(prompt_index.call_args.kwargs, {'learning': True})
+            self.assertEqual(prompt_index.call_args.kwargs, {'learning': True, 'defer': False})
             prompt_section.reset_mock()
             prompt_index.reset_mock()
             # Past-chat search alone still asks the memory store for its history guide, without notes.

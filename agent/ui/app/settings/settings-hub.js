@@ -261,21 +261,33 @@ function setupSettingsHub(){
   // Finished tasks are announced once, wherever you are in the app (system notification when hidden).
   let scheduledPrimed=false;
   const notifiedTasks=new Map();
+  const runningTasks=new Set();
+  const announce=text=>{
+    if(document.hidden&&typeof Notification==='function'&&Notification.permission==='granted'){
+      try{new Notification('V-Agent',{body:text});}catch{}
+    }else note(text);
+  };
   async function pollScheduledNotices(){
     try{
       const data=await requestJSON('/api/harness/scheduled');
       const tasks=Array.isArray(data.tasks)?data.tasks:[];
-      if(!scheduledPrimed){for(const task of tasks)notifiedTasks.set(task.id,task.last_finished||0);scheduledPrimed=true;return;}
+      if(!scheduledPrimed){
+        for(const task of tasks){notifiedTasks.set(task.id,task.last_finished||0);if(task.running)runningTasks.add(task.id);}
+        scheduledPrimed=true;return;
+      }
       const finishedIds=[];
       for(const task of tasks){
+        if(task.running&&!runningTasks.has(task.id)){
+          runningTasks.add(task.id);
+          // A task queued behind the current reply used to start generating in another conversation
+          // with no visible notice until it finished; say when it starts.
+          announce(uiText('Tarea programada en ejecución: {}').replace('{}',task.name||''));
+        }else if(!task.running)runningTasks.delete(task.id);
         const stamp=task.last_finished||0,before=notifiedTasks.get(task.id)||0;
         if(!stamp||stamp<=before)continue;
         notifiedTasks.set(task.id,stamp);
         if(task.conversation_id)finishedIds.push(task.conversation_id);
-        const text=uiText(task.last_status==='error'?'Tarea con error: {}':'Tarea completada: {}').replace('{}',task.name||'');
-        if(document.hidden&&typeof Notification==='function'&&Notification.permission==='granted'){
-          try{new Notification('V-Agent',{body:text});}catch{}
-        }else note(text);
+        announce(uiText(task.last_status==='error'?'Tarea con error: {}':'Tarea completada: {}').replace('{}',task.name||''));
       }
       if(finishedIds.length&&typeof window.refreshBackgroundSessions==='function')await window.refreshBackgroundSessions(finishedIds);
     }catch{}
@@ -283,7 +295,7 @@ function setupSettingsHub(){
   // Prime right away so completions from now on are announced; the first run of the app doesn't
   // toast old results.
   pollScheduledNotices();
-  setInterval(pollScheduledNotices,20000);
+  setInterval(pollScheduledNotices,8000);
   tasksPage.querySelector('#saveTask').onclick=async()=>{
     const saveBtn=tasksPage.querySelector('#saveTask');
     if(saveBtn.disabled)return;

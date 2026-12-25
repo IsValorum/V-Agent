@@ -20,7 +20,6 @@ SCHEMA = {
         'max_result_chars': (0, 0, 1000000),
     },
     'pc': {'command_timeout': (60, 5, 300), 'max_result_chars': (8000, 1000, 1000000)},
-    'hf': {'command_timeout': (60, 5, 300), 'max_result_chars': (12000, 1000, 1000000)},
     'tools': {
         # Progressive disclosure: ship two bridge tools and load the rest on demand (its own section,
         # not a server: it changes what the model receives, not how a server behaves).
@@ -42,14 +41,15 @@ def defaults():
 def _normalize_servers(body):
     if not isinstance(body, dict):
         return body
-    if 'duckduckgo' not in body:
+    if 'duckduckgo' not in body and 'hf' not in body:
         return body
-    merged = {k: v for k, v in body.items() if k != 'duckduckgo'}
-    # Keep backward compatibility with saved mcp-options.json files from before the rename.
-    if isinstance(body['duckduckgo'], dict):
-        merged['search'] = {**body['duckduckgo'], **(merged.get('search') if isinstance(merged.get('search'), dict) else {})}
-    else:
-        merged['search'] = body['duckduckgo']
+    # Also drop legacy 'hf' options from saved mcp-options.json now that the HF MCP is removed.
+    merged = {k: v for k, v in body.items() if k not in ('duckduckgo', 'hf')}
+    if 'duckduckgo' in body:
+        if isinstance(body['duckduckgo'], dict):
+            merged['search'] = {**body['duckduckgo'], **(merged.get('search') if isinstance(merged.get('search'), dict) else {})}
+        else:
+            merged['search'] = body['duckduckgo']
     return merged
 
 def validate(body):

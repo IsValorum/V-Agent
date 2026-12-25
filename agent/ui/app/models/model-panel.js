@@ -129,9 +129,9 @@ function attachLoadSettingsToPanel(){
     copy();new MutationObserver(copy).observe(headline,{childList:true,characterData:true,subtree:true});
   }
   arrangeLoadPane();
-  const estimate=$('#modelMemoryEstimate'),block=$('#contextBlock'),warn=$('#contextMemoryWarning');
+  const estimate=$('#modelMemoryEstimate'),block=$('#contextBlock');
   if(estimate){
-    if(block&&!block.contains(estimate)){if(warn)warn.before(estimate);else block.append(estimate);}
+    if(block&&!block.contains(estimate))block.append(estimate);
     estimate.open=false;
   }
 }

@@ -34,7 +34,6 @@ os.environ.setdefault("VAL_ADMIN_NO_ELEVATE", "1")
 import agent as agent_mod
 import desktop_runtime
 import engine_manager
-import hf_mcp
 import render_check
 import runtime_paths
 from access_policy import AccessPolicy, workspace_signature
@@ -152,11 +151,6 @@ class McpSevenServerAuditTests(unittest.TestCase):
                         "env": {"STRATA_AGENT_DATA": env_data, "STRATA_PC_ACCESS_KEY": cls.pc_key,
                                 "STRATA_HARNESS_PORT": str(cls.closed_port)},
                     },
-                    "hf": {
-                        "command": runtime_paths.command("hf")[0],
-                        "args": runtime_paths.command("hf")[1:],
-                        "env": {"STRATA_AGENT_DATA": env_data, "STRATA_PC_ACCESS_KEY": cls.pc_key},
-                    },
                     "search": {
                         "command": runtime_paths.command("web")[0],
                         "args": runtime_paths.command("web")[1:],
@@ -198,7 +192,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
 
     def _call(self, name: str, args: dict) -> dict:
         payload = dict(args)
-        if name.startswith(("pc__", "hf__")):
+        if name.startswith(("pc__",)):
             payload["_pc_workspace"] = self.ticket
             payload["_pc_access_key"] = self.pc_key
         elif name.startswith("web__"):
@@ -218,8 +212,6 @@ class McpSevenServerAuditTests(unittest.TestCase):
             "autobrowser": True,
             "shell": True,
             "console": True,
-            "sys": True,
-            "hf": True,
             "admin": True,
             "computer": True,
         }
@@ -243,10 +235,10 @@ class McpSevenServerAuditTests(unittest.TestCase):
         }
         autobrowser_tools = {name for name in raw_names if name.startswith("autobrowser__")}
         self.assertTrue(autobrowser_tools)
-        self.assertEqual(allowed_adv, raw_names - autobrowser_tools - consolidated_legacy)
+        self.assertEqual(allowed_adv, (raw_names - autobrowser_tools - consolidated_legacy) | {'computer__release'})
         self.assertTrue({"pc__job", "admin__admin", "computer__window", "computer__mouse", "computer__keyboard"}.issubset(allowed_adv))
         self.assertFalse([name for name in allowed_adv if name.startswith("autobrowser__")], "the autonomous browser is no longer offered")
-        self.assertTrue({"search__web_search", "pc__fs_read", "pc__sys_info", "pc__shell_run"}.issubset(allowed_light))
+        self.assertTrue({"search__web_search", "pc__fs_read", "pc__shell_run"}.issubset(allowed_light))
         self.assertTrue(all("parameters" in t["function"] for t in compact_tools(offered_adv)))
 
         schemas = {t["function"]["name"]: t["function"]["parameters"] for t in all_raw}
@@ -270,25 +262,13 @@ class McpSevenServerAuditTests(unittest.TestCase):
             ("pc__fs_manage", {"action": "chmod", "path": "a.txt"}, "expected one of:"),
             ("autobrowser__tabs", {"action": "switch", "index": "abc"}, "expected integer or null"),
             ("pc__fs_read", {"path": "a.txt", "line": True}, "expected integer"),
-            ("hf__hf_cli", {"args": ["models", 123]}, "expected string"),
         ):
             with self.subTest(fn=fn_name, bad_args=bad_args):
                 with self.assertRaises(ValueError) as ctx:
                     validate_tool_arguments(schemas[fn_name], dict(bad_args), strict=True)
                 self.assertIn(expect_sub, str(ctx.exception))
 
-    def test_pc_hf_web_admin_computer_tools_end_to_end(self):
-        self.assertEqual(
-            hf_mcp.redact("Use hf_transfer for files and token hf_1234567890abcdef"),
-            "Use hf_transfer for files and token [REDACTED]",
-        )
-        r_hf = self._call("hf__hf_cli", {"args": ["hf", "version"]})
-        self.assertTrue(r_hf["ok"], r_hf["text"])
-        r_hf_url = self._call(
-            "hf__hf_transfer", {"action": "download", "repo_id": "https://huggingface.co/Qwen/Qwen2.5-0.5B", "path": "dl"}
-        )
-        self.assertFalse(r_hf_url["ok"])
-        self.assertIn("owner/name", r_hf_url["text"])
+    def test_pc_web_admin_computer_tools_end_to_end(self):
 
         self._call("pc__fs_write", {"path": "a.txt", "content": "uno\ndos\ntres\n"})
         r_list = self._call("pc__fs_list", {})

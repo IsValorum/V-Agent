@@ -63,7 +63,7 @@ if (learningBox) {
 function syncServerSwitches() {
   syncComposerMenu();
   updateToolCount();
-  for(const [id,keys] of [['s_ddg',['search','visit']],['s_pc',['files','shell','sys'].filter(funcAccessReady)]]) {
+  for(const [id,keys] of [['s_ddg',['search','visit']],['s_pc',['files','shell'].filter(funcAccessReady)]]) {
     const count=keys.filter(key=>effectiveFunc(key)).length;$('#'+id).checked=keys.length>0&&count===keys.length;$('#'+id).indeterminate=count>0&&count<keys.length;
   }
   if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();
@@ -74,7 +74,7 @@ $("#s_ddg").onchange = () => {
 };
 $("#s_pc").onchange = () => {
   const on = $("#s_pc").checked;
-  S.functions.files = S.functions.sys = on;
+  S.functions.files = on;
   S.functions.shell = on && funcAccessReady('shell');
   syncServerSwitches();saveSettings();syncFunctionControls();syncAgentControls();
 };
@@ -82,26 +82,38 @@ syncServerSwitches();
 // Small switch in the tools window header: "Bajo demanda" replaces the tool schemas with the two bridges.
 const deferButton=$('#deferToolsBtn');
 let deferChanging=false;
+let deferRevision=0;
+if(deferButton){deferButton.disabled=true;deferButton.setAttribute('aria-busy','true');}
 async function syncDeferTools(){
   if(!deferButton||deferChanging)return;
+  const revision=++deferRevision;
   deferButton.title=uiText('Envía solo unas pocas herramientas y carga las demás cuando se usan; ahorra tokens en cada mensaje.');
   try{
     const data=await requestJSON('/api/harness/mcp-options');
+    // A click may have saved a newer value while this read was in flight; never overwrite it.
+    if(revision!==deferRevision||deferChanging)return;
     const on=!!(data.tools&&data.tools.defer);
     const prev=deferButton.getAttribute('aria-checked');
     deferButton.setAttribute('aria-checked',String(on));
     const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
     if(prev!==String(on)||(lastToolCost&&Boolean(lastToolCost.tool_defer)!==on))refreshToolCost();
-  }catch{}
+  }catch{}finally{
+    if(revision===deferRevision&&!deferChanging){deferButton.disabled=false;deferButton.removeAttribute('aria-busy');}
+  }
 }
 function refreshToolCost(){toolCostRequestKey='';lastToolCost=null;updateToolCount();}
 window.syncDeferTools=syncDeferTools;
 window.refreshToolCost=refreshToolCost;
 if(deferButton){
+  // Load the persisted value before the window opens, so the first click never inverts an
+  // unloaded aria-checked="false" instead of the real server value (which looked like needing a double click).
+  syncDeferTools();
   $('#toolsWindow')?.addEventListener('fw:open',()=>{syncDeferTools();if(typeof pollMCP==='function')pollMCP();});
   deferButton.onclick=async()=>{
     if(deferChanging)return;
     deferChanging=true;
+    const revision=++deferRevision;
+    deferButton.disabled=true;deferButton.setAttribute('aria-busy','true');
     try{
       const data=await requestJSON('/api/harness/mcp-options');
       data.tools={...(data.tools||{}),defer:!(data.tools&&data.tools.defer)};
@@ -109,9 +121,12 @@ if(deferButton){
       const on=!!(saved.tools&&saved.tools.defer);
       deferButton.setAttribute('aria-checked',String(on));
       const box=document.getElementById('mcpopt-tools-defer');if(box)box.checked=on;
+      if(typeof busy!=='undefined'&&busy)note(uiText('Herramientas bajo demanda se aplicará al siguiente mensaje. La respuesta en curso ya tiene sus herramientas.'));
       refreshToolCost();
     }catch(error){note(error.message);}
-    finally{deferChanging=false;}
+    finally{
+      if(revision===deferRevision){deferChanging=false;deferButton.disabled=false;deferButton.removeAttribute('aria-busy');}
+    }
   };
 }
 function syncModelPicker() { updateControls(); }
@@ -153,6 +168,7 @@ async function pollMCP() {
     if(typeof data.active_tools==='number'){
       toolCostRequestKey=costKey;
       lastToolCost={...data,signature:costKey};
+      toolCostCache.set(costKey,lastToolCost);
     }
     if (data.access && !accessChanging && (!S.pcAccessMode || data.access.mode === S.pcAccessMode)) {
       const nextAccess = {...data.access,isolation:data.access.isolation||pcAccess.isolation};
@@ -170,7 +186,7 @@ async function pollMCP() {
       dot.className = 'status-dot';
       dot.setAttribute('aria-hidden', 'true');
       const name = document.createElement('span');
-      name.textContent = {pc: 'Equipo local', search: 'Internet', duckduckgo: 'Internet', hf:'Hugging Face'}[server.name] || server.name;
+      name.textContent = {pc: 'Equipo local', search: 'Internet', duckduckgo: 'Internet'}[server.name] || server.name;
       const state = document.createElement('small');
       state.textContent = server.status === 'ready' ? 'Conectado · ' + (server.tools?.length || 0) + ' herramientas'
         : server.error ? 'Error' : 'Sin conexión';
@@ -217,12 +233,20 @@ function toolCostKey() {
 }
 function updateToolCount() {
   const signature = typeof toolCostKey === 'function' ? toolCostKey() : ((S.agentProfile || 'balanced') + '|' + pcAccess.mode);
+  const cached=toolCostCache.get(signature);
+  if(cached&&typeof cached.active_tools==='number'){
+    // Switching back to a mode already measured shows its real count immediately; refreshing
+    // the full token estimate continues in the background.
+    lastToolCost=cached;$("#toolCount").textContent=String(cached.active_tools);
+    consultarToolCost();
+    return;
+  }
   if (lastToolCost && (!('signature' in lastToolCost) || lastToolCost.signature === signature) && typeof lastToolCost.active_tools === 'number') {
     $("#toolCount").textContent = String(lastToolCost.active_tools);
     consultarToolCost();
     return;
   }
-  const CUENTA = {files:13, search:1, visit:1, sys:1, shell:pcAccess.mode==='full_pc'?5:1, hf:3, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3, ask_user:1, plan:1, subagent:1, goal:1, schedule:1};
+  const CUENTA = {files:13, search:1, visit:1, shell:pcAccess.mode==='full_pc'?5:1, browser:1, console:1, web:2, computer:9, admin:4, memory:1, history:2, skills:3, ask_user:1, plan:1, subagent:1, goal:1, schedule:1};
   const profile = currentAgentMode();
   $("#toolCount").textContent = Object.entries(S.functions).filter(([k,v]) =>
     k !== "date" && v && modeAllowsFunc(k, profile) && funcAccessReady(k)
@@ -241,6 +265,7 @@ async function consultarToolCost(){
 }
 function pintarToolCost(p,signature=toolCostKey()){
   lastToolCost=p&&typeof p==='object'?{...p,signature}:p;
+  if(lastToolCost&&typeof lastToolCost.active_tools==='number')toolCostCache.set(signature,lastToolCost);
   const el=$('#mcpTokens');if(!el)return;
   if(!p||p.tool_tokens_error){el.textContent=p&&p.tool_tokens_error?('No se pudo medir el coste de las herramientas: '+p.tool_tokens_error):'';el.dataset.bad=p&&p.tool_tokens_error?'1':'';return;}
   const total=p.active_tools||0;$('#toolCount').textContent=String(total);const tokens=p.tool_tokens||0;
@@ -378,59 +403,101 @@ function showComposerDrop(group,clientX,clientY){
 function bindComposerButtonDrag(button){
   if(!button||button.dataset.dragBound==='1')return;
   button.dataset.dragBound='1';
-  button.draggable=true;
-  button.addEventListener('dragstart',event=>{
-    if(busy||engineBusy){event.preventDefault();return;}
-    draggingControl=button.id;draggingButtonEl=button;
-    const rect=button.getBoundingClientRect();
-    composerDropIndicator.style.width=Math.max(38,Math.round(rect.width))+'px';
-    composerDropIndicator.style.height=Math.max(28,Math.round(rect.height))+'px';
-    composerDropIndicator.textContent=rect.width>=58?uiText(COMPOSER_LABELS[button.id]||''):'';
-    event.dataTransfer.effectAllowed='move';
-    event.dataTransfer.setData('text/plain',button.id);
-    $('.composer-tools')?.classList.add('dragging');
-    button.classList.add('is-dragging');
-    requestAnimationFrame(()=>{
-      if(draggingControl!==button.id)return;
-      const parent=button.parentElement;
-      if(parent&&parent.matches('[data-composer-side]')){
-        parent.insertBefore(composerDropIndicator,button);
-        composerDropPlan={side:parent.dataset.composerSide,before:button.nextElementSibling?.id||null};
-      }
-      button.classList.add('is-dragging-hidden');
-    });
-  });
-  button.addEventListener('dragend',finishComposerDrag);
-}
-for(const id of COMPOSER_IDS)bindComposerButtonDrag($('#'+id));
-const composerToolsBar=$('.composer-tools');
-if(composerToolsBar){
-  composerToolsBar.addEventListener('dragover',event=>{
-    if(!draggingControl)return;
-    event.preventDefault();event.dataTransfer.dropEffect='move';
-    let group=event.target.closest('[data-composer-side]');
+  if(button.getAttribute('draggable')==='true')button.removeAttribute('draggable');
+  let gesture=null;
+  const lostFocus=event=>{if(event.target===window)cancel();};
+  function suppressComposerClick(){
+    const swallow=event=>{
+      if(event.isTrusted){event.preventDefault();event.stopPropagation();}
+      button.removeEventListener('click',swallow,true);
+    };
+    button.addEventListener('click',swallow,true);
+    setTimeout(()=>button.removeEventListener('click',swallow,true),300);
+  }
+  function stopGesture(){
+    if(!gesture)return;
+    document.removeEventListener('pointermove',move,true);
+    document.removeEventListener('pointerup',up,true);
+    document.removeEventListener('pointercancel',cancel,true);
+    window.removeEventListener('blur',lostFocus,true);
+    try{if(gesture.pointerId!=null&&button.hasPointerCapture?.(gesture.pointerId))button.releasePointerCapture(gesture.pointerId);}catch{}
+    gesture=null;
+  }
+  function withinToolbar(x,y){
+    const bar=$('.composer-tools');if(!bar)return false;
+    const box=bar.getBoundingClientRect();
+    return x>=box.left-28&&x<=box.right+28&&y>=box.top-48&&y<=box.bottom+48;
+  }
+  function clearDropHover(){
+    composerDropPlan=null;
+    composerDropIndicator.remove();
+    document.querySelectorAll('.composer-tools .drop-zone-active').forEach(node=>node.classList.remove('drop-zone-active'));
+  }
+  function move(event){
+    if(!gesture||event.pointerId!==gesture.pointerId)return;
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    if(!gesture.active){
+      if(Math.hypot(dx,dy)<10)return;
+      gesture.active=true;
+      draggingControl=button.id;draggingButtonEl=button;
+      const rect=button.getBoundingClientRect();
+      composerDropIndicator.style.width=Math.max(38,Math.round(rect.width))+'px';
+      composerDropIndicator.style.height=Math.max(28,Math.round(rect.height))+'px';
+      composerDropIndicator.textContent=rect.width>=58?uiText(COMPOSER_LABELS[button.id]||''):'';
+      $('.composer-tools')?.classList.add('dragging');
+      button.classList.add('is-dragging');
+      try{button.setPointerCapture?.(event.pointerId);}catch{}
+      gesture.inside=withinToolbar(event.clientX,event.clientY);
+      if(gesture.inside)showComposerDrop(button.parentElement?.matches?.('[data-composer-side]')?button.parentElement:null,event.clientX,event.clientY);
+      requestAnimationFrame(()=>{
+        if(draggingControl!==button.id)return;
+        button.classList.add('is-dragging-hidden');
+        const parent=button.parentElement;
+        if(parent?.matches?.('[data-composer-side]')&&gesture?.inside&&!composerDropPlan){
+          parent.insertBefore(composerDropIndicator,button);
+          composerDropPlan={side:parent.dataset.composerSide,before:button.nextElementSibling?.id||null};
+        }
+      });
+    }
+    event.preventDefault();
+    gesture.inside=withinToolbar(event.clientX,event.clientY);
+    if(!gesture.inside){clearDropHover();return;}
+    const hit=document.elementFromPoint?.(event.clientX,event.clientY);
+    let group=hit?.closest?.('[data-composer-side]');
     if(!group){
       const right=$('#composerRight'),rbox=right?.getBoundingClientRect();
       group=(rbox&&event.clientX>=rbox.left-24)?right:$('#composerLeft');
     }
-    showComposerDrop(group,event.clientX,event.clientY);
-  });
-  composerToolsBar.addEventListener('dragleave',event=>{
-    if(!draggingControl)return;
-    if(!composerToolsBar.contains(event.relatedTarget)){
-      composerDropIndicator.remove();
-      document.querySelectorAll('.composer-tools .drop-zone-active').forEach(node=>node.classList.remove('drop-zone-active'));
-    }
-  });
-  composerToolsBar.addEventListener('drop',event=>{
-    if(!draggingControl)return;
+    if(group)showComposerDrop(group,event.clientX,event.clientY);
+  }
+  function up(event){
+    if(!gesture||event.pointerId!==gesture.pointerId)return;
+    const g=gesture,plan=gesture.active?composerDropPlan:null;
+    stopGesture();
+    if(!g.active)return;
     event.preventDefault();
-    const id=draggingControl;
-    const plan=composerDropPlan;
+    suppressComposerClick();
+    const id=g.id;
     finishComposerDrag();
     if(plan)changeComposerControl(id,plan.side,plan.before,true);
+  }
+  function cancel(){
+    if(!gesture)return;
+    const active=gesture.active;
+    stopGesture();
+    if(active)finishComposerDrag();
+  }
+  button.addEventListener('pointerdown',event=>{
+    if(event.button!==0||event.buttons===0||button.disabled||busy||engineBusy)return;
+    if(gesture){if(event.pointerId!==gesture.pointerId)return;cancel();}
+    gesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,id:button.id,active:false};
+    document.addEventListener('pointermove',move,true);
+    document.addEventListener('pointerup',up,true);
+    document.addEventListener('pointercancel',cancel,true);
+    window.addEventListener('blur',lostFocus,true);
   });
 }
+for(const id of COMPOSER_IDS)bindComposerButtonDrag($('#'+id));
 $('#emptyComposerRaised').onchange=()=>{TH.composerLayout={...TH.composerLayout,emptyRaised:$('#emptyComposerRaised').checked};applyTheme();};
 $('#resetComposerLayout').onclick=async()=>{if(!await valConfirm({title:'Restablecer',confirm:'Restablecer',danger:true}))return;TH.composerLayout=structuredClone(DEFAULT_COMPOSER);applyComposerLayout(true);applyTheme();};
 function syncThemeControls() {

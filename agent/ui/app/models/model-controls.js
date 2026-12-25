@@ -19,7 +19,6 @@ function fitVerdict(result){
   const detail=uiText('Estimación con su contexto y caché guardados')+': '+gib(m.total)+(typeof freeGpu==='number'?' · '+uiText('VRAM libre')+' '+gib(freeGpu):'')+(ram!==null?' · '+uiText('RAM libre')+' '+gib(ram):'');
   if(typeof freeGpu==='number'&&m.total<=freeGpu)return {level:'gpu',label:'Cabe en la GPU',detail};
   if(ram!==null&&m.total<=ram+(freeGpu||0))return {level:'mixed',label:'GPU + RAM, más lento',detail};
-  if(ram!==null)return {level:'no',label:'Supera la memoria libre',detail};
   return null;
 }
 function paintModelFit(id){
@@ -283,7 +282,12 @@ async function loadModel(requestedModel=null) {
     pendingModelContexts.delete(selected);
     clearModelReloadNeeded(selected);
     updatePreparation(result.preparation);setEngineState(true);setLoadedModel(actual,true,result.context??null);await loadModels();$('#modelStatus').textContent=result.preparation?.mode==='on_demand'?uiText(result.preparation.message):uiText('Modelo listo.');note(result.preparation?.mode==='on_demand'?'Modelo cargado con lectura bajo demanda.':'Modelo listo.');
-    plantillaRequest++;pintarPlantilla(result.template);plantillaConsultada=actual;
+    plantillaRequest++;
+    // The Jinja tool-protocol check is a Strata-only load report. Other local engines
+    // (llama.cpp, Strata Rust, Maya) do not return it; that means "not applicable", not
+    // "failed", so never bind their loaded model to a missing template result.
+    if(activeEngine==='strata'){pintarPlantilla(result.template);plantillaConsultada=actual;}
+    else{pintarPlantilla(null);plantillaConsultada='';}
     if(typeof syncAgentControls==='function')syncAgentControls();
     if(result.notice)note(uiText(result.notice));
     else if(result.warning)note(uiText('Plantilla jinja:')+' '+uiText(result.warning));
@@ -300,6 +304,10 @@ let plantillaEstado=null,plantillaConsultada='',plantillaRequest=0;
 // A local model whose template fails the tool-protocol check cannot call any of the optional assistant tools.
 function localToolsUsable(){
   if(activeEngine==='api')return true;
+  // Only the Strata core loads and checks a tokenizer chat template on the model's behalf.
+  // Other local engines use their own native tool handling, so a missing Strata report
+  // must not disable Memory, Skills, Chat Search or Continuous Learning.
+  if(activeEngine!=='strata')return true;
   if(!loadedModel||plantillaConsultada!==loadedModel)return true;
   const check=plantillaEstado&&plantillaEstado.tools;
   return Boolean(check&&check.ok===true);
@@ -318,6 +326,7 @@ function pintarPlantilla(t){
 }
 async function consultarPlantilla(modelo,aplicar){
   if(!modelo)return;
+  if(activeEngine!=='strata'){pintarPlantilla(null);plantillaConsultada='';return;}
   const request=++plantillaRequest;
   const url=aplicar?'/api/template':'/api/template?model='+encodeURIComponent(modelo);
   try{
@@ -438,17 +447,18 @@ function syncContextSelection() {
 }
 const pendingModelReload = new Set();
 function ensureReloadBanner(id, host) {
+  if (!host) return null;
   let banner = document.getElementById(id);
-  if (!banner && host) {
+  if (!banner) {
     banner = document.createElement('div');
     banner.id = id;
     banner.className = 'model-reload-banner';
-    banner.setAttribute('role', 'alert');
     banner.hidden = true;
     banner.innerHTML = '<span class="model-reload-text"></span><button type="button" class="model-reload-btn"></button>';
     banner.querySelector('.model-reload-btn').onclick = () => applyAndReloadModel();
-    host.prepend(banner);
   }
+  // Pinned directly under the window header: outside the sections that rearrange themselves below.
+  if (banner.parentElement !== host || host.firstElementChild !== banner) host.prepend(banner);
   return banner;
 }
 function modelHasPendingReload(model = $('#model')?.value) {
@@ -466,11 +476,14 @@ function syncModelReloadBanners() {
   const disabled = Boolean(busy || engineBusy || draftSaving || !model);
   const text = uiText('Hay cambios sin aplicar. Recarga el modelo para aplicarlos.');
   const btnLabel = uiText('Aplicar y recargar');
+  // One banner per window, each at the very top of its own scrolling body. Both open at once only
+  // when the user has two separate windows open, so the same action never repeats inside a window.
   const pairs = [
-    ['modelReloadBanner', document.getElementById('controls-model')],
+    ['modelReloadBanner', document.querySelector('#composerControls .controls-body') || document.getElementById('controls-model')],
     ['engineOptionsReloadBanner', document.getElementById('engineOptions')],
   ];
   for (const [id, host] of pairs) {
+    if (!host) continue;
     const banner = ensureReloadBanner(id, host);
     if (!banner) continue;
     banner.hidden = !show;

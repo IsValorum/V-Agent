@@ -82,7 +82,7 @@
 .system-metrics meter::-webkit-meter-optimum-value {background:var(--accent);}
 #drawer #controls-tools .sec {padding-top:0;}
 #drawer #controls-tools .tool-group {padding:7px 0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;}
-#drawer #controls-tools .tool-group>.group-title,#drawer #controls-tools .tool-group>.row,#drawer #controls-tools .tool-group>p,#drawer #controls-tools .tool-group>h3,#drawer #controls-tools .check-line:has(.group-title),#drawer #controls-tools .tool-group:has(#f_hf)>.check-line {grid-column:1/-1;}
+#drawer #controls-tools .tool-group>.group-title,#drawer #controls-tools .tool-group>.row,#drawer #controls-tools .tool-group>p,#drawer #controls-tools .tool-group>h3,#drawer #controls-tools .check-line:has(.group-title) {grid-column:1/-1;}
 #drawer #controls-tools h3 {font-size:11px;margin:0;}
 #drawer #controls-tools .chk {font-size:12px;padding:3px 0;min-height:23px;}
 #drawer #controls-tools .chk.sub {padding-inline-start:0;}
@@ -124,7 +124,7 @@
 @media(prefers-reduced-motion:reduce){#drawer,#composerControls,#composerAddMenu{animation:none!important;transition:none!important;}}
 
 @keyframes val-dialog-in{from{opacity:0;translate:0 5px;}to{opacity:1;translate:0 0;}}
-dialog[open]{animation:val-dialog-in var(--motion-duration) cubic-bezier(.4,0,.2,1);}
+dialog[open]{animation:val-dialog-in calc(var(--motion-duration) * .3) cubic-bezier(.4,0,.2,1);}
 @media(prefers-reduced-motion:reduce){dialog[open]{animation:none!important;}}
 
 #drawer #controls-tools .chk{margin:0;}
@@ -158,7 +158,8 @@ body.sidebar-open #sidebar{background-color:var(--bg)!important;}}
 #animationSaveState:empty{display:none;}
 .context-usage-bar>span{transition-duration:var(--motion-duration);}
 
-button{transition-duration:var(--motion-duration);}
+/* Generic controls stay snappy: no button may inherit the full 620 ms dialog/window speed on every property. */
+button{transition-property:background-color,color,border-color,box-shadow,opacity;transition-duration:min(var(--motion-duration,620ms),140ms);transition-timing-function:ease;}
 
 #modelBtn.model-control{width:154px;min-width:0;max-width:154px;flex:0 1 154px;}
 #modelBtnLabel{min-width:0;}
@@ -224,12 +225,11 @@ button{transition-duration:var(--motion-duration);}
 #releaseNotesDialog{width:min(640px,90vw);max-height:80vh;overflow:auto;border:1px solid #7898;border-radius:16px;background:var(--panel,#202a2d);color:var(--text,#edf3f1);padding:20px;}
 #releaseNotesDialog::backdrop{background:#0008;}#releaseNotesDialog header{display:flex;justify-content:space-between;align-items:center;}#releaseNotesDialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6;}#releaseNotesDialog p{overflow-wrap:anywhere;font-size:12px;opacity:.65;}
 #engineDownloadProgress{padding:12px 0;}#engineDownloadProgress progress{display:block;width:100%;height:8px;accent-color:var(--accent,#96e4ce);margin-top:8px;}
-.model-reload-banner{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin:0 0 10px;border:1px solid color-mix(in srgb,#e5534b 62%,transparent);border-radius:var(--control-radius,10px);background:color-mix(in srgb,#e5534b 15%,var(--panel));color:var(--text);font:500 12px/1.35 var(--ui-font);}
+.model-reload-banner{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;margin:0;flex:none;border:1px solid color-mix(in srgb,var(--accent) 48%,var(--border));border-radius:var(--control-radius,10px);background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--text);font:500 12px/1.35 var(--ui-font);box-shadow:0 2px 8px color-mix(in srgb,#000 10%,transparent);}
 .model-reload-banner[hidden]{display:none;}
-.model-reload-text{color:color-mix(in srgb,#ff6b6b 75%,var(--text));font-weight:600;}
-body[data-theme-mode=day] .model-reload-text{color:#b42318;}
-.model-reload-btn{flex:0 0 auto;padding:6px 11px;border:1px solid color-mix(in srgb,#e5534b 65%,transparent);border-radius:var(--control-radius,8px);background:#d93830;color:#fff;font:600 11.5px/1.2 var(--ui-font);cursor:pointer;white-space:nowrap;}
-.model-reload-btn:hover:not(:disabled){background:#c02d26;}
+.model-reload-text{color:var(--text);font-weight:500;}
+.model-reload-btn{flex:0 0 auto;padding:6px 11px;border:1px solid var(--accent);border-radius:calc(var(--control-radius,10px) - 3px);background:var(--accent);color:var(--accent-ink,#101216);font:600 11.5px/1.2 var(--ui-font);cursor:pointer;white-space:nowrap;}
+.model-reload-btn:hover:not(:disabled){filter:brightness(1.05);}
 .model-reload-btn:disabled{opacity:.5;cursor:default;}
 
 /* Compact inspectors retain scrollbars and responsive controls. */

@@ -22,7 +22,7 @@ class SearchTests(unittest.TestCase):
         hub=MagicMock()
         hub.openai_tools.return_value=[{'type':'function','function':{'name':name,'description':'','parameters':{'type':'object','properties':{}}}} for name in ('computer__screen_capture','admin__start','pc__fs_read')]
         with patch.object(agent,'HUB',hub),patch.object(agent.ACCESS,'snapshot',return_value={'mode':'full_pc'}),patch('extensions.enabled_configs',return_value={}):
-            for selections,expected in [({'files':True},{'pc__fs_read'}),({'computer':True},{'computer__screen_capture'}),({'admin':True},{'admin__start'})]:
+            for selections,expected in [({'files':True},{'pc__fs_read'}),({'computer':True},{'computer__screen_capture','computer__release'}),({'admin':True},{'admin__start'})]:
                 actual={item['function']['name'] for item in agent.tools_for(selections,agent_profile='advanced')}
                 self.assertEqual(actual,expected)
 

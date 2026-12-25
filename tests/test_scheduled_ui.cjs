@@ -12,6 +12,7 @@ assert.match(hub,/action:'delete',id:task\.id/,'a task can be removed');
 assert.match(hub,/armDelete\(remove/,'removing a task asks for a second click');
 assert.match(hub,/Pon un nombre y las instrucciones de la tarea\./,'the form validates before sending');
 assert.match(hub,/pollScheduledNotices/,'finished tasks are announced');
+assert.match(hub,/Tarea programada en ejecución: \{\}/,'queued background tasks announce when they start');
 assert.match(hub,/scheduled:tasksPage/,'the page is in the settings navigation');
 
 const runtime=read('agent/desktop_runtime.py');
@@ -23,7 +24,8 @@ assert.match(css,/#drawer #taskFormBox\{display:grid;/,'the task form stacks its
 const locales=JSON.parse(read('agent/ui/locales.json'));
 for(const key of ['Tareas programadas','Qué debe hacer','Cada 15 minutos','Cada día a las…','Guardar tarea',
                   'Sin tareas todavía.','Nunca ejecutada','Última ejecución','Ejecutar ahora','Tareas','Borrado.','Cada {} min',
-                  'Pon un nombre y las instrucciones de la tarea.','Tarea completada: {}','Tarea con error: {}'])
+                  'Pon un nombre y las instrucciones de la tarea.','Tarea completada: {}','Tarea con error: {}',
+                  'Tarea programada en ejecución: {}'])
   assert.equal(Object.keys(locales[key]||{}).length,13,'the label is written in the 13 languages: '+key);
 
 console.log('Scheduled tasks are wired and translated.');

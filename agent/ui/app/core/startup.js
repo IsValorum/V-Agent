@@ -12,30 +12,30 @@ const LS = { set: "strataSettings", theme: "strataTheme2", convs: "strataConvs" 
 
 const DEF_SAMPLING = { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repetition_penalty: 1.0, max_tokens: 0, seed: 0, presence_penalty: 0, frequency_penalty: 0 };
 // Fresh installs start in Standard (the default mode): Light essentials plus commands, console, visible
-// browser, HTTP and Hugging Face. Standard and Light defaults are all the tools those modes allow;
+// browser and HTTP. Standard and Light defaults are all the tools those modes allow;
 // Complete adds desktop control and the elevated administrator. Optional extras stay off by default.
-const DEF_FUNCS = { search: true, visit: true, files: true, shell: true, sys: true, hf:true, date: true, browser: true, console: true, web:true, computer:false, admin:false, memory:false, skills:false, history:false, ask_user:true, plan:true, subagent:false, goal:false, schedule:false };
+const DEF_FUNCS = { search: true, visit: true, files: true, shell: true, date: true, browser: true, console: true, web:true, computer:false, admin:false, memory:false, skills:false, history:false, ask_user:true, plan:true, subagent:false, goal:false, schedule:false };
 const NEW_CAPABILITY_KEYS = ['ask_user','plan','subagent','goal','schedule'];
-const BASE_FUNCS = ['search','visit','files','shell','sys','hf','browser','console','web','computer','admin'];
+const BASE_FUNCS = ['search','visit','files','shell','browser','console','web','computer','admin'];
 const MODE_ALLOWED_FUNCS = {
   text: ['search','visit'],
-  light: ['search','visit','files','shell','sys','console','memory','skills','ask_user','plan'],
-  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history','ask_user','plan','subagent','goal','schedule'],
-  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','memory','skills','history','ask_user','plan','subagent','goal','schedule']
+  light: ['search','visit','files','shell','console','memory','skills','ask_user','plan'],
+  balanced: ['search','visit','files','shell','console','browser','web','memory','skills','history','ask_user','plan','subagent','goal','schedule'],
+  advanced: ['search','visit','files','shell','console','browser','web','computer','admin','memory','skills','history','ask_user','plan','subagent','goal','schedule']
 };
 // Allowed is not the same as on. A capability can be offered at a level yet start off,
 // so it stays opt-in there and on-by-default only where its risk/utility justifies it.
 const MODE_DEFAULT_FUNCS = {
   text: ['search','visit'],
-  light: ['search','visit','files','shell','sys','console','ask_user'],
-  balanced: ['search','visit','files','shell','sys','console','browser','web','hf','ask_user','plan'],
-  advanced: ['search','visit','files','shell','sys','console','browser','web','hf','computer','admin','ask_user','plan','subagent','goal','schedule']
+  light: ['search','visit','files','shell','console','ask_user'],
+  balanced: ['search','visit','files','shell','console','browser','web','ask_user','plan'],
+  advanced: ['search','visit','files','shell','console','browser','web','computer','admin','ask_user','plan','subagent','goal','schedule']
 };
 // The UI explains each locked row from this minimum; backend filtering mirrors the same offering.
 const CAPABILITY_MIN_MODE = {
-  search:'text', visit:'text', files:'light', shell:'light', sys:'light', console:'light',
+  search:'text', visit:'text', files:'light', shell:'light', console:'light',
   memory:'light', skills:'light', plan:'light', ask_user:'light', learning:'light',
-  browser:'balanced', web:'balanced', hf:'balanced', history:'balanced', subagent:'balanced', goal:'balanced', schedule:'balanced',
+  browser:'balanced', web:'balanced', history:'balanced', subagent:'balanced', goal:'balanced', schedule:'balanced',
   computer:'advanced', admin:'advanced'
 };
 let activeEngine='strata',engineSnapshot=null;
@@ -134,7 +134,7 @@ function applyNewCapabilityDefaults(){
 // Con el let cerca de esas funciones la variable estaba en zona muerta y el panel de MCP reventaba
 // con "Cannot access 'toolCostRequestKey' before initialization"; lo pillo abriendo la UI en el
 // navegador sin cabeza el 2026-11-04, el analizador estatico no lo ve.
-let toolCostTimer=null,toolCostRequestKey='',lastToolCost=null;
+let toolCostTimer=null,toolCostRequestKey='',lastToolCost=null,toolCostCache=new Map();
 
 const THEME_COLORS = ['accent','bg','panel','text','g1','g2','g3','codeBg','userBg'];
 const THEME_RANGES = {messageRadius:[0,36],composerRadius:[0,40],lineHeight:[130,210],blur:[0,48],alpha:[0,100],composerAlpha:[0,100],drawerAlpha:[0,100],radius:[0,28],strength:[0,100],angle:[0,360],backgroundBlur:[0,100],outsideOpacity:[0,100],textShadow:[0,100],responseOpacity:[0,100],responseBlur:[0,32],responseRadius:[0,36],grain:[0,30],border:[0,35],sidebarWidth:[200,340],chatWidth:[560,1800],composerWidth:[560,1800],fontSize:[11,24],uiScale:[75,130]};

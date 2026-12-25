@@ -267,5 +267,18 @@ class ShellToolTests(unittest.TestCase):
             pc_mcp.call('job_stop', {'job_id': job['job_id']}, full_access=True, policy=self.policy)
 
 
+class SandboxPythonGuardTests(unittest.TestCase):
+    def test_python_under_powershell_only_matches_invoked_python(self):
+        import sandbox_exec
+        for command in ('python app.py', 'python3 a.py', 'cd src; python app.py', '& python a.py',
+                        'if ($?) { python a.py }', 'Get-Date\npython a.py'):
+            self.assertTrue(sandbox_exec._python_under_powershell(command), command)
+        for command in ('Select-String -Pattern python notes.txt', 'Write-Output "run python later"',
+                        'echo python', 'python_notes.txt'):
+            self.assertFalse(sandbox_exec._python_under_powershell(command), command)
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, 'shell="cmd"'):
+                sandbox_exec.run(root, 'python a.py', shell='powershell', timeout=5)
+
 if __name__ == '__main__':
     unittest.main()

@@ -56,11 +56,14 @@ assert.doesNotMatch(read('agent/agent.py'),/fn\.get\("autobrowser"\)/,'the backe
 assert.match(read('agent/runtime_paths.py'),/existing\['mcpServers'\]\.pop\('autobrowser',None\)/,'old bundled autonomous servers are removed from mcp.json');
 assert.doesNotMatch(read('agent/agent_profiles.py'),/autobrowser/,'autonomous browser tools are out of the profile matrix');
 assert.match(read('agent/mcp_prompt.py'),/pc__browser.*works with panel closed/s,'the visible browser description explains background use');
-assert.match(read('agent/mcp_prompt.py'),/search \(query; google\|bing\|duckduckgo\)/,'the model knows browser search defaults to Google');
+assert.match(read('agent/mcp_prompt.py'),/Search engine for action="search" \(default google\)/,'the model knows browser search defaults to Google');
 assert.match(read('agent/mcp_prompt.py'),/Search results may redirect.*never decode redirects with eval/s,'the model is told to click search results instead of decoding redirects');
-assert.match(read('agent/mcp_prompt.py'),/upload \(selector, paths\)/,'the model knows the upload action');
+assert.match(read('agent/mcp_prompt.py'),/upload=selector,paths/,'the model knows the upload action');
 assert.match(tools,/action==='upload'/,'the UI bridge passes upload commands');
 assert.match(rust,/if \(action === 'upload'\)/,'the DOM bridge fills file inputs with DataTransfer');
+assert.match(rust,/else if \(action !== 'press'\)\s*\{\s*return \{ok: false, error: 'Missing selector\.'\}/,'selector stays required for every DOM action except press');
+assert.match(rust,/const target = el \|\| \(document\.activeElement/,'press without a selector goes to the focused control');
+assert.match(rust,/const notPrevented = target\.dispatchEvent\(new KeyboardEvent\('keydown', options\)\)/,'press dispatches the key on the resolved target');
 assert.match(tools,/function setAgentControl\(locked\)/,'the browser lock state helper exists');
 assert.match(tools,/node\.toggleAttribute\('inert',agentControlLocked\)/,'locked browser controls are inert');
 assert.match(tools,/agentControlStopped=true;[\s\S]*?\/api\/harness\/browser\/stop/,'the stop button cancels pending browser calls');
@@ -70,6 +73,7 @@ assert.match(tools,/agentClose\.addEventListener\('click',\(\)=>closeDock\(\)\)/
 assert.match(tools,/window\.addEventListener\('val:turn-finished'[\s\S]*?setAgentControl\(false\)/,'the browser unlocks at the real end of the turn');
 assert.match(tools,/if\(action==='release'\)\{[\s\S]*?setAgentControl\(false\)/,'the model can release control explicitly');
 assert.match(tools,/if\(action==='close'\)\{[\s\S]*?setAgentControl\(false\)/,'closing from the model also releases control');
+assert.match(tools,/if\(action==='close'\)\{[^}]*setAgentControl\(false\);markAgentUse\(false\)/,'closing from the model also ends the use pulse');
 assert.doesNotMatch(tools,/agentTurnRunning/,'thinking or other tool calls do not release the browser lock');
 assert.match(tools,/id='val-agent-input-guard'/,'agent-controlled pages get a guard that keeps the user from interfering while remaining visible');
 assert.match(read('agent/ui/app/chat/composer.js'),/window\.dispatchEvent\(new Event\('val:turn-finished'\)\)/,'setBusy(false) announces the true end of the turn');

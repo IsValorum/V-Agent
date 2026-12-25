@@ -55,7 +55,7 @@ class DnsRebindingTests(unittest.TestCase):
 class ApprovalTests(unittest.TestCase):
     def test_confirm_changes_is_never_stricter_than_ask_every_time(self):
         from tool_approvals import needs_approval
-        for name in ('pc__fs_search', 'pc__file_history', 'pc__fs_list', 'pc__fs_read', 'pc__project_map', 'pc__sys_info'):
+        for name in ('pc__fs_search', 'pc__file_history', 'pc__fs_list', 'pc__fs_read', 'pc__project_map'):
             self.assertFalse(needs_approval('auto', name, {'path': 'notas'}), name)
         for name in ('pc__job_status', 'pc__job_list', 'pc__job_wait', 'autobrowser__text', 'autobrowser__snapshot'):
             self.assertFalse(needs_approval('auto', name, {}), name)

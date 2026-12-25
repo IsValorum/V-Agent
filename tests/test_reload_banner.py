@@ -20,14 +20,15 @@ COMPOSER = (ROOT / 'agent' / 'ui' / 'app' / 'chat' / 'composer.js').read_text(en
 
 
 class ReloadBannerTests(unittest.TestCase):
-    def test_the_banner_still_exists_and_names_the_action(self):
+    def test_the_banner_still_exists_uses_theme_accent_and_names_the_action(self):
         self.assertIn('Aplicar y recargar', CONTROLS)
         self.assertIn('Hay cambios sin aplicar', CONTROLS)
         self.assertIn("'modelReloadBanner'", CONTROLS)
         self.assertIn('model-reload-banner', CONTROLS)
-        # It is the red warning style, as the user remembers it.
+        # The owner asked for the theme accent instead of the old alarm red (#e5534b).
         styles = (ROOT / 'agent' / 'ui' / 'styles' / 'panels' / '01-inspector-and-settings.css').read_text(encoding='utf-8')
-        self.assertRegex(styles, r'\.model-reload-banner\{[^}]*#e5534b')
+        self.assertRegex(styles, r'\.model-reload-banner\{[^}]*var\(--accent\)')
+        self.assertNotRegex(styles, r'\.model-reload-banner\{[^}]*#e5534b')
 
     def test_only_a_loaded_local_model_is_marked(self):
         self.assertIn('loadedModel === model', CONTROLS)

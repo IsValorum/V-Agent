@@ -20,7 +20,7 @@ TARGETS = {'memory': 'MEMORY.md', 'profile': 'USER.md'}
 LIMITS = {'memory': 2200, 'profile': 1375}
 GUIDE_HISTORY = ('Past chats: use memory__search_sessions ONLY when the user explicitly asks to recall something from an '
                  'earlier conversation (for example, "what did we say about..."). Never search past chats for greetings, '
-                 'identity questions or ordinary requests.\n')
+                 'identity questions or ordinary requests. Read one with memory__read_session before answering.\n')
 GUIDE = ('Skills and memory: reusable procedures and workflows belong in skills (skills__skill, action "save"), '
          'which load only when relevant; memory notes are only for durable facts and preferences that apply to '
          'every chat. Save a note when the user asks you to remember something, confirms a stable preference, or '

@@ -10,7 +10,7 @@ class AgentAuditTests(unittest.TestCase):
  def test_complete_preserves_disabled_optional_tools(self):
   result=filter_enabled({'fs_read'},'advanced',True)
   self.assertIn('fs_read',result);self.assertNotIn('screen_capture',result);self.assertNotIn('start',result)
-  for name in ('web_search','hf_cli','http_request','shell_run','console','open'):self.assertNotIn(name,result)
+  for name in ('web_search','http_request','shell_run','console','open'):self.assertNotIn(name,result)
  def test_network_outputs_are_conversation_scoped(self):
   with tempfile.TemporaryDirectory() as tmp:
    ws=AccessPolicy(Path(tmp)/'chat')

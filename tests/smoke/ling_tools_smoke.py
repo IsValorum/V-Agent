@@ -16,7 +16,7 @@ def main():
     with post('/api/models/register',{'path':MODEL}) as response:model=json.load(response)['model']['id']
     cases=[('light','run',{'files':True},'Create profile-test.txt with exactly LIGHT OK, then read it using fs_read and report the content.'),
            ('balanced','run',{'files':True},'Create calculator.py with a function add(a,b) that returns a - b. Then use fs_edit to replace a - b with a + b. Finally use code_check to check syntax. Do each operation with a tool, then finish.'),
-           ('advanced','ask',{'sys':True},'Call pc__sys_info once and report the CPU model. Do not call any other tool.')]
+           ('advanced','ask',{'shell':True},'Call pc__shell_run once with the command echo ADVANCED_OK and report the output. Do not call any other tool.')]
     report=[]
     try:
         with post('/api/load',{'model':model,'context':4096},600) as response:assert json.load(response)['loaded']

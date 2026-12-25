@@ -127,6 +127,8 @@ def command_notes(command, shell):
             notes.append('In cmd ";" does not separate commands: use & (always) or && (if the previous one succeeded).')
         if '/dev/null' in command:
             notes.append('Windows has no /dev/null: write NUL in its place (curl -o NUL ..., command 2> NUL).')
+        if re.search(r'(?:^|[&|(]\s*)pwd\b', bare) and not _windows_tool('pwd'):
+            notes.append('pwd from Git/MSYS prints a POSIX path (like /tmp/...) that file tools cannot use: pass the Windows path from the cwd= line of this result to fs_read/fs_write/fs_manage, or run cd to print the Windows path.')
         # Same names, other programs: they "succeed" and print nothing useful (seen with a real model 2026-11-18).
         # Only said when this PC really runs the Windows one: with Git's Unix tools first on PATH, `find` is GNU
         # find, and a wrong note sent the model to a Windows idiom that GNU find ran on the whole C: drive.

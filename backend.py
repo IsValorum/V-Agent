@@ -27,9 +27,9 @@ def main():
     elif args.role=='strata-server':
         from serve.server import main as run
         run()
-    elif args.role in ('pc','hf','memory','skills'):
+    elif args.role in ('pc','memory','skills'):
         import importlib
-        module=importlib.import_module({'pc':'pc_mcp','hf':'hf_mcp','memory':'memory_mcp','skills':'skills_mcp'}[args.role])
+        module=importlib.import_module({'pc':'pc_mcp','memory':'memory_mcp','skills':'skills_mcp'}[args.role])
         if '--mcp-worker' in rest:
             from stdio_worker import serve_worker
             serve_worker(module.execute_request)
@@ -52,9 +52,6 @@ def main():
     elif args.role=='admin-helper':
         import admin_helper
         admin_helper.main()
-    elif args.role=='hf-cli':
-        from huggingface_hub.cli.hf import main as run
-        run()
     elif args.role=='pick':
         import runpy
         runpy.run_path(str(ROOT/'agent/pick_model_file.py'),run_name='__main__')

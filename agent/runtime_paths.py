@@ -39,8 +39,7 @@ def log_tail(path,size=2200,since=0):
 def command(role,*args):
     if getattr(sys,'frozen',False):return [sys.executable,'--role',role,'--',*map(str,args)]
     files={'agent':SOURCE_ROOT/'backend.py','strata-server':SOURCE_ROOT/'serve/server.py','pc':SOURCE_ROOT/'agent/pc_mcp.py',
-           'hf':SOURCE_ROOT/'agent/hf_mcp.py','web':SOURCE_ROOT/'web_mcp/buscador_mcp.py','webtools':SOURCE_ROOT/'web_mcp/http_tools_mcp.py','autobrowser':SOURCE_ROOT/'agent/browser_mcp.py','admin':SOURCE_ROOT/'agent/admin_mcp.py','admin-helper':SOURCE_ROOT/'agent/admin_helper.py','computer':SOURCE_ROOT/'agent/computer_mcp.py','pick':SOURCE_ROOT/'agent/pick_model_file.py','memory':SOURCE_ROOT/'agent/memory_mcp.py','skills':SOURCE_ROOT/'agent/skills_mcp.py'}
-    if role=='hf-cli':return [sys.executable,'-m','huggingface_hub.cli.hf',*map(str,args)]
+           'web':SOURCE_ROOT/'web_mcp/buscador_mcp.py','webtools':SOURCE_ROOT/'web_mcp/http_tools_mcp.py','autobrowser':SOURCE_ROOT/'agent/browser_mcp.py','admin':SOURCE_ROOT/'agent/admin_mcp.py','admin-helper':SOURCE_ROOT/'agent/admin_helper.py','computer':SOURCE_ROOT/'agent/computer_mcp.py','pick':SOURCE_ROOT/'agent/pick_model_file.py','memory':SOURCE_ROOT/'agent/memory_mcp.py','skills':SOURCE_ROOT/'agent/skills_mcp.py'}
     if role in ('web','webtools','autobrowser','admin','admin-helper','computer'):return [sys.executable,str(SOURCE_ROOT/'backend.py'),'--role',role,'--',*map(str,args)]
     return [sys.executable,str(files[role]),*map(str,args)]
 
@@ -211,10 +210,10 @@ def bootstrap():
             if changed!=cfg:dest.write_text(json.dumps(changed,ensure_ascii=False,indent=2),encoding='utf8')
     mcp=DATA_ROOT/'mcp.json'
     servers={}
-    for name,role in [('pc','pc'),('hf','hf'),('search','web'),('web','webtools'),('admin','admin'),('computer','computer'),('memory','memory'),('skills','skills')]:
+    for name,role in [('pc','pc'),('search','web'),('web','webtools'),('admin','admin'),('computer','computer'),('memory','memory'),('skills','skills')]:
         argv=command(role)
         servers[name]={'command':argv[0],'args':argv[1:],'cwd':str(DATA_ROOT),
-            'timeout_ms':900000 if role=='hf' else 315000 if role=='pc' else 60000,
+            'timeout_ms':315000 if role=='pc' else 60000,
             'env':{'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8','STRATA_AGENT_DATA':str(DATA_ROOT)}}
     try:
         existing=json.loads(mcp.read_text(encoding='utf-8-sig')) if mcp.exists() else {'mcpServers':{}}
@@ -239,6 +238,10 @@ def bootstrap():
     old_autobrowser=existing.setdefault('mcpServers',{}).get('autobrowser')
     if isinstance(old_autobrowser,dict) and (old_autobrowser.get('_val_bundled') or 'VALHarness' in old_autobrowser.get('command','')):
         existing['mcpServers'].pop('autobrowser',None)
+    # Built-in Hugging Face MCP removed: HF CLI commands run through the terminal instead.
+    old_hf=existing.setdefault('mcpServers',{}).get('hf')
+    if isinstance(old_hf,dict) and (old_hf.get('_val_bundled') or 'hf_mcp.py' in str(old_hf)):
+        existing['mcpServers'].pop('hf',None)
     # Refresh bundled worker locations after moving/updating the portable app;
     # keep manually registered servers and their options intact.
     for name,entry in servers.items():

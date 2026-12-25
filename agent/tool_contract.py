@@ -1,5 +1,6 @@
 """Cached, model-independent checks of the active template/tool transport."""
 import hashlib
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -7,7 +8,9 @@ from serve.frontend import ChatTemplate, OutputParser
 
 
 def check_template(path):
-    path = Path(path).resolve()
+    # abspath, not resolve(): HF hub symlinks point to blobs/<hash>; following them moves
+    # parent to blobs/, where formato_llamada finds no chat_template.jinja and misreads the dialect.
+    path = Path(os.path.abspath(os.fspath(path)))
     try:
         native = path.with_name('chat_template.native.jinja')
         fingerprint = hashlib.sha256(path.read_bytes() + b'\x00' + (native.read_bytes() if native.exists() else b'')).hexdigest()

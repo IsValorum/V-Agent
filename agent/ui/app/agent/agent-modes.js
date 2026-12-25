@@ -14,7 +14,7 @@ function syncFunctionControls(){
   const generalLearning=document.getElementById('autoLearning');if(generalLearning){generalLearning.checked=effectiveFunc('learning');generalLearning.disabled=!modeAllowsFunc('learning')||!extrasAccessReady();}
   const dock=document.getElementById('browserAgentUse');if(dock)dock.checked=!!S.functions.browser&&modeAllowsFunc('browser');
   const search=document.getElementById('s_ddg');if(search){const count=['search','visit'].filter(key=>effectiveFunc(key)).length;search.checked=count===2;search.indeterminate=count===1;}
-  const pc=document.getElementById('s_pc');if(pc){const keys=['files','shell','sys'].filter(key=>funcAccessReady(key));const count=keys.filter(key=>effectiveFunc(key)).length;pc.checked=keys.length>0&&count===keys.length;pc.indeterminate=count>0&&count<keys.length;}
+  const pc=document.getElementById('s_pc');if(pc){const keys=['files','shell'].filter(key=>funcAccessReady(key));const count=keys.filter(key=>effectiveFunc(key)).length;pc.checked=keys.length>0&&count===keys.length;pc.indeterminate=count>0&&count<keys.length;}
   if(typeof syncCapabilityPolicyUI==='function')syncCapabilityPolicyUI();
 }
 function syncAgentModeSeat(){
@@ -44,7 +44,7 @@ function syncAgentModeSeat(){
 function showAgentModeWarning(){
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog');dialog.id='agentModeWarning';dialog.className='tool-approval agent-mode-warning';
-    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales y de planificación, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». El administrador elevado solo actúa si el agente lo usa; Windows solicitará UAC.</p><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
+    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales y de planificación, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». Esta ventana es el aviso de seguridad del modo: al usar administrador, V-Agent eleva su ayudante según la política de UAC de Windows (si Windows eleva sin preguntar no aparece ningún UAC; si pide UAC, solo una vez por sesión). Al salir de Completo se detiene el ayudante elevado.</p><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
     const finish=value=>{if(!dialog.open&&!dialog.isConnected)return;if(dialog.open)dialog.close();dialog.remove();resolve(value==='activate');};
     dialog.querySelector('[data-cancel]').onclick=()=>finish('cancel');
     dialog.querySelector('[data-confirm]').onclick=()=>finish('activate');
@@ -54,18 +54,23 @@ function showAgentModeWarning(){
 }
 async function setAgentMode(key,options={}){
   // A model loading does not block a mode change: the mode only shapes the next message (read per request).
-  if(!AGENT_MODES[key]||busy||setAgentMode.saving)return false;
+  const resetModeChoice=()=>{
+    try{if(typeof syncAgentModeSeat==='function')syncAgentModeSeat();}catch{}
+    try{if(typeof window!=='undefined'&&window.VALSegmented?.scan)window.VALSegmented.scan();}catch{}
+  };
+  if(!AGENT_MODES[key]||busy||setAgentMode.saving){if(AGENT_MODES[key])resetModeChoice();return false;}
   setAgentMode.saving=true;
   try{
-    if(key==='advanced'&&!options.silent&&!await showAgentModeWarning())return false;
+    if(key==='advanced'&&!options.silent&&!await showAgentModeWarning()){resetModeChoice();return false;}
     // Save first: a failed request must not leave the UI saying a mode was saved when a reload
     // will restore the previous one. While this is in flight other mode clicks are ignored.
     try{await requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_profile:key})});}
-    catch(error){note(error.message);return false;}
+    catch(error){note(error.message);resetModeChoice();return false;}
     const previous=currentAgentMode();
     if(key!==previous)switchModeTools(previous,key);
     S.agentProfile=key;
     saveSettings();syncFunctionControls();syncServerSwitches();syncAgentControls();syncAgentModeSeat();
+    try{if(typeof window!=='undefined'&&window.VALSegmented?.scan)window.VALSegmented.scan();}catch{}
     if(typeof syncAccessControls==='function')syncAccessControls();
     if(typeof updateControls==='function')updateControls();   // shell/console switches follow the new mode at once
     toolCostRequestKey='';if(typeof consultarToolCost==='function')consultarToolCost();

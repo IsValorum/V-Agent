@@ -52,9 +52,10 @@ function applyMode(context,mode){
 
 const c=makeContext();
 const allRows=[...c.document.querySelectorAll('#toolsWindow .capability-row')];
-assert.equal(allRows.length,21,'every built-in capability has its own row, including computer and admin');
-assert.equal(new Set(allRows.map(r=>r.dataset.capability)).size,21,'no two capabilities share a policy row or badge');
-assert.equal(c.document.querySelectorAll('#toolsWindow .capability-row > .tool-capability-badge').length,21,'each row owns exactly one direct badge');
+const expectedRows=c.defKeys.length+1; // DEF_FUNCS plus continuous learning
+assert.equal(allRows.length,expectedRows,'every built-in capability has its own row, including computer and admin');
+assert.equal(new Set(allRows.map(r=>r.dataset.capability)).size,expectedRows,'no two capabilities share a policy row or badge');
+assert.equal(c.document.querySelectorAll('#toolsWindow .capability-row > .tool-capability-badge').length,expectedRows,'each row owns exactly one direct badge');
 assert.equal(row(c,'computer').dataset.capability,'computer');assert.equal(row(c,'admin').dataset.capability,'admin');
 
 // Standard: offered from Standard, but opt-in; plan and ask-user are on; optional memory/skills stay off.

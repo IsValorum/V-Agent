@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -132,7 +133,8 @@ def _hint(code,err):
     if code==3221225794 or 'no se reconoce' in text or 'not recognized' in text or 'acceso denegado' in text or 'access is denied' in text:
         tools=', '.join(runtimes()) or 'none'
         return ('\n[hint] Isolated mode runs CMD built-ins (echo, type, set, cd, mkdir, copy) plus: '+tools+
-                ', CMD and Windows PowerShell (shell="powershell"). where, node, git and the drive root are unavailable here. '
+                ' with shell="cmd" (use shell="cmd" for python/python3: this container loses external program output under PowerShell). '
+                'where, node, git and the drive root are unavailable here. '
                 'List or read files with fs_list/fs_read; '
                 'do not guess other commands. Programs outside this list need the user to switch to Full PC access.')
     return ''
@@ -255,11 +257,21 @@ def status():
         return dict(_STATUS)
 
 
+_PYTHON_UNDER_PS = re.compile(r'(?:^|[;&|(\n{])\s*(?:python|python3)(?:\.exe)?(?=\s|$)', re.I | re.M)
+
+def _python_under_powershell(command):
+    """True when a PowerShell line invokes python as the program, not as text or an argument."""
+    return bool(_PYTHON_UNDER_PS.search(command))
+
 def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
         allow_ui=False,extra_readonly=(),extra_env=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
     if background:raise ValueError('Background jobs are not supported in isolated mode.')
     if shell not in ('cmd','powershell'):raise ValueError('shell must be cmd or powershell.')
+    # Verified live: inside this process container a child interpreter launched from PowerShell exits 0
+    # with its stdout lost, which makes a script look like it ran and printed nothing.
+    if shell=='powershell' and _python_under_powershell(command):
+        raise ValueError('In Sandbox mode, Python runs with shell="cmd", not PowerShell: PowerShell inside the isolated container loses external program output. Re-send this command with shell="cmd".')
     capability=status()
     if not capability['available']:raise RuntimeError('Isolated execution unavailable; command was not run. '+capability.get('reason',''))
     if hashlib.sha256(_BINARY.read_bytes()).hexdigest()!=_EXPECTED:raise RuntimeError('The isolated runtime changed; command was not run.')

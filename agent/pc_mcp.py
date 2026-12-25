@@ -6,7 +6,6 @@ Herramientas (descripciones cortas a propósito, para no inflar el prompt):
   fs_write(path, content)        escribe un archivo de texto (crear o reemplazar entero)
   fs_edit(path, old_text, new_text, all) cambia un bloque exacto de un archivo existente
   shell_run(command, timeout, shell) ejecuta cmd o PowerShell y devuelve la salida
-  sys_info()                     CPU, RAM, disco y GPU
 
 fs_edit existe por lo que se vio el 2026-11-03 con un modelo local: sin un editor de
 reemplazo, el modelo reescribia el fichero entero una y otra vez (56 versiones, 108 bloques)
@@ -80,7 +79,7 @@ PROTO = "2025-06-18"
 from mcp_options import options
 
 TOOLS = [
-    {"name":"project_map","description":"List project files and key symbols on demand, without reading whole files into context.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":[]}},
+    {"name":"project_map","description":"List supported project files (code, styles, markup, config, text and RTF/PDF documents) and main functions/classes where recognized, on demand, without reading whole files into context. Bounded; reports truncation.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":[]}},
     {"name":"file_history","description":"List previous versions of a file, or restore one. Omit revision to list; pass revision to restore path in-place, or pass both revision and destination to save that revision to a separate file without overwriting the current file.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"},"destination":{"type":"string","description":"Optional target path to save the restored revision to, leaving path untouched (e.g. copy_2.html)."}},"required":["path"]}},
     {"name":"code_check","description":"Check a file without running it (omit check and run): syntax plus static analysis (Python: undefined names, unused imports, modules not installed; HTML/CSS/JS: local files that do not exist, ids that scripts look up but the page lacks). Languages without a compiler here get only a generic syntax read (ok:null, advisory). Directory: pass only path to list the project's own checks without running them; pass run=true with a listed check ID to run one (full-PC only).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"check":{"type":"string"},"run":{"type":"boolean"},"timeout":{"type":"integer","minimum":1,"maximum":120}},"required":["path"]}},
     {"name": "draft_resume", "description": "Resume the latest saved draft in this conversation without regenerating it. Takes no arguments.",
@@ -93,7 +92,7 @@ TOOLS = [
          "line": {"type": "integer", "minimum": 1, "description": "First line to show, 1-based. Omit (with end_line) for the whole file."},
          "end_line": {"type": "integer", "minimum": 1, "description": "Last line to show (inclusive); default: the end of the file."}},
          "required": ["path"]}},
-    {"name": "doc_read", "description": "Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, EPUB, RTF, HTML, XML and CSV.",
+    {"name": "doc_read", "description": "Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, EPUB, RTF, HTML, XML, CSV, TXT, Markdown and JSON.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Relative to the working folder (e.g. report.pdf), or an absolute PC path when Full-PC access is enabled."},
          "pages": {"type": "string", "description": "Optional 1-based page/slide/sheet range, e.g. '1-5' or '1,3,6'."},
@@ -115,10 +114,12 @@ TOOLS = [
          "old_text": {"type": "string", "description": "Exact text to replace."},
          "new_text": {"type": "string", "description": "Replacement; empty to delete."},
          "all": {"type": "boolean", "description": "Replace every match; default false."},
-         "edits": {"type": "array", "maxItems": 12, "description": "Atomic list of replacements; at most 12 per call.",
+         "edits": {"type": "array", "maxItems": 12, "description": "Up to 12 atomic replacements applied all or nothing, instead of old_text/new_text.",
                    "items": {"type": "object", "properties": {
-                       "old_text": {"type": "string"}, "new_text": {"type": "string"},
-                       "all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}}},
+                       "old_text": {"type": "string", "description": "Exact existing text block to replace."},
+                       "new_text": {"type": "string", "description": "Replacement text (empty string deletes)."},
+                       "all": {"type": "boolean", "description": "Replace every match (default false)."}},
+                    "required": ["old_text", "new_text"]}}},
          "required": ["path"]}},
     {"name": "web_render", "description": "Render HTML. The path may include ?query and #fragment. In Sandbox the headless renderer runs inside the Windows process container (network blocked, workspace files only); in Full-PC it runs normally. Reports runtime errors, log output, visible text and scene/camera/instance diagnostics. Not a visual quality guarantee.",
      "inputSchema": {"type": "object", "properties": {
@@ -129,24 +130,25 @@ TOOLS = [
          "diagnostics": {"type":"boolean","description":"Inspect scene geometry and transforms; default true."}},
          "required": ["path"]}},
     # Copiar/pegar por referencia: lo que mueve texto sin que el modelo lo teclee token a token.
-    {"name": "fs_search", "description": "Search files by glob and/or text/regex in path (default '.', or any directory when Full-PC access is enabled). Skips binary files and symlinks; returns bounded path/line matches.",
+    {"name": "fs_search", "description": "Search files under path by glob and/or text/regex. Default path is '.', any directory with Full-PC access. Put literal text or a regex pattern in contains (regex=true for a regular expression). Skips binary files, symlinks and files over max_file_bytes; reports skipped counts. Returns bounded path/line matches.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Directory or file to search; default ."},
          "glob": {"type": "string", "description": "Glob such as **/*.py; default **/*"},
-         "contains": {"type": "string", "description": "Literal text or regex to find inside text files."},
+         "contains": {"type": "string", "description": "Literal text, or a regex pattern when regex=true."},
          "regex": {"type": "boolean", "description": "Treat contains as a regular expression."},
          "case_sensitive": {"type": "boolean", "description": "Default false."},
          "max_results": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 80."},
          "max_file_bytes": {"type": "integer", "minimum": 1024, "maximum": 5000000, "description": "Skip larger files; default 2 MB."}}}},
-    {"name": "fs_manage", "description": "Create, delete, move, rename, copy, or inspect whole files/directories (text or binary). Pass action='copy'/'move' with path, destination, and overwrite=true if replacing an existing file; destructive actions require recursive=true for non-empty directories. For partial line edits/pastes, use fs_edit or fs_copy.",
+    {"name": "fs_manage", "description": "Move, RENAME, copy, delete, stat or create folders for WHOLE files/folders (text or binary). To rename or move a whole file pass action='move' with path and destination (the new path or new name). There is no 'inspect' action, stat reports size and dates. Pass action='copy'/'move' with path, destination, and overwrite=true if replacing an existing file; destructive actions require recursive=true for non-empty directories. For partial line edits/pastes, use fs_edit or fs_copy.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["mkdir", "delete", "move", "copy", "stat"]},
+         "action": {"type": "string", "enum": ["mkdir", "delete", "move", "copy", "stat"],
+                    "description": "mkdir, delete, move, copy or stat. Rename is move to a new name; there is no inspect action."},
          "path": {"type": "string", "description": "Source path."},
          "destination": {"type": "string", "description": "Destination for move/copy."},
          "recursive": {"type": "boolean", "description": "Required for non-empty directory delete/copy."},
          "overwrite": {"type": "boolean", "description": "Replace destination if it exists."}},
          "required": ["action", "path"]}},
-    {"name": "fs_copy", "description": "Copy or move selected text lines (UTF-8) between files without retyping (to copy/move whole files or directories untouched, prefer fs_manage). mode: new=create/replace whole destination, insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves lines. Omit line/end_line for all lines.",
+    {"name": "fs_copy", "description": "Copy or move selected LINES of UTF-8 text between files (text lines only). To move, rename or copy a WHOLE file/folder use fs_manage (action=move or copy), not fs_copy. mode: new=create/replace whole destination, insert_before=insert before anchor, insert_after=insert after anchor, replace=replace anchor. cut=true moves lines. Omit line/end_line for all lines.",
      "inputSchema": {"type": "object", "properties": {
          "source": {"type": "string", "description": "Source path."},
          "destination": {"type": "string", "description": "Destination path."},
@@ -170,8 +172,7 @@ TOOLS = [
          "action": {"type": "string", "enum": ["wait", "status", "list", "stop"], "default": "wait"},
          "job_id": {"type": "string", "description": "Job ID returned by shell_run (required for wait, status, stop)."},
          "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds to wait (action=wait); default 60."},
-         "until": {"type": "string", "description": "Stop waiting when new output contains this text (action=wait), e.g. 'ready'."}},
-         "required": ["action"]}},
+         "until": {"type": "string", "description": "Stop waiting when new output contains this text (action=wait), e.g. 'ready'."}}}},
     {"name": "job_wait", "description": "Wait for a background shell job to finish, or until its output shows a given text (e.g. a server's ready line), and return the output that is new since the last check. Prefer this over repeated job_status polling.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}, "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds; default 60."},
          "until": {"type": "string", "description": "Return as soon as the new output contains this text (case-insensitive), e.g. \"ready\" or \"listening on\"."}}, "required": ["job_id"]}},
@@ -180,9 +181,7 @@ TOOLS = [
     {"name": "job_list", "description": "List background shell jobs and their state.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "job_stop", "description": "Stop a background shell job and its process tree.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
-    {"name": "sys_info", "description": "Exact CPU, OS, RAM, disks and GPU.",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
+    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key; selector optional), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["open","navigate","search","open_tabs","read_tabs","tabs","snapshot","text","scroll","click","fill","press","eval","upload","back","forward","reload","close","release"]},
          "url": {"type": "string", "description": "http(s) URL or local file path/URL for open/navigate/tabs(new), subject to workspace access."},
@@ -191,7 +190,7 @@ TOOLS = [
          "new_tab": {"type": "boolean", "description": "Open in a new browser tab instead of replacing the active tab (open/navigate/search)."},
          "tab_action": {"type": "string", "enum": list(BROWSER_TAB_ACTIONS), "default": "list",
                         "description": "For action=tabs: list, new (optional url), switch (tab_index), or close (optional tab_index)."},
-         "tab_index": {"type": "integer", "minimum": 0, "description": "0-based tab index to target a specific tab on any tab action."},
+         "tab_index": {"type": "integer", "minimum": 0, "description": "0-based browser tab index for any action (use this for tab numbers, never tab)."},
          "tab_indices": {"type": "array", "items": {"type": "integer", "minimum": 0},
                          "description": "Optional list of 0-based tab indices for action=read_tabs (omit to read all loaded tabs)."},
          "mode": {"type": "string", "enum": ["text", "snapshot", "none"], "default": "text",
@@ -200,11 +199,11 @@ TOOLS = [
          "engine": {"type": "string", "enum": list(BROWSER_SEARCH_ENGINES), "default": BROWSER_DEFAULT_SEARCH_ENGINE,
                     "description": "Search engine for action=search: google (default), bing, or duckduckgo."},
          "tab": {"type": "string", "enum": list(BROWSER_SEARCH_TABS), "default": "all",
-                 "description": "Search category tab for action=search: all (default), images, news, or videos."},
+                 "description": "Search category only for action=search: all (default), images, news, or videos. Never a tab number; use tab_index."},
          "direction": {"type": "string", "enum": list(BROWSER_SCROLL_DIRECTIONS), "default": "down",
-                       "description": "Scroll direction for action=scroll: down (default), up, top, or bottom."},
-         "selector": {"type": "string", "description": "CSS selector, usually from snapshot."},
-         "text": {"type": "string", "description": "Value for fill (text, visible <select> label, or 'true'/'false' for checkbox/radio)."},
+                       "description": "Scroll direction for action=scroll: down (default), up, top, or bottom (browser only; mouse uses up/down)."},
+         "selector": {"type": "string", "description": "CSS selector, usually from snapshot. Required for click, fill and upload; optional for press."},
+         "text": {"type": "string", "description": "Value for fill (text, visible <select> label, or 'true'/'false' for checkbox/radio). For press use key instead (text is accepted as a key alias)."},
          "paths": {"type": "array", "items": {"type": "string"}, "description": "Files for upload: relative to the workspace, or absolute with Full-PC access."},
          "key": {"type": "string", "description": "Key for press, e.g. Enter."},
          "script": {"type": "string", "description": "JavaScript expression for eval."},
@@ -969,7 +968,9 @@ def fs_copy(args, full_access, policy=None):
     if not (1 <= a <= total_o) or not (a <= b <= total_o):
         raise ValueError("line range %d-%d is out of bounds for %s (%d lines)" % (a, b, os.path.basename(origen), total_o))
     trozo = "".join(lineas_origen[a - 1:b])
-    si_mismo = os.path.abspath(str(origen)) == os.path.abspath(str(destino))
+    si_mismo = os.path.normcase(os.path.abspath(str(origen))) == os.path.normcase(os.path.abspath(str(destino)))
+    if si_mismo and not cortar_arg:
+        raise ValueError("source and destination are the same file (%s): copying a file onto itself duplicates or overwrites its content. Pass a different destination path (or cut=True to reorder lines inside the file)." % os.path.basename(origen))
     if not os.path.exists(destino) and modo not in (None, "nuevo"):
         raise ValueError("%s does not exist; use mode='new' (or fs_write) to create it." % destino)
     destino_existia = os.path.exists(destino)
@@ -1074,7 +1075,7 @@ def fs_copy(args, full_access, policy=None):
         salida += "\nDestination file created."
     _clear_resolved_drafts(policy, destino)
     recibo = recibo_diff(texto, candidato) if texto else "\nreceipt: new file (%d lines)." % (
-        candidato.count(chr(10)) + 1)
+        len(candidato.splitlines()))
     return salida + recibo + comprueba_ejecucion(destino, full_access, policy.root) + syntax_report(destino, full_access, policy.root)
 
 
@@ -1182,7 +1183,7 @@ _SNAPSHOT_NOISE_LABELS = frozenset({
 def _is_browser_captcha(url, text):
     low_url = str(url or '').lower()
     low_txt = str(text or '').lower()
-    if '/sorry/' in low_url or '/cdn-cgi/challenge-platform' in low_url:
+    if '/sorry/' in low_url or '/cdn-cgi/challenge-platform' in low_url or '/home-error/418' in low_url:
         return True
     if ('unusual traffic' in low_txt or 'tráfico inusual' in low_txt) and ('recaptcha' in low_txt or 'robot' in low_txt):
         return True
@@ -1227,10 +1228,11 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
     if captcha_blocked:
         lines.append('')
         lines.append('[CAPTCHA/bot check detected — do not attempt to bypass it. Switch search engine '
-                     '(e.g. engine="duckduckgo" or "bing") or ask the user to complete it in the visible browser.]')
+                     '(change engine parameter to a different one, or use web_search if available) or ask the user to complete it in the visible browser.]')
         return '\n'.join(lines)
     items = result.get('items') if isinstance(result.get('items'), list) else []
     item_lines = []
+    omitted_items = len(items) > 60
     seen_hrefs = set()
     has_search_redirect = False
     has_links = False
@@ -1270,6 +1272,7 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
             extra.append('checked')
         line = '- ' + str(item.get('selector') or '') + ' · ' + label[:70] + ((' · ' + ' · '.join(extra)) if extra else '')
         if sum(len(value) + 1 for value in item_lines) + len(line) > item_budget:
+            omitted_items = True
             break
         item_lines.append(line)
     images = result.get('images') if isinstance(result.get('images'), list) else []
@@ -1306,7 +1309,7 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
         lines.append('')
         lines.append('Interactive elements:')
         lines.extend(item_lines)
-        if len(items) > len(item_lines):
+        if omitted_items:
             lines.append("[more elements omitted; filter with action='eval' or read content with action='text']")
     if include_hints and has_links:
         lines.append('')
@@ -1409,6 +1412,8 @@ def _parse_tab_index(raw):
 def _format_multi_tab_results(result, mode, max_chars=None, header='Opened tabs', queries=None, engine=None, tab_kind='all'):
     if not isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False)
+    if result.get('ok') is False:
+        return 'Browser error: ' + str(result.get('error') or 'unknown error')
     entries = result.get('results') if isinstance(result.get('results'), list) else []
     if not entries:
         return header + '\n(no tab results)'
@@ -1454,10 +1459,53 @@ def _format_multi_tab_results(result, mode, max_chars=None, header='Opened tabs'
 
 def _browser_tool(args, full_access=False, policy=None):
     action = args.get('action')
+    if isinstance(action, str):
+        low = action.strip().lower()
+        if low in ('extract', 'read', 'get_text', 'content'):
+            action = 'text'
+            args = {**args, 'action': 'text'}
+        elif low in ('tabs_list', 'list_tabs'):
+            action = 'tabs'
+            args = {**args, 'action': 'tabs'}
+            args.setdefault('tab_action', 'list')
+        elif low in ('keypress', 'press_key', 'hotkey'):
+            action = 'press'
+            args = {**args, 'action': 'press'}
+        elif low != action:
+            action = low
+    if action == 'press' and not str(args.get('key') or '').strip() and args.get('text') is not None:
+        args = {**args, 'key': args.get('text')}
+        args.pop('text', None)
+    if action != 'search' and isinstance(args.get('tab'), (int, str)) and not isinstance(args.get('tab'), bool):
+        raw_tab = args.get('tab')
+        numeric = raw_tab if isinstance(raw_tab, int) else (int(raw_tab.strip()) if raw_tab.strip().isdigit() else None)
+        if numeric is not None:
+            args = {**args, 'tab_index': args.get('tab_index', numeric)}
+            args.pop('tab', None)
+        elif isinstance(raw_tab, str) and raw_tab.strip():
+            raise ValueError('tab is the search section only for action="search". Use tab_index for a 0-based browser tab number and tab_action for tabs switch/close.')
+    if action == 'tabs' and not args.get('tab_action'):
+        # Same shorthand resolution as the model-facing normalizer: a numeric tab means switch, a URL means new.
+        if args.get('tab_index') is not None:
+            args = {**args, 'tab_action': 'switch'}
+        elif args.get('url'):
+            args = {**args, 'tab_action': 'new'}
     policy = POLICY if policy is None else policy
     allowed = {'open','navigate','search','open_tabs','read_tabs','tabs','snapshot','text','scroll','click','fill','press','eval','upload','back','forward','reload','close','release'}
     if action not in allowed:
-        raise ValueError('Unsupported browser action.')
+        # Naming the accepted actions turns a guessing loop into one correction. There is no
+        # screenshot or generic "read": snapshots and text are how a page is read here.
+        hint = ''
+        if action in ('screenshot', 'capture', 'image'):
+            hint = ' This browser has no screenshots: use snapshot for the page structure or text for its words.'
+        elif action in ('read', 'get_text', 'content', 'extract'):
+            hint = ' Use text (or snapshot when you need selectors).'
+        raise ValueError('Unsupported browser action "%s".%s Valid actions: %s.'
+                         % (action or '', hint, ', '.join(sorted(allowed))))
+    if action in ('click', 'fill') and not str(args.get('selector') or '').strip():
+        raise ValueError('selector (CSS selector from snapshot) is required for action="%s".' % action)
+    if action == 'eval' and not str(args.get('script') or '').strip():
+        raise ValueError('script (JavaScript expression) is required for action="eval".')
     timeout = max(5, min(int(args.get('timeout') or 40), 90))
     if action == 'search':
         raw_queries = args.get('queries')
@@ -1498,8 +1546,18 @@ def _browser_tool(args, full_access=False, policy=None):
                            {'action': 'snapshot', 'args': snap_args, 'timeout': max(1, timeout - 5)},
                            timeout=timeout + 5)
         tab_note = f' ({tab})' if tab != 'all' else ''
-        return (f"search: {engine}{tab_note}\nquery: {query[:200]}\n\n"
-                + _format_browser_snapshot(data.get('result'), None, action='snapshot'))
+        snap = data.get('result')
+        if isinstance(snap, dict) and snap.get('ok') is False:
+            return _format_browser_snapshot(snap, None, action='snapshot')
+        formatted = _format_browser_snapshot(snap, None, action='snapshot')
+        note = ''
+        body_after_url = formatted.split('\n\n', 1)[1] if '\n\n' in formatted else ''
+        body_text_only = body_after_url.split('\nInteractive elements:', 1)[0].strip()
+        if (isinstance(snap, dict) and snap.get('ok') is not False and '[CAPTCHA/bot check' not in formatted
+                and not body_text_only and 'Interactive elements:' not in formatted):
+            note = ("\n\n[No readable results on this page: the search engine may be showing an empty JavaScript shell, consent or bot-check page. "
+                    "Try action='snapshot' to inspect current selectors, switch engine (bing/google), or use web_search if available.]")
+        return (f"search: {engine}{tab_note}\nquery: {query[:200]}\n\n" + formatted + note)
     if action == 'open_tabs':
         raw_urls = args.get('urls')
         if not isinstance(raw_urls, list) or not raw_urls:
@@ -1589,6 +1647,8 @@ def _console_tool(args, full_access, policy):
         shell = args.get('shell') or 'powershell'
         if shell not in ('powershell', 'cmd'):
             raise ValueError('shell must be powershell or cmd')
+        cmd_set_mismatch = bool(not args.get('shell') and shell == 'powershell'
+                                and re.match(r'^\s*set\s+[A-Za-z_]\w*(=|\s*$)', command, re.I))
         raw_t = args.get('timeout')
         timeout = max(5, min(int(options('pc')['command_timeout'] if raw_t is None else raw_t), 300))
         state = _local_json('/api/harness/console',
@@ -1613,6 +1673,9 @@ def _console_tool(args, full_access, policy):
         result = header + '\n[shared console]\n' + (output or '(no output)')
         result = shell_hygiene.fit_output(result, options('pc')['max_result_chars'], lambda text: _save_output(policy, text))
         result += shell_hygiene.command_notes(command, shell)
+        if cmd_set_mismatch:
+            result += ("\n[note] This console defaulted to shell='powershell', so CMD set ran as PowerShell Set-Variable "
+                       "and printed nothing useful. For CMD set commands pass shell='cmd', or in PowerShell use $env:NAME='value'.")
         if timed_out or state.get('exit_code') not in (0, None):
             result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(command, output, timed_out=timed_out, allow_background=False))
         return result
@@ -1629,6 +1692,97 @@ def _draft_target_name(snapshot):
     raw = (snapshot.get("args") or {}).get("path") or snapshot.get("file_path") or ""
     name = pathlib.Path(str(raw).replace("\\", "/")).name
     return re.sub(r"^[0-9a-f]{32}-", "", name, flags=re.I).lower()
+
+
+def _sandbox_streams(text):
+    """Split sandbox_exec.run's report back into its stdout and stderr sections."""
+    body = text.split('\n[stdout]\n', 1)[1] if '\n[stdout]\n' in text else text
+    if '\n[stderr]\n' in body:
+        out, err = body.split('\n[stderr]\n', 1)
+    else:
+        out, err = body, ''
+    for marker in ('\n[hint]', '\n[note]'):
+        if marker in out:
+            out = out.split(marker, 1)[0]
+        if marker in err:
+            err = err.split(marker, 1)[0]
+    out = '' if out.strip() == '(empty)' else out.strip('\n')
+    return out, err.strip('\n')
+
+
+def _python_for_code_check(root):
+    """A real Python interpreter for running a checked file, never the frozen V-Agent core itself."""
+    if not getattr(sys, 'frozen', False):
+        return sys.executable
+    try:
+        from maya_engine import find_python
+        found = find_python(root)
+        if found and pathlib.Path(found).is_file():
+            return found
+    except (ImportError, OSError, ValueError):
+        pass
+    try:
+        from sandbox_exec import _python_home
+        home = _python_home()
+        if home and (pathlib.Path(home) / 'python.exe').is_file():
+            return str(pathlib.Path(home) / 'python.exe')
+    except (ImportError, OSError, ValueError):
+        pass
+    return ''
+
+
+def _run_python_file(path, policy, full_access, timeout=None):
+    """Execute a Python file and report its exit code and output.
+
+    Without Full-PC access it runs inside the isolated process container with shell="cmd", never as
+    an unsandboxed host process: Sandbox mode must not run model code directly on the machine.
+    """
+    try:
+        raw_limit = options('pc')['command_timeout'] if timeout is None else timeout
+        limit = max(1, min(int(raw_limit), 120))
+    except (TypeError, ValueError):
+        raise ValueError('timeout must be a number of seconds.')
+    if not full_access:
+        from sandbox_exec import run as sandbox_run
+        rel = os.path.relpath(str(path), str(policy.root))
+        command = 'python "%s"' % rel
+        try:
+            report = sandbox_run(policy.root, command, shell='cmd', timeout=limit, max_chars=8000)
+            out, err = _sandbox_streams(report)
+            return {'ran': True, 'exit_code': 0, 'timed_out': False, 'stdout': out,
+                    'stderr': err, 'sandboxed': True}
+        except TimeoutError:
+            return {'ran': True, 'exit_code': None, 'timed_out': True, 'seconds': limit,
+                    'stdout': '', 'stderr': f'Did not finish within {limit} s.', 'sandboxed': True}
+        except RuntimeError as error:
+            text = str(error)
+            match = re.match(r'exit=(\d+)', text)
+            out, err = _sandbox_streams(text)
+            return {'ran': True, 'exit_code': int(match.group(1)) if match else 1,
+                    'timed_out': False, 'stdout': out, 'stderr': err, 'sandboxed': True}
+        except (ValueError, OSError) as error:
+            return {'ran': False, 'exit_code': None, 'error': str(error), 'sandboxed': True}
+    executable = _python_for_code_check(policy.root)
+    if not executable:
+        return {'ran': False, 'exit_code': None,
+                'error': 'No Python interpreter was found on this PC. Install Python or add python.exe to PATH.'}
+    argv = [executable, '-B', str(path)]
+    env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
+    try:
+        completed = subprocess.run(
+            argv, cwd=str(policy.root), stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+            encoding='utf-8', errors='replace', timeout=limit,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        return {'ran': True, 'exit_code': None, 'timed_out': True,
+                'seconds': limit, 'stdout': '', 'stderr': f'Did not finish within {limit} s.'}
+    except OSError as error:
+        return {'ran': False, 'exit_code': None, 'error': str(error)}
+    def trim(text):
+        text = str(text or '')
+        return text if len(text) <= 4000 else text[:4000] + f'\n[truncated, {len(text)} characters]'
+    return {'ran': True, 'exit_code': completed.returncode, 'timed_out': False,
+            'stdout': trim(completed.stdout), 'stderr': trim(completed.stderr), 'sandboxed': False}
 
 
 def _restored_target_name(restored, fallback_path=""):
@@ -1840,11 +1994,36 @@ def call(name, args, *, full_access=False, policy=None):
             result=diagnostics.inspect(path,run=bool(args.get('run')) and project_check,check=args.get('check'),full_access=full_access,timeout=check_timeout,root_limit=None if full_access else policy.root)
         else:
             result=verify.verificar_archivo(str(path), full_access=full_access, root=policy.root)
+            # `run` used to be accepted and ignored for a single file: the report said
+            # runtime_checked=false while nothing had been executed. Run it for real when asked.
+            # check='syntax' means "just read it": the model asked for that check by name, so no
+            # execution happens even when run=true comes along (it also keeps project commands out).
+            run_requested = bool(args.get('run')) and args.get('check') in (None, '', 'run')
+            if run_requested and str(path.suffix).lower() == '.py':
+                result['run'] = _run_python_file(path, policy, full_access, args.get('timeout'))
+                info = result.get('info') if isinstance(result.get('info'), dict) else {}
+                if isinstance(info.get('ruta'), str) and 'path' not in info:
+                    info['path'] = info['ruta']
+                info['runtime_checked'] = True
+                info['runtime_note'] = 'The file was executed with Python; see run for its output and exit code.'
+                result['info'] = info
             if not result.get('checked'):result['project_checks']=diagnostics.inspect(path,root_limit=None if full_access else policy.root)
             if 'errores' in result:result['errors']=result.pop('errores')
             if 'avisos' in result:result['warnings']=result.pop('avisos')
+            if isinstance(result.get('run'), dict):
+                # A run that fails is a failure of the check, not a pass: the model read
+                # ok=true next to exit_code=7 as "it worked". This goes after the conversion
+                # above, which replaces "errors" with the checker's own (empty) list.
+                outcome = result['run']
+                if not outcome.get('ran') or outcome.get('timed_out') or outcome.get('exit_code') not in (0, None):
+                    result['ok'] = False
+                    detail = (outcome.get('error') or
+                              ('timed out after %s s' % outcome.get('seconds')
+                               if outcome.get('timed_out') else 'exit code %s' % outcome.get('exit_code')))
+                    prior = result.get('errors')
+                    result['errors'] = (list(prior) if isinstance(prior, list) else ([prior] if prior else [])) + ['Execution failed: ' + str(detail)]
             info = result.get('info') or {}
-            if isinstance(info, dict) and info.get('runtime_checked') is False:
+            if isinstance(info, dict) and info.get('runtime_checked') is False and not result.get('run'):
                 # "runtime_checked" only means "JavaScript was executed in a browser", not
                 # "nothing was checked": the model read it as a failed check. Say what ran.
                 info['checked_by'] = info.get('checker') or info.get('language') or 'static analysis'
@@ -2267,6 +2446,9 @@ def call(name, args, *, full_access=False, policy=None):
         return texto
     if name == "fs_search":
         import fnmatch
+        if 'pattern' in args and 'contains' not in args:
+            args = {**args, 'contains': args['pattern']}
+            args.pop('pattern')
         base = policy.path(args.get("path") or ".", full_access)
         if not os.path.exists(base):
             # An empty result here read as "the text is not in the project".
@@ -2285,6 +2467,7 @@ def call(name, args, *, full_access=False, policy=None):
         limit = max(1, min(int(80 if raw_max_res is None else raw_max_res), 500))
         max_file = max(1024, min(int(2_000_000 if raw_max_bytes is None else raw_max_bytes), 5_000_000))
         files, matches, truncated = [], [], False
+        skipped = {"large": 0, "binary": 0, "symlink": 0, "unreadable": 0}
         # "**/" also matches zero folders (glob semantics), so **/*.py includes files at the top level.
         patterns, rest = {pattern}, pattern
         while rest.startswith(("**/", "**\\")):
@@ -2318,18 +2501,24 @@ def call(name, args, *, full_access=False, policy=None):
                 truncated = True
                 break
             try:
-                if candidate.is_symlink() or not candidate.is_file():
+                if candidate.is_symlink():
+                    skipped["symlink"] += 1
+                    continue
+                if not candidate.is_file():
                     continue
                 relative = str(candidate.relative_to(base)) if base.is_dir() else str(candidate)
                 if base.is_dir() and not wanted(relative, candidate.name):
                     continue
+                size = candidate.stat().st_size
                 if needle is None:
-                    files.append({"path": relative, "bytes": candidate.stat().st_size})
+                    files.append({"path": relative, "bytes": size})
                     continue
-                if candidate.stat().st_size > max_file:
+                if size > max_file:
+                    skipped["large"] += 1
                     continue
                 raw = candidate.read_bytes()
                 if b"\x00" in raw[:8192]:
+                    skipped["binary"] += 1
                     continue
                 text = raw.decode("utf-8", errors="replace")
                 for number, line in enumerate(text.splitlines(), 1):
@@ -2340,8 +2529,10 @@ def call(name, args, *, full_access=False, policy=None):
                             truncated = True
                             break
             except (OSError, ValueError):
+                skipped["unreadable"] += 1
                 continue
-        return json.dumps({"root": str(base), "pattern": pattern, "files": files, "matches": matches, "truncated": truncated}, ensure_ascii=False)
+        return json.dumps({"root": str(base), "pattern": pattern, "files": files, "matches": matches,
+                           "truncated": truncated, "skipped": skipped}, ensure_ascii=False)
     if name == "fs_manage":
         import errno
         import shutil
@@ -2504,52 +2695,6 @@ def call(name, args, *, full_access=False, policy=None):
         return job_list(args)
     if name == "job_stop":
         return job_stop(args)
-    if name == "sys_info":
-        import platform
-        cpu = platform.processor()
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
-                cpu = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
-        except (ImportError, OSError):
-            pass
-        lines = [f"OS: {platform.platform()}", f"CPU: {cpu} ({os.cpu_count()} threads)"]
-        try:
-            import psutil
-            vm = psutil.virtual_memory()
-            lines.append(f"RAM: total {vm.total/2**30:.1f} GiB, in use {vm.used/2**30:.1f} GiB ({vm.percent}%), "
-                         f"available {vm.available/2**30:.1f} GiB")
-            for d in psutil.disk_partitions():
-                if d.fstype:
-                    try:
-                        u = psutil.disk_usage(d.mountpoint)
-                        lines.append(f"Disk {d.device}: total {u.total/2**30:.0f} GiB, free {u.free/2**30:.0f} GiB")
-                    except OSError:
-                        pass
-        except Exception:
-            pass
-        try:
-            g = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
-                                "--format=csv,noheader"], capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            for row in g.stdout.strip().splitlines():
-                parts = [part.strip() for part in row.split(",")]
-                # Bare "0 MiB, 6141 MiB, 0 %" left the model to guess which number was used and which was total.
-                lines.append(f"GPU: {parts[0]}, VRAM used {parts[1]} of {parts[2]}, load {parts[3]}" if len(parts) == 4
-                             else "GPU: " + row.strip())
-        except Exception:
-            pass
-        if not any(line.startswith("GPU:") for line in lines) and os.name == "nt":
-            # Without nvidia-smi (AMD, Intel) the GPU was simply missing from the answer.
-            try:
-                g = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                    "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }"],
-                                   capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                for name in g.stdout.splitlines():
-                    if name.strip():
-                        lines.append("GPU: " + name.strip() + " (memory use not available without nvidia-smi)")
-            except Exception:
-                pass
-        return "\n".join(lines)
     raise ValueError("unknown tool: " + name)
 
 

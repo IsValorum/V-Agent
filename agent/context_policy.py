@@ -65,27 +65,93 @@ def project_messages(messages, workspace, keep_batches=4, block=1):
         else:output.append(copy.deepcopy(messages[i]));i+=1
     return output,{'offloaded_batches':len(replacements),'summarization':'none','original_preserved':True}
 
+PROJECT_MAP_MAX_ROWS = 60
+PROJECT_MAP_MAX_SCANNED = 1000
+PROJECT_MAP_MAX_DEPTH = 4
+PROJECT_MAP_MAX_CHARS = 6000
+PROJECT_MAP_MAX_DIR_ITEMS = 250
+PROJECT_MAP_SYMBOL_RE = re.compile(
+    r'(?m)^\s*(?:'
+    r'(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function\*?)\s+([\w$]+)'
+    r'|(?:export\s+)?(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)'
+    r')')
+
+
 def project_map(workspace, relative='.', full_access=False):
-    root=workspace.path(relative,full_access)
-    if not root.is_dir():raise ValueError('Project path must be a directory.')
-    skip={'.git','node_modules','.venv','venv','drafts','outputs','context','__pycache__'}
-    rows=[];scanned=0
-    def visit(directory,depth=0):
-        nonlocal scanned
-        if depth>4:return
-        try:items=sorted(directory.iterdir(),key=lambda p:p.name)[:250]
-        except OSError:return
-        for item in items:
-            if scanned>=1000 or len(rows)>=60:return
-            scanned+=1
+    root = workspace.path(relative, full_access)
+    if not root.is_dir():
+        raise ValueError('Project path must be a directory.')
+    skip = {'.git', 'node_modules', '.venv', 'venv', 'drafts', 'outputs', 'context', '__pycache__'}
+    supported = ('.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.html', '.htm', '.css', '.scss', '.json', '.md',
+                 '.txt', '.csv', '.tsv', '.xml', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.sql', '.rtf', '.pdf',
+                 '.sh', '.ps1', '.bat', '.cmd', '.c', '.h', '.cpp', '.hpp', '.cs', '.go', '.rs', '.java', '.rb', '.php', '.vue', '.svelte')
+    documents = {'.rtf', '.pdf'}
+    rows = []
+    scanned = 0
+    skipped_large = 0
+    limits = []
+
+    def note(label):
+        if label not in limits:
+            limits.append(label)
+
+    def visit(directory, depth=0):
+        nonlocal scanned, skipped_large
+        if depth > PROJECT_MAP_MAX_DEPTH:
+            note('depth limit %d' % PROJECT_MAP_MAX_DEPTH)
+            return
+        if scanned >= PROJECT_MAP_MAX_SCANNED or len(rows) >= PROJECT_MAP_MAX_ROWS:
+            return
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:
+            note('unreadable folders')
+            return
+        if len(entries) > PROJECT_MAP_MAX_DIR_ITEMS:
+            entries = entries[:PROJECT_MAP_MAX_DIR_ITEMS]
+            note('folder listing limit %d entries' % PROJECT_MAP_MAX_DIR_ITEMS)
+        for item in entries:
+            if scanned >= PROJECT_MAP_MAX_SCANNED:
+                note('scan limit %d entries' % PROJECT_MAP_MAX_SCANNED)
+                return
+            if len(rows) >= PROJECT_MAP_MAX_ROWS:
+                note('file limit %d entries' % PROJECT_MAP_MAX_ROWS)
+                return
+            scanned += 1
             try:
-                if item.name in skip or item.is_symlink():continue
-                path=workspace.path(str(item),full_access)
-                if path.is_dir():visit(path,depth+1)
-                elif path.suffix.lower() in ('.py','.js','.ts','.tsx','.jsx','.html','.json','.md') and path.stat().st_size<=1024*1024:
-                    text=path.read_text(encoding='utf-8',errors='replace')
-                    symbols=re.findall(r'(?m)^\s*(?:export\s+)?(?:async\s+)?(?:def|class|function)\s+([\w$]+)',text)[:12]
-                    rows.append(str(path.relative_to(root))+(': '+', '.join(symbols) if symbols else ''))
-            except (OSError,ValueError):continue
+                if item.name in skip or item.is_symlink():
+                    continue
+                path = workspace.path(str(item), full_access)
+                if path.is_dir():
+                    visit(path, depth + 1)
+                elif path.suffix.lower() in supported:
+                    if path.stat().st_size > 1024 * 1024:
+                        skipped_large += 1
+                        continue
+                    names = []
+                    if path.suffix.lower() not in documents:
+                        text = path.read_text(encoding='utf-8', errors='replace')
+                        for match in PROJECT_MAP_SYMBOL_RE.finditer(text):
+                            name = match.group(1) or match.group(2)
+                            if name and name not in names:
+                                names.append(name)
+                            if len(names) >= 12:
+                                break
+                    rows.append(str(path.relative_to(root)) + (': ' + ', '.join(names) if names else ''))
+            except (OSError, ValueError):
+                note('unreadable files')
+                continue
+
     visit(root)
-    return '\n'.join(rows)[:6000] or '(No supported files.)'
+    text = '\n'.join(rows)
+    if len(text) > PROJECT_MAP_MAX_CHARS:
+        cut = text[:PROJECT_MAP_MAX_CHARS]
+        if '\n' in cut:
+            cut = cut[:cut.rfind('\n')]
+        text = cut.rstrip()
+        note('output limit %d characters' % PROJECT_MAP_MAX_CHARS)
+    if skipped_large:
+        note('%d large files over 1 MB skipped' % skipped_large)
+    if limits:
+        text = ((text + '\n') if text else '') + '[truncated: ' + '; '.join(limits) + '. Narrow with path.]'
+    return text or '(No supported files.)'

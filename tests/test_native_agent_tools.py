@@ -56,7 +56,7 @@ class NativePolicyTests(unittest.TestCase):
             return [item['function']['name'] for item in agent.tools_for(functions, profile)]
 
     def test_native_tools_follow_the_same_level_matrix(self):
-        fn = {key: True for key in ('search', 'visit', 'files', 'shell', 'sys', 'hf', 'browser',
+        fn = {key: True for key in ('search', 'visit', 'files', 'shell', 'browser',
                                     'web', 'console', 'computer', 'admin', 'plan', 'goal',
                                     'subagent', 'schedule', 'ask_user')}
         light = set(self.names(fn, 'light'))
@@ -206,6 +206,72 @@ class NativePolicyTests(unittest.TestCase):
         self.assertNotIn('Use the appropriate tool listed above', system)
         self.assertNotIn('Use tools instead of describing what you would do', system)
 
+    def test_deferred_direct_calls_are_bridged_and_the_model_history_is_canonical(self):
+        class DeferredOptions:
+            def get(self):
+                return {'tools': {'defer': True}}
+
+        planning_tools.reset_state()
+        self.addCleanup(planning_tools.reset_state)
+        seen = []
+
+        def stream(payload, control):
+            seen.append(payload)
+            if len(seen) == 1:
+                todos = [{'content': 'Crear archivos', 'status': 'in_progress'}]
+                calls = [
+                    {'index': 0, 'id': 'direct-plan', 'type': 'function', 'function': {
+                        'name': 'agent__plan',
+                        'arguments': json.dumps({'name': 'agent__plan', 'arguments': {'todos': todos}})}},
+                    {'index': 1, 'id': 'direct-goal', 'type': 'function', 'function': {
+                        'name': 'agent__goal',
+                        'arguments': json.dumps({'action': 'set', 'goal': 'Terminar la tarea',
+                                                 'name': 'agent__goal'})}},
+                ]
+                yield sse({'tool_calls': calls}, 'tool_calls')
+            else:
+                yield sse({'content': 'Listo.'}, 'stop')
+            yield DONE
+
+        hub = MagicMock()
+        hub.openai_tools.return_value = []
+        hub.wait.return_value = None
+        hub.routes.return_value = {}
+        body = {'model': 'test', 'conversation_id': 'native-direct-deferred',
+                'agent_profile': 'balanced', 'permission_mode': 'run',
+                'functions': {'plan': True, 'goal': True},
+                'messages': [{'role': 'user', 'content': 'Trabaja'}], 'rounds': 4}
+        with patch.object(agent, 'HUB', hub), \
+             patch.object(agent, 'VRAM_AUTO', False), \
+             patch.object(agent.ACCESS, 'snapshot', return_value={'mode': 'full_pc'}), \
+             patch('extensions.enabled_configs', return_value={}), \
+             patch('mcp_options.OPTIONS', DeferredOptions()), \
+             patch.object(agent, 'tokenizer_del_modelo', lambda _: None), \
+             patch.object(agent, 'engine_context', lambda *a: 32768), \
+             patch.object(agent, 'engine_chat_stream', stream):
+            events = list(agent._run_chat_stream(body))
+        self.assertFalse([event for event in events if event.get('type') == 'error'])
+        first_tools = [item['function']['name'] for item in seen[0].get('tools') or []]
+        self.assertEqual(set(first_tools), {'tools__search', 'tools__call'})
+        self.assertNotIn('agent__plan', first_tools)
+        self.assertNotIn('agent__goal', first_tools)
+        results = {event['name']: event for event in events
+                   if event.get('type') == 'tool_result' and event.get('name', '').startswith('agent__')}
+        self.assertTrue(results['agent__plan']['ok'], results['agent__plan']['result'])
+        self.assertIn('Plan updated', results['agent__plan']['result'])
+        self.assertTrue(results['agent__goal']['ok'], results['agent__goal']['result'])
+        self.assertIn('Goal set (active)', results['agent__goal']['result'])
+        assistant = [m for m in seen[1]['messages'] if m.get('role') == 'assistant' and m.get('tool_calls')][-1]
+        canonical = [(c['function']['name'], json.loads(c['function']['arguments']))
+                     for c in assistant['tool_calls']]
+        self.assertEqual([name for name, _ in canonical], ['tools__call', 'tools__call'])
+        self.assertEqual(canonical[0][1]['name'], 'agent__plan')
+        self.assertEqual(canonical[0][1]['arguments']['todos'][0]['content'], 'Crear archivos')
+        self.assertEqual(canonical[1][1]['name'], 'agent__goal')
+        self.assertNotIn('name', canonical[1][1]['arguments'])
+        self.assertEqual(canonical[1][1]['arguments']['action'], 'set')
+        self.assertEqual(events[-1]['content'], 'Listo.')
+
 
 class PlanningToolsTests(unittest.TestCase):
     def setUp(self):
@@ -223,8 +289,11 @@ class PlanningToolsTests(unittest.TestCase):
             planning_tools.plan('chat-a', {'todos': [
                 {'content': 'A', 'status': 'in_progress'},
                 {'content': 'B', 'status': 'in_progress'}]})
+        # "done"/"complete" are accepted as synonyms of completed; a real nonsense value is rejected.
+        self.assertIn('Plan updated (1/1 completed)',
+                      planning_tools.plan('chat-a', {'todos': [{'content': 'A', 'status': 'done'}]}))
         with self.assertRaisesRegex(ValueError, 'status must be'):
-            planning_tools.plan('chat-a', {'todos': [{'content': 'A', 'status': 'done'}]})
+            planning_tools.plan('chat-a', {'todos': [{'content': 'A', 'status': 'sideways'}]})
         self.assertEqual(planning_tools.plan('chat-a', {'todos': []}), 'Plan cleared.')
         self.assertNotIn('chat-a', planning_tools._PLANS)
 
@@ -270,8 +339,10 @@ class ScheduleToolTests(unittest.TestCase):
             schedule_tool.handle({'action': 'run', 'id': ident})
         self.scheduler.port = 1
         with patch.object(self.scheduler, 'run_now') as run_now:
-            schedule_tool.handle({'action': 'run', 'id': ident})
+            started = schedule_tool.handle({'action': 'run', 'id': ident})
             run_now.assert_called_once_with(ident)
+        self.assertIn('own conversation', started)
+        self.assertIn('runs right after that reply ends', started)
         self.assertIn('Deleted scheduled task', schedule_tool.handle({'action': 'delete', 'id': ident}))
         self.assertEqual(schedule_tool.handle({'action': 'list'}), 'No scheduled tasks.')
 

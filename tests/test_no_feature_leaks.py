@@ -18,7 +18,6 @@ def _raw_tools():
     import admin_mcp
     import browser_mcp
     import computer_mcp
-    import hf_mcp
     import memory_mcp
     import pc_mcp
     import skills_mcp
@@ -31,8 +30,6 @@ def _raw_tools():
     tools = []
     for item in pc_mcp.TOOLS:
         tools.append(conv('pc__' + item['name'], item.get('description', ''), item.get('inputSchema')))
-    for item in hf_mcp.TOOLS:
-        tools.append(conv('hf__' + item['name'], item.get('description', ''), item.get('inputSchema')))
     for item in memory_mcp.TOOLS:
         tools.append(conv('memory__' + item['name'], item.get('description', ''), item.get('inputSchema')))
     for item in skills_mcp.TOOLS:
@@ -70,7 +67,7 @@ class Options:
         return {'tools': {'defer': False}}
 
 
-BASE = {'search': True, 'visit': True, 'files': True, 'shell': True, 'sys': True, 'hf': True, 'browser': True,
+BASE = {'search': True, 'visit': True, 'files': True, 'shell': True, 'browser': True,
         'console': True, 'web': True, 'autobrowser': True, 'computer': True, 'admin': True, 'date': True,
         'memory': False, 'skills': False, 'history': False}
 ALL_OPTIONAL = {'memory': True, 'skills': True, 'history': True}
@@ -143,8 +140,6 @@ class NoFeatureLeakTests(unittest.TestCase):
             ({'files': False}, [r'fs_list|fs_read|fs_write|fs_edit|fs_copy|fs_manage|fs_search|doc_read|project_map|'
                                 r'file_history|code_check|draft_resume|web_render'], 'files'),
             ({'shell': False}, [r'shell_run|pc__job|job_wait|job_status|job_list|job_stop'], 'shell'),
-            ({'sys': False}, [r'sys_info'], 'sys'),
-            ({'hf': False}, [r'hf__|hf_account|hf_cli|hf_transfer|\bhf\b'], 'hf'),
             ({'console': False, 'autobrowser': False}, [r'\bconsole\b'], 'console'),
             ({'browser': False, 'autobrowser': False}, [r'\bbrowser\b|autobrowser|pc__browser'], 'browser+autobrowser'),
             ({'browser': False}, [r'pc__browser|visible browser'], 'visible browser'),

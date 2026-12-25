@@ -352,10 +352,12 @@ def screen_capture() -> str:
 
 @mcp.tool(annotations=READ)
 def ocr_image(path: str) -> str:
-    """Run Windows OCR on an existing PNG/JPEG and return its text, each line followed by [x,y] in image pixels."""
+    """Run Windows OCR on an existing PNG, JPEG or BMP and return its text, each line followed by [x,y] in image pixels."""
     image = Path(path).expanduser().resolve()
-    if not image.is_file() or image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".bmp"):
-        raise ValueError("Invalid image file.")
+    if not image.is_file():
+        raise ValueError(f'Image file not found at "{image}" (pass a path relative to the conversation working folder or an existing absolute path).')
+    if image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".bmp"):
+        raise ValueError(f'Unsupported image format "{image.suffix}" for {image}: pass a .png, .jpg, .jpeg or .bmp file.')
     return json.dumps({"ok": True, "path": str(image), "text": _located_text(_ocr_result(image))}, ensure_ascii=False)
 
 
@@ -484,7 +486,9 @@ def keyboard_type(text: str) -> str:
     """Type Unicode text into the focused control using SendInput."""
     if not isinstance(text, str) or not text:
         raise ValueError("text cannot be empty.")
-    payload = text.replace("\r\n", "\n").replace("\r", "\n")[:4000]
+    payload = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(payload) > 4000:
+        raise ValueError("text is too long for one keyboard_type call (max 4000 characters); split it into smaller calls.")
     batch: list[INPUT] = []
     count = 0
     for char in payload:
@@ -513,9 +517,12 @@ def keyboard_type(text: str) -> str:
 _CHAR_KEY_ALIASES = {"plus": "+", "minus": "-", "comma": ",", "period": ".", "dot": ".", "slash": "/", "equal": "=", "equals": "="}
 
 
-@mcp.tool(annotations=WRITE)
-def keyboard_key(keys: str) -> str:
-    """Press a key or combo such as Enter, Tab, Ctrl+L, Alt+F4 or Shift+Tab."""
+_MODIFIER_BITS = ((0x01, 0x10), (0x02, 0x11), (0x04, 0x12))  # Shift, Ctrl, Alt in VkKeyScanW's high byte
+_MODIFIER_VKS = (0x10, 0x11, 0x12)
+
+
+def _key_sequence(keys: str) -> list[int]:
+    """Virtual-key codes for a key or combo, with Shift/Ctrl/Alt required by layout symbols first."""
     raw = str(keys or "").strip()
     if raw == "+":
         parts = ["+"]
@@ -525,9 +532,11 @@ def keyboard_key(keys: str) -> str:
         parts = [p.strip().lower() for p in raw.split("+") if p.strip()]
     if not parts:
         raise ValueError("Provide a key name.")
-    codes = []
+    modifiers: list[int] = []
+    sequence: list[int] = []
     for part in parts:
         code = KEY_NAMES.get(part)
+        extra: list[int] = []
         if code is None:
             ch = _CHAR_KEY_ALIASES.get(part, part if len(part) == 1 else "")
             if ch:
@@ -538,10 +547,28 @@ def keyboard_key(keys: str) -> str:
                     vk = int(user32.VkKeyScanW(ch))
                     if vk != -1 and (vk & 0xFF) != 0xFF:
                         code = vk & 0xFF
+                        state = (vk >> 8) & 0xFF
+                        extra = [mod for bit, mod in _MODIFIER_BITS if state & bit]
         if code is None:
             raise ValueError(f"Unsupported key: {part}. Use names such as Enter, Tab, Esc, Backspace, Delete, F1-F12, arrows (Up/Down/Left/Right) "
                              "or single characters, joined with + (Ctrl+L, Alt+F4).")
-        codes.append(code)
+        if code in _MODIFIER_VKS:
+            if code not in modifiers:
+                modifiers.append(code)
+            continue
+        for mod in extra:
+            if mod not in modifiers:
+                modifiers.append(mod)
+        sequence.append(code)
+    if not sequence and not modifiers:
+        raise ValueError("Provide a key name.")
+    return modifiers + sequence
+
+
+@mcp.tool(annotations=WRITE)
+def keyboard_key(keys: str) -> str:
+    """Press a key or combo such as Enter, Tab, Ctrl+L, Alt+F4 or Shift+Tab."""
+    codes = _key_sequence(keys)
     pressed = []
     try:
         for code in codes:
@@ -578,14 +605,21 @@ def mouse(
     y: Annotated[int | None, Field(description="Physical pixel Y coordinate (required for click and move).")] = None,
     button: Annotated[Literal["left", "right", "middle"], Field(description="Mouse button for action='click'.")] = "left",
     clicks: Annotated[int, Field(description="Number of clicks for action='click' (1-3).")] = 1,
-    amount: Annotated[int | None, Field(description="Wheel scroll delta: positive=up, negative=down, e.g. 120 or -120 (required for action='scroll').")] = None,
+    amount: Annotated[int | None, Field(description="Wheel scroll delta: positive=up, negative=down, e.g. 120 or -120 (required for action='scroll' unless direction is given).")] = None,
+    direction: Annotated[Literal["up", "down"] | None, Field(description="Scroll direction for action='scroll': up or down (equivalent to amount 120 or -120).")] = None,
 ) -> str:
     """Control the desktop mouse in physical screen pixels (the [x,y] from computer__screen_capture OCR).
-    action: click=click at x,y (button, clicks); move=move cursor to x,y; scroll=scroll wheel by amount (positive up, negative down, e.g. 120 or -120)."""
+    action: click=click at x,y (button, clicks); move=move cursor to x,y; scroll=scroll wheel by amount (positive up, negative down, e.g. 120 or -120) or direction (up/down)."""
     act = str(action or "click").strip().lower()
     if act == "scroll":
+        if amount is None and direction is not None:
+            side = str(direction).strip().lower()
+            side = {"top": "up", "bottom": "down", "scroll_up": "up", "scroll_down": "down"}.get(side, side)
+            if side not in ("up", "down"):
+                raise ValueError("direction must be up or down.")
+            amount = 120 if side == "up" else -120
         if amount is None:
-            raise ValueError("amount is required for mouse(action='scroll') (e.g. 120 up or -120 down).")
+            raise ValueError("amount or direction is required for mouse(action='scroll') (e.g. 120 up, -120 down or direction='down').")
         return mouse_scroll(amount=amount)
     if act in ("click", "move"):
         if x is None or y is None:
@@ -603,10 +637,12 @@ def keyboard(
     """Type Unicode text or press a key/shortcut into the focused window.
     action: type=type text verbatim; key=press a key or combo in keys (Enter, Tab, Ctrl+L, Alt+F4)."""
     act = str(action or "type").strip().lower()
+    act = {"text": "type", "write": "type", "type_text": "type",
+           "press": "key", "shortcut": "key", "combo": "key", "hotkey": "key"}.get(act, act)
     if act == "type":
-        return keyboard_type(text=text)
+        return keyboard_type(text=text or keys)
     if act == "key":
-        return keyboard_key(keys=keys)
+        return keyboard_key(keys=keys or text)
     raise ValueError(f"Invalid keyboard action {act!r}; valid actions are: type, key.")
 
 

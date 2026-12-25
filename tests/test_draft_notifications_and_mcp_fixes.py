@@ -426,7 +426,6 @@ class CrossModelAndProfileTests(unittest.TestCase):
         import asyncio
         import agent_profiles
         import engine_manager
-        import hf_mcp
 
         sys.path[:0] = [str(ROOT / 'web_mcp')]
         import buscador_mcp
@@ -436,9 +435,6 @@ class CrossModelAndProfileTests(unittest.TestCase):
             items = [
                 {'type': 'function', 'function': {'name': 'pc__' + t['name'], 'description': t['description'], 'parameters': t['inputSchema']}}
                 for t in pc_mcp.TOOLS
-            ] + [
-                {'type': 'function', 'function': {'name': 'hf__' + t['name'], 'description': t['description'], 'parameters': t['inputSchema']}}
-                for t in hf_mcp.TOOLS
             ]
             for prefix, mod in (('search', buscador_mcp), ('web', http_tools_mcp)):
                 for t in await mod.mcp.list_tools():
@@ -457,7 +453,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
             def openai_tools(self):
                 return json.loads(json.dumps(raw_tools))
 
-        fn_all = {k: True for k in ('search', 'visit', 'files', 'shell', 'console', 'sys', 'hf', 'web', 'browser', 'autobrowser', 'admin', 'computer')}
+        fn_all = {k: True for k in ('search', 'visit', 'files', 'shell', 'console', 'web', 'browser', 'autobrowser', 'admin', 'computer')}
         for full_pc in (False, True):
             by_profile = {}
             with patch.object(agent, 'HUB', FakeHub()), \
@@ -466,9 +462,16 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 for profile in ('light', 'balanced', 'advanced'):
                     offered = agent.tools_for(fn_all, agent_profile=profile)
                     self.assertTrue(offered)
+                    compact_input = []
+                    for item in offered:
+                        name = item['function']['name']
+                        source = raw_by_name.get(name) or item
+                        compact_input.append(json.loads(json.dumps({'type': 'function', 'function': {
+                            'name': name, 'description': source['function']['description'],
+                            'parameters': source['function']['parameters']}})))
                     expected_same_set = {
                         t['function']['name']: t['function']
-                        for t in mcp_prompt.compact_tools([json.loads(json.dumps(raw_by_name[i['function']['name']])) for i in offered])
+                        for t in mcp_prompt.compact_tools(compact_input)
                     }
                     by_profile[profile] = {t['function']['name']: t['function'] for t in offered}
                     for item in offered:

@@ -93,10 +93,13 @@ function setupSegmentedSliders(){
   // for confirmation does not open it halfway through the gesture.
   const enableDrag=(group,place)=>{
     let drag=null;
-    const done=()=>{drag=null;document.removeEventListener('pointermove',move,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',cancel,true);group.classList.remove('seg-dragging');};
+    // Capturing blur on window also receives blur events from focused descendants when the focus
+    // moves to another option; only the window itself losing focus must cancel the gesture.
+    const lostFocus=event=>{if(event.target===window)cancel();};
+    const done=()=>{drag=null;document.removeEventListener('pointermove',move,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',lostFocus,true);group.classList.remove('seg-dragging');};
     // A pointerup can be lost (another handler swallowed it, the window lost focus mid-gesture).
     // Without this the next press would find `drag` still set and ignore the whole gesture.
-    const stale=gesture=>setTimeout(()=>{if(drag===gesture)done();},4000);
+    const stale=gesture=>setTimeout(()=>{if(drag===gesture){done();place(group);}},4000);
     // The browser fires a click right after pointerup; that one must not trigger the action,
     // because the gesture chose its target itself. Only the trusted click is discarded, so the
     // selection below can still run.
@@ -118,7 +121,9 @@ function setupSegmentedSliders(){
       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
       if(!drag.active){
         if(Math.abs(dx)<6&&Math.abs(dy)<6)return;
-        if(Math.abs(dy)>Math.abs(dx)*1.25){suppressNextClick();done();return;}
+        // Vertical drift is not a bar drag: leave the gesture to the browser so an intended click
+        // on the same option is not swallowed.
+        if(Math.abs(dy)>Math.abs(dx)*1.25){done();return;}
         drag.active=true;group.classList.add('seg-dragging');
         try{group.setPointerCapture(event.pointerId);}catch{}
       }
@@ -128,13 +133,31 @@ function setupSegmentedSliders(){
     }
     function up(event){
       if(!drag||event.pointerId!==drag.pointerId)return;
-      const chosen=drag.target,active=drag.active,start=drag.start;
+      const chosen=drag.target,active=drag.active;
+      // Pointer capture retargets the native click to the group, so the gesture activates the
+      // option actually under the pointer when released (including the option where it started
+      // after a small horizontal movement).
+      const released=active&&typeof document.elementFromPoint==='function'?targetAt(event.clientX,event.clientY):chosen;
       if(active)suppressNextClick();
       done();
       // Applied after the native click that follows this pointerup, so it is not swallowed.
-      if(active&&chosen&&chosen!==start)setTimeout(()=>{if(chosen.isConnected&&!chosen.disabled)chosen.click();},30);
+      if(active&&released)setTimeout(()=>{
+        if(!released.isConnected)return;
+        if(released.disabled){place(group);return;}
+        released.click();
+        // If the option refused or failed the change, snap the preview pill back to the real selection
+        // instead of leaving it animated onto an option that never became active.
+        setTimeout(()=>{
+          if(!released.isConnected)return;
+          if(released.getAttribute('aria-pressed')==='true'||released.getAttribute('aria-selected')==='true')return;
+          if(group.classList.contains('seg-dragging'))return;
+          place(group);
+        },400);
+      },0);
+      // Released outside the bar or over a disabled option: no click is coming, so restore the pill now.
+      if(active&&!released)place(group);
     }
-    function cancel(){if(drag){suppressNextClick();done();}}
+    function cancel(){if(drag){suppressNextClick();done();place(group);}}
     group.addEventListener('pointerdown',event=>{
       if(event.button!==0||event.buttons===0)return;
       // A lost pointerup leaves the previous gesture open; a new press on the same pointer starts over
@@ -147,7 +170,7 @@ function setupSegmentedSliders(){
       document.addEventListener('pointermove',move,true);
       document.addEventListener('pointerup',up,true);
       document.addEventListener('pointercancel',cancel,true);
-      window.addEventListener('blur',cancel,true);
+      window.addEventListener('blur',lostFocus,true);
     });
   };
   const attach=group=>{

@@ -49,6 +49,7 @@ assert.match(presets,/:root\[data-ui-style=liquid\] \.topbar \.icon-btn:not\(\.a
 assert.match(presets,/:root\[data-ui-style=liquid\]:not\(\[data-composer-glass=off\]\) :is\(#projectBtn,#agentModeSegments\)/,'Liquid pills style project and agent mode controls when composer glass is enabled');
 const browserCss=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
 assert.match(browserCss,/#openBrowser\.agent-active\{color:#22c55e!important;border-color:#22c55e!important;background:color-mix\(in srgb,#22c55e 16%,var\(--panel\)\)!important;/,'the active browser button stays green');
+assert.match(unified,/#chatwrap \.topbar \.icon-btn\.agent-active:not\(#openBrowser\)\{/,'the generic active icon style never overrides the green browser pulse');
 
 // 5. Wheeling, touching or using the keyboard inside an open Think body or code block scrolls that block
 //    without marking the chat as scrolling or stopping live updates.

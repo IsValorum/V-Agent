@@ -655,10 +655,14 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
       try { JSON.stringify(value); } catch { value = String(raw); }
       return {ok: true, value};
     }
-    if (!selector) return {ok: false, error: 'Missing selector.'};
-    const el = findEl(selector);
-    if (!el) return {ok: false, error: 'Element not found: ' + selector};
-    el.scrollIntoView({block: 'center', inline: 'center'});
+    let el = null;
+    if (selector) {
+      el = findEl(selector);
+      if (!el) return {ok: false, error: 'Element not found: ' + selector};
+      el.scrollIntoView({block: 'center', inline: 'center'});
+    } else if (action !== 'press') {
+      return {ok: false, error: 'Missing selector.'};
+    }
     if (action === 'upload') {
       if (el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'file') {
         return {ok: false, error: 'Selector must point to an <input type="file"> element from snapshot.'};
@@ -748,22 +752,26 @@ async fn browser_tab_dom(app:AppHandle,label:String,action:String,selector:Optio
     }
     if (action === 'press') {
       const pressed = key || 'Enter';
-      el.focus({preventScroll: true});
+      /* selector is optional for press: without it the key goes to the focused control (or the page). */
+      const target = el || (document.activeElement && document.activeElement !== document.documentElement
+        ? document.activeElement : (document.body || document.documentElement));
+      if (el) el.focus({preventScroll: true});
+      else if (target && target !== document.body && typeof target.focus === 'function') target.focus({preventScroll: true});
       const keyCodes = {Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39};
       const code = pressed.length === 1 && /[a-z]/i.test(pressed) ? ('Key' + pressed.toUpperCase()) : pressed;
       const keyCode = keyCodes[pressed] ?? (pressed.length === 1 ? pressed.toUpperCase().charCodeAt(0) : 0);
       const options = {key: pressed, code, keyCode, which: keyCode, bubbles: true, cancelable: true};
-      const notPrevented = el.dispatchEvent(new KeyboardEvent('keydown', options));
-      el.dispatchEvent(new KeyboardEvent('keypress', options));
-      el.dispatchEvent(new KeyboardEvent('keyup', options));
+      const notPrevented = target.dispatchEvent(new KeyboardEvent('keydown', options));
+      target.dispatchEvent(new KeyboardEvent('keypress', options));
+      target.dispatchEvent(new KeyboardEvent('keyup', options));
       let submitted = false;
-      const textEntry = el.tagName === 'TEXTAREA' || el.isContentEditable === true;
+      const textEntry = target.tagName === 'TEXTAREA' || target.isContentEditable === true;
       if (pressed === 'Enter' && notPrevented && !textEntry) {
-        const form = el.form || el.closest('form');
+        const form = target.form || (target.closest && target.closest('form'));
         if (form) {
           try { form.requestSubmit(); submitted = true; } catch (error) {}
         } else {
-          const scope = el.closest('form') || el.parentElement;
+          const scope = (target.closest && target.closest('form')) || target.parentElement;
           const button = scope ? scope.querySelector('button[type=submit], button:not([type]), input[type=submit], [role=button]') : null;
           if (button) { button.click(); submitted = true; }
         }

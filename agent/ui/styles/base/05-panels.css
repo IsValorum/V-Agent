@@ -74,7 +74,7 @@ dialog .dlg-head {padding:8px 12px;}
 @media(max-width:480px){.engine-bar{flex-wrap:wrap;}.engine-field{min-width:120px;}#composerControls .model-grid .row select{max-width:55%;}}
 
 
-#composerControls .tool-group>.check-line:has(.group-title),#composerControls .tool-group:has(#f_hf)>.check-line {grid-column:1/-1;}
+#composerControls .tool-group>.check-line:has(.group-title) {grid-column:1/-1;}
 #composerControls .context-setting {gap:3px;}
 #composerControls #ctxInput {min-height:20px;height:20px;}
 #composerControls .context-ticks {font-size:9px;}

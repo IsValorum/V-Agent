@@ -2,7 +2,7 @@
 
 Each skill is a folder with a SKILL.md (agentskills.io layout: YAML frontmatter with name and
 description, then the procedure). The system prompt carries only a compact index at its volatile
-end; the model loads the full document with skills__view when the index matches the task.
+end; the model loads the full document with skills__skill (action="view") when the index matches the task.
 """
 import os
 import re
@@ -71,7 +71,7 @@ def view(name, data_dir=None):
         raise ValueError('Skill names use lowercase letters, digits, - and _ (max 48).')
     path = folder(data_dir) / name / 'SKILL.md'
     if not path.is_file():
-        raise ValueError(f'There is no skill named "{name}". Check skills__list.')
+        raise ValueError(f'There is no skill named "{name}". List saved skills with skills__skill(action="list").')
     skill = _read_skill(path)
     if not skill:
         raise ValueError('That skill could not be read.')
@@ -118,15 +118,23 @@ def delete(name, data_dir=None):
     return {'deleted': name}
 
 
-def prompt_index(data_dir=None, learning=False):
+def prompt_index(data_dir=None, learning=False, defer=False):
     skills = list_skills(data_dir)
     if not skills:
         return ''
-    rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
-            'matches, load it with skills__skill (action "view", name) and follow it.')
-    if learning:
-        rule += (' When you work out a better procedure or finish a reusable workflow, update or save it with '
-                 'skills__skill (action "save") so future chats reuse it.')
+    if defer:
+        rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
+                'matches, load it via tools__call with name="skills__skill" and arguments={"action":"view","name":...} '
+                'and follow it.')
+        if learning:
+            rule += (' Save reusable procedures via tools__call with name="skills__skill" and '
+                     'arguments={"action":"save","name":...,"content":...}.')
+    else:
+        rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
+                'matches, load it with skills__skill (action "view", name) and follow it.')
+        if learning:
+            rule += (' When you work out a better procedure or finish a reusable workflow, update or save it with '
+                     'skills__skill (action "save") so future chats reuse it.')
     lines = ['## Skills', rule]
     for skill in skills:
         description = skill['description'][:MAX_INDEX_DESCRIPTION]

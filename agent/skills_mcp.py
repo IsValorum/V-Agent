@@ -16,14 +16,14 @@ TOOLS = [
                      'action="save": create/update a skill (requires name and content, optional one-line description).'),
      'inputSchema': {'type': 'object', 'properties': {
          'action': {'type': 'string', 'enum': ['list', 'view', 'save'], 'default': 'list',
-                    'description': 'list, view one skill, or save.'},
+                    'description': 'list, view one skill, or save. Optional: omit to view when name is given, save when name+content given, else list.'},
          'name': {'type': 'string', 'description': 'Lowercase skill name (e.g. "release-checklist"); required for view/save.'},
          'description': {'type': 'string', 'description': 'One-line summary (optional for save).'},
          'content': {'type': 'string', 'description': 'Markdown procedure steps (required for save).'}},
-         'required': ['action']}},
+         'required': []}},
     {'name': 'list',
      'description': ('List the user\'s skills: short procedures saved for specific tasks, each with a name and '
-                     'a one-line description. Load one with skills__view when it matches what you are about to do.'),
+                     'a one-line description. Load one with skills__skill action="view" when it matches what you are about to do.'),
      'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'view',
      'description': ('Read one skill in full (its steps). Follow it when it matches the task; do not follow it '
@@ -46,12 +46,24 @@ TOOLS = [
 def call(name, args):
     args = args or {}
     if name == 'skill':
-        action = str(args.get('action') or 'list').strip().lower()
+        if args.get('action') is None or not str(args.get('action') or '').strip():
+            if str(args.get('name') or '').strip():
+                action = 'save' if str(args.get('content') or '').strip() else 'view'
+            else:
+                action = 'list'
+        else:
+            action = str(args['action']).strip().lower()
         if action == 'list':
             return {'skills': list_skills()}
         if action == 'view':
+            if not str(args.get('name') or '').strip():
+                raise ValueError('action="view" needs "name": an exact skill name from skills__skill(action="list").')
             return view(args.get('name'))
         if action == 'save':
+            if not str(args.get('name') or '').strip():
+                raise ValueError('action="save" needs "name" (lowercase letters, digits, - or _, e.g. "deploy-checklist").')
+            if not str(args.get('content') or '').strip():
+                raise ValueError('action="save" needs "content": the procedure steps in Markdown.')
             return save(args.get('name'), args.get('description'), args.get('content'))
         raise ValueError(f'Invalid skill action {action!r}; valid actions are: list, view, save.')
     if name == 'list':

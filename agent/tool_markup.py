@@ -17,8 +17,10 @@ _PROTECTED = (
 )
 PATTERN = re.compile(
     r"(?ms)(?P<protected>" + _PROTECTED + r")|"
-    + re.escape(OPEN) + r"\s*(?=[{<])"
+    + re.escape(OPEN) + r"\s*(?=[{<]|[A-Za-z_][A-Za-z0-9_]{0,79}\s*<arg_key>)"
 )
+_LING_OPEN = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,79}\s*<arg_key>')
+_LING_TAIL = re.compile(re.escape(OPEN) + r'\s*[A-Za-z_][A-Za-z0-9_]*\s*$')
 _JSON = json.JSONDecoder(strict=False)
 _ATTRIBUTE_CALL = re.compile(r'^<\s*name\s*=\s*"([^"]+)"\s*,?\s*"?arguments"?\s*:\s*(\{.*\})$', re.S)
 _THINK_CLOSE = "</" + "think" + ">"
@@ -379,6 +381,20 @@ class CallFilter:
                 self.empty_openers += 1
                 self.buf = after
                 continue
+            if after[0].isascii() and (after[0].isalpha() or after[0] == '_'):
+                # Ling/Bailing dialect: <tool_call>tool_name<arg_key>... (name directly inside tag).
+                if _LING_OPEN.match(after):
+                    self.suppress = True
+                    self.json_call = False
+                    self.in_string = self.escaped = False
+                    self.buf = self.buf[len(OPEN):]
+                    continue
+                name_m = re.match(r'[A-Za-z_][A-Za-z0-9_]*', after)
+                if name_m and len(name_m.group(0)) < 80:
+                    stripped_rest = after[name_m.end():].lstrip()
+                    if (not stripped_rest or (stripped_rest.startswith('<') and '<arg_key>'.startswith(stripped_rest))) and len(after) < 110:
+                        # Leading name or partial <arg_key still streaming: hold until complete or clearly prose.
+                        return "".join(out)
             if after[0] in "{<":
                 self.suppress = True
                 self.json_call = after[0] == "{"
@@ -392,7 +408,7 @@ class CallFilter:
 
     def flush(self):
         tail, self.buf = self.buf, ""
-        if self.suppress or (self.empty_openers and tail.lstrip().startswith(OPEN)):
+        if self.suppress or (self.empty_openers and tail.lstrip().startswith(OPEN)) or _LING_TAIL.fullmatch(tail):
             self.suppress = False
             return ""
         return tail

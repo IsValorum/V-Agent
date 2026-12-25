@@ -15,7 +15,7 @@ def main():
     executable=str(Path(args.core).resolve())
     config=json.loads(Path(args.config).read_text(encoding='utf8'))['mcpServers']
     # Never launch custom servers from a user's configuration during a smoke test.
-    builtin={'pc','hf','search','web','autobrowser','admin','computer'}
+    builtin={'pc','search','web','autobrowser','admin','computer'}
     config={name:cfg for name,cfg in config.items() if name in builtin}
     with tempfile.TemporaryDirectory(prefix='val-mcp-check-') as directory:
         for server in config.values():
@@ -35,7 +35,6 @@ def main():
                     ('pc__code_check',{'path':'check.py'}),
                     ('pc__fs_write',{'path':'check.js','content':'function add(a,b){ return a+b; }\n'}),
                     ('pc__code_check',{'path':'check.js'}),
-                    ('pc__sys_info',{}),('hf__hf_cli',{'args':['version']}),
                     ('admin__status',{}),('computer__window_list',{}),
                     ('web__http_request',{'url':'https://example.com'}),
                     ('search__web_visit',{'url':'https://example.com'}),

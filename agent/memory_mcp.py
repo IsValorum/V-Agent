@@ -56,8 +56,12 @@ def _search():
 def _update(action, target, text, old_text):
     if action == 'list':
         return memory_store.snapshot()
+    # The tool text promises "Default memory", so an omitted target must mean memory. Raising
+    # "Unknown memory target" for a missing value contradicted that and sent the model in circles.
+    if target in (None, ''):
+        target = 'memory'
     if target not in memory_store.TARGETS:
-        raise ValueError('Unknown memory target: use "memory" or "profile".')
+        raise ValueError('Unknown memory target %r: use "memory" or "profile".' % (target,))
     if action == 'add':
         clean = ' '.join(str(text or '').split())
         if not clean:
@@ -69,11 +73,17 @@ def _update(action, target, text, old_text):
         return {'saved': True, 'target': target, 'id': item['id'], 'chars': snapshot['chars'][target],
                 'limit': LIMITS[target], 'content': item['text']}
     if action == 'replace':
+        if not str(old_text or '').strip():
+            raise ValueError('action="replace" needs "old_text": the exact text of an existing note. Call action="list" to see saved notes.')
+        if not str(text or '').strip():
+            raise ValueError('action="replace" needs "text": the new note text that replaces "old_text".')
         result = memory_store.replace(target, old_text, text)
         snapshot = memory_store.snapshot()
         return {'saved': True, 'target': target, 'chars': snapshot['chars'][target], 'limit': LIMITS[target],
                 'item': result}
     if action == 'remove':
+        if not str(old_text or '').strip():
+            raise ValueError('action="remove" needs "old_text": the exact text of an existing note. Call action="list" to see saved notes.')
         count = memory_store.remove(target, old_text)
         snapshot = memory_store.snapshot()
         return {'removed': count, 'target': target, 'chars': snapshot['chars'][target], 'limit': LIMITS[target]}
@@ -85,9 +95,22 @@ def call(name, args):
     if name == 'save':
         return _update(args.get('action'), args.get('target'), args.get('text'), args.get('old_text'))
     if name == 'search_sessions':
-        return {'results': _search().search(args.get('query'), args.get('limit') or 8)}
+        query = str(args.get('query') or '').strip()
+        if not query:
+            raise ValueError('memory__search_sessions needs a non-empty "query" string with words to search for.')
+        return {'results': _search().search(query, args.get('limit') or 8)}
     if name == 'read_session':
-        return _search().read(args.get('id'), args.get('max_chars') or 16000)
+        # "id" is a required argument: say that it is missing instead of letting session_search report
+        # a damaged chat, which blamed the history for a call that never named one.
+        ident = str(args.get('id') or '').strip()
+        if not ident:
+            raise ValueError('Read a conversation needs "id": the value memory__search_sessions returned.')
+        try:
+            return _search().read(ident, args.get('max_chars') or 16000)
+        except ValueError as error:
+            if 'not in the history' in str(error):
+                raise ValueError('No chat session has id %r. memory__read_session needs an "id" returned by memory__search_sessions (not a note id from memory__save). Run memory__search_sessions first and copy the id from its results.' % ident) from None
+            raise
     raise ValueError('Unknown memory tool.')
 
 

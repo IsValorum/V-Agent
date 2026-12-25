@@ -108,6 +108,31 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   assert.strictEqual(liveTyping[0].thinkingNow,false);
   assert.strictEqual(liveTyping[0].history[1].think,'Deciding next page');
   assert.strictEqual(liveTyping[0].history[1].live,false);
+  // Non-browser turns after the browser session never bury the notification in the middle:
+  // the session stays last and every later text/think group stays above it.
+  const mixed=collapseBrowserTimeline([
+    {calls:[mk('1','open',{url:'https://a.test'})]},
+    {text:'Navegador listo.'},
+    {calls:[{id:'w',name:'computer__window',args:{},status:'completed'}]},
+    {text:'Ventana enfocada.'},
+    {think:'Sigo con el informe.'},
+  ],false);
+  assert.strictEqual(mixed.at(-1).browserSession,true,'Usando navegador stays at the very end of all generated blocks');
+  assert.strictEqual(mixed[mixed.length-2].think,'Sigo con el informe.');
+  assert.ok(mixed.some(seg=>seg.calls&&seg.calls[0].name==='computer__window'));
+  // Two separated browser rounds merge into one pinned notification at the end.
+  const twice=collapseBrowserTimeline([
+    {calls:[mk('1','open',{url:'https://a.test'})]},
+    {calls:[{id:'r',name:'pc__fs_read',args:{path:'a'},status:'completed'}]},
+    {calls:[mk('2','snapshot')]},
+  ],false);
+  assert.strictEqual(twice.filter(seg=>seg.browserSession).length,1);
+  assert.strictEqual(twice.at(-1).browserSession,true);
+  assert.deepStrictEqual(twice.at(-1).calls.map(c=>c.id),['1','2']);
+  const composerSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
+  assert.match(composerSrc,/bubble\.after\(browserView\)/,'streamed browser status is pinned below the answer bubble');
+  const chatSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/chat.js'),'utf8');
+  assert.match(chatSrc,/querySelectorAll\(':scope > \.tool-trace\.tool-trace-browser'\)\)row\.append\(browser\)/,'saved browser status is rendered at the end of the reply');
 }
 
 // A short update after any tool is a live tool-update from its first character, exactly like
@@ -121,4 +146,8 @@ const composer=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/compo
 assert.match(composer,/const liveTailShape=Boolean\(layout\.segments\)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail\(tail\);/);
 assert.match(composer,/if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
 assert.match(composer,/timeline\.splice\(bIdx>=0\?bIdx:timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';/);
+// Once a tool call exists, text already split into its capsule is settled: it must render complete
+// Markdown (not streaming/plain), and the end of streaming must force the final rendering.
+assert.match(composer,/const streamingText=!streamComplete&&liveText;/,'settled update capsules render complete');
+assert.match(composer,/view\._streaming!==streamingText/,'streaming state changes force a final render');
 console.log(JSON.stringify({tool_timeline:true}));

@@ -30,7 +30,7 @@ ROOT = DATA_ROOT / 'components'
 # tool descriptions) that the core and every MCP process import by name, plus two interface patches
 # (ui-patch.css / ui-patch.js) that the window loads on top of the bundled interface at startup.
 ALLOWED = {
-    'pc_mcp.py', 'browser_mcp.py', 'computer_mcp.py', 'admin_mcp.py', 'hf_mcp.py', 'buscador_mcp.py',
+    'pc_mcp.py', 'browser_mcp.py', 'computer_mcp.py', 'admin_mcp.py', 'buscador_mcp.py',
     'busqueda_local.py', 'http_tools_mcp.py', 'mcp_prompt.py', 'tool_cost.py', 'verify.py',
     'render_check.py', 'scene_probe.js', 'ui-patch.css', 'ui-patch.js',
 }

@@ -16,17 +16,25 @@ assert.match(page,/id="f_history"/,'the tools window has the past-chat search sw
 const settingsJs=read('agent/ui/app/settings/settings.js');
 assert.match(settingsJs,/syncDeferTools/,'the header switch reads and writes the option');
 assert.match(settingsJs,/deferButton\.title=uiText/,'the switch explains itself on hover');
+assert.match(settingsJs,/deferRevision/,'a stale settings read cannot overwrite a click');
+assert.match(settingsJs,/deferButton\.disabled=true/,'the switch is disabled until its saved state is loaded');
+assert.match(settingsJs,/syncDeferTools\(\);\s*\n\s*\$\('#toolsWindow'\)/,'the persisted switch state loads before the window opens');
+assert.match(settingsJs,/se aplicará al siguiente mensaje/,'changing tools during a reply explains when it takes effect');
+assert.match(settingsJs,/toolCostCache\.set\(costKey,lastToolCost\)/,'probe results are cached by mode');
+assert.match(settingsJs,/toolCostCache\.get\(signature\)/,'the switch back to on-demand shows its previous real count immediately');
 assert.match(settingsJs,/memory:1, history:2, skills:3/,'the tool counter knows the new switches');
 assert.match(settingsJs,/learningBox\.checked = S\.learning === true/,'the tools window switch syncs continuous learning');
 const startup=read('agent/ui/app/core/startup.js');
+assert.match(startup,/toolCostCache=new Map\(\)/,'the tool-count cache is initialized with the other early UI globals');
+assert.doesNotMatch(settingsJs,/const toolCostCache=new Map\(\)/,'the cache is not declared late inside settings.js');
 assert.match(startup,/memory:false, skills:false, history:false/,'notes, skills and past-chat search default to off');
 assert.match(startup,/S\.assistantFeaturesVersion=1/,'older saved preferences are migrated off once');
 const events=read('agent/ui/app/core/events.js');
 assert.match(events,/f_learning:\['Aprendizaje continuo'/,'continuous learning has a help card in the tools window');
 assert.match(events,/f_history:\['Buscar en chats'/,'past-chat search has a help card in the tools window');
 const modes=read('agent/ui/app/agent/agent-modes.js');
-assert.match(startup,/light: \['search','visit','files','shell','sys','console','memory','skills','ask_user','plan'\]/,'past-chat search/subagents are not offered in Light; asking and optional planning are');
-assert.match(startup,/balanced: \['search','visit','files','shell','sys','console','browser','web','hf','memory','skills','history','ask_user','plan','subagent','goal','schedule'\]/,'Standard is the middle tier and allows past-chat search plus opt-in orchestration');
+assert.match(startup,/light: \['search','visit','files','shell','console','memory','skills','ask_user','plan'\]/,'past-chat search/subagents are not offered in Light; asking and optional planning are');
+assert.match(startup,/balanced: \['search','visit','files','shell','console','browser','web','memory','skills','history','ask_user','plan','subagent','goal','schedule'\]/,'Standard is the middle tier and allows past-chat search plus opt-in orchestration');
 assert.match(startup,/advanced: \[[^\]]*'computer','admin'/,'desktop control and administrator belong to Complete');
 
 const agentSrc=read('agent/agent.py');

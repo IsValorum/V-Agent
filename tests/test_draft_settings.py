@@ -75,5 +75,46 @@ class DraftSettingsTests(unittest.TestCase):
             self.assertTrue(external_models._skip(Path(name)), name)
 
 
+class StrataDraftArgsTests(unittest.TestCase):
+    """The draft Strata launches with is read from its own args, never from a preference.
+
+    `MODEL_PREFERENCES.load()` is only the engine's *load* subsection, so a draft read from there is
+    always empty for Strata (`draft_settings.save` writes the flags into the config's args instead).
+    Reading it from the preference is what made a working --draft-model get stripped from a config.
+    """
+
+    def setUp(self):
+        import desktop_runtime
+        self.read = desktop_runtime.strata_draft_arguments
+
+    def test_reads_the_external_block_and_its_guess_count(self):
+        args = ['--model', 'm.gguf', '--draft-model', 'head.gguf', '--window', '3']
+        found = self.read(args)
+        self.assertEqual(found['model'], 'head.gguf')
+        self.assertEqual(found['window'], 3)
+        # --window N counts the known token and the guesses together: N-1 are guessed.
+        self.assertEqual(found['guesses'], 2)
+        self.assertFalse(found['off'])
+
+    def test_a_model_without_a_draft_reports_none(self):
+        found = self.read(['--model', 'm.gguf', '--vram-physical'])
+        self.assertEqual(found['model'], '')
+        self.assertEqual(found['guesses'], 0)
+
+    def test_no_draft_is_reported_as_off(self):
+        found = self.read(['--model', 'm', '--draft-model', 'x.gguf', '--window', '5', '--no-draft'])
+        self.assertTrue(found['off'])
+
+    def test_an_explicit_mtp_window_is_read_back(self):
+        found = self.read(['--model', 'm', '--draft-model', 'x', '--window', '4', '--mtp-window', '3'])
+        self.assertEqual(found['mtp_window'], 3)
+
+    def test_a_built_in_head_is_seen_through_mtp_model(self):
+        self.assertEqual(self.read(['--model', 'm', '--mtp-model', 'head.gguf'])['model'], 'head.gguf')
+
+    def test_a_dangling_flag_does_not_crash(self):
+        self.assertEqual(self.read(['--model', 'm', '--window'])['window'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

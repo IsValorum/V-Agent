@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--search',action='store_true')
     args=parser.parse_args()
     hub=hub_from_config({},args.config)
-    calls=[('pc__sys_info',{}),('hf__hf_cli',{'args':['version']}),
+    calls=[('pc__fs_list',{}),
            ('search__web_visit',{'url':'https://example.com'})]
     if args.search:calls.append(('search__web_search',{'query':'Python official documentation'}))
     failures=[]

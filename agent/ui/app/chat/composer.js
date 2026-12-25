@@ -120,12 +120,11 @@ function updateControls() {
   $('#input').disabled=accessChanging||draftSaving;
   $('#draftSource').disabled=$('#draftBrowse').disabled=busy||blocked||!$('#model').value;
   $('#draftTokens').disabled=busy||blocked||!$('#draftSource').value;
-  $('#draftReload').disabled=busy||blocked;
-  $('#draftReload').hidden=!loadedModel||loadedModel!==$('#model').value;
+  // Pending draft/context/load changes apply from the pinned banner under the window title.
+  $('#draftReload').disabled=true;
+  $('#draftReload').hidden=true;
   $('#ctxInput').disabled=$('#ctxApply').disabled=busy||blocked||accessChanging||!$('#model').value;
-  // Moving the slider already saves it; the button is only needed to reload a loaded model with a new value.
-  $('#ctxApply').hidden=!(loadedModel&&loadedModel===$('#model').value&&pendingModelContexts.has(loadedModel));
-  $('#ctxApply').textContent=loadedModel===$('#model').value?uiText('Aplicar y recargar'):uiText('Guardar contexto');$('#ctxApply').title=loadedModel===$('#model').value?uiText('Recarga el modelo actual con el contexto elegido.'):uiText('Se aplicará en la próxima carga manual del modelo.');
+  $('#ctxApply').hidden=true;
   $('#f_shell').disabled=busy||blocked||accessChanging||!modeAllowsFunc('shell')||!funcAccessReady('shell');
   $('#f_console').disabled=busy||blocked||accessChanging||!modeAllowsFunc('console')||!funcAccessReady('console');
   $('#resetComposerLayout').disabled=busy||blocked;renderComposerEditor();
@@ -144,6 +143,9 @@ function updateControls() {
   if(compactBox)compactBox.hidden=false;
   if(compactBtn)compactBtn.disabled=busy||blocked||accessChanging||!modelIsReady()||messages.length<2;
   syncComposerLabels();syncPreparationView();
+  // Busy/loading disables the agent-mode segments immediately (they refused clicks silently otherwise).
+  // Early startup calls updateControls before agent-modes.js initializes its constants (TDZ ReferenceError).
+  try{if(typeof syncAgentModeSeat==='function')syncAgentModeSeat();}catch(error){if(!(error instanceof ReferenceError))throw error;}
   syncEngineCapabilities();if($('#modelFilter'))$('#modelFilter').disabled=busy||blocked||!modelCatalog.length;
   syncSendButton();
   // The reload banner's button is disabled while busy; unlike the other controls its state is not
@@ -595,7 +597,10 @@ async function generateResponse(replaceIndex=null) {
         if(kind==='text'){
           const liveText=!streamComplete&&(segment._liveTail||(index===timeline.length-1&&!renderTail.trim()&&!toolsRunning));
           const shownText=liveText?revealed(segment._liveTail?'tail':'text-'+index,segment.text):segment.text;
-          if(view._text!==shownText){view._text=shownText;renderRich(view,shownText.trim(),{streaming:!streamComplete});}
+          // Text already split into a capsule before a tool call is settled: render it complete
+          // (not in streaming/plain mode). Live updates and the reply end still switch modes once.
+          const streamingText=!streamComplete&&liveText;
+          if(view._text!==shownText||view._streaming!==streamingText){view._text=shownText;view._streaming=streamingText;renderRich(view,shownText.trim(),{streaming:streamingText});}
         }
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
@@ -616,6 +621,10 @@ async function generateResponse(replaceIndex=null) {
       });
       for(const old of traceViews.splice(timeline.length))old.remove();
       if(recycledBrowser)recycledBrowser.remove();
+      // The browser status stays below the generated text (and the streaming answer bubble),
+      // never buried between earlier tool turns.
+      const browserView=traceViews.find(view=>view?._browserMeta?.browserSession);
+      if(browserView&&bubble.nextElementSibling!==browserView)bubble.after(browserView);
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;
@@ -814,6 +823,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
         recordToolEvent(toolTrace,event,finalText.length,finalReasoning.length);
         traceDirty = true;
         if(event.type==='tool_result'&&event.notice?.kind==='context')generation.usage=null;
+        if(event.type==='tool_result'&&event.name==='agent__goal')window.VALGoalWindow?.refresh?.();
         if(!finalText)streamNote=uiText(event.type==='tool_draft'?'Redactando llamada…':event.type==='tool_result'?'Preparando respuesta…':'Consultando herramienta…');
       }
       else if(event.type==='usage'){

@@ -229,16 +229,6 @@
       "reason": "Only a fixed clause is concatenated; every value is a bound SQL parameter."
     },
     {
-      "test": "B615",
-      "file": "agent/hf_mcp.py",
-      "count": 2,
-      "fingerprints": [
-        "0f36bb0df8c4996f",
-        "0f36bb0df8c4996f"
-      ],
-      "reason": "Downloads the repository and file the user chose; integrity comes from Hugging Face's published hashes."
-    },
-    {
       "test": "B701",
       "file": "agent/thinking_policy.py",
       "count": 1,
@@ -255,6 +245,34 @@
         "933b978a6409188b"
       ],
       "reason": "Downloads only the fixed HTTPS URLs of the official Brave and EasyList filter sources; no URL comes from user input."
+    },
+    {
+      "test": "B108",
+      "file": "agent/access_policy.py",
+      "count": 2,
+      "fingerprints": [
+        "38238ba8f496351a",
+        "38238ba8f496351a"
+      ],
+      "reason": "Only recognizes the POSIX /tmp prefix from old model transcripts and maps it to Windows' temp folder; AccessPolicy still applies the selected sandbox or Full-PC confinement."
+    },
+    {
+      "test": "B108",
+      "file": "agent/access_policy.py",
+      "count": 1,
+      "fingerprints": [
+        "cdb180ee029adb95"
+      ],
+      "reason": "tempfile.gettempdir() only resolves the OS temp folder for that path mapping; it does not create a temporary file or change access scope."
+    },
+    {
+      "test": "B604",
+      "file": "agent/pc_mcp.py",
+      "count": 1,
+      "fingerprints": [
+        "9e7503af87e03715"
+      ],
+      "reason": "False positive: sandbox_run receives the literal shell selector 'cmd'; execution happens through the verified Windows process container, not subprocess(shell=True)."
     }
   ]
 }

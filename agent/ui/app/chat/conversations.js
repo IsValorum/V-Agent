@@ -5,6 +5,11 @@ let temporaryChat = false;
 let temporaryId = null;
 /** The identifier the core knows this chat by (a temporary chat's own tmp-…, never null while it is open). */
 function activeChatId() { return temporaryChat ? temporaryId : currentId; }
+function ensureConversationId() {
+  if (temporaryChat) return temporaryId;
+  if (!currentId) currentId = crypto.randomUUID();
+  return currentId;
+}
 function leaveTemporary() {
   if (temporaryChat && temporaryId) {
     const id = temporaryId;
@@ -46,7 +51,7 @@ async function promoteTemporaryChat() {
   if (!temporaryChat || !messages.length || busy) return;
   // Saved under the same identifier: the files it wrote stay in its folder.
   currentId = temporaryId; temporaryChat = false; temporaryId = null;
-  persistConv();
+  persistConv(); window.VALGoalWindow?.refresh?.();
   syncTemporaryBadge();
   note(uiText('Chat guardado en el historial.'));
 }
@@ -318,6 +323,7 @@ async function openConv(id,remember=true) {
   currentId = id; messages = JSON.parse(JSON.stringify(c.messages || []));
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
   window.VALSystemPrompts?.syncForConversation?.(c);
+  window.VALGoalWindow?.refresh?.();
   return true;
 }
 async function delConv(id) {
@@ -328,7 +334,7 @@ async function delConv(id) {
   convs = convs.filter((c) => c.id !== id);delete projectAssignments[id];
   if(currentId===id){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
   else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}
-  if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); window.VALSystemPrompts?.syncForConversation?.(null); }
+  if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); window.VALSystemPrompts?.syncForConversation?.(null); window.VALGoalWindow?.refresh?.(); }
   saveConvsLS(); renderConvs(); renderChat();
 }
 async function newConv(skipConfirm=false) {
@@ -341,6 +347,7 @@ async function newConv(skipConfirm=false) {
   if(pcAccess.mode==='sandbox')$('#accessStatus').textContent=uiText('Archivos limitados a la carpeta de este chat. Comandos bloqueados.');
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
   window.VALSystemPrompts?.syncForConversation?.(null);
+  window.VALGoalWindow?.refresh?.();
   $("#input").value = ""; resizeInput(); setSidebar(false); $("#input").focus();
 }
 async function newTempConv() {
@@ -356,6 +363,7 @@ async function newTempConv() {
   const project=$('#projectBtn');if(project){project.querySelector('span').textContent=uiText('Sin proyecto');project.dataset.selected='false';project.title=uiText('Carpeta independiente de esta conversación');}
   renderChat(); renderConvs();syncProjectButton();syncTemporaryBadge();
   window.VALSystemPrompts?.syncForConversation?.(null);
+  window.VALGoalWindow?.refresh?.();
   $("#input").value = ""; resizeInput(); setSidebar(false); $("#input").focus();
   // The banner above the composer says it (a toast repeated it and then went away).
 }
@@ -391,7 +399,7 @@ function persistConv() {
   if (temporaryChat) { syncTemporaryBadge(); return; }
   const firstUser = messages.find((m) => m.role === "user");
   const title = (firstUser ? userMessageRawText(firstUser) : "Conversación").replace(/\[Adjuntos\][\s\S]*/, "").slice(0, 48) || "Conversación";
-  if (!currentId) currentId = crypto.randomUUID();
+  if (!currentId) { currentId = crypto.randomUUID(); window.VALGoalWindow?.refresh?.(); }
   // A new chat, or a temporary one being saved under its own identifier: either way it is not listed yet.
   if (!convs.some((x) => x.id === currentId)) convs.push({ id: currentId, title, ts: Date.now(), messages: [] });
   const c = convs.find((x) => x.id === currentId);

@@ -16,16 +16,15 @@ STATUSES = ('pending', 'in_progress', 'completed')
 PLAN_TOOL = {'type': 'function', 'function': {
     'name': PLAN_NAME,
     'description': (
-        "Set this conversation's task checklist. Send the complete ordered list every time, using "
-        "pending, in_progress or completed, with at most one in_progress. Mark an item completed as "
-        "soon as done. Skip for trivial replies."),
+        "This chat's visible task checklist/plan panel (not a memory note or reply table). "
+        "Send the complete ordered list every update (pending, in_progress or completed; at most one in_progress). Mark done promptly. Skip trivial replies."),
     'parameters': {'type': 'object', 'properties': {
         'todos': {'type': 'array', 'maxItems': MAX_TODOS,
-                  'description': "Complete ordered list of steps. Each item has content and status (pending, in_progress, completed), with at most one in_progress.",
+                  'description': "Steps with content and status. Complete list each time.",
                   'items': {
             'type': 'object', 'properties': {
-                'content': {'type': 'string', 'description': 'Short, concrete step.'},
-                'status': {'type': 'string', 'enum': list(STATUSES)},
+                'content': {'type': 'string', 'description': 'Short concrete step'},
+                'status': {'type': 'string', 'enum': list(STATUSES), 'description': 'pending, in_progress (at most one) or completed'},
             }, 'required': ['content', 'status']}},
     }, 'required': ['todos']},
 }}
@@ -33,11 +32,12 @@ PLAN_TOOL = {'type': 'function', 'function': {
 GOAL_TOOL = {'type': 'function', 'function': {
     'name': GOAL_NAME,
     'description': (
-        "Maintain this conversation's long-running objective. set replaces it. get reads it. "
-        "complete marks it achieved only after verifying the result. clear removes it. "
-        "Use for substantial multi-step work, not as a per-step checklist."),
+        "This chat's goal tracker in its goal panel (not memory notes): set/get/pause/resume/complete/clear. "
+        "Status changes ONLY via pause/resume/complete actions, never via set or status words in goal text. Not for per-step checklists."),
     'parameters': {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['get', 'set', 'complete', 'clear'], 'default': 'get'},
+        'action': {'type': 'string', 'enum': ['get', 'set', 'complete', 'pause', 'resume', 'clear'],
+                   'default': 'get',
+                   'description': 'Goal operation.'},
         'goal': {'type': 'string', 'description': 'Concrete objective. Required for set'},
     }},
 }}
@@ -73,8 +73,24 @@ def plan(chat_id, args):
     for index, item in enumerate(raw, 1):
         if not isinstance(item, dict):
             raise ValueError('Todo %d must be an object.' % index)
-        content = _clean_text(item.get('content'), MAX_TODO_CONTENT, 'Todo %d content' % index)
-        status = item.get('status')
+        # Models often send "title" (or "text"/"step") instead of "content"; accepting them keeps one
+        # wrong key from throwing away the whole plan, which is what happened before.
+        raw_content = item.get('content')
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            for alias in ('title', 'text', 'step', 'task', 'label'):
+                if isinstance(item.get(alias), str) and item[alias].strip():
+                    raw_content = item[alias]
+                    break
+        content = _clean_text(raw_content, MAX_TODO_CONTENT,
+                              'Todo %d content (send "content", not "title")' % index)
+        status = item.get('status') or item.get('state') or 'pending'
+        status = str(status).strip().lower().replace('-', '_').replace(' ', '_')
+        if status in ('inprogress', 'active', 'doing', 'current'):
+            status = 'in_progress'
+        elif status in ('done', 'complete', 'finished'):
+            status = 'completed'
+        elif status in ('todo', 'open', 'not_started'):
+            status = 'pending'
         if status not in STATUSES:
             raise ValueError('Todo %d status must be pending, in_progress or completed.' % index)
         todos.append({'content': content, 'status': status})
@@ -101,8 +117,8 @@ def goal(chat_id, args):
     if not isinstance(args, dict):
         raise ValueError('arguments must be an object with "action".')
     action = args.get('action') or 'get'
-    if action not in ('get', 'set', 'complete', 'clear'):
-        raise ValueError('action must be get, set, complete or clear.')
+    if action not in ('get', 'set', 'complete', 'pause', 'resume', 'clear'):
+        raise ValueError('action must be get, set, complete, pause, resume or clear.')
     with _LOCK:
         current = _GOALS.get(key)
         if action == 'get':
@@ -117,11 +133,47 @@ def goal(chat_id, args):
             _GOALS.pop(key, None)
             return 'Goal cleared.'
         if not current:
-            raise ValueError('No goal is set for this conversation. Set one before completing it.')
+            raise ValueError('No goal is set for this conversation. Use action="set" to set one first.')
         if current['status'] == 'completed':
-            return 'Goal is already completed: %s' % current['text']
+            return 'Goal is already completed: %s (use action="set" to start a new goal)' % current['text']
+        if action == 'pause':
+            if current['status'] == 'paused':
+                return 'Goal is already paused: %s' % current['text']
+            current['status'] = 'paused'
+            return 'Goal paused: %s (use action="resume" to continue it)' % current['text']
+        if action == 'resume':
+            current['status'] = 'active'
+            return 'Goal resumed (active): %s' % current['text']
         current['status'] = 'completed'
         return 'Goal marked completed: %s' % current['text']
+
+
+def goal_snapshot(chat_id):
+    """Read-only view for the interface: the goal of one conversation, or None."""
+    key = _conversation(chat_id)
+    with _LOCK:
+        current = _GOALS.get(key)
+        return dict(current) if current else None
+
+
+def goal_edit(chat_id, action, text=None):
+    """Goal control from the interface: set, pause, resume, complete, clear."""
+    key = _conversation(chat_id)
+    with _LOCK:
+        current = _GOALS.get(key)
+        if action == 'set':
+            value = _clean_text(text, MAX_GOAL, 'goal')
+            _GOALS[key] = {'text': value, 'status': 'active'}
+            return dict(_GOALS[key])
+        if current is None:
+            raise ValueError('No goal is set for this conversation.')
+        if action == 'clear':
+            _GOALS.pop(key, None)
+            return None
+        if action in ('pause', 'resume', 'complete'):
+            current['status'] = {'pause': 'paused', 'resume': 'active', 'complete': 'completed'}[action]
+            return dict(current)
+        raise ValueError('action must be set, pause, resume, complete or clear.')
 
 
 def reset_state():

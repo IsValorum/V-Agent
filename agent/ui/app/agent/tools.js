@@ -405,6 +405,9 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
       for(const node of locked)if(node)node.toggleAttribute('inert',agentControlLocked);
     }
     function setAgentControl(locked){
+      // Marked before the early return: consecutive actions with the same lock state still refresh
+      // the badge, so it never fades while the agent keeps working.
+      if(locked)markAgentUse(true);
       if(agentControlLocked===locked)return;
       agentControlLocked=locked;
       applyAgentControlUi();
@@ -419,7 +422,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
         setState('Agente');
       }else{
         if(document.activeElement===agentStop||document.activeElement===agentClose)document.activeElement.blur();
-        markAgentUse(false);
+        if(!bridgeActive)markAgentUse(false);
         if(open&&tab&&tab.view&&!listMode){
           start.hidden=true;listView.hidden=true;
           tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
@@ -1034,7 +1037,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
               throw new Error('Unsupported tab action. Use list, new, switch, or close.');
             }
           }else if(action==='close'){
-            closeDock();setAgentControl(false);result={open:false,url:'',released:true};
+            closeDock();setAgentControl(false);markAgentUse(false);result={open:false,url:'',released:true};
           }else{
             const tab=resolveTargetTab(args);
             if(!tab||!tab.view)throw new Error('No page is open in that browser tab. Use action="open" or action="search" first.');

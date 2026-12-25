@@ -15,10 +15,10 @@ MAX_ROUNDS = 16
 TOOL = {'type': 'function', 'function': {
     'name': NAME,
     'description': (
-        'Delegate one self-contained task to a child agent sharing the same model, workspace and permissions. '
+        'Call this tool to spawn a real child AI agent (NOT a Python script and NOT a shell command) for one self-contained task. The child shares this model, workspace and permissions. '
         'Provide a concrete objective and expected result, including paths or facts it cannot discover. '
         'It returns a report to verify and relay and cannot delegate further. '
-        'Prefer direct tools for quick lookups or edits.'),
+        'Well suited for multi-file investigations or multi-step jobs the user wants handled in a separate agent context.'),
     'parameters': {'type': 'object', 'properties': {
         'task': {'type': 'string',
                  'description': 'Concrete task and expected output'},

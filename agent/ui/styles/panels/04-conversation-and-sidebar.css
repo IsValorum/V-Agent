@@ -22,7 +22,7 @@
 
 #modelLoadSettings h4{font-size:11px;margin:8px 0;}.load-mode{display:flex;gap:4px;margin-bottom:10px;}.load-mode button{flex:1;padding:5px;font-size:11px;}.load-mode button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 15%,var(--panel));border-color:var(--accent);}
 #modelLoadSettings input{width:76px;text-align:end;font-size:11px;}#modelLoadSettings input[aria-invalid=true]{border-color:#e19b8d;}.load-help{display:inline-grid;place-items:center;border:1px solid var(--border);border-radius:50%!important;width:13px;height:13px;font-size:9px;color:var(--muted);}
-#modelMemoryEstimate{margin:0 0 10px;}#modelMemoryEstimate>summary{display:flex;align-items:center;gap:6px;font-size:11px;}.memory-estimate-body{padding:8px 0;font-size:11px;}.memory-total{display:grid;grid-template-columns:1fr auto;gap:7px;margin-bottom:10px;}.memory-total strong{font-weight:600;padding:3px 8px;border-radius:var(--control-radius);background:color-mix(in srgb,var(--text) 6%,transparent);}.memory-detail{display:flex;justify-content:space-between;gap:8px;margin:4px 0;color:var(--muted);}#memoryWarning{font-size:10px;line-height:1.5;color:#e7b86b;margin:6px 0;}#memoryGpu[data-exceeds=true]{color:#ec9185;}.memory-estimate-body details{margin-top:8px;}.memory-estimate-body summary{font-size:10px;}
+#modelMemoryEstimate{margin:0 0 10px;}#modelMemoryEstimate>summary{display:flex;align-items:center;gap:6px;font-size:11px;}.memory-estimate-body{padding:8px 0;font-size:11px;}.memory-total{display:grid;grid-template-columns:1fr auto;gap:7px;margin-bottom:10px;}.memory-total strong{font-weight:600;padding:3px 8px;border-radius:var(--control-radius);background:color-mix(in srgb,var(--text) 6%,transparent);}.memory-detail{display:flex;justify-content:space-between;gap:8px;margin:4px 0;color:var(--muted);}memory-estimate-body details{margin-top:8px;}.memory-estimate-body summary{font-size:10px;}
 
 /* Straight sidebar column: the conversation rail is a full-height surface. */
 #sidebar{border-radius:0!important;border-top-left-radius:0!important;border-bottom-left-radius:0!important;}
@@ -156,8 +156,10 @@
 #chat summary.tool-overview[data-running=true]::before{width:9px;height:9px;flex-basis:9px;border:1.5px solid var(--accent);border-top-color:transparent;background:transparent;animation:tool-run 1s linear infinite;}
 #chat .tool-overview-label{white-space:nowrap;font-weight:500;}
 #chat .tool-overview-detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10.5px/1.4 Consolas,monospace;opacity:.8;}
-#chat .tool-overview-detail[data-error=true]{color:#d78f86;opacity:1;}
+#chat .tool-overview-detail .tool-overview-error{color:#d78f86!important;opacity:1;font-weight:600;}
 #chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview{padding:4px 10px 4px 8px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--accent) 20%,var(--border));background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--text);}
+#chat .msg.assistant>.bubble+.tool-trace-browser{margin-top:8px;}
+#chat .msg.assistant>.tool-trace-browser+.response-metrics{margin-top:10px;}
 #chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview:hover{background:color-mix(in srgb,var(--accent) 11%,var(--panel));border-color:color-mix(in srgb,var(--accent) 36%,var(--border));}
 #chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview .tool-overview-label{font-weight:600;color:var(--text);}
 #chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview .tool-overview-detail{font-family:var(--ui-font);font-size:11px;color:var(--muted);opacity:.95;}
@@ -211,6 +213,8 @@ body:has(#chatwrap[data-has-wallpaper=true]) #windowControls .window-control:not
 #chat .tool-hint{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10.5px/1.4 Consolas,monospace;color:var(--muted);}
 #chat .tool-status{margin-inline-start:auto;color:var(--muted);font-size:10px;white-space:nowrap;}
 #chat .tool[data-status=running] .tool-status,#chat .tool[data-status=drafting] .tool-status{color:var(--accent);}
+/* Only a genuinely failed or blocked call gets danger-coloured status text (same tone as the summary). */
+#chat .tool[data-status=error] .tool-status,#chat .tool[data-status=blocked] .tool-status{color:#d78f86;}
 #chat .tool-body{border-top:0;padding:2px 0 4px 12px;min-width:0;}
 #chat .tool-meta{font:9px/1.5 Consolas,monospace;color:var(--muted);margin:0 0 5px;}
 #chat .tool-block-head{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:7px 0 4px;font-size:10px;color:var(--muted);}

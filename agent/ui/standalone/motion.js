@@ -229,10 +229,10 @@
   },false);
 })();
 
-/* Adaptive display refresh-rate detector (60/75/90/120/144/165/240/360 Hz) + universal
-   frame-rate-independent smooth scroll engine for every scrollable area (chat, Think blocks,
-   code blocks, sidebar, menus, popovers, dialogs, and floating windows). Precision touchpads
-   keep their native 1:1 OS inertia untouched; notched mouse wheels glide at full monitor Hz. */
+/* Adaptive display refresh-rate detector (60/75/90/120/144/165/240/360 Hz) + programmatic
+   smooth scroll helper (VALSmoothScroll.scrollTo) used for auto-follow glides. Wheel input is
+   never intercepted: WebView2/Chromium animates mouse-wheel notches and touchpads natively at the
+   monitor refresh rate, so both feel equally smooth and keep native inertia. */
 (()=>{
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
   const hasRaf=typeof requestAnimationFrame==='function';
@@ -284,61 +284,8 @@
   // 2. Universal frame-rate-independent smooth scroll engine.
   const active=new Map(); // Element -> {axis, targetY, targetX, posY, posX, writtenY, writtenX, lastTs}
   const LAMBDA=18; // Exponential decay rate (1/s): crisp ~150 ms settle identical at 60/120/144/240 Hz
-  let rafId=0,lastWheelAt=0,lastScrollActivityAt=0;
+  let rafId=0,lastScrollActivityAt=0;
 
-  function isScrollableAxis(el,axis){
-    if(!el||el.nodeType!==1)return false;
-    const cs=typeof getComputedStyle==='function'?getComputedStyle(el):null;
-    if(!cs)return false;
-    const ov=axis==='y'?cs.overflowY:cs.overflowX;
-    if(ov!=='auto'&&ov!=='scroll'&&ov!=='overlay')return false;
-    return axis==='y'?(el.scrollHeight>el.clientHeight+1):(el.scrollWidth>el.clientWidth+1);
-  }
-  function canScrollInDirection(el,axis,delta){
-    if(axis==='y'){
-      const max=el.scrollHeight-el.clientHeight;
-      if(max<=1)return false;
-      const cur=active.has(el)?active.get(el).targetY:el.scrollTop;
-      return delta>0?(cur<max-0.5):(cur>0.5);
-    }
-    const max=el.scrollWidth-el.clientWidth;
-    if(max<=1)return false;
-    const cur=active.has(el)?active.get(el).targetX:el.scrollLeft;
-    return delta>0?(cur<max-0.5):(cur>0.5);
-  }
-  function blocksChaining(el,axis){
-    if(el.classList?.contains?.('think-body'))return true;
-    const cs=typeof getComputedStyle==='function'?getComputedStyle(el):null;
-    if(!cs)return false;
-    const ob=axis==='y'?cs.overscrollBehaviorY:cs.overscrollBehaviorX;
-    return ob==='contain'||ob==='none';
-  }
-  function findScrollTarget(start,axis,delta){
-    for(let el=start&&start.nodeType===1?start:start?.parentElement;el&&el!==document.documentElement&&el!==document.body;el=el.parentElement){
-      if(!isScrollableAxis(el,axis))continue;
-      if(canScrollInDirection(el,axis,delta))return {el,atEdge:false};
-      if(blocksChaining(el,axis))return {el,atEdge:true};
-    }
-    return null;
-  }
-  function pixelDelta(event,el,axis){
-    const raw=axis==='y'?event.deltaY:(event.deltaX||event.deltaY);
-    if(event.deltaMode===1)return raw*36;
-    if(event.deltaMode===2)return raw*Math.max(240,(axis==='y'?el.clientHeight:el.clientWidth)*0.85);
-    return raw;
-  }
-  function isPrecisionTouchpad(event,now){
-    if(event.deltaMode!==0)return false;
-    const absY=Math.abs(event.deltaY||0),absX=Math.abs(event.deltaX||0);
-    const mag=Math.max(absY,absX);
-    if(mag===0)return true;
-    const gap=now-lastWheelAt;
-    const fractional=!Number.isInteger(event.deltaY)||!Number.isInteger(event.deltaX);
-    // Touchpads emit tiny/continuous pixel deltas rapidly or with sub-pixel values;
-    // discrete mouse wheels emit >=18 px steps (typically 100 or 120 px on Windows).
-    if(mag<18||(mag<45&&(fractional||gap<28)))return true;
-    return false;
-  }
   function cancel(el){
     if(!el){active.clear();return;}
     active.delete(el);
@@ -389,44 +336,6 @@
     lastScrollActivityAt=t;
     ensureTick();
   }
-  document.addEventListener('wheel',event=>{
-    if(reduce.matches||event.defaultPrevented||event.ctrlKey||event.metaKey)return;
-    const t=nowMs();
-    const touchpad=isPrecisionTouchpad(event,t);
-    lastWheelAt=t;
-    if(touchpad)return;
-    // Leave open native <select> popups to the browser's top-layer wheel handler.
-    if(event.target?.tagName==='SELECT'||event.target?.tagName==='OPTION')return;
-    const horizontal=event.shiftKey||(Math.abs(event.deltaX)>Math.abs(event.deltaY)&&Math.abs(event.deltaX)>0);
-    const axis=horizontal?'x':'y';
-    const rawDelta=axis==='y'?event.deltaY:(event.deltaX||event.deltaY);
-    if(!rawDelta)return;
-    const hit=findScrollTarget(event.target,axis,rawDelta);
-    if(!hit)return;
-    if(hit.atEdge){
-      // Contained scroller at boundary: stop outer page jump cleanly without breaking passive listeners.
-      event.preventDefault();
-      return;
-    }
-    const el=hit.el;
-    const px=pixelDelta(event,el,axis);
-    if(!px)return;
-    event.preventDefault();
-    let st=active.get(el);
-    if(!st){
-      st={targetY:el.scrollTop,targetX:el.scrollLeft,posY:el.scrollTop,posX:el.scrollLeft,writtenY:el.scrollTop,writtenX:el.scrollLeft,lastTs:0};
-      active.set(el,st);
-    }
-    if(axis==='y'){
-      const maxY=Math.max(0,el.scrollHeight-el.clientHeight);
-      st.targetY=Math.max(0,Math.min(maxY,st.targetY+px));
-    }else{
-      const maxX=Math.max(0,el.scrollWidth-el.clientWidth);
-      st.targetX=Math.max(0,Math.min(maxX,st.targetX+px));
-    }
-    lastScrollActivityAt=t;
-    ensureTick();
-  },{passive:false,capture:true});
   document.addEventListener('pointerdown',event=>{
     if(!active.size)return;
     for(const el of [...active.keys()])if(el===event.target||el.contains?.(event.target))active.delete(el);

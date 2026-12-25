@@ -12,15 +12,15 @@ def wait(service):
 
 class ProfileUpdateTests(unittest.TestCase):
     def test_profiles_never_remove_manually_selected_tools_or_parameters(self):
-        tools=[{'function':{'name':name,'parameters':{'properties':{'path':{'type':'string'}}},'description':'Original'}} for name in ['pc__web_render','pc__fs_edit','hf__hf_transfer','search__web_visit']]
+        tools=[{'function':{'name':name,'parameters':{'properties':{'path':{'type':'string'}}},'description':'Original'}} for name in ['pc__web_render','pc__fs_edit','pc__fs_read','search__web_visit']]
         for profile in PROFILES:
             result=tools_for_profile(tools,profile)
             self.assertEqual([t['function']['name'] for t in result],[t['function']['name'] for t in tools])
             self.assertEqual([t['function']['parameters'] for t in result],[t['function']['parameters'] for t in tools])
             self.assertEqual(PROFILES[profile]['rounds'],50)
     def test_light_mode_keeps_only_basic_tools_and_never_external_mcp(self):
-        enabled={'web_search','fs_read','browser','shell_run','console','hf_account','sys_info'}
-        self.assertEqual(filter_enabled(enabled,'light',True),{'web_search','fs_read','sys_info','console','shell_run'})
+        enabled={'web_search','fs_read','browser','shell_run','console'}
+        self.assertEqual(filter_enabled(enabled,'light',True),{'web_search','fs_read','console','shell_run'})
         self.assertFalse(external_allowed('light',True))
         self.assertNotIn('http_request',filter_enabled({'http_request','download','open','navigate'},'light',True))
         self.assertIn('http_request',filter_enabled({'http_request','download'},'balanced',True))
@@ -30,9 +30,9 @@ class ProfileUpdateTests(unittest.TestCase):
         self.assertTrue(external_allowed('balanced',True))
         self.assertFalse(external_allowed('balanced',False))
     def test_advanced_mode_preserves_optional_selection_and_gates_admin(self):
-        selected={'browser','hf_transfer','shell_run','console'}
+        selected={'browser','http_request','shell_run','console'}
         sandbox=filter_enabled(selected,'advanced',False)
-        self.assertIn('browser',sandbox);self.assertIn('hf_transfer',sandbox);self.assertIn('shell_run',sandbox);self.assertNotIn('console',sandbox)
+        self.assertIn('browser',sandbox);self.assertIn('http_request',sandbox);self.assertIn('shell_run',sandbox);self.assertNotIn('console',sandbox)
         full=filter_enabled(selected,'advanced',True)
         self.assertIn('shell_run',full);self.assertIn('console',full);self.assertIn('browser',full)
         self.assertNotIn('start',full);self.assertNotIn('screen_capture',full);self.assertIn('job_wait',full)
@@ -66,6 +66,26 @@ class ProfileUpdateTests(unittest.TestCase):
             Path(tmp,'test.py').write_text('def add(a,b):\n    return a+b\n')
             result=json.loads(pc_mcp.call('code_check',{'path':'test.py','check':'syntax','run':True},policy=AccessPolicy(tmp)))
             self.assertTrue(result['ok']);self.assertFalse(result['info']['runtime_checked'])
+
+    def test_code_check_run_uses_a_real_python_when_the_core_is_frozen(self):
+        import pc_mcp
+        from access_policy import AccessPolicy
+        from maya_engine import find_python
+        with tempfile.TemporaryDirectory() as tmp:
+            real_python = find_python(Path(tmp))
+            if not real_python:
+                self.skipTest('No Python interpreter available for the packaged-code_check regression')
+            Path(tmp, 'hello.py').write_text('print(1 + 1)\n', encoding='utf-8')
+            # In the installed core sys.executable is v-agent-core.exe. The old branch launched
+            # that server executable as if it were Python, so every run hit the timeout.
+            with patch.object(pc_mcp.sys, 'frozen', True, create=True), \
+                 patch.object(pc_mcp.sys, 'executable', str(Path(tmp) / 'v-agent-core.exe')):
+                result = json.loads(pc_mcp.call('code_check', {'path': 'hello.py', 'run': True, 'timeout': 10},
+                                                full_access=True, policy=AccessPolicy(tmp)))
+            self.assertTrue(result['ok'], result)
+            self.assertFalse(result['run']['timed_out'], result)
+            self.assertEqual(result['run']['exit_code'], 0, result)
+            self.assertIn('2', result['run']['stdout'])
 
     def test_strata_update_verifies_text_output(self):
         binary=io.BytesIO()

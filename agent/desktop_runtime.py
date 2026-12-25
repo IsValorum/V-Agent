@@ -237,6 +237,36 @@ def sync_strata_load_args(args, saved):
     return cleaned
 
 
+def strata_draft_arguments(args):
+    """The draft block Strata is actually launching with, read from its own arguments.
+
+    For Strata the draft is not a per-model preference: `draft_settings.save` writes --draft-model
+    and --window straight into the config's args, so `MODEL_PREFERENCES.load()` never has it.  Reading
+    the preference there said "no draft" for a model that had one, which is exactly how a working
+    --draft-model got stripped from the config."""
+    values = [str(item) for item in (args or ())]
+    model = ''
+    for flag in ('--draft-model', '--dmtp', '--mtp-model'):
+        if flag in values[:-1]:
+            model = values[values.index(flag) + 1]
+            break
+    window = 0
+    if '--window' in values[:-1]:
+        try:
+            window = int(values[values.index('--window') + 1])
+        except ValueError:
+            window = 0
+    mtp_window = None
+    if '--mtp-window' in values[:-1]:
+        try:
+            mtp_window = int(values[values.index('--mtp-window') + 1])
+        except ValueError:
+            mtp_window = None
+    # --window N counts the known token and the guesses together, so the guesses are N-1.
+    return {'model': model, 'window': window, 'guesses': max(0, window - 1),
+            'mtp_window': mtp_window, 'off': '--no-draft' in values}
+
+
 def strata_parking_configured(args):
     """Whether Strata's parked-conversation cache is on for these launch arguments.
 
@@ -625,6 +655,11 @@ def install(a):
                     if i+1<len(args) and str(args[i+1])==fallback_budget:
                         args=args[:i]+args[i+2:]
                         cfg['args']=args;dirty=True
+        # The draft the panel picked already lives in these args: draft_settings.save writes --draft-model
+        # and --window there, because Strata never gets a per-model draft preference.  So the args are the
+        # source of truth for the draft and are left exactly as they are: `MODEL_PREFERENCES.load()` is only
+        # the engine's *load* subsection, and reading the draft from it said "no draft" for a model that had
+        # one, which is how a working --draft-model came to be stripped out of this very config.
         if dirty:atomic_json(file,cfg)
 
     def load(name,context=None):
@@ -753,7 +788,7 @@ def install(a):
         except Exception:
             return False
     a.LOCAL_SUBAGENT_CACHE_OK=_local_subagent_cache_ok
-    a.REMOTE_ENGINE=lambda:manager.kind=='api';a.installed_models=annotated_models;a.selected_model=selected;a.engine_health=health;a.load_agent_model=load;a.require_loaded_model=require;a.change_context=context;a.engine_chat_stream=stream;a.stats=stats
+    a.REMOTE_ENGINE=lambda:manager.kind=='api';a.ENGINE_KIND=lambda:manager.kind;a.installed_models=annotated_models;a.selected_model=selected;a.engine_health=health;a.load_agent_model=load;a.require_loaded_model=require;a.change_context=context;a.engine_chat_stream=stream;a.stats=stats
     a.current_model=lambda:original['current_model']() if manager.kind=='strata' else (manager.loaded,selected(manager.loaded).get('config') if manager.loaded else None)
     def _unload():
         try:return original['unload_agent_model']() if manager.kind=='strata' else manager.release_remote() if manager.kind=='api' else manager.stop()
@@ -941,6 +976,15 @@ def install(a):
     old_handler=a.Handler
     class Handler(old_handler):
         def do_GET(self):
+            if self.path.split('?',1)[0]=='/api/harness/goal':
+                # The goal window reads the conversation's objective here.
+                from urllib.parse import parse_qs,urlsplit
+                try:
+                    import planning_tools
+                    chat=(parse_qs(urlsplit(self.path).query).get('conversation_id') or [''])[0]
+                    self._json(200,{'goal':planning_tools.goal_snapshot(chat) if chat else None})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path.split('?',1)[0]=='/api/harness/console':
                 from urllib.parse import parse_qs,urlsplit
                 qs=parse_qs(urlsplit(self.path).query)
@@ -1382,7 +1426,12 @@ def install(a):
                 try:
                     body=self._read_json_dict(4096)
                     store=OPTIONS if self.path.endswith('/mcp-options') else preferences
-                    self._json(200,store.save(body))
+                    saved=store.save(body)
+                    if store is OPTIONS:
+                        # The tool catalogue/instructions in the system prompt depend on the
+                        # on-demand switch. Drop frozen snapshots now, not one turn later.
+                        a.invalidate_prompt_cache()
+                    self._json(200,saved)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/instructions':
@@ -1603,6 +1652,15 @@ def install(a):
                 try:
                     from ask_user import QUESTIONS
                     body=self._read_json_dict(16384,'Invalid request.');QUESTIONS.resolve(body.get('id'),body.get('answer'),bool(body.get('skip',False)));self._json(200,{'ok':True})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
+            # Reading the goal is a GET, so it lives in do_GET; writing it stays here.
+            # self.path carries the query string, so the route is matched on the path alone.
+            if self.path.split('?',1)[0]=='/api/harness/goal':
+                try:
+                    import planning_tools
+                    body=self._read_json_dict(4096,'Invalid request.')
+                    self._json(200,{'goal':planning_tools.goal_edit(body.get('conversation_id'),body.get('action'),body.get('text'))})
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/approval':

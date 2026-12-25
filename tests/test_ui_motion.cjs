@@ -171,16 +171,16 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
   for (let i = 1; i <= 25; i++) disp.sample(3000 + i * 16.667, 3000 + (i - 1) * 16.667);
   assert.ok(Math.abs(disp.hz() - 60) <= 2, 'adapts dynamically to 60 Hz monitor, got ' + disp.hz());
 
-  // 2. Precision touchpad small delta passes through untouched (native OS feel).
-  let prevented = false;
-  listeners.wheel.forEach(fn => fn({ target: scroller, deltaMode: 0, deltaY: 6, deltaX: 0, ctrlKey: false, metaKey: false, shiftKey: false, defaultPrevented: false, preventDefault() { prevented = true; } }));
-  assert.equal(prevented, false, 'precision touchpad small deltas are not intercepted');
+  // 2. Wheel input is never hijacked: the engine registers no wheel listener, so mouse-wheel notches
+  //    and touchpad gestures both use WebView2/Chromium native smooth scrolling.
+  assert.equal((listeners.wheel || []).length, 0, 'no wheel listener intercepts native scrolling');
+  const motionSrc = fs.readFileSync(path.join(__dirname, '../agent/ui/standalone/motion.js'), 'utf8');
+  assert.doesNotMatch(motionSrc, /addEventListener\('wheel'/, 'motion engine never captures wheel events');
+  assert.doesNotMatch(motionSrc, /isPrecisionTouchpad|findScrollTarget/, 'wheel-smoothing heuristics removed');
 
-  // 3. Mouse wheel notch (100 px) glides smoothly across multiple 120 Hz frames and lands cleanly at 100 px.
+  // 3. Programmatic scrollTo (auto-follow) still glides across multiple 120 Hz frames and lands cleanly.
   now += 80;
-  prevented = false;
-  listeners.wheel.forEach(fn => fn({ target: scroller, deltaMode: 0, deltaY: 100, deltaX: 0, ctrlKey: false, metaKey: false, shiftKey: false, defaultPrevented: false, preventDefault() { prevented = true; } }));
-  assert.equal(prevented, true, 'discrete mouse wheel notch is smoothly interpolated');
+  ctx2.window.VALSmoothScroll.scrollTo(scroller, 100);
   assert.equal(ctx2.window.VALSmoothScroll.isScrolling(scroller), true, 'reports active smooth glide');
   let frames = 0;
   while (rafQueue.length && frames < 120) {
@@ -189,13 +189,13 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
     fn(now);
     frames++;
   }
-  assert.ok(frames >= 8, '100 px mouse notch spreads across smooth multi-frame 120 Hz glide, frames=' + frames);
+  assert.ok(frames >= 8, 'programmatic scrollTo spreads across smooth multi-frame 120 Hz glide, frames=' + frames);
   assert.equal(Math.round(scroller.scrollTop), 100, 'smooth glide lands cleanly at exact target');
   assert.equal(ctx2.window.VALSmoothScroll.isScrolling(scroller), false, 'smooth glide settles cleanly');
 
   // 4. Pointerdown cancels active glide immediately so scrollbar drag never fights the engine.
   now += 80;
-  listeners.wheel.forEach(fn => fn({ target: scroller, deltaMode: 0, deltaY: 120, deltaX: 0, ctrlKey: false, metaKey: false, shiftKey: false, defaultPrevented: false, preventDefault() {} }));
+  ctx2.window.VALSmoothScroll.scrollTo(scroller, 600);
   assert.equal(ctx2.window.VALSmoothScroll.isScrolling(scroller), true);
   listeners.pointerdown.forEach(fn => fn({ target: scroller }));
   assert.equal(ctx2.window.VALSmoothScroll.isScrolling(scroller), false, 'pointerdown cancels active glide immediately');

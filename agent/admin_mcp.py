@@ -226,7 +226,10 @@ def _status_text(reply) -> str:
 @mcp.tool(annotations=WRITE)
 def start() -> str:
     """Start the elevated one-session helper. Windows shows UAC once."""
-    return _status_text(_start())
+    reply = dict(_start() or {})
+    reply['active'] = True
+    reply['standby'] = False
+    return _status_text(reply)
 
 
 @mcp.tool(annotations=READ)
@@ -242,7 +245,9 @@ def status() -> str:
                 "note": "The elevated Administrator helper is on standby (not started yet). Call admin__admin(action='run', command=...) when you need to execute an elevated command; Windows will prompt UAC once and run with full Administrator privileges."
             })
     try:
-        reply = _request({"action": "status"}, timeout=8, auto_start=False)
+        reply = dict(_request({"action": "status"}, timeout=8, auto_start=False) or {})
+        reply['active'] = True
+        reply['standby'] = False
         return _status_text(reply)
     except Exception as error:
         return _status_text({"ok": False, "active": False, "error": str(error)})

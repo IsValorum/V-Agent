@@ -122,7 +122,7 @@ def main():
                 log.write_text('', encoding='utf-8')
                 conv = 'qa-maya-' + uuid.uuid4().hex[:8]
                 events = core.chat(conv, f'CALL {call}', model, permission=permission, approve=approve, profile=profile,
-                                   functions={'files': True, 'shell': True, 'search': True, 'visit': True, 'sys': True,
+                                   functions={'files': True, 'shell': True, 'search': True, 'visit': True,
                                               'console': True, 'web': True, 'browser': False, 'autobrowser': False},
                                    rounds=4)
                 requests = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines() if line.strip()]

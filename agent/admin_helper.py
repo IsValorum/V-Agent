@@ -26,9 +26,24 @@ def is_admin() -> bool:
 def execute(command: str, shell: str, timeout: int, cwd: str | None):
     timeout = max(1, min(int(timeout), 3600))
     windows = os.environ.get("SystemRoot", r"C:\Windows")
+    env = {k: v for k, v in os.environ.items() if k != "STRATA_PC_ACCESS_KEY"}
+    # Native Windows tools first: Git's MSYS whoami/find/sort otherwise shadow System32 ones.
+    env["PATH"] = os.path.join(windows, "System32") + os.pathsep + str(env.get("PATH") or "")
+    batch = None
     if shell == "cmd":
         executable = os.path.join(windows, "System32", "cmd.exe")
-        argv = [executable, "/d", "/s", "/c", command]
+        if "\n" in command or "\r" in command:
+            import tempfile
+            with tempfile.NamedTemporaryFile("w", suffix=".cmd", prefix="va-admin-", dir=tempfile.gettempdir(),
+                                             delete=False, encoding="utf-8", newline="\r\n") as bf:
+                bf.write("@echo off\n" + command + "\n")
+                batch = bf.name
+            env["STRATA_ADMIN_COMMAND"] = batch
+        else:
+            env["STRATA_ADMIN_COMMAND"] = command
+        # String command line + delayed expansion passes quotes intact (list2cmdline turns " into \" for cmd).
+        argv = (f'"{executable}" /d /v:on /s /c "chcp 65001>nul & '
+                f'"{executable}" /d /v:off /s /c "!STRATA_ADMIN_COMMAND!""')
     else:
         executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         prelude = ("$ProgressPreference = 'SilentlyContinue'; "
@@ -51,7 +66,7 @@ def execute(command: str, shell: str, timeout: int, cwd: str | None):
     # process tree is stopped at the limit.
     with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
         process = subprocess.Popen(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         timed_out = False
         try:
             process.wait(timeout=timeout)
@@ -68,10 +83,20 @@ def execute(command: str, shell: str, timeout: int, cwd: str | None):
         err_file.seek(0)
         stdout, stderr = decode(out_file.read()), decode(err_file.read())
     if timed_out:
+        if batch:
+            try:
+                os.unlink(batch)
+            except OSError:
+                pass
         return {"ok": False, "exit_code": None, "timed_out": True, "stdout": stdout[-200_000:],
                 "stderr": (stderr[-50_000:] + "\n" if stderr else "")
                           + f"Timed out after {timeout} s; the command was stopped (the output above is what it printed until then).",
                 "elapsed_s": round(time.monotonic() - started, 2), "shell": shell}
+    if batch:
+        try:
+            os.unlink(batch)
+        except OSError:
+            pass
     return {
         "ok": process.returncode == 0,
         "exit_code": process.returncode,

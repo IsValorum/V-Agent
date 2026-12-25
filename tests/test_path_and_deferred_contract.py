@@ -13,7 +13,7 @@ import mcp_prompt  # noqa: E402
 import test_no_feature_leaks as leaks  # noqa: E402
 
 ALL = {key: True for key in (
-    'search', 'visit', 'files', 'shell', 'sys', 'console', 'browser', 'web', 'hf',
+    'search', 'visit', 'files', 'shell', 'console', 'browser', 'web',
     'computer', 'admin', 'memory', 'skills', 'history', 'date', 'ask_user', 'plan',
     'subagent', 'goal', 'schedule')}
 
@@ -26,12 +26,12 @@ class Options:
         return {'tools': {'defer': self.defer}}
 
 
-def tools_for(defer, mode='sandbox'):
+def tools_for(defer, mode='sandbox', functions=None, profile='advanced'):
     with patch.object(agent, 'HUB', leaks.Hub(leaks._raw_tools())), \
          patch('mcp_options.OPTIONS', Options(defer)), \
          patch.object(agent.ACCESS, 'snapshot', return_value={'mode': mode}), \
          patch('extensions.enabled_configs', return_value={}):
-        return agent.tools_for(dict(ALL), 'advanced', learning=False)
+        return agent.tools_for(dict(functions or ALL), profile, learning=False)
 
 
 class PathFieldTests(unittest.TestCase):
@@ -79,7 +79,7 @@ class PathFieldTests(unittest.TestCase):
             mcp_prompt.validate_tool_arguments(schema, {'content': 'x'}, strict=True)
         self.assertIn('path', str(caught.exception))
 
-    def test_a_path_that_only_had_the_generic_sentence_keeps_a_label(self):
+    def test_a_path_that_only_had_the_generic_sentence_keeps_its_scope(self):
         tool = {'type': 'function', 'function': {
             'name': 'pc__fs_write', 'description': 'Create a file.',
             'parameters': {'type': 'object', 'properties': {
@@ -87,7 +87,32 @@ class PathFieldTests(unittest.TestCase):
                          'Relative to the working folder (e.g. notes.txt), or an absolute PC path '
                          'when Full-PC access is enabled.'}}}}}
         lean = mcp_prompt.lean_tools([tool])[0]['function']['parameters']['properties']['path']
-        self.assertTrue(lean.get('description', '').strip())
+        self.assertIn('relative to the working folder', lean.get('description', '').lower())
+        self.assertIn('full-pc', lean.get('description', '').lower())
+
+    def test_path_guidance_survives_when_there_are_no_file_tools(self):
+        for defer in (False, True):
+            with self.subTest(defer=defer):
+                saved = dict(agent.DIFERIDAS)
+                try:
+                    tools = tools_for(defer, 'full_pc', dict(ALL, files=False))
+                    rule = agent.tool_rule(tools, True)
+                    self.assertIn('working folder', rule)
+                    self.assertIn('absolute', rule.lower())
+                finally:
+                    agent.DIFERIDAS.clear()
+                    agent.DIFERIDAS.update(saved)
+
+    def test_no_path_parameter_is_left_as_a_bare_label(self):
+        tools = tools_for(False, 'full_pc')
+        for tool in tools:
+            fn = tool['function']
+            props = (fn.get('parameters') or {}).get('properties') or {}
+            for key, field in props.items():
+                description = str(field.get('description') or '').strip()
+                if key.lower() in ('path', 'paths', 'save_path', 'source', 'destination'):
+                    self.assertNotIn(description.lower().rstrip('.'), ('path', 'required', 'optional'),
+                                     f'{fn["name"]}.{key} lost its explanation')
 
 
 class DeferredContractTests(unittest.TestCase):
@@ -154,6 +179,46 @@ class DeferredContractTests(unittest.TestCase):
         # fs_write started being called without path.
         self.assertIn('pc__fs_write creates', rule)
         self.assertIn('code_check or web_render', rule)
+
+    def test_a_direct_deferred_call_accepts_the_bridge_envelope_or_a_mirrored_name(self):
+        # Reproduces the real failure: the model emitted the inner tool directly with the
+        # tools__call argument shape, and the next time left the mirrored name among flat args.
+        args = {'path': 'notas.txt', 'content': 'hola'}
+        wrapped = agent._bridge_args_for_direct_deferred(
+            'pc__fs_write', {'name': 'pc__fs_write', 'arguments': args})
+        self.assertEqual(wrapped, {'name': 'pc__fs_write', 'arguments': args})
+        flat = agent._bridge_args_for_direct_deferred(
+            'pc__fs_write', {**args, 'name': 'pc__fs_write'})
+        self.assertEqual(flat, {'name': 'pc__fs_write', 'arguments': args})
+        # A real field called "name" (for example a scheduled task's name) is never removed.
+        agent.DIFERIDAS['agent__schedule'] = {
+            'name': 'agent__schedule',
+            'parameters': {'type': 'object', 'properties': {
+                'action': {'type': 'string'}, 'name': {'type': 'string'}}},
+        }
+        scheduled = {'action': 'create', 'name': 'agent__schedule', 'prompt': 'recordar'}
+        bridged = agent._bridge_args_for_direct_deferred('agent__schedule', scheduled)
+        self.assertEqual(bridged['arguments'], scheduled)
+
+    def test_browser_tab_action_without_action_and_json_extract_noise_are_recovered(self):
+        browser = {'tab_action': 'close', 'tab_index': 0}
+        mcp_prompt.modern_tool_arguments('pc__browser', browser)
+        self.assertEqual(browser, {'action': 'tabs', 'tab_action': 'close', 'tab_index': 0})
+        http = {'url': 'https://api.github.com/repos/torvalds/linux',
+                'format': 'json', 'extract': 'full_name'}
+        mcp_prompt.modern_tool_arguments('web__http_request', http)
+        self.assertNotIn('extract', http)
+        self.assertEqual(http['format'], 'json')
+        self.assertEqual(http['url'], 'https://api.github.com/repos/torvalds/linux')
+        # A genuine invalid extract on an HTML read still fails validation instead of being hidden.
+        html = {'url': 'https://example.com', 'format': 'markdown', 'extract': 'full_name'}
+        mcp_prompt.modern_tool_arguments('web__http_request', html)
+        self.assertEqual(html['extract'], 'full_name')
+        # The model-facing contract says the exact enum and warns before the mistake, too.
+        self.assertIn('readability, markdown or text only',
+                      mcp_prompt.PARAMETER_DESCRIPTIONS['web__http_request']['extract'])
+        self.assertIn('PowerShell 5.1', mcp_prompt.DESCRIPTIONS['pc__console'])
+        self.assertIn('rejects && and ||', mcp_prompt.DESCRIPTIONS['pc__console'])
 
 
 if __name__ == '__main__':

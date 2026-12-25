@@ -207,6 +207,14 @@ class AccessPolicy:
         if separator and first in WORKSPACE_SUBFOLDERS:
             value = WORKSPACE_SUBFOLDERS[first] + '/' + rest
         if full_access:
+            posix_norm = value.replace('\\', '/')
+            if posix_norm == '/tmp' or posix_norm.startswith('/tmp/'):
+                # Linux-style /tmp from model transcripts means system temp on Windows, not C:\\tmp on drive root.
+                import tempfile
+                suffix = posix_norm[5:] if posix_norm.startswith('/tmp/') else ''
+                value = str(Path(tempfile.gettempdir()) / suffix) if suffix else tempfile.gettempdir()
+            elif posix_norm.startswith('/workspace/'):
+                value = str(Path(self.root) / posix_norm[len('/workspace/'):])
             return Path(os.path.abspath(value if os.path.isabs(value) else self.root / value))
         if value[:1] in ('/', '\\') and value[:2] not in ('//', '\\\\') and value.strip('/\\'):
             # "/flowtrack.html" is a Linux habit, not a Windows location: inside the isolated folder it

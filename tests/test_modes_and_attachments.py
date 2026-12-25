@@ -13,9 +13,8 @@ import agent_profiles  # noqa: E402
 from test_doc_extractor import _build_pdf_bytes  # noqa: E402
 
 ALL_NAMES = {
-    'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'shell_run', 'sys_info', 'browser', 'console',
-    'http_request', 'download', 'job', 'job_wait', 'job_status', 'job_list', 'job_stop', 'hf_account', 'hf_cli',
-    'hf_transfer', 'open', 'navigate', 'snapshot', 'text', 'click', 'fill', 'press', 'evaluate', 'wait',
+    'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'shell_run', 'browser', 'console',
+    'http_request', 'download', 'job', 'job_wait', 'job_status', 'job_list', 'job_stop', 'open', 'navigate', 'snapshot', 'text', 'click', 'fill', 'press', 'evaluate', 'wait',
     'screenshot', 'cookies', 'network', 'browser_console', 'browser_download', 'tabs', 'close', 'admin', 'start',
     'status', 'run', 'stop', 'screen_capture', 'ocr_image', 'window', 'window_list', 'window_focus', 'mouse',
     'mouse_move', 'mouse_click', 'mouse_scroll', 'keyboard', 'keyboard_type', 'keyboard_key', 'save',
@@ -33,9 +32,9 @@ class ModeMatrixTests(unittest.TestCase):
 
     def test_light_has_essentials_commands_and_console_but_no_browsers_http_or_hf(self):
         full = agent_profiles.filter_enabled(ALL_NAMES, 'light', True)
-        for name in ('web_search', 'web_visit', 'fs_read', 'fs_write', 'shell_run', 'console', 'sys_info', 'save', 'skill'):
+        for name in ('web_search', 'web_visit', 'fs_read', 'fs_write', 'shell_run', 'console', 'save', 'skill'):
             self.assertIn(name, full)
-        for name in ('browser', 'http_request', 'download', 'hf_account', 'admin', 'screen_capture',
+        for name in ('browser', 'http_request', 'download', 'admin', 'screen_capture',
                      'job', 'job_wait', 'search_sessions', 'read_session'):
             self.assertNotIn(name, full)
         sandbox = agent_profiles.filter_enabled(ALL_NAMES, 'light', False)
@@ -47,7 +46,7 @@ class ModeMatrixTests(unittest.TestCase):
         standard = agent_profiles.filter_enabled(ALL_NAMES, 'balanced', True)
         complete = agent_profiles.filter_enabled(ALL_NAMES, 'advanced', True)
         self.assertTrue(light < standard < complete)
-        self.assertTrue({'browser', 'http_request', 'download', 'hf_account', 'job', 'save',
+        self.assertTrue({'browser', 'http_request', 'download', 'job', 'save',
                          'search_sessions', 'skill'} <= standard)
         for name in ('admin', 'start', 'run', 'screen_capture', 'ocr_image', 'mouse', 'keyboard'):
             self.assertNotIn(name, standard)

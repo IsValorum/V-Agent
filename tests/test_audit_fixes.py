@@ -120,14 +120,15 @@ class KvCacheRefused(unittest.TestCase):
 
 
 class SearchSchema(unittest.TestCase):
-    def test_the_model_sees_the_valid_timelimit_values(self):
+    def test_search_exposes_only_its_query_contract(self):
         from mcp_prompt import compact_tools, lean_tools
         raw = [{'type': 'function', 'function': {'name': 'search__web_search', 'description': 'Search.',
                 'parameters': {'type': 'object', 'properties': {name: {'anyOf': [{'type': 'string'}, {'type': 'null'}], 'default': None}
                                                                  for name in ('query', 'url', 'region', 'timelimit')}}}}]
-        props = lean_tools(compact_tools(raw))[0]['function']['parameters']['properties']
-        self.assertEqual(props['timelimit']['enum'], ['d', 'w', 'm', 'y'])
-        self.assertNotIn('url', props)
+        parameters = lean_tools(compact_tools(raw))[0]['function']['parameters']
+        # region/timelimit are user settings and the server rejects them as arguments.
+        self.assertEqual(set(parameters['properties']), {'query'})
+        self.assertEqual(parameters['required'], ['query'])
 
 
 class AuxModulesAudit(unittest.TestCase):

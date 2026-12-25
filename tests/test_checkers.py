@@ -105,6 +105,20 @@ class CanvasRenderTests(unittest.TestCase):
         self.assertIn('1 canvas 320x200', text)
         self.assertNotIn('inconclusive', text)
 
+    def test_a_canvas_created_after_the_load_wait_is_still_detected(self):
+        page = ('<!doctype html><html><body><h1>Loading</h1><script>'
+                'setTimeout(function(){var c=document.createElement("canvas");c.width=320;c.height=200;'
+                'document.body.appendChild(c);},1300);</script></body></html>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'late-canvas.html'
+            path.write_text(page, encoding='utf-8')
+            try:
+                report = render_check.resumen(str(path), espera_ms=900)
+            finally:
+                render_check.cierra_sesion()
+        self.assertEqual(report.get('canvas'), 1, report.get('resumen'))
+        self.assertNotIn('the page has no canvas', report.get('resumen') or '')
+
     def test_fragment_only_change_reloads_a_reused_browser(self):
         page = ('<!doctype html><title>none</title><script>'
                 'document.title=location.hash||"none"</script>')

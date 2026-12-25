@@ -609,6 +609,43 @@ def result_text(result: dict) -> str:
     return "\n".join(parts)
 
 
+def _json_ok_false(text: str) -> bool:
+    stripped = text.lstrip()
+    if not stripped.startswith("{"):
+        return False
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("ok") is False
+
+
+def structured_failure(name: str, text: str) -> bool:
+    """Built-in tools that report a failure inside a successful MCP envelope (no isError flag).
+
+    Their text stays intact (the model still sees stdout/stderr, status or the error body), but the
+    call is marked failed so every consumer treats it as an error instead of a success.
+    """
+    if not isinstance(text, str):
+        return False
+    tool = name.split("__", 1)[-1] if "__" in name else name
+    if name.startswith("pc__"):
+        if tool == "browser":
+            return text.startswith("Browser error:") or _json_ok_false(text)
+        if tool == "web_render":
+            return text.startswith("Check did not finish in time")
+        if tool == "fs_read":
+            return re.search(r"(?:^|\n)\[line \d+ is past the end of the file, which has \d+ lines\.", text) is not None
+        if tool == "draft_resume":
+            return _json_ok_false(text)
+        return False
+    if name.startswith("admin__") or name in ("web__http_request", "computer__window", "computer__window_focus"):
+        return _json_ok_false(text)
+    if name.startswith("autobrowser__"):
+        return _json_ok_false(text)
+    return False
+
+
 def _clean(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(name)) or "x"
 
@@ -685,6 +722,8 @@ class McpHub:
                 res = server.call(tool, arguments if isinstance(arguments, dict) else {},
                                   float(self.settings["timeout_s"]), cancel)
                 text, ok = result_text(res), not res.get("isError")
+                if ok and structured_failure(name, text):
+                    ok = False
                 if not ok:
                     text = "error: " + (text or "the tool reported an error")
             except McpCancelled:

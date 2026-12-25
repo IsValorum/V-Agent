@@ -47,7 +47,6 @@ CASES = {
             ('pc__fs_edit', {'path': 'nada.txt', 'old_text': 'a', 'new_text': 'b'}), ('pc__fs_list', {'path': '../..'}),
             ('pc__code_check', {'path': 'falta.py'}), ('pc__file_history', {'path': 'falta.txt', 'revision': 'x'})],
            ('pc__fs_write', {'path': 'ok.txt', 'content': 'hola'})),
-    'hf': ([('hf__hf_cli', {'args': '--no-existe'}), ('hf__hf_transfer', {})], ('hf__hf_account', {})),
     'search': ([('search__web_visit', {'url': 'notaurl'}), ('search__web_visit', {})], None),
     'web': ([('web__http_request', {'url': 'file:///C:/Windows/win.ini'}), ('web__http_request', {})], None),
     'admin': ([('admin__run', {'command': ''})], ('admin__status', {})),  # stop is idempotent: nothing to fail

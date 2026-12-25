@@ -150,48 +150,160 @@ function showToolApproval(event){
   dialog.focus({preventScroll:true});window.VALI18n?.observe(dialog);
 }
 
-
-// The agent asks something it cannot decide alone; the turn waits for this answer.
+// The agent asks something it cannot decide alone; the turn waits for this answer. One or several
+// questions share one clean dialog: numbered choices, optional detail, recommended tag, free text and
+// explicit navigation. Closing the dialog never abandons the pending turn silently.
 function showAgentQuestion(event){
+  const raw=(Array.isArray(event.questions)&&event.questions.length)
+    ?event.questions
+    :[{question:String(event.question||''),options:event.options||[],multi:event.multi===true}];
+  const questions=raw.map(item=>{
+    const q=item&&typeof item==='object'?item:{question:String(item||'')};
+    const options=(Array.isArray(q.options)?q.options:[]).map(option=>{
+      const source=option&&typeof option==='object'?option:{label:option,detail:'',recommended:false};
+      const label=String(source.label??source.text??option??'').replace(/\s*\((Recommended|Recomendado)\)\s*$/i,'').trim();
+      return {label,detail:String(source.detail||''),recommended:source.recommended===true};
+    }).filter(option=>option.label).slice(0,4);
+    return {question:String(q.question||''),options,multi:q.multi===true};
+  }).filter(q=>q.question);
+  if(!questions.length)questions.push({question:'',options:[],multi:false});
+  const selected=questions.map(()=>[]);
+  const freeText=questions.map(()=>'');
+  let index=0,sent=false,freeInput=null;
+
   const dialog=document.createElement('dialog');dialog.className='tool-approval agent-question';
+  const head=document.createElement('header');head.className='agent-question-head';
   const title=document.createElement('h3');title.textContent=uiText('El agente necesita tu respuesta');
-  const question=document.createElement('p');question.className='agent-question-text';question.textContent=String(event.question||'');
-  const options=document.createElement('div');options.className='agent-question-options';
-  // The free answer is a first-class choice, not a footnote: it sits right under the options,
-  // labelled, and the send button says what it does.
-  const fieldLabel=document.createElement('label');fieldLabel.className='agent-question-answer-label';
-  fieldLabel.textContent=uiText('O escribe tu propia respuesta');
-  const field=document.createElement('textarea');field.className='agent-question-answer';field.rows=3;field.maxLength=4000;
-  field.placeholder=uiText('Escribe aquí lo que quieras responder…');field.setAttribute('aria-label',uiText('Tu respuesta'));
-  fieldLabel.htmlFor=field.id='agentQuestionAnswer';
+  const nav=document.createElement('div');nav.className='agent-question-nav';
+  const back=document.createElement('button');back.type='button';back.className='icon-btn agent-question-back';
+  back.textContent='‹';back.title=uiText('Pregunta anterior');back.setAttribute('aria-label',uiText('Pregunta anterior'));
+  const counter=document.createElement('span');counter.className='agent-question-counter';counter.setAttribute('aria-live','polite');
+  const forward=document.createElement('button');forward.type='button';forward.className='icon-btn agent-question-next';
+  forward.textContent='›';forward.title=uiText('Pregunta siguiente');forward.setAttribute('aria-label',uiText('Pregunta siguiente'));
+  nav.append(back,counter,forward);head.append(title,nav);
+  const body=document.createElement('div');body.className='agent-question-body';
   const status=document.createElement('p');status.className='mini agent-question-status';status.setAttribute('role','status');
-  const actions=document.createElement('div');
-  let sent=false;
-  const reply=async(answer,skip=false)=>{
-    if(sent)return;if(!skip&&!String(answer||'').trim()){status.textContent=uiText('Escribe una respuesta o deja que decida el agente.');field.focus();return;}
-    sent=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;
-    try{await requestJSON('/api/harness/question',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,answer:skip?null:String(answer).trim(),skip})});dialog.close();dialog.remove();}
-    catch(error){if(activeGeneration?.controller.signal.aborted||error.status===400){try{dialog.close();}catch{}dialog.remove();return;}sent=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;status.textContent=error.message;}
+  const actions=document.createElement('div');actions.className='agent-question-actions';
+  const decide=document.createElement('button');decide.type='button';decide.className='soft-btn agent-question-decide';
+  decide.textContent=uiText('Que decida el agente');
+  decide.title=uiText('El agente seguirá con su mejor criterio y te dirá qué supuso.');
+  decide.onclick=()=>reply(true);
+  const send=document.createElement('button');send.type='button';send.className='soft-btn primary agent-question-send';
+  actions.append(decide,send);
+
+  const answerFor=(i)=>{
+    const ft=freeText[i].trim().replace(/\s+/g,' ');
+    if(questions[i].multi){
+      const parts=selected[i].slice();
+      if(ft&&!parts.includes(ft))parts.push(ft);
+      return parts.join(' · ');
+    }
+    return ft||selected[i][0]||'';
   };
-  for(const option of (Array.isArray(event.options)?event.options:[]).slice(0,4)){const button=document.createElement('button');button.type='button';button.className='soft-btn agent-question-option';button.textContent=String(option);button.onclick=()=>reply(String(option));options.append(button);}
-  const decide=document.createElement('button');decide.type='button';decide.className='soft-btn';decide.textContent=uiText('Que decida el agente');decide.title=uiText('El agente seguirá con su mejor criterio y te dirá qué supuso.');decide.onclick=()=>reply(null,true);
-  const send=document.createElement('button');send.type='button';send.className='soft-btn primary';send.textContent=uiText('Enviar respuesta');send.onclick=()=>reply(field.value);
-  const close=document.createElement('button');close.type='button';close.className='soft-btn';close.textContent=uiText('Cerrar');close.onclick=()=>{try{dialog.close();}catch{}dialog.remove();};
-  field.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();reply(field.value);}});
-  actions.append(decide,close);
-  dialog.append(title,question,...(options.childElementCount?[options]:[]),fieldLabel,field,status,actions);
-  // Without options there is nothing to choose between: the label would read as a second option.
-  if(!options.childElementCount){fieldLabel.remove();field.placeholder=uiText('Escribe tu respuesta…');}
-  // The free answer has its own primary action, next to the field it sends.
-  const answerRow=document.createElement('div');answerRow.className='agent-question-answer-row';
-  answerRow.append(send);field.after(answerRow);
-  // Esc means "let the agent decide", never a silent stop of the turn.
-  dialog.addEventListener('cancel',e=>{e.preventDefault();reply(null,true);});
-  activeGeneration?.controller.signal.addEventListener('abort',()=>dialog.remove(),{once:true});
+  const syncNav=()=>{
+    const many=questions.length>1;
+    nav.hidden=!many;counter.hidden=!many;
+    counter.textContent=(index+1)+' / '+questions.length;
+    back.disabled=index===0;forward.disabled=index>=questions.length-1;
+    send.textContent=many&&index<questions.length-1?uiText('Siguiente'):uiText('Enviar respuesta');
+  };
+  const render=()=>{
+    const q=questions[index];
+    body.textContent='';
+    const text=document.createElement('p');text.className='agent-question-text';text.textContent=q.question;
+    body.append(text);
+    let list=null;
+    if(q.options.length){
+      list=document.createElement('div');list.className='agent-question-options';
+      list.setAttribute('role',q.multi?'group':'radiogroup');
+      list.setAttribute('aria-label',q.question);
+      q.options.forEach((option,i)=>{
+        const button=document.createElement('button');button.type='button';
+        button.className='agent-question-option';button.dataset.choice=option.label;
+        button.setAttribute('role',q.multi?'checkbox':'radio');
+        const badge=document.createElement('span');badge.className='agent-question-number';badge.textContent=String(i+1);
+        const main=document.createElement('span');main.className='agent-question-option-main';
+        const row=document.createElement('span');row.className='agent-question-option-row';
+        const name=document.createElement('span');name.className='agent-question-option-label';name.textContent=option.label;
+        row.append(name);
+        if(option.recommended){const tag=document.createElement('span');tag.className='agent-question-recommended';tag.textContent=uiText('Recomendada');row.append(tag);}
+        main.append(row);
+        if(option.detail){const help=document.createElement('span');help.className='agent-question-option-detail';help.textContent=option.detail;main.append(help);}
+        button.append(badge,main);
+        button.onclick=()=>{
+          if(q.multi){
+            const at=selected[index].indexOf(option.label);
+            if(at>=0)selected[index].splice(at,1);else selected[index].push(option.label);
+          }else{
+            selected[index]=[option.label];
+            freeText[index]='';
+            if(freeInput)freeInput.value='';
+          }
+          syncOptions();
+          status.textContent='';
+        };
+        list.append(button);
+      });
+      body.append(list);
+    }
+    freeInput=document.createElement('textarea');freeInput.className='agent-question-answer';freeInput.rows=2;freeInput.maxLength=4000;
+    freeInput.value=freeText[index];
+    freeInput.placeholder=uiText('Escribe tu propia respuesta…');freeInput.setAttribute('aria-label',uiText('Tu respuesta'));
+    freeInput.addEventListener('input',()=>{freeText[index]=freeInput.value;status.textContent='';});
+    freeInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();reply(false);}});
+    body.append(freeInput);
+    function syncOptions(){
+      if(!list)return;
+      for(const button of list.querySelectorAll('.agent-question-option')){
+        const chosen=selected[index].includes(button.dataset.choice);
+        button.classList.toggle('is-chosen',chosen);
+        button.setAttribute('aria-checked',chosen?'true':'false');
+      }
+    }
+    syncOptions();syncNav();
+    const chosenButton=list?.querySelector('.agent-question-option[aria-checked=true]')||list?.querySelector('.agent-question-option');
+    (chosenButton||freeInput).focus();
+  };
+  const goTo=next=>{if(next>=0&&next<questions.length){index=next;render();}};
+  back.onclick=()=>goTo(index-1);
+  forward.onclick=()=>goTo(index+1);
+  send.onclick=()=>{if(questions.length>1&&index<questions.length-1)goTo(index+1);else reply(false);};
+
+  const reply=async(skip=false)=>{
+    if(sent)return;
+    if(!skip){
+      const missing=questions.findIndex((q,i)=>!answerFor(i).trim());
+      if(missing>=0){
+        const message=questions[missing].options.length
+          ?uiText('Elige una opción o escribe tu respuesta.')
+          :uiText('Escribe una respuesta o deja que decida el agente.');
+        index=missing;render();status.textContent=message;return;
+      }
+    }
+    const lines=questions.map((q,i)=>answerFor(i).trim());
+    const answer=questions.length>1?lines.map((line,i)=>(i+1)+'. '+line).join('\n'):(lines[0]||'');
+    sent=true;
+    for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+    if(freeInput)freeInput.disabled=true;
+    try{
+      await requestJSON('/api/harness/question',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:event.id,answer:skip?null:answer,skip})});
+      try{dialog.close();}catch{}dialog.remove();
+    }catch(error){
+      if(activeGeneration?.controller.signal.aborted||/no longer waiting/i.test(String(error?.message||''))){try{dialog.close();}catch{}dialog.remove();return;}
+      sent=false;
+      for(const button of dialog.querySelectorAll('button'))button.disabled=false;
+      if(freeInput)freeInput.disabled=false;
+      syncNav();status.textContent=error.message;
+    }
+  };
+
+  dialog.append(head,body,status,actions);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();reply(true);});
+  activeGeneration?.controller.signal.addEventListener('abort',()=>{try{dialog.close();}catch{}dialog.remove();},{once:true});
   document.body.append(dialog);dialog.showModal();window.VALI18n?.observe(dialog);
-  // With options, the first one is the quick answer; without them, the cursor goes straight to writing.
-  const firstChoice=options.querySelector('button');
-  (firstChoice||field).focus();
+  render();
+  return dialog;
 }
 
 window.dismissAgentDialogs=()=>{for(const dialog of document.querySelectorAll('dialog.tool-approval-card,dialog.agent-question')){try{if(dialog.open)dialog.close();}catch{}dialog.remove();}};
+window.showAgentQuestion=showAgentQuestion;

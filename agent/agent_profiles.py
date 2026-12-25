@@ -7,7 +7,7 @@ PROFILES={
 }
 LIGHT_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
- 'web_render','draft_resume','file_history','code_check','project_map','sys_info','console','shell_run',
+ 'web_render','draft_resume','file_history','code_check','project_map','console','shell_run',
  'save','skill','list','view','plan','ask_user',
 }
 # Text only: a conversation that may look things up on the web and read attached text (no folder, tools or extras).
@@ -16,7 +16,7 @@ ALL_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
  'web_render','draft_resume','file_history','code_check','project_map','browser','console','shell_run',
  'http_request','download','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key',
- 'sys_info','hf_account','hf_cli','hf_transfer','save','search_sessions','read_session','skill','list','view',
+ 'save','search_sessions','read_session','skill','list','view',
  'plan','goal','subagent','schedule','ask_user',
 }
 ADMIN_TOOLS={'admin','start','status','run','stop'}
@@ -25,7 +25,10 @@ COMPUTER_TOOLS={'screen_capture','ocr_image','window','window_list','window_focu
 # Standard is the middle tier: everything Light has plus the visible browser, HTTP/downloads, Hugging Face and jobs,
 # but not desktop control or the elevated administrator helper (Complete only).
 BALANCED_TOOLS=ALL_TOOLS-ADMIN_TOOLS-COMPUTER_TOOLS
-def normalize(value):return value if value in PROFILES else 'balanced'
+def normalize(value):
+    value=str(value or '').strip().lower()
+    if value=='complete':value='advanced'
+    return value if value in PROFILES else 'balanced'
 def feature_flags(functions,profile):
     """Effective switch state for the model prompt: a mode only carries the extras it offers."""
     functions=functions or {}

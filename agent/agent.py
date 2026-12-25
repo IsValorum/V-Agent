@@ -35,7 +35,7 @@ ROOT = CONFIG_ROOT
 sys.path.insert(0, str(SOURCE_ROOT))
 sys.path.insert(0, str(SOURCE_ROOT / "agent"))
 from model_import import inspect_local_model, register_local_model, pick_local_file
-from serve.mcp import hub_from_config  # noqa: E402
+from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
 from serve.frontend import declared_tool_name
 from serve import models as registry
 from ui_preferences import AppearanceStore
@@ -67,6 +67,66 @@ APPEARANCE = AppearanceStore(SETTINGS_ROOT / "ui-preferences.json")
 PREPARATION = ModelPreparation()
 ACTIVE_CONTEXT_RUN = {}
 ACTIVE_CONTEXT_LOCK = threading.Lock()
+# The active /api/chat turn, so the desktop Computer Use cancel button can stop only Computer Use
+# (the turn keeps running and the model receives a normal, non-error cancellation result).
+ACTIVE_CONTROL = {}
+ACTIVE_CONTROL_LOCK = threading.Lock()
+COMPUTER_CANCELLED_TEXT = (
+    "User cancelled Computer Use. This is NOT an error: the user stopped Computer Use on purpose. "
+    "Do not retry this call or call any computer tool again in this reply unless the user asks. "
+    "Continue without controlling the computer or report what remains for the user."
+)
+
+
+def cancel_active_computer_use():
+    """Ask the running turn to stop Computer Use without stopping the reply itself."""
+    with ACTIVE_CONTROL_LOCK:
+        control = ACTIVE_CONTROL.get('control')
+    if control is None:
+        return {'ok': True, 'active': False, 'cancelled': False}
+    control.cancel_computer()
+    return {'ok': True, 'active': True, 'cancelled': True}
+
+
+def _cancel_from_overlay():
+    cancel_active_computer_use()
+
+
+def _show_computer_overlay():
+    try:
+        import computer_overlay
+        computer_overlay.show(_cancel_from_overlay)
+    except Exception:
+        pass
+
+
+def _hide_computer_overlay():
+    try:
+        import computer_overlay
+        computer_overlay.hide()
+    except Exception:
+        pass
+
+
+def _computer_overlay_visible():
+    try:
+        import sys
+        module = sys.modules.get('computer_overlay')
+        return bool(module and module.visible())
+    except Exception:
+        return False
+
+
+def _hide_computer_overlay_for_capture():
+    """Hide the frame only on systems where capture exclusion is unavailable."""
+    try:
+        import computer_overlay
+        if computer_overlay.visible() and not computer_overlay.capture_protected():
+            computer_overlay.hide()
+            return True
+    except Exception:
+        pass
+    return False
 
 ENGINE_PORT = 19382
 STRATA = f"http://127.0.0.1:{ENGINE_PORT}"
@@ -205,8 +265,8 @@ def _parecido(a, b):
 
 
 READ_ONLY_TOOLS = {
-    'pc__fs_read', 'pc__doc_read', 'pc__fs_list', 'pc__fs_search', 'pc__sys_info', 'pc__project_map',
-    'pc__code_check', 'pc__web_render', 'pc__file_history', 'hf__hf_account',
+    'pc__fs_read', 'pc__doc_read', 'pc__fs_list', 'pc__fs_search', 'pc__project_map',
+    'pc__code_check', 'pc__web_render', 'pc__file_history',
     'search__web_search', 'search__web_visit', 'web__http_request',
     'autobrowser__snapshot', 'autobrowser__text', 'autobrowser__screenshot',
     'autobrowser__cookies', 'autobrowser__network', 'autobrowser__browser_console',
@@ -243,6 +303,27 @@ def tool_is_observational(name, args):
     if name == 'agent__schedule':
         return (args.get('action') or 'list') == 'list'
     return name in READ_ONLY_TOOLS and not (name == 'pc__file_history' and args.get('revision'))
+
+
+def _reread_allowed(name, args):
+    """Pure reads may run again on exact repeat instead of failing into the turn-abort breaker."""
+    args = args if isinstance(args, dict) else {}
+    if name in ('pc__fs_read', 'pc__fs_list', 'pc__fs_search', 'pc__doc_read', 'pc__project_map'):
+        return True
+    if name == 'pc__file_history' and not args.get('revision'):
+        return True
+    if name == 'memory__save' and args.get('action') == 'list':
+        return True
+    if name == 'skills__skill' and (args.get('action') or 'list') in ('list', 'view'):
+        return True
+    if name == 'agent__goal' and (args.get('action') or 'get') == 'get':
+        return True
+    if name == 'computer__release':
+        return True
+    if name == 'pc__browser':
+        act = args.get('action')
+        return act in ('snapshot', 'text', 'read_tabs') or (act == 'tabs' and (args.get('tab_action') or 'list') == 'list')
+    return False
 
 
 def nota_presupuesto(rnd, rounds):
@@ -428,22 +509,19 @@ def deferred_bridges():
     return [
         {'type': 'function', 'function': {
             'name': 'tools__search',
-            'description': ('Discover available tools. Pass a few words about what you want to do to get matching '
-                            'tools with their parameters, or leave query empty (or set group) to list the whole '
-                            'catalog compactly. The result lists every required parameter, including path for file '
-                            'tools. Then run the one you pick with tools__call, filling all of them.'),
+            'description': ('Discover on-demand tools: keywords or exact name in query gives full schemas, empty query gives compact catalog (* = required). Run found tools via tools__call.'),
             'parameters': {'type': 'object', 'properties': {
-                'query': {'type': 'string'},
-                'group': {'type': 'string', 'description': 'pc, search, web, hf, admin, computer, memory, skills or agent'},
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50}}, 'required': []}}},
+                'query': {'type': 'string', 'description': 'Tool action keywords (e.g. "web search", not topic) or exact full tool name; empty lists catalog.'},
+                'group': {'type': 'string', 'description': 'Optional family filter (pc, search, web, admin, computer, skills, agent or an external MCP server); memory tools are direct.'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'description': 'Max matches (default 8) or catalog entries per family (default 50).'}},
+                'required': []}}},
         {'type': 'function', 'function': {
             'name': 'tools__call',
-            'description': ('Run a tool found with tools__search. Set "name" to the exact tool name returned and '
-                            '"arguments" to the JSON object its parameters describe, with every required field '
-                            '(for example path). Access rules and approvals apply to the real tool.'),
+            'description': ('Run a deferred tool: exact name from on-demand list and arguments object with all Required parameters. Access/approvals apply.'),
             'parameters': {'type': 'object', 'properties': {
-                'name': {'type': 'string'},
-                'arguments': {'type': 'object'}}, 'required': ['name', 'arguments']}}},
+                'name': {'type': 'string', 'description': 'Required. Exact full tool name from on-demand list or tools__search.'},
+                'arguments': {'type': 'object', 'description': "Parameters object for that tool, containing every parameter marked Required."}},
+                'required': ['name', 'arguments']}}},
     ]
 
 
@@ -455,48 +533,143 @@ def _compact_parameters(schema):
     fields = []
     for name in props:
         fields.append(name + ('*' if name in required else ''))
-    return {'parameters': ', '.join(fields), 'required': sorted(required)}
+    return {'parameters': ', '.join(fields) if fields else '(no parameters)', 'required': sorted(required)}
 
 
-def deferred_search(query, limit=8, group=None):
-    """Rank the deferred tools by the words of the query (name matches weigh more than the description).
+# Tool discovery must work in the language the user writes in: the interface ships 13 languages, and
+# searching "leer un archivo" used to return shell_run (or nothing). Each row maps words in those
+# languages to the English terms the tool names and descriptions use.
+DEFERRED_SYNONYMS = {
+    'file': ('archivo', 'fichero', 'fichier', 'datei', 'arquivo', 'file', 'fil', 'bestand', 'ファイル', '文件', '파일', 'फ़ाइल', 'berkas', 'tệp', 'ไฟล์', 'dosya', 'ملف'),
+    'folder': ('carpeta', 'directorio', 'dossier', 'verzeichnis', 'pasta', 'cartella', 'ordner', 'フォルダ', '文件夹', '폴더', 'फ़ोल्डर', 'folder', 'map', 'pasta', 'โฟลเดอร์', 'klasör', 'مجلد'),
+    'read': ('leer', 'lee', 'ler', 'lire', 'lesen', 'leggi', 'ler', '読む', '读取', '읽기', 'पढ़ें', 'baca', 'đọc', 'อ่าน', 'oku', 'قراءة'),
+    'write': ('escribir', 'escribe', 'gravar', 'escrever', 'écrire', 'schreiben', 'scrivere', '書く', '写入', '쓰기', 'लिखें', 'tulis', 'ghi', 'เขียน', 'yaz', 'كتابة'),
+    'edit': ('editar', 'edita', 'modifier', 'bearbeiten', 'modifica', 'editar', '編集', '编辑', '편집', 'संपादित', 'ubah', 'sửa', 'แก้ไข', 'düzenle', 'تعديل'),
+    'delete': ('borrar', 'eliminar', 'suprimir', 'excluir', 'supprimer', 'löschen', 'cancella', '削除', '删除', '삭제', 'हटाएँ', 'hapus', 'xóa', 'ลบ', 'sil', 'حذف'),
+    'list': ('listar', 'lista', 'lister', 'auflisten', 'elencar', '一覧', '列表', '목록', 'सूची', 'daftar', 'danh sách', 'รายการ', 'listele', 'قائمة'),
+    'browser': ('navegador', 'navegador', 'navigateur', 'browser', 'navegador', 'ブラウザ', '浏览器', '브라우저', 'ब्राउज़र', 'peramban', 'trình duyệt', 'เบราว์เซอร์', 'tarayıcı', 'متصفح'),
+    'page': ('pagina', 'página', 'page', 'seite', 'página', 'ページ', '页面', '페이지', 'पेज', 'halaman', 'trang', 'หน้า', 'sayfa', 'صفحة'),
+    'screen': ('pantalla', 'écran', 'bildschirm', 'tela', 'schermo', '画面', '屏幕', '화면', 'स्क्रीन', 'layar', 'màn hình', 'หน้าจอ', 'ekran', 'شاشة', 'capture', 'screenshot', 'captura'),
+    'keyboard': ('teclado', 'clavier', 'tastatur', 'teclado', 'tastiera', 'キーボード', '键盘', '키보드', 'कीबोर्ड', 'papan tik', 'bàn phím', 'แป้นพิมพ์', 'klavye', 'لوحة مفاتيح'),
+    'mouse': ('raton', 'ratón', 'souris', 'maus', 'mouse', 'マウス', '鼠标', '마우스', 'माउस', 'tetikus', 'chuột', 'เมาส์', 'fare', 'فأرة'),
+    'command': ('comando', 'commande', 'befehl', 'comando', 'コマンド', '命令', '명령', 'कमांड', 'perintah', 'lệnh', 'คำสั่ง', 'komut', 'أمر', 'run', 'execute', 'ejecutar'),
+    'terminal': ('terminal', 'konsole', 'terminale', '端末', '终端', '터미널', 'टर्मिनल', 'terminale', 'uçbirim', 'طرفية'),
+    'search': ('buscar', 'busca', 'procurar', 'chercher', 'suchen', 'cercare', '検索', '搜索', '검색', 'खोजें', 'cari', 'tìm', 'ค้นหา', 'ara', 'بحث'),
+    'web': ('web', 'internet', 'navegar', 'ウェブ', '网络', 'वेब', 'jaringan', 'mạng', 'เว็บ', 'ağ', 'ويب'),
+    'goal': ('objetivo', 'meta', 'objectif', 'ziel', 'obiettivo', '目標', '目标', '목표', 'लक्ष्य', 'tujuan', 'mục tiêu', 'เป้าหมาย', 'hedef', 'هدف'),
+    'plan': ('plan', 'planejar', 'planificar', 'planen', 'piano', '計画', '计划', '계획', 'योजना', 'rencana', 'kế hoạch', 'แผน', 'planla', 'خطة'),
+    'schedule': ('programar', 'agendar', 'planifier', 'planen', 'agendar', 'スケジュール', '定时', '일정', 'अनुसूची', 'jadwal', 'lịch', 'กำหนดเวลา', 'zamanla', 'جدولة'),
+    'question': ('pregunta', 'preguntar', 'pergunta', 'perguntar', 'question', 'frage', 'domanda', '質問', '问题', '질문', 'प्रश्न', 'pertanyaan', 'câu hỏi', 'คำถาม', 'soru', 'سؤال'),
+    'download': ('descargar', 'descarga', 'baixar', 'télécharger', 'herunterladen', 'scarica', 'ダウンロード', '下载', '다운로드', 'डाउनलोड', 'unduh', 'tải', 'ดาวน์โหลด', 'indir', 'تنزيل'),
+    'upload': ('subir', 'enviar', 'carregar', 'envoyer', 'hochladen', 'carica', 'アップロード', '上传', '업로드', 'अपलोड', 'unggah', 'tải lên', 'อัปโหลด', 'yükle', 'تحميل'),
+    'image': ('imagen', 'photo', 'bild', 'immagine', '画像', '图片', '이미지', 'छवि', 'gambar', 'hình', 'รูป', 'görüntü', 'صورة'),
+}
 
-    With no query, or with ``group``, return the compact catalog instead: one line per tool with its
-    required parameters (``*``), so mapping every tool costs one call and not one per category.
+# Japanese and Chinese do not separate words with spaces, so a whole phrase has to be matched as it
+# is written; otherwise "ファイルを読む" tokenises into one term no tool description contains.
+DEFERRED_PHRASES = {
+    'ファイルを読む': 'read file', 'ファイル読み込み': 'read file', '読み込み': 'read file',
+    'ファイルに書く': 'write file', 'ファイル作成': 'write file', '書く': 'write',
+    'ファイルを削除': 'delete file', '削除': 'delete', 'フォルダ': 'folder', '一覧': 'list',
+    'ブラウザ': 'browser', '画面': 'screen', 'キーボード': 'keyboard', 'マウス': 'mouse',
+    'コマンド': 'command', '検索': 'search', 'ダウンロード': 'download', 'アップロード': 'upload',
+    'ファイルを読み込む': 'read file', '파일 읽기': 'read file', '파일 쓰기': 'write file',
+    '파일 삭제': 'delete file', '브라우저': 'browser', '화면': 'screen', '검색': 'search',
+}
+
+
+_DEFERRED_ENGLISH_RELATED = {
+    'folder': ('directory',), 'terminal': ('shell',), 'search': ('find',), 'command': ('shell', 'run'),
+}
+
+
+def _deferred_terms(query):
+    """Words of the query, with every synonym mapped to the English term tools are written in."""
+    raw = str(query or '').lower()
+    terms = [part for part in re.findall(r'\w+', raw, re.UNICODE) if len(part) >= 2]
+    for phrase, english in DEFERRED_PHRASES.items():
+        if phrase in raw:
+            terms.extend(english.split())
+    if 'python3' in terms:
+        terms.append('python')
+    expanded = list(terms)
+    for canonical, words in DEFERRED_SYNONYMS.items():
+        if canonical in terms or any(word in terms for word in words):
+            expanded.append(canonical)
+            expanded.extend(_DEFERRED_ENGLISH_RELATED.get(canonical, ()))
+    return list(dict.fromkeys(expanded))
+
+
+def _term_in_text(term, text):
+    """Word match for ASCII terms: 'file' must match fs_write or 'file', never 'profile'."""
+    if term.isascii() and term.isalnum():
+        return re.search(r'(?<![a-z0-9])' + re.escape(term) + r'(?![a-z0-9])', text) is not None
+    return term in text
+
+
+def deferred_search(query, limit=None, group=None):
+    """Rank deferred tools by query words (full schemas). With an empty query return compact field lists.
+
+    ``group`` filters by family in both modes: with empty query it lists that family's compact catalog;
+    with a query it searches only inside that family and returns full parameter schemas.
     """
-    try:
-        limit = min(max(int(limit), 1), 50)
-    except (TypeError, ValueError):
-        limit = 8
     group = str(group or '').strip().lower()
-    terms = [part for part in re.findall(r'\w+', str(query or '').lower(), re.UNICODE) if len(part) >= 2]
-    if not terms or group:
+    catalog_mode = not str(query or '').strip()
+    try:
+        limit = min(max(int(limit), 1), 50) if limit is not None else (50 if catalog_mode else 8)
+    except (TypeError, ValueError):
+        limit = 50 if catalog_mode else 8
+    terms = _deferred_terms(query)
+    if catalog_mode:
         groups = {}
         for name, function in sorted(DIFERIDAS.items()):
             family = name.split('__')[0]
             if group and family != group:
                 continue
-            entry = {'name': name, 'description': str(function.get('description') or '')[:120]}
+            raw_desc = str(function.get('description') or '')
+            short_desc = raw_desc[:150] if len(raw_desc) <= 150 else raw_desc[:150].rsplit(' ', 1)[0] + '...'
+            entry = {'name': name, 'description': short_desc}
             entry.update(_compact_parameters(function.get('parameters')))
             groups.setdefault(family, []).append(entry)
         listed = {family: rows[:limit] for family, rows in groups.items()}
-        result = {'catalog': listed, 'total': sum(len(rows) for rows in listed.values()),
-                  'legend': 'name: description | parameters = every field, * means required'}
+        total = sum(len(rows) for rows in groups.values())
+        shown = sum(len(rows) for rows in listed.values())
+        result = {'catalog': listed, 'total': total, 'shown': shown,
+                  'legend': 'Compact catalog: parameters lists field names (* = required). For full parameter types and options of one tool, call tools__search with query set to its exact name. If total > shown, pass limit=50 or group=<family>.'}
         if not listed:
-            result['hint'] = ('No tool in that group. Omit group to list every group.')
+            result['hint'] = ('No deferred tools in group %r. Omit group to list every deferred family; '
+                              'memory tools are always direct, never deferred.' % group)
         return result
     scored = []
     for name, function in DIFERIDAS.items():
+        if group and name.split('__')[0] != group:
+            continue
         description = str(function.get('description') or '')
-        score = sum((3 if term in name.lower() else 0) + (1 if term in description.lower() else 0) for term in terms)
-        if not terms or score:
+        lname, ldesc = name.lower(), description.lower()
+        name_tokens = set(re.findall(r'[a-z0-9]+', lname))
+        if 'fs' in name_tokens:
+            name_tokens.add('file')
+        score = 0
+        for term in terms:
+            in_name = (term in name_tokens) if (term.isascii() and term.isalnum()) else (term in lname)
+            score += (3 if in_name else 0) + (1 if _term_in_text(term, ldesc) else 0)
+        has_name_hit = any(((term in name_tokens) if (term.isascii() and term.isalnum()) else (term in lname)) for term in terms)
+        # A single loose description word (e.g. "python" matching code_check for a web topic) misleads small models.
+        if has_name_hit or score >= 3:
             scored.append((score, name, function, description))
     scored.sort(key=lambda item: (-item[0], item[1]))
-    result = {'tools': [{'name': name, 'description': description[:240],
-                         'parameters': function.get('parameters') or {}} for _, name, function, description in scored[:limit]]}
+    top_hits = scored[:limit]
+    result = {'tools': [{'name': name, 'description': description,
+                         'parameters': function.get('parameters') or {}} for _, name, function, description in top_hits]}
     if not result['tools']:
-        result['hint'] = ('No tools match those words. Try other words (file, write, read, web, search) or call '
-                          'a known tool directly with tools__call.')
+        if group:
+            result['hint'] = ('No tools in group %r match those words. Omit group to search all families, '
+                              'or pass empty query with group=%r to list its catalog.' % (group, group))
+        else:
+            result['hint'] = ('No matching tools found: tools__search looks for tool ACTIONS, not research topics or filenames. '
+                              'Try a tool action query like "web search" (internet search), "read url" (open page), '
+                              '"read file" (read local file), "write file", "run shell command" (run scripts/programs), '
+                              'or list a family with empty query and group="search", "web", "pc", "computer", "skills".')
     return result
 
 
@@ -519,12 +692,12 @@ def permitted_families(tools, functions):
     return out
 
 
-def system_volatile(functions, learning=False, agent_profile='balanced'):
+def system_volatile(functions, learning=False, agent_profile='balanced', deferred=False):
     """The volatile tail of the system prompt: skills index first, then the assistant's notes."""
     from agent_profiles import feature_flags
     flags = feature_flags(functions, agent_profile)
     skills_on, memory_on, history_on = flags['skills'], flags['memory'], flags['history']
-    index = skills_store.prompt_index(learning=learning) if skills_on else ''
+    index = skills_store.prompt_index(learning=learning, defer=deferred) if skills_on else ''
     memory = memory_store.prompt_section(history=history_on, memory=memory_on, learning=learning,
                                          skills=skills_on) if (memory_on or history_on) else ''
     return index, memory
@@ -550,22 +723,38 @@ def gate_local_features(functions, learning, agent_profile, template_dir):
 
 def system_tail(functions, learning=False, agent_profile='balanced'):
     """The volatile end of the system prompt: skills index first, then the assistant's notes."""
-    return '\n\n'.join(part for part in system_volatile(functions, learning, agent_profile) if part)
+    return '\n\n'.join(part for part in system_volatile(functions, learning, agent_profile, deferred=_tool_defer_enabled()) if part)
 
 
-def learning_rule(learning, skills_on=True, memory_on=True):
+def learning_rule(learning, skills_on=True, memory_on=True, deferred=False):
     """Short, stable guidance for continuous learning: reusable procedures go to skills, lasting facts to memory."""
+    skill_label = "skills__skill via tools__call" if deferred else "skills__skill (action 'save')"
     if not learning:
-        names = (['memory__save'] if memory_on else []) + (["skills__skill (action 'save')"] if skills_on else [])
-        if not names:
+        if not deferred:
+            names = (['memory__save'] if memory_on else []) + (
+                ["skills__skill (action 'save')"] if skills_on else [])
+            if not names:
+                return ''
+            subject = 'Notes and skills' if memory_on and skills_on else ('Skills' if skills_on else 'Memory')
+            return (subject + '. Call ' + ' or '.join(names) + ' only when the user explicitly asks you to '
+                    'save or remember something. Never save on your own.')
+        parts = []
+        if memory_on:
+            parts.append('Save lasting facts/preferences (never goals, plans or procedures) with memory__save')
+        if skills_on:
+            parts.append('save/read skills and procedures with ' + skill_label
+                         + (', not as memory notes' if memory_on else ''))
+        if not parts:
             return ''
-        subject = 'Notes and skills' if memory_on and skills_on else ('Skills' if skills_on else 'Memory')
-        return (subject + '. Call ' + ' or '.join(names) + ' only when the user explicitly asks you to '
-                'save or remember something. Never save on your own.')
+        return 'Only on explicit user request, never on your own: ' + ', or '.join(parts) + '.'
     parts = []
     if skills_on:
-        parts.append("Save reusable procedures as skills with skills__skill (action 'save'). Load matching "
-                     "skills with skills__skill (action 'view') before starting.")
+        if deferred:
+            parts.append('Save reusable procedures with skills__skill via tools__call (pass {"action":"save","name":...,"content":...} in arguments). '
+                         'Load matching skills with skills__skill via tools__call (pass {"action":"view","name":...} in arguments) before starting.')
+        else:
+            parts.append("Save reusable procedures as skills with skills__skill (action 'save'). Load matching "
+                         "skills with skills__skill (action 'view') before starting.")
     if memory_on:
         parts.append("Save durable facts and preferences for every chat in memory with memory__save. Never "
                      "store secrets or one-off task details.")
@@ -630,6 +819,14 @@ def invalidate_prompt_cache(conversation_id=None):
     prompt_cache.invalidate_system_prompts(conversation_id)
 
 
+def _tool_defer_enabled():
+    try:
+        from mcp_options import OPTIONS
+        return bool((OPTIONS.get().get('tools') or {}).get('defer'))
+    except Exception:
+        return False
+
+
 def apply_deferred(tools, store=None):
     """Keep the assistant's own notes resident and put every other schema behind the two bridges."""
     target = DIFERIDAS if store is None else store
@@ -643,6 +840,42 @@ def apply_deferred(tools, store=None):
         elif name:
             target[name] = function
     return resident + deferred_bridges() if target else tools
+
+
+def background_jobs_unavailable(name, args, allowed, deferred):
+    """True when shell_run asks for background=true but no job tool is available to manage it."""
+    if name != 'pc__shell_run' or not isinstance(args, dict) or not args.get('background'):
+        return False
+    return not any(tool in allowed or tool in deferred for tool in ('pc__job', 'pc__job_wait'))
+
+
+def _bridge_args_for_direct_deferred(name, args):
+    """Turn a deferred tool called directly by name into its canonical tools__call envelope.
+
+    Small local models sometimes copy the bridge argument shape onto the inner tool
+    (``name + arguments``) or add the mirrored tool ``name`` to its flat arguments, even though
+    only the two bridge schemas were sent. The deferred schema still validates the real
+    arguments after removing that envelope, so a wrong or missing field keeps failing cleanly.
+    """
+    if name not in DIFERIDAS or not isinstance(args, dict):
+        return None
+    function = DIFERIDAS.get(name) or {}
+    properties = ((function.get('parameters') or {}).get('properties') or {})
+    payload = args
+    if 'arguments' not in properties and payload.get('name') == name and 'arguments' in payload:
+        nested = payload.get('arguments')
+        if isinstance(nested, str):
+            try:
+                nested = json.loads(nested)
+            except ValueError:
+                return None
+        if not isinstance(nested, dict):
+            return None
+        payload = nested
+    # Only drop the mirrored tool name when it is not a real field of that tool.
+    if 'name' not in properties and payload.get('name') == name:
+        payload = {key: value for key, value in payload.items() if key != 'name'}
+    return {'name': name, 'arguments': payload}
 _TOKENIZADORES_MEDIDOS = {}   # id de modelo -> carpeta del tokenizador (o None)
 ENGINE_LOCK = threading.Lock()
 _SERVER_PROCESS = None
@@ -837,6 +1070,11 @@ def plantilla_en_carga(target):
 def REMOTE_ENGINE():
     """True when the active engine is a remote API (replaced by desktop_runtime.install)."""
     return False
+
+
+def ENGINE_KIND():
+    """Local engine family ('strata' standalone; desktop_runtime replaces it with manager.kind)."""
+    return "strata"
 
 
 def LOCAL_SUBAGENT_CACHE_OK():
@@ -1415,63 +1653,151 @@ def _web_choice_rule(names):
     return ' '.join(parts)
 
 
+_PATH_PARAM_KEYS = {'path', 'paths', 'save_path', 'destination', 'source', 'directory', 'filename'}
+_PATH_BEARING_TOOLS = {
+    'fs_list', 'fs_read', 'doc_read', 'fs_write', 'fs_edit', 'fs_copy', 'fs_search', 'fs_manage',
+    'web_render', 'draft_resume', 'file_history', 'code_check', 'project_map',
+    'browser', 'http_request', 'download', 'ocr_image',
+}
+
+
+def _has_path_arguments(function):
+    """True when a model-facing tool accepts a filesystem destination or source."""
+    props = ((function or {}).get('parameters') or {}).get('properties') or {}
+    return isinstance(props, dict) and any(key in props for key in _PATH_PARAM_KEYS)
+
+
 def tool_rule(tools, full_access=False):
-    """Say where the model works and that files are made with tools, not printed in the reply.
-
-    Without it, capable models (e.g. a 35B MoE with a template that says "if no function call is
-    needed, answer directly") treat "create the file" as "show the code" and never call fs_write.
-    Only names tools that are actually offered in this request.
-    """
-    # ask_user is a frontend-only interaction affordance, not a work tool: it must not
-    # turn the web-search or file-writing rules into the generic fallback.
-    names = {t["function"]["name"].split("__")[-1] for t in tools or []
-             if t["function"]["name"] != "agent__ask_user"}
-    if not names:
+    """Say where the model works and how tools are called, matching what is actually declared in `tools`."""
+    full_names = {t["function"]["name"] for t in tools or []}
+    names = {name.split("__")[-1] for name in full_names if name != "agent__ask_user"}
+    if not full_names:
         return ""
-    deferred = {"search", "call"} <= names
-    # The bridges are not work tools: judge the file rules by what they can discover.
-    work = names - {"search", "call"}
+    deferred = "tools__search" in full_names and "tools__call" in full_names
+    memory_on = 'memory__save' in full_names
     if deferred:
-        # Discovery comes first; the file and web rules follow only when there is work to describe.
-        rule = _deferred_rule()
-        if work:
-            rule = (rule + " " + _tool_rule(work, full_access)).strip()
+        resident_direct = sorted(n for n in full_names if n not in ("tools__search", "tools__call") and n not in DIFERIDAS)
+        pool = {t["function"]["name"] for t in (tools or []) if t["function"]["name"] in DIFERIDAS} or set(DIFERIDAS)
+        parts = [_deferred_rule(resident_direct)]
+        path_context = bool(pool & _PATH_BEARING_TOOLS) or any(_has_path_arguments(fn) for fn in DIFERIDAS.values())
+        if path_context:
+            parts.append("Paths: Windows relative to working folder (notes.txt)" + (" or absolute (C:/...)" if full_access else "") + ", never POSIX /tmp/... or /workspace/... paths.")
+        if "skills__skill" in pool:
+            parts.append("Skills/procedures via tools__call: skills__skill action save/list/view"
+                         + (" (not memory notes)." if memory_on else "."))
+        if "agent__goal" in pool:
+            parts.append("Chat goal via tools__call: agent__goal action set/get/pause/resume/complete/clear "
+                         "(status only via matching action, clean text in goal"
+                         + ("; not memory notes)." if memory_on else ")."))
+        if "agent__plan" in pool:
+            parts.append("Chat plan via tools__call: agent__plan todos=[{content,status}]"
+                         + (" (not memory notes)." if memory_on else "."))
+        if "agent__schedule" in pool:
+            parts.append("Reminders via tools__call: agent__schedule action create (never cron/schtasks/scripts).")
+        if "agent__ask_user" in pool:
+            parts.append("User answers via tools__call: agent__ask_user (question+options or questions array), never plain text.")
+        if "pc__fs_write" in pool:
+            parts.append("pc__fs_write creates or replaces files via tools__call instead of only showing the code in your reply; check with code_check or web_render.")
+        if any(str(name).startswith("computer__") for name in pool):
+            parts.append("Computer control: when you will not use the computer again in this task, run computer__release via tools__call."
+                         + (" Computer Use is still active." if _computer_overlay_visible() else ""))
+        if "search__web_search" in pool:
+            parts.append("Web search: find search tools via tools__search and run via tools__call instead of guessing.")
+        if "web__http_request" in pool:
+            parts.append("Never use http_request for web search.")
+        parts.append(PROGRESS_RULE)
+        return " ".join(parts)
+    extra = []
+    if "agent__ask_user" in full_names:
+        extra.append('Need user answers? Call agent__ask_user (never plain text): question+options for one, or questions=[{"question":"...","options":[...]}] for several in one card.')
+    if "agent__schedule" in full_names:
+        extra.append('V-Agent reminders/schedules: agent__schedule action="create" (never cron/schtasks/scripts).')
+    if "skills__skill" in full_names:
+        extra.append('Skills/procedures (save/list/read steps): skills__skill action save/list/view'
+                     + (', not memory notes.' if memory_on else '.'))
+    if "agent__plan" in full_names:
+        extra.append('Chat plan/checklist: agent__plan todos=[{content,status}] (pending/in_progress/completed)'
+                     + (', not memory notes' if memory_on else '') + ' or only a table.')
+    if "agent__goal" in full_names:
+        extra.append('This chat goal: agent__goal action set/get/pause/resume/complete/clear'
+                     + (' (not memory notes)' if memory_on else '')
+                     + '. Clean goal text only in goal; status only via pause/resume/complete.')
+    if "agent__subagent" in full_names:
+        extra.append('Delegate to helper agent: agent__subagent (task, context) launches a real child AI agent, not a Python/shell script.')
+    if "memory__save" in full_names:
+        extra.append('Memory writes: call memory__save (add, or replace/remove with old_text) and confirm only on success, never claim without calling.')
+    if any(str(name).startswith("computer__") for name in full_names):
+        extra.append('Computer control: call computer__release when you will not use the computer again in this task.'
+                     + (' Computer Use is still active.' if _computer_overlay_visible() else ''))
+    path_context = bool(names & _PATH_BEARING_TOOLS) or any(
+        _has_path_arguments(t.get('function')) for t in (tools or []))
+    rule = _tool_rule(names, full_access, path_context) if names else ""
+    choice = _web_choice_rule(names) if names else ""
+    return " ".join(part for part in (rule, choice, *extra, REQUIRED_FIELDS_RULE, PROGRESS_RULE) if part)
+
+
+PROGRESS_RULE = ("Before each tool group write one brief sentence on what you are doing or just found "
+                 "(e.g. \"Reading config\"). Do not repeat it in the final answer.")
+
+REQUIRED_FIELDS_RULE = ("Send every parameter marked Required, plus fields required by the action you choose.")
+
+
+def _deferred_rule(resident_direct=()):
+    """How to run tools that are not declared directly, listing exact names and required fields."""
+    direct = (" Direct tools here: " + ", ".join(resident_direct) + " (call them directly, NOT via tools__call).") if resident_direct else ""
+    manifest_rows = []
+    for name, fn in sorted(DIFERIDAS.items()):
+        params = _compact_parameters((fn or {}).get('parameters'))['parameters']
+        manifest_rows.append('%s (%s)' % (name, params))
+    manifest = (' Available on-demand tool names and their fields (* = required, run via tools__call): '
+                + '; '.join(manifest_rows) + '.') if manifest_rows else ''
+    manifest_clean = manifest.replace(' Available on-demand tool names and their fields (* = required, run via tools__call): ',
+                                      ' On-demand tools and their fields (* = required): ')
+    ex_name, ex_args = '', {}
+    if 'pc__fs_read' in DIFERIDAS:
+        ex_name, ex_args = 'pc__fs_read', {'path': 'notes.txt'}
     else:
-        rule = _tool_rule(names, full_access)
-    choice = _web_choice_rule(names)
-    return " ".join(part for part in (rule, choice, PROGRESS_RULE) if part)
-
-
-# The interface shows the reply as it happened (text, then the tools it ran, then more text): a sentence
-# before each group of calls lets the user follow the work while it runs.
-PROGRESS_RULE = ("While working with tools, write one short sentence before each group of tool calls saying what "
-                 "you are about to do or just found (e.g. \"Reading the config to find the port.\"). "
-                 "Keep these updates brief and do not repeat them in the final answer.")
-
-
-def _deferred_rule():
-    """How to use the on-demand catalog, including the required-argument contract."""
+        for cand in sorted(DIFERIDAS):
+            cprops = ((DIFERIDAS[cand] or {}).get('parameters') or {}).get('properties') or {}
+            if 'path' in cprops:
+                ex_name, ex_args = cand, {'path': 'notes.txt'}
+                break
+        if not ex_name and DIFERIDAS:
+            ex_name = sorted(DIFERIDAS)[0]
+            params_s = (DIFERIDAS[ex_name] or {}).get('parameters') or {}
+            props = params_s.get('properties') or {}
+            req = [k for k in (params_s.get('required') or []) if isinstance(k, str) and k in props]
+            ex_args = {req[0]: ('web search' if 'query' in req[0] else 'text')} if req else ({'query': 'web search'} if 'query' in props else {})
+    example_str = (' Example: tools__call with ' + json.dumps({'name': ex_name, 'arguments': ex_args}, ensure_ascii=False) + '.') if ex_name else ' Use tools__search to find exact tool names first.'
     return (
-        "Additional tools are available on demand: call tools__search with the task keywords (or leave query "
-        "empty / set group to list the catalog), read the parameters it returns, then call tools__call with "
-        "name set to that exact tool name and arguments set to an object holding every required parameter "
-        "(for example path for file tools). Never call a tool with an empty or partial arguments object: if "
-        "a required parameter is missing, the call fails, so send all of them.")
+        "On-demand:" + direct + " Other tools: tools__call name=EXACT name below, arguments=every * field:"
+        + manifest_clean + " Unsure of schema: tools__search query=exact tool name or action (e.g. 'web search', not topic)."
+        + example_str
+    )
 
 
-def _tool_rule(names, full_access):
-    if names <= {"web_search", "web_visit"}:
+def _tool_rule(names, full_access, has_paths=None):
+    if names and names <= {"web_search", "web_visit"}:
         return ("Use the web tools listed above when an answer needs current or outside information. "
                 "Search and read the sources instead of guessing. Otherwise answer directly.")
     fs_names = {"fs_list", "fs_read", "doc_read", "fs_write", "fs_edit", "fs_copy", "fs_search", "fs_manage"}
     if not (names & fs_names):
-        return ("When the user's request needs a tool listed above, call it instead of describing what you would do.")
+        base = "When the user's request needs a tool listed above, call it instead of describing what you would do."
+        if not has_paths:
+            return base
+        scope = (
+            "Paths on this Full-PC machine may be relative to the working folder or absolute anywhere on the PC; never use POSIX /tmp/... or /workspace/... paths."
+            if full_access else
+            "Paths are relative to the working folder; never use absolute or POSIX /tmp/... or /workspace/... paths."
+        )
+        return scope + ' ' + base
     scope = (
         "You have full-PC access on the user's computer through the tools above. File tools accept relative "
-        "paths in the working folder and absolute paths anywhere on the PC (e.g. C:\\Users\\...)."
+        "paths in the working folder and absolute paths anywhere on the PC (e.g. C:\\Users\\...). "
+        "Never use POSIX /tmp/... or /workspace/... paths."
         if full_access else
         "You work inside a folder on the user's computer through the tools above. File tools take paths "
-        "relative to that working folder (e.g. notes.txt or src/app.py)."
+        "relative to that working folder (e.g. notes.txt or src/app.py). Never use POSIX /tmp/... or /workspace/... paths."
     )
     if "fs_write" not in names:
         return (scope + " When the user's request needs one of them, "
@@ -1612,7 +1938,7 @@ def create_agent_hub():
         # Keep the full returned text for inspection. The model's cap is separate.
         hub.settings["max_result_chars"] = 0
         hub.settings["max_rounds"] = 50
-        for name in ('pc','hf','web','autobrowser'):
+        for name in ('pc','web','autobrowser'):
             if name in hub.servers:hub.servers[name].cfg.setdefault('env', {})['STRATA_PC_ACCESS_KEY'] = PC_ACCESS_KEY
     return hub
 
@@ -1820,9 +2146,15 @@ def tokenizer_del_modelo(model):
     return ruta
 
 
+COMPUTER_RELEASE_TOOL = {'type': 'function', 'function': {
+    'name': 'computer__release',
+    'description': 'End the current Computer Use session when you will not control the computer again in this task. Calling a computer tool later starts a new session.',
+    'parameters': {'type': 'object', 'properties': {}}}}
+
+
 def native_tools_for(functions, agent_profile="balanced", full_access=False):
     """Task-level native tools, gated by the same profile/access switches as MCP tools."""
-    from agent_profiles import filter_enabled
+    from agent_profiles import filter_enabled, normalize
     requested = {name for name in ('subagent', 'plan', 'goal', 'schedule', 'ask_user')
                  if (functions or {}).get(name) is True}
     allowed = filter_enabled(requested, agent_profile, full_access)
@@ -1842,6 +2174,8 @@ def native_tools_for(functions, agent_profile="balanced", full_access=False):
     if 'ask_user' in allowed:
         from ask_user import TOOL as ask_user_tool
         tools.append(ask_user_tool)
+    if (functions or {}).get('computer') is True and full_access and normalize(agent_profile) == 'advanced':
+        tools.append(COMPUTER_RELEASE_TOOL)
     return tools
 
 
@@ -1867,10 +2201,6 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
         if full_access:enabled.update({"job","job_wait","job_status","job_list","job_stop"})
     if fn.get("console") and full_access:
         enabled.add("console")
-    if fn.get("sys"):
-        enabled.add("sys_info")
-    if fn.get("hf"):
-        enabled.update({"hf_account","hf_cli","hf_transfer"})
     # The assistant's own notes, skills and past-chat search: the switches decide which of them travel.
     enabled.update({"save","search_sessions","read_session","skill","list","view"})
     if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
@@ -1890,27 +2220,18 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     # The tool servers start in the background while the window opens; the first reply waits for
     # those still starting (each has its own start timeout), as the whole start-up used to.
     HUB.wait(None)
-    tools = compact_tools([t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","hf","search","web","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external], learning=learning)
-    tools = permitted_families(tools, fn)
-    if not full_access:
-        # The shell's own description already says what limited access allows ("CMD built-ins plus
-        # Windows PowerShell and python, offline"); the path rule for files is said once in tool_rule.
-        for tool in tools:
-            tool_fn = tool['function']
-            if tool_fn['name'] == 'pc__shell_run' and 'limited access' not in str(tool_fn.get('description') or '').lower():
-                tool_fn['description'] = str(tool_fn.get('description') or '').rstrip() + ' (Sandbox: CMD built-ins, Windows PowerShell and python run inside the Windows process container, offline; no background jobs.)'
+    mcp_tools = [t for t in HUB.openai_tools() if (t["function"]["name"].split("__")[-1] in enabled and t["function"]["name"].split("__")[0] in ("pc","search","web","admin","computer","memory","skills")) or t["function"]["name"].split("__")[0] in external]
+    # Native tools go through compact_tools too so PARAMETER_DESCRIPTIONS (agent__plan/goal/schedule) and
+    # lean schemas reach the model instead of only the MCP schemas getting them.
+    tools = permitted_families(mcp_tools + native_tools_for(fn, agent_profile, full_access), fn)
+    tools = compact_tools(tools, learning=learning)
     from mcp_prompt import lean_tools
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
     tools=distinct_tools(tools_for_profile(tools,agent_profile))
-    tools=tools+native_tools_for(fn, agent_profile, full_access)
     # "Herramientas bajo demanda" (Ajustes → Herramientas): two bridge tools replace the schemas and the
     # model discovers the rest by itself. No instruction is shortened.
-    try:
-        from mcp_options import OPTIONS
-        tool_defer = bool((OPTIONS.get().get('tools') or {}).get('defer'))
-    except Exception:
-        tool_defer = False
+    tool_defer = _tool_defer_enabled()
     if tool_defer and tools:
         tools = apply_deferred(tools, store=deferred_store)
         return tools
@@ -1947,9 +2268,13 @@ def resolve_tool(name, routes, aliases):
 
 
 def unknown_tool_text(name, allowed=None):
-    routes = allowed if allowed is not None else {}
-    names = ", ".join(sorted(routes)) or "(none)"
-    return f"error: tool unavailable: {name!r}. Enabled tools: {names}"
+    import difflib
+    names_list = sorted(set(allowed or ()))
+    names = ", ".join(names_list) or "(none)"
+    close = difflib.get_close_matches(str(name or ''), names_list, n=3, cutoff=0.6)
+    hint = (' Did you mean: %s?' % ', '.join(repr(n) for n in close)) if close else ''
+    deferred_hint = (' To find a tool by task, call tools__search first.' if 'tools__search' in names_list else '')
+    return f"error: tool unavailable: {name!r}.{hint} Enabled tools: {names}.{deferred_hint}"
 
 
 def _filter_server_gate_result(name, text, allowed, blocked_tools=None):
@@ -1989,13 +2314,31 @@ def _filter_server_gate_result(name, text, allowed, blocked_tools=None):
     return json.dumps(data, ensure_ascii=False)
 
 
+class _CombinedCancel:
+    """Cancel view for one Computer Use call: normal stop or the user's Computer Use cancel button."""
+    def __init__(self, *events):
+        self.events = events
+
+    def is_set(self):
+        return any(event.is_set() for event in self.events)
+
+
 class GenerationControl:
     """Close only this request's upstream socket when its browser disconnects."""
     def __init__(self):
         self.cancelled = threading.Event()
+        self.computer_cancelled = threading.Event()
         self.lock = threading.Lock()
         self.connection = None
         self.bucle = ""      # motivo por el que la barrera corto la respuesta, si la corto
+
+    def cancel_computer(self):
+        # Deliberately distinct from cancel(): the model must still receive a tool result explaining
+        # that the user stopped Computer Use, instead of the reply disappearing as an error.
+        self.computer_cancelled.set()
+
+    def cancel_signal(self, computer=False):
+        return _CombinedCancel(self.cancelled, self.computer_cancelled) if computer else self.cancelled
 
     def attach(self, connection):
         with self.lock:
@@ -2177,6 +2520,7 @@ def run_chat_stream(body, control=None):
     finally:
         stream.close()
         journal.flush()
+        _hide_computer_overlay()
         # Nothing is running now: the headroom the engine keeps for a request goes back to the expert cache.
         if VRAM_AUTO:
             vram_policy.release_when_idle(ENGINE_PORT)
@@ -2477,13 +2821,14 @@ def _run_chat_stream(body, control=None, runtime=None):
          else (dict(m) if isinstance(m, dict) else m))
         for m in messages
     ]
-    skills_index_text, memory_section_text = system_volatile(functions, learning, agent_profile)
+    defer_tools = _tool_defer_enabled()
+    skills_index_text, memory_section_text = system_volatile(functions, learning, agent_profile, deferred=defer_tools)
     volatile_text = '\n\n'.join(part for part in (skills_index_text, memory_section_text) if part)
     client_system_text = ''
     if messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
             and isinstance(messages[0].get('content'), str):
         client_system_text = messages[0]['content']
-    learning_text = learning_rule(learning, skills_on, memory_on)
+    learning_text = learning_rule(learning, skills_on, memory_on, deferred=defer_tools)
     instruction_text = instructions.prompt_section(project_root)
     plugin_text = prompt_block()
     stable_plugin = "\n\n".join(
@@ -2697,6 +3042,7 @@ def _run_chat_stream(body, control=None, runtime=None):
     last_round_failed = False
     wrote_file = False
     llamadas_hechas = {}          # (herramienta, argumentos) ya ejecutados: la misma llamada
+    searches_hechas = set()       # firmas de tools__search ya hechas en este turno (no se borran por escrituras)
                                   # repetida es el bucle que se vio, y no aporta nada
     fallos_forma = 0              # fallos de FORMA seguidos (no se ejecuto nada)
     fallos_contenido = 0          # fallos de CONTENIDO seguidos (ejecuto y devolvio la prueba)
@@ -2778,6 +3124,7 @@ def _run_chat_stream(body, control=None, runtime=None):
             return
         calls = {}
         drafts = {}
+        index_slots = {}
 
         def draft_event(key, name, delta, *, raw=False):
             if key not in drafts:
@@ -2812,6 +3159,7 @@ def _run_chat_stream(body, control=None, runtime=None):
         while True:
             calls.clear()
             drafts.clear()
+            index_slots.clear()
             finish_reason = None
             content_parts = []
             blank_tail = 0
@@ -2890,16 +3238,31 @@ def _run_chat_stream(body, control=None, runtime=None):
                             finish_reason = "tool_loop"
                             break
                     for tc in d.get("tool_calls") or []:
-                        index = tc.get("index", 0)
-                        slot = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
-                        if tc.get("id"):
-                            slot["id"] = tc["id"]
+                        raw_index = tc.get("index", 0)
+                        if not isinstance(raw_index, int):
+                            try:
+                                raw_index = int(raw_index)
+                            except (TypeError, ValueError):
+                                raw_index = 0
+                        tid = tc.get("id") or ""
+                        slot_index = index_slots.get(raw_index)
+                        if slot_index is None:
+                            slot_index = raw_index if raw_index not in calls else (max(calls) + 1 if calls else 0)
+                            index_slots[raw_index] = slot_index
+                        elif tid and calls[slot_index]["id"] and calls[slot_index]["id"] != tid:
+                            # Numeric index reused for a different call id: separate slot, never merge arguments.
+                            slot_index = (max(calls) + 1) if calls else 0
+                            index_slots[raw_index] = slot_index
+                        slot = calls.setdefault(slot_index, {"id": "", "name": "", "arguments": ""})
+                        if tid:
+                            slot["id"] = tid
                         fn = tc.get("function") or {}
                         if fn.get("name"):
                             slot["name"] = fn["name"]
                         delta = fn.get("arguments") or ""
                         slot["arguments"] += delta
-                        key = slot.setdefault("draft_key", slot["id"] or f"index_{index}")
+                        # Draft key bound to the slot number alone: independent of when the id chunk arrives.
+                        key = slot.setdefault("draft_key", f"slot_{slot_index}")
                         prior = drafts.get(key)
                         if not prior or not prior["raw"]:
                             yield draft_event(key, slot["name"], delta)
@@ -3208,6 +3571,14 @@ def _run_chat_stream(body, control=None, runtime=None):
 
         for call in ordered:
             call["parsed_args"] = {key: value for key, value in call["parsed_args"].items() if key not in PC_PRIVATE_ARGS}
+            # A deferred tool called directly (instead of through tools__call) is routed through
+            # the bridge transparently. Keep the canonical call in history as well, so the next
+            # round shows the model the format that actually works instead of repeating the bad one.
+            if call.get("args_valid") and "tools__call" in allowed and call["name"] in DIFERIDAS:
+                bridged = _bridge_args_for_direct_deferred(call["name"], call.get("parsed_args"))
+                if bridged is not None:
+                    call["name"] = "tools__call"
+                    call["parsed_args"] = bridged
             # A call recovered from text has no id. The rounds are sent back verbatim on later turns, so the id
             # must be unique in the conversation (Anthropic refuses repeated tool_use ids), not call_0 each round.
             if not call["id"]:
@@ -3222,12 +3593,19 @@ def _run_chat_stream(body, control=None, runtime=None):
         failed_file = False
         llamadas += len(ordered)
         round_had_failure = False
+        turn_trace_ids = set()
         for i, c in enumerate(ordered):
             if control.cancelled.is_set():
                 return
             args = c["parsed_args"]
             name = c["name"]
             trace_id = c.get("trace_id") or f"tool_{rnd + 1}_{i + 1}"
+            if trace_id in turn_trace_ids:
+                trace_id = f"tool_{rnd + 1}_{i + 1}"
+            while trace_id in turn_trace_ids:
+                trace_id += "_x"
+            turn_trace_ids.add(trace_id)
+            c["trace_id"] = trace_id
             yield {"type": "tool", "id": trace_id, "call_id": c["id"] or f"call_{i}",
                    "name": name, "args": args, "round": rnd + 1, "status": "validating"}
             started = time.monotonic()
@@ -3245,36 +3623,135 @@ def _run_chat_stream(body, control=None, runtime=None):
                     approval_mode = 'ask'
                 full_pc_access = ACCESS.snapshot()['mode'] == 'full_pc'
                 if name == 'tools__search' and name in allowed:
-                    text = json.dumps(deferred_search(args.get('query'), args.get('limit') or 8,
-                                                      args.get('group')), ensure_ascii=False)
-                    ok = True; status = 'completed'; executed = True; bridge_answered = True
+                    if firma in searches_hechas:
+                        text = ('error: that exact tools__search already ran and its results are above. Do not repeat '
+                                'it: call tools__call with one of those tool names, or search for a different TOOL '
+                                'ACTION (e.g. query="web search", "read file", "run shell command") or list a family '
+                                'with empty query and group="pc"/"search"/"web".')
+                        status = 'blocked'; bridge_answered = True
+                    else:
+                        searches_hechas.add(firma)
+                        text = json.dumps(deferred_search(args.get('query'), args.get('limit'),
+                                                          args.get('group')), ensure_ascii=False)
+                        ok = True; status = 'completed'; executed = True; bridge_answered = True
                 elif name == 'tools__call' and name in allowed:
                     inner = str(args.get('name') or '').strip()
                     inner_args = args.get('arguments')
-                    if inner not in DIFERIDAS:
+
+                    def _as_dict(value):
+                        if isinstance(value, str):
+                            try:
+                                decoded = json.loads(value)
+                                return decoded if isinstance(decoded, dict) else value
+                            except ValueError:
+                                return value
+                        return value
+
+                    # Some local chat templates append a trailing "<parameter=name> tool" marker inside the
+                    # arguments string and drop the envelope name (observed as "(empty)"). Recover both.
+                    if isinstance(inner_args, str):
+                        marker = re.search(r'<\s*parameter\s*=\s*name\s*>\s*([A-Za-z0-9_.-]+)\s*(?:</\s*parameter\s*>)?', inner_args)
+                        if marker:
+                            if not inner:
+                                inner = marker.group(1).strip()
+                            cleaned = (inner_args[:marker.start()] + inner_args[marker.end():]).strip()
+                            decoded = _as_dict(cleaned)
+                            inner_args = decoded if isinstance(decoded, dict) else cleaned
+                    inner_args = _as_dict(inner_args)
+
+                    def _infer_deferred(provided):
+                        # Missing envelope name: only recover when exactly one tool schema accepts the fields.
+                        if not isinstance(provided, dict) or not provided:
+                            return ''
+                        found = []
+                        for candidate in sorted(set(DIFERIDAS) | set(allowed)):
+                            if candidate in ('tools__call', 'tools__search'):
+                                continue
+                            schema = allowed.get(candidate) or (DIFERIDAS.get(candidate) or {}).get('parameters') or {}
+                            props = set((schema.get('properties') or {}))
+                            required = set(schema.get('required') or [])
+                            if set(provided) <= props and required <= set(provided):
+                                found.append(candidate)
+                        return found[0] if len(found) == 1 else ''
+
+                    if not inner:
+                        flat = {key: value for key, value in args.items() if key not in ('name', 'arguments')}
+                        if isinstance(inner_args, dict) and inner_args:
+                            nested_name = inner_args.get('name')
+                            if isinstance(nested_name, str) and nested_name.strip():
+                                inner = nested_name.strip()
+                                inner_args = _as_dict(inner_args.get('arguments'))
+                            else:
+                                inner = _infer_deferred(inner_args)
+                        elif not inner_args and flat:
+                            inner = _infer_deferred(flat)
+                            if inner:
+                                inner_args = flat
+                    # Small models sometimes wrap an extra tools__call layer inside another one:
+                    # unwrap cleanly (bounded) to the real target tool call.
+                    for _ in range(3):
+                        if inner != 'tools__call' or not isinstance(inner_args, dict) or not isinstance(inner_args.get('name'), str):
+                            break
+                        inner = inner_args['name'].strip()
+                        inner_args = _as_dict(inner_args.get('arguments'))
+
+                    if inner == 'tools__search':
+                        qargs = inner_args if isinstance(inner_args, dict) else {}
+                        text = json.dumps(deferred_search(qargs.get('query'), qargs.get('limit'),
+                                                          qargs.get('group')), ensure_ascii=False)
+                        ok = True; status = 'completed'; executed = True; bridge_answered = True
+                    elif inner not in allowed and inner not in DIFERIDAS:
                         matches = sorted(k for k in DIFERIDAS if k.endswith('__' + inner)) if inner else []
-                        if matches:
+                        if not matches and inner:
+                            # Natural phrases ('web search', 'write file') map to tool name tokens via synonym expansion.
+                            qterms = set(t for t in _deferred_terms(inner) if t.isascii())
+                            ranked = []
+                            for cand_name in DIFERIDAS:
+                                ctokens = set(re.findall(r'[a-z0-9]+', cand_name.lower()))
+                                overlap = len(qterms & ctokens)
+                                if overlap:
+                                    ranked.append((overlap, cand_name))
+                            ranked.sort(key=lambda item: (-item[0], item[1]))
+                            matches = [name_c for _, name_c in ranked[:3]]
+                        if not matches and inner:
+                            import difflib
+                            matches = difflib.get_close_matches(inner, sorted(DIFERIDAS), n=3, cutoff=0.45)
+                            if matches:
+                                text = ('error: unknown deferred tool "%s"; did you mean %s? Call tools__call with the exact name.'
+                                        % (inner, ' or '.join(repr(m) for m in matches)))
+                        elif matches:
                             text = ('error: "%s" is missing its server prefix; call tools__call with the exact full name %s.'
                                     % (inner, ' or '.join(repr(m) for m in matches[:3])))
-                        else:
-                            text = ('error: "%s" is not one of the deferred tools. Call tools__search with a few words '
-                                    'about what you need, then tools__call with the exact name it returns.' % (inner or '(empty)'))
+                        if not inner:
+                            text = ('error: tools__call needs "name" (the exact deferred tool) and "arguments" '
+                                    '(an object with its parameters). Call tools__search with a few words about what '
+                                    'you want to do, then tools__call with the exact name it returns.')
+                        elif not matches:
+                            text = ('error: "%s" is not an available deferred tool. Call tools__search with a few words '
+                                    'about what you want to do, then tools__call with the exact name it returns.' % inner)
                         status = 'blocked'; bridge_answered = True
                     elif not isinstance(inner_args, dict):
-                        text = 'error: tools__call arguments must be a JSON object with the parameters of the tool.'
+                        text = 'error: tools__call "arguments" must be a JSON object with the parameters of "%s".' % inner
                         status = 'blocked'; bridge_answered = True
                     else:
-                        name = inner; args = inner_args
-                        # The bridges bypassed the normal per-tool check, so a missing path
-                        # reached the server and came back as an opaque failure. Validate the
-                        # real schema here and name the field the model has to send.
-                        deferred_schema = (DIFERIDAS.get(name) or {}).get('parameters') or {}
+                        name = inner; args = dict(inner_args)
+                        modern_tool_arguments(name, args)
+                        # Validate the real tool schema (resident or deferred) before any side effect.
+                        deferred_schema = allowed.get(name) or (DIFERIDAS.get(name) or {}).get('parameters') or {}
                         try:
                             validate_tool_arguments(deferred_schema, args,
-                                                    strict=name.startswith(("pc__", "hf__", "search__", "web__")))
+                                                    strict=name.startswith(("pc__", "search__", "web__")),
+                                                    tool_name=name)
                         except ValueError as error:
-                            text = ('error: %s Call tools__search for %s and send every required argument, '
-                                    'then retry tools__call.' % (error, name))
+                            required = deferred_schema.get('required') or []
+                            props = deferred_schema.get('properties') or {}
+                            fields = []
+                            for key in required:
+                                desc = str((props.get(key) or {}).get('description') or '')[:120]
+                                fields.append('%s (%s)' % (key, desc) if desc else str(key))
+                            detail = (' Required fields: %s.' % '; '.join(fields)) if fields else ''
+                            text = ('error: %s.%s Retry tools__call for %s directly with corrected arguments.'
+                                    % (str(error).rstrip('.'), detail, name))
                             status = 'blocked'; bridge_answered = True
                 if bridge_answered:
                     pass
@@ -3287,7 +3764,14 @@ def _run_chat_stream(body, control=None, runtime=None):
                     status = "blocked"
                 elif not c["args_valid"]:
                     text = "error: tool arguments must be a valid JSON object."
-                elif firma in llamadas_hechas:
+                elif name.startswith("computer__") and name != "computer__release" and control.computer_cancelled.is_set():
+                    # A non-error result tells the model the user stopped Computer Use; it must not
+                    # treat this as a failure or keep trying computer tools in this reply.
+                    text = COMPUTER_CANCELLED_TEXT
+                    ok = True
+                    status = "completed"
+                    executed = False
+                elif firma in llamadas_hechas and not _reread_allowed(name, args):
                     # La misma llamada exacta, otra vez: es el bucle observado (versiones del
                     # mismo fichero) y cada vuelta cuesta prefill y contexto.
                     if name.startswith("pc__fs_") and any(t in allowed or t in DIFERIDAS for t in ("pc__fs_copy", "pc__fs_edit", "pc__fs_write")):
@@ -3309,7 +3793,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                             % (args["path"], int(PARECIDO_MIN * 100)))
                     status, ok = "blocked", False
                 elif name == ask_user.NAME:
-                    pregunta, opciones = ask_user.clean_args(args)
+                    # One call can carry several questions. The interface shows them one per screen,
+                    # numbered, and returns one line per question in the same order.
+                    pending_questions = ask_user.clean_questions(args)
                     if preguntas >= ask_user.MAX_PER_TURN:
                         text = ("error: you already asked %d questions in this turn. Do not ask again; continue with "
                                 "your best judgment and state your assumptions." % preguntas)
@@ -3317,7 +3803,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                     else:
                         preguntas += 1
                         yield {"type": "tool_state", "id": trace_id, "name": name, "status": "running"}
-                        question = ask_user.QUESTIONS.create(pregunta, opciones, chat_id)
+                        question = ask_user.QUESTIONS.create(pending_questions, chat_id)
                         yield {**question, "tool_id": trace_id}
                         executed = True
                         outcome, answer = ask_user.QUESTIONS.wait(question["id"], control.cancelled)
@@ -3325,13 +3811,18 @@ def _run_chat_stream(body, control=None, runtime=None):
                             return
                         text, ok, status = ask_user.result_text(outcome, answer), True, "completed"
                         aviso = {"kind": "question", "outcome": outcome, "answer": answer}
-                elif name in ('agent__plan', 'agent__goal', 'agent__schedule', 'agent__subagent'):
+                elif name in ('agent__plan', 'agent__goal', 'agent__schedule', 'agent__subagent', 'computer__release'):
                     schema = allowed.get(name)
                     if schema is None:
                         deferred_schema = DIFERIDAS.get(name) or {}
                         schema = deferred_schema.get('parameters') or deferred_schema
-                    validate_tool_arguments(schema, args, strict=True)
-                    if name == 'agent__plan':
+                    validate_tool_arguments(schema, args, strict=True, tool_name=name)
+                    if name == 'computer__release':
+                        _hide_computer_overlay()
+                        text = 'Computer Use session ended. Call any computer tool again if you need the computer later.'
+                        ok = executed = True
+                        status = 'completed'
+                    elif name == 'agent__plan':
                         from planning_tools import plan as write_plan
                         text = write_plan(chat_id, args)
                         ok = executed = True
@@ -3371,7 +3862,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                                 if not isinstance(child_event, dict):
                                     continue
                                 kind = child_event.get('type')
-                                if kind in ('approval', 'question'):
+                                if kind in ('approval', 'question', 'computer_overlay'):
                                     yield child_event
                                 elif kind == 'tool':
                                     child_tools += 1
@@ -3393,11 +3884,13 @@ def _run_chat_stream(body, control=None, runtime=None):
                         status = 'completed'
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
-                    validate_tool_arguments(allowed.get(name) or DIFERIDAS.get(name) or {}, args, strict=name.startswith(("pc__","hf__","search__","web__","autobrowser__","admin__","computer__")))
+                    validate_tool_arguments(allowed.get(name) or (DIFERIDAS.get(name) or {}).get('parameters') or {}, args, strict=name.startswith(("pc__","search__","web__","autobrowser__","admin__","computer__")), tool_name=name)
                     check_search_arguments(name, args, set(allowed) | set(DIFERIDAS))
+                    if background_jobs_unavailable(name, args, allowed, DIFERIDAS):
+                        raise ValueError('background=true is not available here: background jobs need Full-PC access with the background job tool enabled. Run the command in the foreground, or change access/mode to use pc__job.')
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
-                    if name.startswith(('pc__','hf__','web__')) or name == 'autobrowser__fill':
+                    if name.startswith(('pc__','web__')) or name == 'autobrowser__fill':
                         full_access = ACCESS.snapshot()['mode'] == 'full_pc'
                         if name.startswith('pc__'):workspace.check_tool(name.split('__', 1)[1], call_args, full_access)
                         web = name.startswith(('web__','autobrowser__'))
@@ -3421,25 +3914,53 @@ def _run_chat_stream(body, control=None, runtime=None):
                             if not control.cancelled.is_set():denegada = name
                             raise AccessDenied('User denied or cancelled this tool call. Do not retry it without new authorization.')
                     executed = True
-                    res = HUB.call(name, call_args, cancel=control.cancelled)
-                    if isinstance(res, dict):
-                        text = str(res.get("text") or "")
-                        ok = res.get("ok") is not False
-                        source_truncated = bool(res.get("truncated"))
-                        source_chars = res.get("chars")
+                    if name.startswith("computer__") and control.computer_cancelled.is_set():
+                        text = COMPUTER_CANCELLED_TEXT
+                        ok = True
+                        status = "completed"
+                        executed = False
                     else:
-                        text, ok = str(res), True
-                    if name == "search__web_search" and not ok:
-                        blocked_search_tools.add(name)
-                    text = _filter_server_gate_result(name, text, set(allowed) | set(DIFERIDAS), blocked_search_tools)
-                    if not ok and not text.lower().startswith("error:"):
-                        text = "error: " + (text or "Tool returned an error.")
-                    status = "completed" if ok else "error"
+                        if name.startswith("computer__"):
+                            _show_computer_overlay()
+                        capture_hidden = False
+                        try:
+                            if name == "computer__screen_capture":
+                                capture_hidden = _hide_computer_overlay_for_capture()
+                            res = HUB.call(name, call_args, cancel=control.cancel_signal(name.startswith("computer__")))
+                        finally:
+                            if capture_hidden and not control.cancelled.is_set() and not control.computer_cancelled.is_set():
+                                _show_computer_overlay()
+                        if isinstance(res, dict):
+                            text = str(res.get("text") or "")
+                            ok = res.get("ok") is not False
+                            source_truncated = bool(res.get("truncated"))
+                            source_chars = res.get("chars")
+                        else:
+                            text, ok = str(res), True
+                        if name.startswith("computer__") and control.computer_cancelled.is_set() and ok and not control.cancelled.is_set():
+                            text = COMPUTER_CANCELLED_TEXT
+                            source_truncated = False
+                            source_chars = None
+                            ok = True
+                            status = "completed"
+                            executed = False
+                        else:
+                            if name == "search__web_search" and not ok:
+                                blocked_search_tools.add(name)
+                            text = _filter_server_gate_result(name, text, set(allowed) | set(DIFERIDAS), blocked_search_tools)
+                            if not ok and not text.lower().startswith("error:"):
+                                text = "error: " + (text or "Tool returned an error.")
+                            status = "completed" if ok else "error"
                 else:
-                    text = unknown_tool_text(c["name"], allowed)
+                    text = unknown_tool_text(name, set(allowed) | set(DIFERIDAS))
             except Exception as error:
                 if control.cancelled.is_set():
                     text, status = "error: " + str(error), "interrupted"
+                elif isinstance(error, McpCancelled) and control.computer_cancelled.is_set():
+                    text = COMPUTER_CANCELLED_TEXT
+                    ok = True
+                    status = "completed"
+                    executed = False
                 elif isinstance(error, AccessDenied):
                     # Visto el 2026-11-03: bloqueado el fs_write de una ruta absoluta y el
                     # modelo escribio despues "escrito: ... (21.723 caracteres)" como si
@@ -3469,10 +3990,6 @@ def _run_chat_stream(body, control=None, runtime=None):
                           "pc__fs_copy", "pc__draft_resume", "pc__file_history"):
                 # Keep verification, scene diagnostics, diff receipts and line-fix hints intact.
                 limite = max(limite, 16000)
-            elif name.startswith("hf__") and _mcp_opts:
-                hf_cap = int(_mcp_opts("hf").get("max_result_chars") or 0)
-                if hf_cap > 0:
-                    limite = hf_cap
             elif name == "search__web_search" and _mcp_opts:
                 s_cap = int(_mcp_opts("search").get("max_result_chars") or 0)
                 limite = s_cap if s_cap > 0 else len(text) + 100000
@@ -3505,9 +4022,12 @@ def _run_chat_stream(body, control=None, runtime=None):
                                    "repeating the same call.]")
                 else:
                     limit_note += "\n[Output truncated by the tool server.]"
-                result_limit = max(0, limite - len(limit_note))
+            if ok and firma in llamadas_hechas and _reread_allowed(name, args):
+                limit_note += ("\n[note: that exact read already ran earlier in this turn. Use this result "
+                               "to answer instead of repeating the same call.]")
+            result_limit = max(0, limite - len(limit_note))
             model_text = text[:result_limit] + limit_note
-            yield {"type": "tool_result", "id": trace_id, "name": name,
+            yield {"type": "tool_result", "id": trace_id, "call_id": c.get("id") or "", "name": name,
                    "result": text, "model_result": model_text, "ok": ok,
                    "executed": executed, "status": status, "denied": bool(denegada) and not executed,
                    "elapsed_ms": round((time.monotonic() - started) * 1000),
@@ -3548,6 +4068,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                 if not tool_is_observational(name, args):
                     llamadas_hechas.clear()
                 llamadas_hechas[firma] = text[:200]
+            elif executed and status not in ('blocked', 'interrupted'):
+                # Identical failing calls loop too; remember their result so the next exact repeat is stopped.
+                llamadas_hechas[firma] = text[:200]
             fallos_forma, fallos_contenido, motivo = cuenta_de_fallos(
                 fallos_forma, fallos_contenido, ok, executed, status)
             if motivo:
@@ -3571,7 +4094,8 @@ def _run_chat_stream(body, control=None, runtime=None):
             return
         if control.bucle:
             # La vuelta se para con el aviso, no con otra ronda de prefill sobre lo mismo.
-            final = "".join(full) + _cierre_bucle(control, "", guardado_en_turno)
+            limpio_final, _ = final_tool_text("".join(full))
+            final = limpio_final + _cierre_bucle(control, "", guardado_en_turno)
             yield {"type": "content_fixed", "text": final}
             yield {"type": "done", "turn": turn_log, "finish_reason": finish_reason or "", "content": final, "reasoning_content": ""}
             return
@@ -3926,7 +4450,7 @@ class Handler(BaseHTTPRequestHandler):
             info = {**(HUB.status() if HUB else {"servers": [], "tools": 0}), 'access': {**access,'isolation':isolation,'shell_available':access['mode']=='full_pc' or isolation['available']}}
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
             activas = (q.get("on", [None])[0])
-            funciones = {"search": True, "visit": True, "files": True, "sys": True, "shell": True, "hf":True, "web":True, "browser":True, "console":True, "computer":False, "admin":False, "memory":False, "skills":False, "history":False, "ask_user":True, "plan":True, "subagent":False, "goal":False, "schedule":False}
+            funciones = {"search": True, "visit": True, "files": True, "shell": True, "web":True, "browser":True, "console":True, "computer":False, "admin":False, "memory":False, "skills":False, "history":False, "ask_user":True, "plan":True, "subagent":False, "goal":False, "schedule":False}
             if activas is not None:
                 elegidas = {x.strip() for x in activas.split(",") if x.strip()}
                 funciones = {k: (k in elegidas) for k in funciones}
@@ -4446,6 +4970,33 @@ class Handler(BaseHTTPRequestHandler):
                     if not name:
                         self._json(400, {"error": "falta model"})
                         return
+                    # A draft sent with the load is the one this load runs with. Strata reads it from the
+                    # config args (draft_settings.save writes them); llama/rust read preferences['draft'].
+                    wanted_draft = (body or {}).get("draft")
+                    if isinstance(wanted_draft, dict):
+                        try:
+                            target = _catalog_model(name)
+                            kind = ENGINE_KIND()
+                            if kind in ("llama", "rust"):
+                                import draft_models
+                                clean = {k: wanted_draft[k] for k in draft_models.DEFAULT if k in wanted_draft}
+                                clean['enabled'] = bool(wanted_draft.get("enabled", True))
+                                clean['path'] = str(wanted_draft.get("path") or "")
+                                if 'max' not in clean or clean.get('max') is None:
+                                    clean['max'] = int(draft_models.DEFAULT['max'])
+                                elif type(clean['max']) is not int:
+                                    clean['max'] = int(clean['max'])
+                                MODEL_PREFERENCES.save(target['id'], {'draft': clean})
+                            elif wanted_draft.get("enabled") is False:
+                                if target and target.get("config"):
+                                    draft_settings.save(target["config"], "", 0)
+                            elif target and target.get("config"):
+                                draft_settings.save(target["config"],
+                                                    str(wanted_draft.get("path") or "") or "integrated",
+                                                    int(wanted_draft.get("max") or 0))
+                        except (ValueError, OSError, KeyError, TypeError) as error:
+                            self._json(400, {"error": str(error)})
+                            return
                     context = (body or {}).get("context")
                     if context is not None and REMOTE_ENGINE():
                         context = None  # a provider's model: its context is the API's, nothing is loaded here
@@ -4591,9 +5142,11 @@ class Handler(BaseHTTPRequestHandler):
                     readable, _, _ = select.select([self.connection], [], [], 0)
                     if readable and self.connection.recv(1, socket.MSG_PEEK) == b"":
                         control.cancel()
+                        _hide_computer_overlay()
                         return
                 except (OSError, ValueError):
                     control.cancel()
+                    _hide_computer_overlay()
                     return
 
         threading.Thread(target=watch_client, daemon=True, name="agent-client-watch").start()
@@ -4607,6 +5160,9 @@ class Handler(BaseHTTPRequestHandler):
             ACTIVE_CONTEXT_RUN.update(run_id=run_journal.id,model=body['model'],conversation_id=body['conversation_id'])
         turn_timings = []
         try:
+            with ACTIVE_CONTROL_LOCK:
+                ACTIVE_CONTROL.clear()
+                ACTIVE_CONTROL.update(control=control, conversation_id=body.get('conversation_id'))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("X-Strata-Conversation-Id", body["conversation_id"])
@@ -4663,8 +5219,12 @@ class Handler(BaseHTTPRequestHandler):
                 record_turn_timings(body.get("model"), turn_timings)
             with ACTIVE_CONTEXT_LOCK:
                 ACTIVE_CONTEXT_RUN.clear()
+            with ACTIVE_CONTROL_LOCK:
+                if ACTIVE_CONTROL.get('control') is control:
+                    ACTIVE_CONTROL.clear()
             watch_done.set()
             control.cancel()
+            _hide_computer_overlay()
             stream.close()
             try:
                 run_journal.close('closed')

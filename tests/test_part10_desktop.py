@@ -49,7 +49,8 @@ def test_rust_guards_exist():
     assert 'Some("tauri.localhost")' in main and 'Some("asset.localhost")' in main
     assert "if !valid_label(label){return None;}" in main
     assert 'replacen("__ARGS__",&args,1)' in main
-    assert "const notPrevented = el.dispatchEvent(new KeyboardEvent('keydown', options));" in main
+    assert "const notPrevented = target.dispatchEvent(new KeyboardEvent('keydown', options));" in main
+    assert "else if (action !== 'press')" in main
     assert "}else{let _=view.hide();}" in main
     assert "struct CoreState{" in main and "state.exiting=true;" in main and "startup.join()" in main
     assert "mod tests" in main
