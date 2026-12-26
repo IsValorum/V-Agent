@@ -23,9 +23,9 @@ class Hub:
         pass
 
     def openai_tools(self):
-        return [tool('memory__save', 'notes'), tool('memory__search_sessions', 'search'),
-                tool('memory__read_session', 'read'), tool('skills__skill', 'skills'),
-                tool('skills__list', 'list'), tool('pc__fs_read', 'read')]
+        return [tool('memory__save', 'notes'), tool('memory__sessions', 'sessions'),
+                tool('memory__search_sessions', 'search'), tool('memory__read_session', 'read'),
+                tool('skills__skill', 'skills'), tool('skills__list', 'list'), tool('pc__fs_read', 'read')]
 
     def routes(self):
         return {}
@@ -139,13 +139,14 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
         history_payload, history_names = self._run({'files': True, 'history': True, 'memory': False,
                                                     'skills': False, 'date': False})
         history_system = history_payload['messages'][0]['content']
-        self.assertIn('Past chats: use memory__search_sessions ONLY', history_system)
+        self.assertIn('Past chats: use memory__sessions', history_system)
         self.assertNotIn('## Skills', history_system)
         self.assertNotIn('Skills and memory', history_system)
         self.assertNotIn('User likes tea', history_system)
         self.assertNotIn('notes and skills', history_system.lower())
-        self.assertIn('memory__search_sessions', history_names)
-        self.assertIn('memory__read_session', history_names)
+        self.assertIn('memory__sessions', history_names)
+        self.assertNotIn('memory__search_sessions', history_names)
+        self.assertNotIn('memory__read_session', history_names)
         self.assertNotIn('memory__save', history_names)
         self.assertFalse([name for name in history_names if name.startswith('skills__')])
 
@@ -157,7 +158,7 @@ class AssistantFeatureInjectionTests(unittest.TestCase):
         self.assertIn('User likes tea.', system)
         self.assertIn('Past chats', system)
         self.assertIn("memory__save or skills__skill (action 'save')", system)
-        self.assertIn('memory__search_sessions', names)
+        self.assertIn('memory__sessions', names)
         self.assertIn('memory__save', names)
         self.assertIn('skills__skill', names)
 

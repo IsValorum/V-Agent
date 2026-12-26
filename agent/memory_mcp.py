@@ -45,6 +45,17 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {
          'id': {'type': 'string'}, 'max_chars': {'type': 'integer', 'minimum': 2000, 'maximum': 32000}},
          'required': ['id']}},
+    {'name': 'sessions',
+     'description': ('Search or read past conversations (not saved notes) ONLY when the user explicitly asks to recall '
+                     'an earlier chat. action="search" (query, optional limit 1-20) returns id/title/ts/snippet; '
+                     'action="read" (id from search) returns messages up to the configured limit.'),
+     'inputSchema': {'type': 'object', 'properties': {
+         'action': {'type': 'string', 'enum': ['search', 'read']},
+         'query': {'type': 'string'},
+         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20},
+         'id': {'type': 'string'},
+         'max_chars': {'type': 'integer', 'minimum': 2000, 'maximum': 32000}},
+         'required': ['action']}},
 ]
 
 
@@ -94,6 +105,26 @@ def call(name, args):
     args = args or {}
     if name == 'save':
         return _update(args.get('action'), args.get('target'), args.get('text'), args.get('old_text'))
+    if name == 'sessions':
+        action = str(args.get('action') or '').strip().lower()
+        if not action:
+            action = 'read' if str(args.get('id') or '').strip() and not str(args.get('query') or '').strip() else 'search'
+        if action == 'search':
+            query = str(args.get('query') or '').strip()
+            if not query:
+                raise ValueError('memory__sessions(action="search") needs a non-empty "query" string.')
+            return {'results': _search().search(query, args.get('limit') or 8)}
+        if action == 'read':
+            ident = str(args.get('id') or '').strip()
+            if not ident:
+                raise ValueError('memory__sessions(action="read") needs "id" from action="search".')
+            try:
+                return _search().read(ident, args.get('max_chars') or 16000)
+            except ValueError as error:
+                if 'not in the history' in str(error):
+                    raise ValueError('No chat session has id %r. Run memory__sessions(action="search", ...) first and copy the id from its results.' % ident) from None
+                raise
+        raise ValueError('Unknown action for memory__sessions: use "search" or "read".')
     if name == 'search_sessions':
         query = str(args.get('query') or '').strip()
         if not query:

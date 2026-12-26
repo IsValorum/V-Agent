@@ -63,7 +63,7 @@
   --liquid-well:rgba(255,255,255,.09);
   --liquid-well-edge:color-mix(in srgb,var(--text) calc(var(--border-strength,13%) * .85),transparent);
 }
-:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,#imageViewer,.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
   border:1px solid var(--glass-edge)!important;
 }
 :root[data-ui-style=liquid] .compose-surface{
@@ -624,7 +624,7 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 #chat .msg.assistant .tool-trace+.tool-trace{margin-top:2px;}
 :root[data-solid-responses] #chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]),
 #chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]){margin-top:8px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--border) 72%,transparent);}
-:root[data-ui-style=cli] #chat :is(.tool-trace-browser>details.tool-trace-group>summary.tool-overview,.msg.assistant>.bubble.tool-update){border-radius:0!important;}
+:root[data-ui-style=cli] #chat :is(:is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview,.msg.assistant>.bubble.tool-update){border-radius:0!important;}
 
 /* "Authorize tool" as a calm card: icon by kind of tool, name, target chip, framed preview, Deny set apart. */
 .tool-approval.tool-approval-card{width:min(540px,calc(100vw - 32px));padding:0!important;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;}
@@ -1024,7 +1024,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 :root[data-ui-style=cli] .fw-head #deferToolsBtn::after{border-radius:0!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-checked=true]{border-color:var(--accent)!important;}
 /* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
-:root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
+:root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,#imageViewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),
 :root:not([data-ui-style=deco]):not([data-ui-style=liquid]) :is(.compose-surface,.compose-surface:focus-within){
   box-shadow:none!important;
 }
@@ -1033,7 +1033,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 }
 /* iOS 26 Liquid Glass specular inner rim highlights (placed after the outer drop-shadow reset so
    windows, menus, pills and the composer keep their crisp optical glass rim without dark halos). */
-:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn:not(.agent-active)){
+:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,#imageViewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn:not(.agent-active)){
   box-shadow:var(--liquid-rim)!important;
 }
 :root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.settings-navigation button,.agent-small-menu button,.topbar .icon-btn,#projectBtn){

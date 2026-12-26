@@ -18,7 +18,19 @@ FIELDS = (*COLORS,*RANGES,*ENUMS,'showMark')
 # not here, so every appearance save was refused (400) and nothing reached the disk.
 CONTROL_IDS = ('attach','modelBtn','responseBtn','ctxBtn','searchToggle','mcpBtn','scopeBtn','send')
 DEFAULT_COMPOSER = {'left':list(CONTROL_IDS[:-1]),'right':['send'],'emptyRaised':True}
-PATHS = {'mode','name','composerLayout'} | {mode+'.'+field for mode in ('night','day') for field in FIELDS}
+TOPBAR_IDS = ('openCommandPalette','openPromptLibrary','openConsole','openBrowser','openPlan','openGoal','themeBtn')
+DEFAULT_TOPBAR = list(TOPBAR_IDS)
+PATHS = {'mode','name','composerLayout','topbarLayout'} | {mode+'.'+field for mode in ('night','day') for field in FIELDS}
+
+def validate_topbar(value):
+    if value is None:return list(DEFAULT_TOPBAR)
+    if not isinstance(value,list):raise ValueError('Distribución superior no válida.')
+    if any(not isinstance(key,str) for key in value) or len(set(value))!=len(value) or not set(value)<=set(TOPBAR_IDS):
+        raise ValueError('Los botones superiores deben aparecer una sola vez.')
+    result=list(value)
+    for key in TOPBAR_IDS:
+        if key not in result:result.append(key)
+    return result
 
 def validate_composer(value):
     if value is None:return copy.deepcopy(DEFAULT_COMPOSER)
@@ -43,6 +55,7 @@ def validate_theme(value):
         raise ValueError('El nombre debe tener entre 1 y 32 caracteres.')
     theme={'mode':value['mode'],'name':name.strip(),'visualVersion':2}
     theme['composerLayout']=validate_composer(value.get('composerLayout'))
+    theme['topbarLayout']=validate_topbar(value.get('topbarLayout'))
     for mode in ('night','day'):
         source=value.get(mode)
         if not isinstance(source,dict):raise ValueError('Falta el modo '+mode+' del tema.')

@@ -80,7 +80,7 @@ class PromptHygieneTests(unittest.TestCase):
         first = offered()
         second = offered()
         self.assertEqual(json.dumps(first, ensure_ascii=False), json.dumps(second, ensure_ascii=False))
-        self.assertEqual(len(first), 37)
+        self.assertEqual(len(first), 36)
 
     def test_active_tool_prose_keeps_exact_technical_examples(self):
         # Punctuation is allowed when it carries meaning: the old ban made descriptions lose
@@ -145,7 +145,7 @@ class PromptHygieneTests(unittest.TestCase):
             'pc__web_render': ('log output', 'In Sandbox', 'In Full-PC', 'Timeouts are inconclusive',
                                'does not prove correct visuals, interactions or requirements'),
             'pc__shell_run': ('shell="powershell"', 'Not bash', 'double quotes', '%VAR%', '& or &&',
-                              'offline', 'Background jobs need Full-PC', 'background=true', 'cd/set are not kept'),
+                              'Background jobs need Full-PC', 'background=true', 'cd/set are not kept'),
             'web__http_request': ('not a search engine', 'does not execute page JavaScript', 'max_bytes',
                                   'readability', 'web__download'),
             'agent__ask_user': ('2-4 short options', 'best judgment', 'state the assumption',
@@ -157,7 +157,7 @@ class PromptHygieneTests(unittest.TestCase):
             'agent__plan': ('complete ordered list', 'at most one in_progress', 'Skip for trivial replies'),
             'agent__goal': ('only after verifying the result', 'clear removes it', 'per-step checklist'),
             'computer__mouse': ('positive up, negative down', 'button and clicks'),
-            'computer__keyboard': ('verbatim', 'Enter, Tab, Ctrl+L, Alt+F4'),
+            'computer__keyboard': ('verbatim', 'action="key"', 'keys:', 'Enter', 'Tab', 'Ctrl+L', 'Alt+F4'),
             'memory__save': ('2200', '1375', 'Never store secrets', 'earlier in this chat'),
             'skills__skill': ('one-line description', 'recurring tasks', 'never save on your own otherwise'),
         }
@@ -170,6 +170,12 @@ class PromptHygieneTests(unittest.TestCase):
             for phrase in phrases:
                 with self.subTest(tool=name, phrase=phrase):
                     self.assertIn(phrase.lower(), text.lower())
+        self.assertIn('PowerShell', by_name['pc__shell_run']['description'])
+        self.assertNotIn('child stdout lost', by_name['pc__shell_run']['description'].lower())
+        self.assertNotIn('child stdout lost', by_name['pc__shell_run']['parameters']['properties']['shell']['description'].lower())
+        sb_shell = mcp_prompt._dynamic_description('pc__shell_run', {'pc__fs_list', 'pc__fs_read'}, False, full_pc=False)
+        self.assertIn('child stdout lost', sb_shell.lower())
+        self.assertIn('offline', sb_shell.lower())
         browser_props = by_name['pc__browser']['parameters']['properties']
         for action in ('open', 'navigate', 'search', 'open_tabs', 'read_tabs', 'tabs', 'snapshot',
                        'text', 'scroll', 'click', 'fill', 'press', 'eval', 'upload', 'back',
@@ -189,6 +195,73 @@ class PromptHygieneTests(unittest.TestCase):
             for _key, text in strings_in(fn['parameters']):
                 self.assertNotIn(';', text)
                 self.assertNotIn(':', text.replace('HH:MM', ''))
+
+
+class PromptAuditRegressionTests(unittest.TestCase):
+    def test_spanish_deferred_search_finds_common_tools(self):
+        saved = dict(agent.DIFERIDAS)
+        agent.DIFERIDAS.clear()
+        agent.DIFERIDAS.update({
+            'pc__fs_copy': {'description': 'Copy UTF-8 text lines between files.'},
+            'pc__fs_manage': {'description': 'Move, rename, copy, delete, stat or mkdir whole files.'},
+            'pc__doc_read': {'description': 'Extract text from PDF, DOCX, XLSX.'},
+            'pc__code_check': {'description': 'Static syntax check.'},
+            'agent__subagent': {'description': 'Spawn a real child AI agent.'},
+            'computer__window': {'description': 'List or focus desktop windows.'},
+            'computer__ocr_image': {'description': 'Run Windows OCR on an image.'},
+            'skills__skill': {'description': 'Reusable skills/procedures.'},
+        })
+        try:
+            expected = {
+                'copiar': 'pc__fs_copy',
+                'mover': 'pc__fs_manage',
+                'renombrar': 'pc__fs_manage',
+                'pdf': 'pc__doc_read',
+                'codigo': 'pc__code_check',
+                'subagente': 'agent__subagent',
+                'ventana': 'computer__window',
+                'ocr': 'computer__ocr_image',
+                'habilidad': 'skills__skill',
+            }
+            for query, wanted in expected.items():
+                hits = [item['name'] for item in agent.deferred_search(query)['tools']]
+                self.assertIn(wanted, hits, f'query={query!r} hits={hits}')
+        finally:
+            agent.DIFERIDAS.clear()
+            agent.DIFERIDAS.update(saved)
+
+    def test_validator_checks_pattern_max_items_and_nested_objects(self):
+        from mcp_prompt import validate_tool_arguments
+        sched = {'type': 'object', 'properties': {'daily_at': {'type': 'string', 'pattern': '^([01][0-9]|2[0-3]):[0-5][0-9]$'}}}
+        with self.assertRaises(ValueError):
+            validate_tool_arguments(sched, {'daily_at': '25:99'}, strict=True, tool_name='agent__schedule')
+        plan = {'type': 'object', 'properties': {'todos': {
+            'type': 'array', 'maxItems': 2,
+            'items': {'type': 'object', 'properties': {
+                'content': {'type': 'string', 'minLength': 1},
+                'status': {'type': 'string', 'enum': ['pending', 'completed']},
+            }, 'required': ['content', 'status']},
+        }}}
+        with self.assertRaises(ValueError):
+            validate_tool_arguments(plan, {'todos': [{'content': 'a', 'status': 'pending'}] * 3}, strict=True)
+        with self.assertRaises(ValueError):
+            validate_tool_arguments(plan, {'todos': [{'content': 'a'}]}, strict=True)
+        with self.assertRaises(ValueError):
+            validate_tool_arguments(plan, {'todos': [{'content': 'a', 'status': 'bad'}]}, strict=True)
+
+    def test_restored_hints_and_chat_mode_image_rule(self):
+        import mcp_prompt
+        self.assertIn('ALL notes', mcp_prompt.PARAMETER_DESCRIPTIONS['memory__save']['action'])
+        self.assertIn('default', mcp_prompt.PARAMETER_DESCRIPTIONS['pc__browser']['mode'])
+        self.assertIn('default', mcp_prompt.PARAMETER_DESCRIPTIONS['pc__browser']['tab'])
+        self.assertIn('alias for press key', mcp_prompt.PARAMETER_DESCRIPTIONS['pc__browser']['text'])
+        self.assertIn('max 3/turn', mcp_prompt.DESCRIPTIONS['agent__ask_user'])
+        self.assertIn('UTF-8', mcp_prompt.DESCRIPTIONS['pc__fs_copy'])
+        chat_rule = agent.tool_rule([
+            {'type': 'function', 'function': {'name': 'search__web_search', 'parameters': {'type': 'object', 'properties': {}}}},
+            {'type': 'function', 'function': {'name': 'search__web_visit', 'parameters': {'type': 'object', 'properties': {}}}},
+        ], False)
+        self.assertNotIn('![desc](path)', chat_rule, 'Chat web-only mode does not need the local image reply rule')
 
 
 if __name__ == '__main__':

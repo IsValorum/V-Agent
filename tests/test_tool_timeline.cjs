@@ -3,8 +3,13 @@ const fs=require('fs'),path=require('path'),assert=require('assert');
 const source=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/chat.js'),'utf8');
 const start=source.indexOf('function toolSegments(');
 const end=source.indexOf('\nfunction renderToolTimeline(',start);
+const computerStart=source.indexOf('function isComputerTraceCall(');
+const computerEnd=source.indexOf('\n}',computerStart)+2;
 assert.ok(start>=0&&end>start,'toolSegments is in chat.js');
-const {toolSegments,thinkingLayout,isLiveUpdateTail}=new Function(source.slice(start,end)+'\nreturn {toolSegments,thinkingLayout,isLiveUpdateTail};')();
+assert.ok(computerStart>=0&&computerEnd>computerStart,'isComputerTraceCall is in chat.js');
+const {toolSegments,thinkingLayout,topReasoningInComputerSession,isLiveUpdateTail}=new Function(
+  source.slice(computerStart,computerEnd)+'\n'+source.slice(start,end)
+  +'\nreturn {toolSegments,thinkingLayout,topReasoningInComputerSession,isLiveUpdateTail};')();
 
 const text='Reading the config. Found the port; now writing. Done: the port is 8080.';
 const first=text.indexOf('Found'),second=text.indexOf('Done');
@@ -48,21 +53,48 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   // A reasoning shortened afterwards (reasoning_fixed) never cuts past its end.
   assert.deepStrictEqual(toolSegments('',[{id:'1',textAt:0,thinkAt:99}],'Short.').map(kind),['think:Short.','calls','text:']);
 }
+// Only the reasoning before the very first Computer Use group is moved into that notification. If a normal
+// tool or visible text came first, moving the top block would put it out of chronological order.
+{
+  const computer={id:'c',name:'computer__screen_capture',textAt:0,thinkAt:3};
+  const normal={id:'n',name:'pc__fs_read',textAt:0,thinkAt:3};
+  assert.strictEqual(topReasoningInComputerSession(thinkingLayout('',[computer],'A. B.')),true,
+    'a reply that starts with Computer Use keeps its top thinking inside the notification');
+  const afterNormal=thinkingLayout('Uno. Dos.',[normal,{...computer,textAt:5}],'A. B.');
+  assert.strictEqual(afterNormal.timeline[0].calls[0].name,'pc__fs_read');
+  assert.strictEqual(topReasoningInComputerSession(afterNormal),false,
+    'top thinking stays above a normal tool that came before Computer Use');
+  const afterText=thinkingLayout('Hola. ',[{...computer,textAt:6}],'A. B.');
+  assert.strictEqual(afterText.timeline[0].text,'Hola. ');
+  assert.strictEqual(topReasoningInComputerSession(afterText),false,
+    'visible text before Computer Use is not reordered below the top thinking');
+  assert.ok(source.includes('if(computer&&layout.top&&topReasoningInComputerSession(layout))'),
+    'the saved render path uses the same top-reasoning condition');
+}
 // Contiguous browser rounds (even with intermediate notes/thinking between them) collapse into one unified browser status session.
 {
   const bStart=source.indexOf('function isBrowserTraceCall(');
   const bEnd=source.indexOf('\nfunction renderToolTrace(',bStart);
-  const cStart=source.indexOf('function collapseBrowserTimeline(');
+  const cStart=source.indexOf('function traceSessionKind(');
   const cEnd=source.indexOf('\nfunction recordToolEvent(',cStart);
-  assert.ok(bStart>=0&&bEnd>bStart&&cStart>=0&&cEnd>cStart,'browser helpers exist in chat.js');
-  const {isBrowserTraceCall,browserStepInfo,collapseBrowserTimeline}=new Function(
+  assert.ok(bStart>=0&&bEnd>bStart&&cStart>=0&&cEnd>cStart,'session helpers exist in chat.js');
+  const {isBrowserTraceCall,isComputerTraceCall,browserSessionReleased,computerSessionReleased,browserStepInfo,collapseBrowserTimeline,collapseToolSessions}=new Function(
     'const uiText=s=>s; const toolName=c=>String(c?.name||"").split("__").pop();'
     +source.slice(bStart,bEnd)+'\n'+source.slice(cStart,cEnd)
-    +'\nreturn {isBrowserTraceCall,browserStepInfo,collapseBrowserTimeline};'
+    +'\nreturn {isBrowserTraceCall,isComputerTraceCall,browserSessionReleased,computerSessionReleased,browserStepInfo,collapseBrowserTimeline,collapseToolSessions};'
   )();
   const mk=(id,action,extra={})=>({id,name:'pc__browser',args:{action,...extra},status:'completed'});
   assert.strictEqual(isBrowserTraceCall(mk('1','open')),true);
   assert.strictEqual(isBrowserTraceCall({id:'2',name:'fs_read',args:{}}),false);
+  assert.strictEqual(browserSessionReleased([mk('1','release')]),true,'browser release marks the session as finished');
+  assert.strictEqual(browserSessionReleased([mk('1','close')]),true,'browser close also releases it');
+  assert.strictEqual(browserSessionReleased([mk('1','snapshot')]),false,'a browser session without release is still active');
+  assert.strictEqual(browserSessionReleased([mk('1','release'),mk('2','snapshot')]),false,
+    'a browser call after release starts the session again');
+  assert.strictEqual(computerSessionReleased([{name:'computer__screen_capture',status:'completed',ok:true},
+                                              {name:'computer__release',status:'completed',ok:true}]),true);
+  assert.strictEqual(computerSessionReleased([{name:'computer__screen_capture',status:'completed',ok:true}]),false);
+  assert.strictEqual(computerSessionReleased([{name:'computer__release',status:'blocked',ok:false}]),false);
   assert.strictEqual(browserStepInfo(mk('1','open',{url:'https://science.nasa.gov/roman'})).verb,'Visitando página');
   assert.strictEqual(browserStepInfo(mk('2','search',{queries:['a','b']})).verb,'Realizando búsquedas');
   assert.strictEqual(browserStepInfo(mk('3','open_tabs',{urls:['https://a.test','https://b.test']})).verb,'Visitando páginas');
@@ -117,9 +149,10 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
     {text:'Ventana enfocada.'},
     {think:'Sigo con el informe.'},
   ],false);
-  assert.strictEqual(mixed.at(-1).browserSession,true,'Usando navegador stays at the very end of all generated blocks');
-  assert.strictEqual(mixed[mixed.length-2].think,'Sigo con el informe.');
-  assert.ok(mixed.some(seg=>seg.calls&&seg.calls[0].name==='computer__window'));
+  assert.strictEqual(mixed.at(-1).computerSession,true,'Computer Use is pinned at the very end of all generated blocks');
+  assert.strictEqual(mixed.at(-2).browserSession,true,'Usando navegador stays pinned too');
+  assert.strictEqual(mixed.at(-3).think,'Sigo con el informe.');
+  assert.strictEqual(mixed.find(seg=>seg.computerSession).calls[0].name,'computer__window','a lone computer call also gets the Computer Use notification');
   // Two separated browser rounds merge into one pinned notification at the end.
   const twice=collapseBrowserTimeline([
     {calls:[mk('1','open',{url:'https://a.test'})]},
@@ -130,9 +163,97 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   assert.strictEqual(twice.at(-1).browserSession,true);
   assert.deepStrictEqual(twice.at(-1).calls.map(c=>c.id),['1','2']);
   const composerSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
-  assert.match(composerSrc,/bubble\.after\(browserView\)/,'streamed browser status is pinned below the answer bubble');
+  assert.ok(!composerSrc.includes('previousSession.after(view)'),'streamed session notifications are not moved below the answer bubble');
   const chatSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/chat.js'),'utf8');
-  assert.match(chatSrc,/querySelectorAll\(':scope > \.tool-trace\.tool-trace-browser'\)\)row\.append\(browser\)/,'saved browser status is rendered at the end of the reply');
+  assert.ok(!chatSrc.includes("row.querySelectorAll(':scope > .tool-trace.tool-trace-browser, :scope > .tool-trace.tool-trace-computer')"),'saved session notifications are not moved below the answer bubble');
+  assert.ok(chatSrc.includes('const textContent=message.role===\'assistant\'?renderToolTimeline(row,String(message.content||\'\'),message.tool_trace,message.reasoning_content||\'\'):String(message.content||\'\');'),'the timeline (with its session notification) is laid out before the final answer bubble');
+}
+
+// Computer Use rounds, intermediate thinking and text updates collapse into ONE pinned notification.
+{
+  const bStart=source.indexOf('function isBrowserTraceCall(');
+  const bEnd=source.indexOf('\nfunction renderToolTrace(',bStart);
+  const cStart=source.indexOf('function traceSessionKind(');
+  const cEnd=source.indexOf('\nfunction recordToolEvent(',cStart);
+  const {isComputerTraceCall,collapseToolSessions}=new Function(
+    'const uiText=s=>s; const toolName=c=>String(c?.name||"").split("__").pop();'
+    +source.slice(bStart,bEnd)+'\n'+source.slice(cStart,cEnd)
+    +'\nreturn {isComputerTraceCall,collapseToolSessions};'
+  )();
+  const ck=(id,short,args={})=>({id,name:'computer__'+short,args,status:'completed'});
+  assert.strictEqual(isComputerTraceCall(ck('1','screen_capture')),true);
+  assert.strictEqual(isComputerTraceCall(ck('1','release')),true);
+  assert.strictEqual(isComputerTraceCall({id:'x',name:'pc__fs_read'}),false);
+  const timeline=[
+    {calls:[ck('1','screen_capture')]},
+    {think:'Miro la pantalla.'},
+    {text:'Capturo para localizar el botón.'},
+    {calls:[ck('2','mouse',{action:'click',x:1,y:2})]},
+    {think:'Pulso el botón.'},
+    {calls:[ck('3','keyboard',{action:'type',text:'hola'})]},
+    {calls:[ck('4','screen_capture')]},
+  ];
+  const collapsed=collapseToolSessions(timeline,kind=>kind==='computer',false);
+  assert.strictEqual(collapsed.length,2,'one text update stays above one Computer Use notification');
+  assert.strictEqual(collapsed[0].text,'Capturo para localizar el botón.');
+  assert.strictEqual(collapsed[1].computerSession,true,'the Computer Use notification is pinned at the end');
+  assert.deepStrictEqual(collapsed[1].calls.map(c=>c.id),['1','2','3','4']);
+  assert.strictEqual(collapsed[1].history.length,6,'four calls and two thinking blocks in chronological order');
+  assert.strictEqual(collapsed[1].history[1].think,'Miro la pantalla.');
+  assert.strictEqual(collapsed[1].history[3].think,'Pulso el botón.');
+  assert.strictEqual(collapsed.filter(s=>s.computerSession).length,1);
+  // Trailing thinking stays inside when requested (the saved reply and live streaming do this for Computer Use).
+  const trailing=collapseToolSessions([{calls:[ck('1','screen_capture')]},{think:'Reviso el resultado.'}],kind=>kind==='computer',false);
+  assert.strictEqual(trailing.length,1);
+  assert.strictEqual(trailing[0].computerSession,true);
+  assert.strictEqual(trailing[0].history[1].think,'Reviso el resultado.');
+  // Live thinking is marked inside the notification and intermediate text stays above it.
+  const live=collapseToolSessions([{calls:[ck('1','screen_capture')]},{text:'Capturando otra vez.'},{think:'Decido el siguiente paso.'}],kind=>kind==='computer',kind=>kind==='computer');
+  assert.strictEqual(live.length,2);
+  assert.strictEqual(live[0].text,'Capturando otra vez.');
+  assert.strictEqual(live[1].computerSession,true);
+  assert.strictEqual(live[1].thinkingNow,true);
+  assert.strictEqual(live[1].history[1].live,true);
+  // Two separated Computer Use runs merge into the same one notification, and the file read made between
+  // them travels inside it too: every round of the task is in the one notification.
+  const twice=collapseToolSessions([
+    {calls:[ck('1','screen_capture')]},
+    {calls:[{id:'r',name:'pc__fs_read',args:{path:'a'},status:'completed'}]},
+    {calls:[ck('2','mouse',{action:'click',x:1,y:2})]},
+  ],false);
+  assert.strictEqual(twice.filter(s=>s.computerSession).length,1);
+  assert.strictEqual(twice.at(-1).computerSession,true);
+  assert.deepStrictEqual(twice.at(-1).calls.map(c=>c.id),['1','r','2']);
+  assert.ok(twice.at(-1).history.some(h=>h.call&&h.call.id==='r'),'the intermediate file read is inside the Computer Use history');
+  // A tool used after the last Computer Use call keeps its own group; the notification stays pinned below.
+  const after=collapseToolSessions([
+    {calls:[ck('1','screen_capture')]},
+    {calls:[{id:'r2',name:'pc__fs_read',args:{path:'b'},status:'completed'}]},
+  ],false);
+  assert.strictEqual(after.at(-1).computerSession,true);
+  assert.ok(after.some(s=>s.calls&&s.calls[0].id==='r2'),'tools after the last Computer Use call keep their own group');
+  // A mixed round (a file read next to a keyboard call) belongs to the Computer Use session.
+  const mixedRound=collapseToolSessions([
+    {calls:[ck('1','screen_capture')]},
+    {calls:[{id:'r3',name:'pc__fs_read',args:{path:'c'},status:'completed'},ck('2','keyboard',{action:'key',keys:'Enter'})]},
+  ],false);
+  assert.strictEqual(mixedRound.filter(s=>s.computerSession).length,1);
+  assert.deepStrictEqual(mixedRound.at(-1).calls.map(c=>c.id),['1','r3','2']);
+  // The reply keeps the first thinking inside the Computer Use notification, not on top of the message.
+  const chatSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/chat.js'),'utf8');
+  assert.ok(chatSrc.includes("computer.history.unshift({think:layout.top,id:'cthink-top',live:false})"),'first-round thinking goes inside Computer Use');
+  assert.ok(chatSrc.includes('const topInComputer=Boolean(top&&topReasoningInComputerSession(layout));'),'renderChat skips the top think only when Computer Use opens the reply');
+  const composerSrc=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
+  assert.ok(composerSrc.includes("collapseToolSessions(rawTimeline,kind=>kind==='computer'||keepBrowserTrailing,kind=>kind==='computer'?activeComputerPending&&!tailTrim&&!toolsRunning:activeBrowserPending&&!tailTrim&&!toolsRunning)"),'live timeline collapses Computer Use with browser sessions');
+  assert.ok(composerSrc.includes("computer.history.unshift({think:topReasoning,id:'cthink-top',live:false})"),'live top reasoning moves inside Computer Use');
+  assert.ok(composerSrc.includes('if(topReasoning&&typeof topReasoningInComputerSession===\'function\'&&topReasoningInComputerSession(layout))'),'live top reasoning uses the same first-tool condition');
+  assert.ok(!composerSrc.includes('const sessionViews=traceViews.filter(view=>view&&(view._browserMeta?.browserSession||view._browserMeta?.computerSession));'),'streamed session notifications stay before the streaming answer bubble');
+  assert.ok(chatSrc.includes('const computerOnly=Boolean(browserMeta?.computerSession||(trace.length>0&&trace.every(isComputerTraceCall)));'),'updateToolTrace recognises a Computer Use session');
+  assert.ok(chatSrc.includes("section.classList.toggle('tool-trace-computer',computerOnly);"),'the Computer Use notification gets its own style hook');
+  assert.ok(chatSrc.includes("const sessionActive=browserOnly?'Usando navegador':computerOnly?'Usando Computer Use':'';"),'the Computer Use summary is labelled while active');
+  assert.ok(chatSrc.includes("const sessionLabel=released?(browserOnly?'Usé Navegador':'Usé Computer Use'):sessionActive;"),'released sessions use the past-tense labels');
+  const css=fs.readFileSync(path.join(__dirname,'..','agent/ui/styles/panels/04-conversation-and-sidebar.css'),'utf8');
+  assert.ok(css.includes(':is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview'),'Computer Use uses the browser notification style');
 }
 
 // A short update after any tool is a live tool-update from its first character, exactly like
@@ -142,12 +263,51 @@ assert.strictEqual(isLiveUpdateTail(''),false);
 assert.strictEqual(isLiveUpdateTail('x'.repeat(321)),false);
 assert.strictEqual(isLiveUpdateTail('one\n\ntwo'),false);
 assert.strictEqual(isLiveUpdateTail('```js\nx\n```'),false);
+assert.strictEqual(isLiveUpdateTail('Intro\n| a | b |\n| - | - |'),false);
+assert.strictEqual(isLiveUpdateTail('Intro\n1. first step'),false);
 const composer=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
 assert.match(composer,/const liveTailShape=Boolean\(layout\.segments\)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail\(tail\);/);
+assert.match(composer,/const initialLiveUpdate=!streamComplete&&!layout\.segments&&!toolTrace\.length/,
+  'a short first live update is a tool-update capsule before any tool call arrives');
+assert.match(composer,/if\(initialLiveUpdate\)\{\s*timeline\.splice\(timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';\s*\}else if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
+assert.match(composer,/hasReasoning\|\|hasTools\|\|initialLiveUpdate\|\|streamComplete/,
+  'the placeholder bubble is hidden while the first update capsule is streaming');
 assert.match(composer,/if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
-assert.match(composer,/timeline\.splice\(bIdx>=0\?bIdx:timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';/);
+assert.match(composer,/timeline\.splice\(sIdx>=0\?sIdx:timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';/);
+assert.ok(source.includes("const sessionActive=browserOnly?'Usando navegador':computerOnly?'Usando Computer Use':'';"));
+assert.ok(source.includes("const sessionLabel=released?(browserOnly?'Usé Navegador':'Usé Computer Use'):sessionActive;"));
+assert.ok(source.includes('const released=browserOnly?browserSessionReleased(trace):computerOnly?computerSessionReleased(trace):false;'));
 // Once a tool call exists, text already split into its capsule is settled: it must render complete
 // Markdown (not streaming/plain), and the end of streaming must force the final rendering.
 assert.match(composer,/const streamingText=!streamComplete&&liveText;/,'settled update capsules render complete');
 assert.match(composer,/view\._streaming!==streamingText/,'streaming state changes force a final render');
+// Mixed rounds combining integrated browser, Computer Use and plan/goal calls must keep both
+// session pills visible and never swallow plan/goal into Computer Use.
+{
+  const bStart=source.indexOf('function isBrowserTraceCall(');
+  const bEnd=source.indexOf('\nfunction renderToolTrace(',bStart);
+  const cStart=source.indexOf('function traceSessionKind(');
+  const cEnd=source.indexOf('\nfunction recordToolEvent(',cStart);
+  const {collapseToolSessions,browserSessionReleased,computerSessionReleased}=new Function(
+    'const uiText=s=>s; const toolName=c=>String(c?.name||"").split("__").pop();'
+    +source.slice(bStart,bEnd)+'\n'+source.slice(cStart,cEnd)
+    +'\nreturn {collapseToolSessions,browserSessionReleased,computerSessionReleased};'
+  )();
+  const mixed=collapseToolSessions([
+    {calls:[{id:'v1',name:'search__web_visit',status:'completed'},{id:'b1',name:'pc__browser',args:{action:'open'},status:'completed'},{id:'co1',name:'pc__console',status:'completed'}]},
+    {calls:[{id:'v2',name:'search__web_visit',status:'completed'},{id:'b2',name:'pc__browser',args:{action:'snapshot'},status:'completed'},{id:'c1',name:'computer__screen_capture',status:'completed'}]},
+    {calls:[{id:'c2',name:'computer__mouse',args:{action:'click'},status:'completed'},{id:'b3',name:'pc__browser',args:{action:'release'},status:'completed'},{id:'d1',name:'pc__doc_read',status:'completed'}]},
+    {calls:[{id:'c3',name:'computer__release',status:'completed'},{id:'p1',name:'agent__plan',status:'completed'},{id:'g1',name:'agent__goal',status:'completed'}]},
+  ],kind=>kind==='computer',false);
+  const browserSeg=mixed.find(s=>s.browserSession);
+  const computerSeg=mixed.find(s=>s.computerSession);
+  assert.ok(browserSeg,'browser pill must appear even when pc__browser shares a round with other tools');
+  assert.deepStrictEqual(browserSeg.calls.map(c=>c.id),['b1','b2','b3']);
+  assert.strictEqual(browserSessionReleased(browserSeg.calls),true);
+  assert.ok(computerSeg,'Computer Use pill must appear in mixed rounds');
+  assert.ok(computerSeg.calls.every(c=>c.name!=='pc__browser'&&c.name!=='agent__plan'&&c.name!=='agent__goal'));
+  assert.strictEqual(computerSessionReleased(computerSeg.calls),true);
+  assert.ok(mixed.some(s=>s.calls&&s.calls.some(c=>c.name==='agent__plan')&&s.calls.some(c=>c.name==='agent__goal')),'plan and goal stay in normal rounds');
+}
+
 console.log(JSON.stringify({tool_timeline:true}));

@@ -3702,10 +3702,10 @@ class Service:
         pre = getattr(tokenizer, "pre", "")
         tpl_src = getattr(self.template, "source", "")
         self.call_format = (
-            "glm" if pre in ("glm4", "glm5", "flint") else
-            "gemma" if pre == "gemma4" else
-            "dsml" if pre in ("joyai-llm", "deepseek-v3") else
-            "lfm2" if pre == "lfm2" else
+            "glm" if (pre in ("glm4", "glm5", "flint") or ("<arg_key>" in tpl_src and "<arg_value>" in tpl_src)) else
+            "gemma" if (pre == "gemma4" or ("<|tool_call>" in tpl_src and "call:" in tpl_src)) else
+            "dsml" if (pre in ("joyai-llm", "deepseek-v3") or "｜DSML｜invoke" in tpl_src) else
+            "lfm2" if (pre == "lfm2" or ("<|tool_call_start|>" in tpl_src and "<|tool_call_end|>" in tpl_src)) else
             "inkling2" if ("<|content_invoke_tool_json|>" in tpl_src or pre == "inkling2") else
             "kimi" if ("<|tool_call_begin|>" in tpl_src and "<|tool_call_argument_begin|>" in tpl_src) else
             "minimax" if "<minimax:tool_call>" in tpl_src else

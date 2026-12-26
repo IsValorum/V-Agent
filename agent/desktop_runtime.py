@@ -985,6 +985,15 @@ def install(a):
                     self._json(200,{'goal':planning_tools.goal_snapshot(chat) if chat else None})
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
+            if self.path.split('?',1)[0]=='/api/harness/plan':
+                # The plan window reads the conversation's checklist here.
+                from urllib.parse import parse_qs,urlsplit
+                try:
+                    import planning_tools
+                    chat=(parse_qs(urlsplit(self.path).query).get('conversation_id') or [''])[0]
+                    self._json(200,{'todos':planning_tools.plan_snapshot(chat) if chat else []})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
             if self.path.split('?',1)[0]=='/api/harness/console':
                 from urllib.parse import parse_qs,urlsplit
                 qs=parse_qs(urlsplit(self.path).query)
@@ -1661,6 +1670,20 @@ def install(a):
                     import planning_tools
                     body=self._read_json_dict(4096,'Invalid request.')
                     self._json(200,{'goal':planning_tools.goal_edit(body.get('conversation_id'),body.get('action'),body.get('text'))})
+                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                return
+            if self.path.split('?',1)[0]=='/api/harness/plan':
+                try:
+                    import planning_tools
+                    body=self._read_json_dict(16384,'Invalid request.')
+                    self._json(200,{'todos':planning_tools.plan_edit(
+                        body.get('conversation_id'),
+                        body.get('action'),
+                        index=body.get('index'),
+                        text=body.get('text'),
+                        status=body.get('status'),
+                        todos=body.get('todos'),
+                    )})
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/approval':

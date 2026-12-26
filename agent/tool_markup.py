@@ -3,7 +3,14 @@ import hashlib
 import json
 import re
 
-from serve.frontend import declared_tool_name, function_end, json_tool_call, parse_tool_call, tool_json_loads
+from serve.frontend import (
+    declared_tool_name,
+    function_end,
+    json_tool_call,
+    parse_glm_tool_call,
+    parse_tool_call,
+    tool_json_loads,
+)
 
 OPEN = "<" + "tool_call" + ">"
 CLOSE = "</" + "tool_call" + ">"
@@ -44,6 +51,25 @@ def _partial_suffix(buf, word):
 def _one_call(body, schemas, aliases):
     """Decode complete envelopes without guessing keys, quotes or closing delimiters."""
     body = body.strip()
+    if "<arg_key>" in body and "<arg_value>" in body and "<parameter=" not in body:
+        # GLM / Ling / Spark-X key-value format: NAME<arg_key>k</arg_key><arg_value>v</arg_value>
+        # or Spark-X wrapped <function=NAME><arg_key>k</arg_key><arg_value>v</arg_value></function>.
+        inner = body
+        if inner.startswith("<function=") and ">" in inner:
+            gt = inner.index(">")
+            raw_name = inner[len("<function="):gt].strip()
+            rest = inner[gt + 1:]
+            if rest.rstrip().endswith("</function>"):
+                rest = rest.rstrip()[:-len("</function>")]
+            inner = raw_name + rest
+        raw_name = inner.partition("<arg_key>")[0].strip()
+        name = declared_tool_name(raw_name, schemas) or aliases.get(raw_name)
+        if name and name in schemas:
+            parsed = parse_glm_tool_call(inner, {"parameters": schemas[name]})
+            if parsed and isinstance(parsed.arguments, dict):
+                return name, parsed.arguments
+        return None
+
     if body.startswith("<function=") and function_end(body) == len(body):
         name = declared_tool_name(body[len("<function="):body.index(">")].strip(), schemas)
         if name:
@@ -204,9 +230,9 @@ def recover_text_calls(content, allowed, *, terminal=False, eof_drafts=None, ali
         calls.clear()
     clean = "".join(chunks)
     if not calls and not attempted:
-        # Not the <tool_call> envelope: a call another template writes (Mistral, Llama 3, Kimi, MiniMax, GPT-OSS,
-        # Inkling 2) that the engine left as text.  Read with the same parsers the local server streams with.
-        # In the reasoning (`terminal`) such a call is only cleaned from view, never run.
+        # Not the <tool_call> envelope: recover other model families' wire dialects (Gemma 4, DeepSeek DSML,
+        # LFM2, Inkling 2, Kimi, MiniMax, GPT-OSS Harmony, Mistral, Llama 3, Nemotron, Muse Glimmer ATEM).
+        # In reasoning (`terminal`) such markup is only cleaned from view, never executed.
         found, rest, tried = _dialect_calls(clean, schemas, aliases)
         if tried:
             attempted, clean = True, rest
@@ -216,15 +242,77 @@ def recover_text_calls(content, allowed, *, terminal=False, eof_drafts=None, ali
 
 
 # Where each template's call starts.  Only text outside code blocks, inline code and quotes counts.
-DIALECT_MARKERS = (("inkling2", "<|content_invoke_tool_json|>"), ("kimi", "<|tool_call_begin|>"),
-                   ("minimax", "<minimax:tool_call>"), ("harmony", "<|channel|>commentary to="),
-                   ("mistral", "[TOOL_CALLS]"), ("llama3", "<|python_tag|>"))
+DIALECT_MARKERS = (("gemma", "<|tool_call>"), ("dsml", "<｜DSML｜invoke name=\""),
+                   ("lfm2", "<|tool_call_start|>"), ("inkling2", "<|content_invoke_tool_json|>"),
+                   ("kimi", "<|tool_call_begin|>"), ("minimax", "<minimax:tool_call>"),
+                   ("harmony", "<|channel|>commentary to="), ("mistral", "[TOOL_CALLS]"),
+                   ("llama3", "<|python_tag|>"))
 _PROTECTED_ONLY = re.compile(r"(?ms)" + _PROTECTED)
+_NEMOTRON_CALL = re.compile(r"(?s)<toolcall>\s*(\{.*?\})\s*</toolcall>")
+_ATEM_CALL = re.compile(r"(?m)^[ \t]*to=(?:functions\.|[\w-]+\.)?([A-Za-z_][A-Za-z0-9_.\-]{0,79})[ \t]*\r?\n[ \t]*(?=\{)")
+_ATEM_HEADER = re.compile(r"(?m)^[ \t]*to=(?:self|user)[ \t]*\r?\n")
+
+
+def _recover_nemotron(masked, schemas, aliases):
+    calls, chunks, pos = [], [], 0
+    tried = False
+    for match in _NEMOTRON_CALL.finditer(masked):
+        tried = True
+        chunks.append(masked[pos:match.start()])
+        pos = match.end()
+        decoded = _one_call(match.group(1), schemas, aliases)
+        if decoded:
+            name, args = decoded
+            args = {k: v for k, v in args.items() if k != "_pc_access_key"}
+            calls.append({"id": "", "name": name, "arguments": json.dumps(args, ensure_ascii=False),
+                          "args_valid": True, "parsed_args": args})
+    if not tried:
+        return [], masked, False
+    chunks.append(masked[pos:])
+    return calls, "".join(chunks), True
+
+
+def _recover_atem(masked, schemas, aliases):
+    """Recover Muse Glimmer ATEM calls (`to=tool_name\\n{...}`) only for exact declared tool names."""
+    all_names = dict(schemas)
+    all_names.update({alias: schemas.get(target, {}) for alias, target in (aliases or {}).items() if alias not in all_names})
+    calls, spans = [], []
+    scan = 0
+    while match := _ATEM_CALL.search(masked, scan):
+        scan = match.end()
+        raw_name = match.group(1)
+        if raw_name in ("self", "user"):
+            continue
+        resolved = declared_tool_name(raw_name, all_names)
+        name = resolved if resolved in schemas else (aliases or {}).get(resolved or raw_name)
+        if not name or name not in schemas:
+            continue
+        try:
+            obj, end = _JSON.raw_decode(masked, match.end())
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        args = {k: v for k, v in obj.items() if k != "_pc_access_key"}
+        calls.append({"id": "", "name": name, "arguments": json.dumps(args, ensure_ascii=False),
+                      "args_valid": True, "parsed_args": args})
+        spans.append((match.start(), end))
+        scan = end
+    if not spans:
+        return [], masked, False
+    chunks, pos = [], 0
+    for start, end in spans:
+        chunks.append(masked[pos:start])
+        pos = end
+    chunks.append(masked[pos:])
+    cleaned = _ATEM_HEADER.sub("", "".join(chunks))
+    return calls, cleaned, True
 
 
 def _dialect_calls(text, schemas, aliases):
     """(calls, text without their markup, whether a call was written) for the first dialect found in `text`."""
-    if not text or ("<|" not in text and "[TOOL_CALLS]" not in text and "<minimax:" not in text):
+    if not text or ("<|" not in text and "[TOOL_CALLS]" not in text and "<minimax:" not in text
+                    and "｜DSML｜" not in text and "<toolcall>" not in text and "to=" not in text):
         return [], text, False
     kept = []                                   # code and quotes are examples: hidden from the parser, put back after
 
@@ -233,8 +321,16 @@ def _dialect_calls(text, schemas, aliases):
         return "\x00%d\x00" % (len(kept) - 1)
 
     masked = _PROTECTED_ONLY.sub(hide, text)
+    if "<toolcall>" in masked:
+        calls, rest, tried = _recover_nemotron(masked, schemas, aliases)
+        if tried:
+            return calls, re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], rest), True
     fmt = next((name for name, marker in DIALECT_MARKERS if marker in masked), None)
     if fmt is None:
+        if "to=" in masked:
+            calls, rest, tried = _recover_atem(masked, schemas, aliases)
+            if tried:
+                return calls, re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], rest), True
         return [], text, False
     from serve.frontend import OutputParser
     names = dict(schemas)
@@ -242,13 +338,14 @@ def _dialect_calls(text, schemas, aliases):
     tools = [{"name": name, "description": "", "parameters": schema if isinstance(schema, dict) and schema else
               {"type": "object", "properties": {}}} for name, schema in names.items()]
     try:
-        parser = OutputParser(thinking=False, tools=tools, call_format=fmt)
-        events = parser.feed(masked) + parser.finish()
         if fmt == "harmony" and "<|channel|>analysis" in masked:
             # GPT-OSS's analysis channel is its reasoning: dropped from the answer like any other reasoning
             masked = re.sub(r"(?s)<\|channel\|>analysis<\|message\|>.*?(?:<\|end\|>|(?=<\|start\|>|<\|channel\|>)|\Z)", "", masked)
-            parser = OutputParser(thinking=False, tools=tools, call_format=fmt)
-            events = parser.feed(masked) + parser.finish()
+        elif fmt == "gemma" and "<|channel>thought" in masked:
+            # Gemma 4's thought channel is its reasoning: dropped from the answer when leaked with a call
+            masked = re.sub(r"(?s)<\|channel>thought\s*.*?<channel\|>", "", masked)
+        parser = OutputParser(thinking=False, tools=tools, call_format=fmt)
+        events = parser.feed(masked) + parser.finish()
     except Exception:                           # an unexpected form: leave the text as it was
         return [], text, True
     calls, shown = [], []

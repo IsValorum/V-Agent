@@ -114,6 +114,22 @@ assert.match(composer,/val:smooth-stream-change/,'Smooth text toggle applies imm
     }
     assert.ok(lag<=chunkStep,`${label}: smooth streaming keeps up with generation (max lag ${lag} chars)`);
   }
+  // Zero artificial lag at both slow (6 tok/s) and fast (500 tok/s) decode speeds on 60Hz and 120Hz displays.
+  for (const [label, frameStep, intervalMs, charsPerBatch] of [
+    ['6tok/s-60Hz', 16.67, 167, 4],
+    ['6tok/s-120Hz', 8.33, 167, 4],
+    ['500tok/s-60Hz', 16.67, 16, 33],
+    ['500tok/s-120Hz', 8.33, 8.33, 17],
+  ]) {
+    let clock=0,nextBatch=0,text='';const c={};vm.createContext(c);
+    const api=vm.runInContext(`(function(streamComplete,localStorage,matchMedia,performance,frameMs){${block};return {revealed};})`,c)(false,{getItem:()=>null},()=>({matches:false}),{now:()=>clock},frameStep);
+    for(let frame=0;frame<30;frame++){
+      if(clock>=nextBatch){text+='a'.repeat(charsPerBatch);nextBatch=clock+intervalMs;}
+      const shown=api.revealed('tail',text).length;
+      assert.equal(shown,text.length,`${label}: zero artificial lag expected on frame ${frame} (${shown}/${text.length})`);
+      clock+=frameStep;
+    }
+  }
   // Scrolling over a short (<400 char) block must not reset its reveal progress back to 0 when scrolling stops.
   let clock=100,scrollingUntil=0;const ctx={};vm.createContext(ctx);
   const api=vm.runInContext(`(function(streamComplete,localStorage,matchMedia,performance){let userScrollingUntil=0;${block};return {revealed,setScroll:v=>{userScrollingUntil=v;}};})`,ctx)(false,{getItem:()=>null},()=>({matches:false}),{now:()=>clock});

@@ -129,6 +129,7 @@ try{
         <button id="openPromptLibrary" class="icon-btn" aria-label="Biblioteca de prompts" data-ui-aria="Biblioteca de prompts"><svg class="ico-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path class="ico-ribbon ico-fill" d="M6.2 5.4A2.2 2.2 0 0 1 8.4 3.2h7.2a2.2 2.2 0 0 1 2.2 2.2v14.8a.6.6 0 0 1-.92.5L12 17.6l-4.88 3.1a.6.6 0 0 1-.92-.5V5.4Z"/><path class="ico-ribbon" d="M6.2 5.4A2.2 2.2 0 0 1 8.4 3.2h7.2a2.2 2.2 0 0 1 2.2 2.2v14.8a.6.6 0 0 1-.92.5L12 17.6l-4.88 3.1a.6.6 0 0 1-.92-.5V5.4Z"/><path class="ico-star" d="M12 7.2c.25 1.45 1.15 2.35 2.6 2.6-1.45.25-2.35 1.15-2.6 2.6-.25-1.45-1.15-2.35-2.6-2.6 1.45-.25 2.35-1.15 2.6-2.6Z" fill="currentColor" stroke="none"/></svg></button>
         <button id="openConsole" class="icon-btn" title="Abrir consola" aria-label="Abrir consola"><svg class="ico-console" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-frame ico-fill" x="3.2" y="4.4" width="17.6" height="15.2" rx="3.6"/><rect class="ico-frame" x="3.2" y="4.4" width="17.6" height="15.2" rx="3.6"/><path class="ico-chrome" d="M3.6 8.4h16.8"/><circle class="ico-dot" cx="6.2" cy="6.4" r=".75" fill="currentColor" stroke="none"/><circle class="ico-dot" cx="8.4" cy="6.4" r=".75" fill="currentColor" stroke="none"/><path class="ico-chevron" d="m7.2 11.8 2.6 2.2-2.6 2.2"/><path class="ico-cursor" d="M12.2 16.2h4.2"/></svg></button>
         <button id="openBrowser" class="icon-btn" title="Abrir navegador" aria-label="Abrir navegador"><svg class="ico-browser" viewBox="0 0 24 24" aria-hidden="true"><circle class="ico-sphere ico-fill" cx="12" cy="12" r="8.6"/><circle class="ico-sphere" cx="12" cy="12" r="8.6"/><g class="ico-meridian"><ellipse cx="12" cy="12" rx="3.7" ry="8.4"/><path d="M3.8 9.2h16.4M3.8 14.8h16.4"/></g><circle class="ico-orbit" cx="17.4" cy="6.6" r="1.1" fill="currentColor" stroke="none"/></svg></button>
+        <button id="openPlan" class="icon-btn" data-open-plan title="Plan de tareas" aria-label="Plan de tareas" aria-controls="planWindow" aria-haspopup="dialog" aria-expanded="false"><svg class="ico-plan" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-frame ico-fill" x="4" y="4" width="16" height="16" rx="3.4"/><rect class="ico-frame" x="4" y="4" width="16" height="16" rx="3.4"/><path class="ico-check" d="m8 9.2 1.2 1.2 2.2-2.2M13.5 9.2h2.8M8 14.8l1.2 1.2 2.2-2.2M13.5 14.8h2.8"/></svg></button>
         <button id="openGoal" class="icon-btn" data-open-goal title="Objetivo de la tarea" aria-label="Objetivo de la tarea" aria-controls="goalWindow" aria-haspopup="dialog" aria-expanded="false"><svg class="ico-target" viewBox="0 0 24 24" aria-hidden="true"><circle class="ico-ring ico-fill" cx="12" cy="12" r="8.4"/><circle class="ico-ring" cx="12" cy="12" r="8.4"/><circle class="ico-ring" cx="12" cy="12" r="4.6"/><circle class="ico-core" cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button>
         <button id="themeBtn" class="icon-btn" title="Cambiar a tema claro" aria-label="Cambiar a tema claro"><svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle class="ico-core ico-fill" cx="12" cy="12" r="4.3"/><circle class="ico-core" cx="12" cy="12" r="4.3"/><g class="ico-rays"><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></g></svg></button>
       </div>
@@ -263,6 +264,10 @@ try{
     <div id="engineOptionsBody" class="engine-options-body"></div>
   </div>
 </section>
+<section id="planWindow" class="fw" role="dialog" aria-labelledby="planTitle" hidden>
+  <header class="fw-head"><h2 id="planTitle">Plan de tareas</h2><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar plan" title="Cerrar">×</button></header>
+  <div class="fw-body" id="planHost"></div>
+</section>
 <section id="goalWindow" class="fw" role="dialog" aria-labelledby="goalTitle" hidden>
   <header class="fw-head"><h2 id="goalTitle">Objetivo de la tarea</h2><button class="icon-btn" type="button" data-fw-close aria-label="Cerrar objetivo" title="Cerrar">×</button></header>
   <div class="fw-body" id="goalHost"></div>
@@ -350,6 +355,30 @@ try{
   <iframe title="Vista previa del código" id="vframe" sandbox="allow-scripts allow-modals"></iframe>
 </dialog>
 
+<dialog id="imageViewer" class="image-viewer" aria-label="Visor de imágenes">
+  <div class="iv-head">
+    <span class="iv-title" id="ivTitle"></span>
+    <span class="iv-count" id="ivCount"></span>
+    <span class="iv-tools">
+      <button id="ivPrev" type="button" class="iv-btn" aria-label="Imagen anterior" title="Imagen anterior">‹</button>
+      <button id="ivNext" type="button" class="iv-btn" aria-label="Imagen siguiente" title="Imagen siguiente">›</button>
+      <span class="iv-sep" aria-hidden="true"></span>
+      <button id="ivZoomOut" type="button" class="iv-btn" aria-label="Alejar" title="Alejar">−</button>
+      <span id="ivZoomLabel" class="iv-zoom">100%</span>
+      <button id="ivZoomIn" type="button" class="iv-btn" aria-label="Acercar" title="Acercar">+</button>
+      <button id="ivFit" type="button" class="iv-btn" title="Ajustar a la ventana">Ajustar</button>
+      <button id="ivActual" type="button" class="iv-btn" title="Tamaño real">1:1</button>
+      <button id="ivRotate" type="button" class="iv-btn" aria-label="Girar 90 grados" title="Girar 90 grados">↻</button>
+      <button id="ivClose" type="button" class="iv-btn iv-close" aria-label="Cerrar visor de imágenes" title="Cerrar visor de imágenes">×</button>
+    </span>
+  </div>
+  <div class="iv-stage" id="ivStage" tabindex="-1">
+    <img id="ivImage" alt="" draggable="false">
+    <div class="iv-message" id="ivMessage" hidden>No se pudo cargar la imagen.</div>
+  </div>
+  <div class="iv-foot">Arrastra para mover · rueda del ratón para acercar · doble clic para ampliar</div>
+</dialog>
+
 <dialog id="editMessageDialog" aria-labelledby="editMessageTitle">
   <div class="dlg-head"><span class="t" id="editMessageTitle">Editar mensaje</span><button id="closeMessageEdit" aria-label="Cerrar">×</button></div>
   <div class="dlg-body"><textarea id="editMessageInput" aria-label="Mensaje editado" rows="7"></textarea><p class="mini">Se conserva el chat original.</p><div class="import-actions"><button id="cancelMessageEdit">Cancelar</button><button id="saveMessageEdit">Guardar y reenviar</button></div></div>
@@ -402,10 +431,12 @@ try{
 (async function initializeAgent() {
 /*@include app/core/startup.js*/
 /*@include app/chat/markdown.js*/
+/*@include app/chat/image-viewer.js*/
 /*@include app/chat/conversations.js*/
 /*@include app/chat/chat.js*/
 /*@include app/chat/composer.js*/
 /*@include app/chat/goal-window.js*/
+/*@include app/chat/plan-window.js*/
 /*@include app/models/model-controls.js*/
 /*@include app/settings/settings.js*/
 /*@include app/models/engine-controls.js*/

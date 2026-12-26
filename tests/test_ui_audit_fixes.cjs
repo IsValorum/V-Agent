@@ -59,7 +59,7 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const sessions = read('agent/ui/app/chat/sessions.js');
   assert.match(sessions, /if\(!pendingSessionSaves\.has\(id\)\)pendingSessionSaves\.set\(id,body\);/);
   const md = read('agent/ui/app/chat/markdown.js');
-  assert.match(md, /const codes = \[\], links = \[\];/, 'inlineMD must protect link hrefs from emphasis regexes');
+  assert.match(md, /const codes = \[\], links = \[\], images = \[\];/, 'inlineMD must protect link hrefs from emphasis regexes');
   assert.match(md, /if\(refuseWhileBusy\(\)\)return;/, 'save-fix-btn must not clobber input while busy');
 }
 

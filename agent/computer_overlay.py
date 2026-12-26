@@ -25,6 +25,12 @@ BUTTON_BG = '#2563eb'
 BUTTON_EDGE = '#bfdbfe'
 BUTTON_W, BUTTON_H = 206, 42
 BUTTON_MARGIN = 22
+BUTTON_TEXT_PAD = 24
+CURSOR_W, CURSOR_H = 30, 30
+CURSOR_OFFSET = 1
+CURSOR_FILL = '#3b82f6'
+CURSOR_EDGE = '#ffffff'
+CURSOR_SHAPE = (1, 1, 1, 21, 6, 16, 10, 25, 14, 23, 10, 14, 18, 13)
 LABELS = {
     'es': 'Cancelar Computer use', 'en': 'Cancel computer use', 'pt': 'Cancelar uso do computador',
     'fr': "Annuler l'utilisation de l'ordinateur", 'de': 'Computersteuerung abbrechen',
@@ -181,6 +187,12 @@ def _button_rects(monitors, width=BUTTON_W, height=BUTTON_H, margin=BUTTON_MARGI
     return result
 
 
+def _button_width(measured, minimum=BUTTON_W, padding=BUTTON_TEXT_PAD):
+    """Width for a cancel button whose translated label measured `measured` pixels: the long wordings
+    (French, German, Japanese...) were clipped by the old fixed 206 px button."""
+    return max(int(minimum), int(measured) + 2 * int(padding))
+
+
 def _hit_button(rects, x, y):
     for index, (left, top, right, bottom) in enumerate(rects):
         if left <= x < right and top <= y < bottom:
@@ -266,6 +278,8 @@ class _Overlay:
         self.pressed = None
         self.label = LABELS['es']
         self.return_foreground = None
+        self.cursor = None
+        self.cursor_pos = None
 
     def _ensure_thread(self):
         with self.lock:
@@ -322,6 +336,8 @@ class _Overlay:
                     elif cmd == 'hide':
                         self._teardown()
                         result = True
+                    elif cmd == 'cursor':
+                        result = self._place_cursor(args.get('x'), args.get('y'))
                     elif cmd == 'shutdown':
                         self._teardown()
                         done.set() if done is not None else None
@@ -365,6 +381,15 @@ class _Overlay:
         vx, vy, vx2, vy2 = _virtual_bounds(monitors)
         vw, vh = max(1, vx2 - vx), max(1, vy2 - vy)
         protected = True
+        # The translated labels differ a lot in length: measure this one instead of clipping it to a fixed width.
+        label_font = ('Segoe UI', -15, 'bold')
+        try:
+            import tkinter.font as tkfont
+            measured = tkfont.Font(family=label_font[0], size=label_font[1], weight=label_font[2]).measure(self.label)
+        except Exception:
+            measured = 0
+        button_width = _button_width(measured)
+        button_width = max(BUTTON_W, min(button_width, min(m['work'][2] - m['work'][0] for m in monitors) - BUTTON_MARGIN - 4))
 
         border = tk.Toplevel(root)
         border.overrideredirect(True)
@@ -385,7 +410,7 @@ class _Overlay:
         user32.SetWindowPos(border_hwnd, HWND_TOPMOST, int(vx), int(vy), int(vw), int(vh),
                             SWP_NOACTIVATE | SWP_SHOWWINDOW)
         self.windows.append(border)
-        self.button_rects = _button_rects(monitors)
+        self.button_rects = _button_rects(monitors, width=button_width)
 
         for rect in self.button_rects:
             left, top, right, bottom = rect
@@ -395,25 +420,27 @@ class _Overlay:
             win.attributes('-topmost', True)
             win.configure(bg=KEY)
             win.attributes('-transparentcolor', KEY)
-            win.geometry(f'{BUTTON_W}x{BUTTON_H}+0+0')
-            btn = tk.Canvas(win, width=BUTTON_W, height=BUTTON_H, bg=KEY, highlightthickness=0, bd=0)
+            win.geometry(f'{button_width}x{BUTTON_H}+0+0')
+            btn = tk.Canvas(win, width=button_width, height=BUTTON_H, bg=KEY, highlightthickness=0, bd=0)
             btn.pack()
-            self._rounded_polygon(btn, 1, 1, BUTTON_W - 1, BUTTON_H - 1, 18,
+            self._rounded_polygon(btn, 1, 1, button_width - 1, BUTTON_H - 1, 18,
                                   fill=BUTTON_BG, outline=BUTTON_EDGE, width=1)
-            btn.create_text(BUTTON_W / 2, BUTTON_H / 2, text=self.label, fill='#ffffff',
-                            font=('Segoe UI', -15, 'bold'))
+            btn.create_text(button_width / 2, BUTTON_H / 2, text=self.label, fill='#ffffff',
+                            font=label_font)
             win.update_idletasks()
             win.update()
             hwnd = _top_hwnd(win)
             _make_click_through(hwnd, True)
             protected = _exclude_from_capture(hwnd) and protected
-            user32.SetWindowPos(hwnd, HWND_TOPMOST, left, top, BUTTON_W, BUTTON_H,
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, left, top, button_width, BUTTON_H,
                                 SWP_NOACTIVATE | SWP_SHOWWINDOW)
             self.windows.append(win)
 
         self.protected = bool(protected)
         self._install_hook()
         self.visible = True
+        if self.cursor_pos is not None:
+            self._place_cursor(*self.cursor_pos)
         _restore_foreground(self.return_foreground)
         return True
 
@@ -424,11 +451,58 @@ class _Overlay:
         self.button_rects = []
         self._uninstall_hook()
         windows, self.windows = self.windows, []
+        self.cursor = None
         for win in windows:
+            try:
+                win.withdraw()
+            except Exception:
+                pass
             try:
                 win.destroy()
             except Exception:
                 pass
+
+    def _make_cursor(self):
+        tk = self.tk
+        root = self.root
+        if tk is None or root is None:
+            return False
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.title('')
+        win.attributes('-topmost', True)
+        win.configure(bg=KEY)
+        win.attributes('-transparentcolor', KEY)
+        win.geometry(f'{CURSOR_W}x{CURSOR_H}+0+0')
+        canvas = tk.Canvas(win, width=CURSOR_W, height=CURSOR_H, bg=KEY, highlightthickness=0, bd=0)
+        canvas.pack()
+        # The agent's own pointer: a blue arrow with a white edge, clearly not the user's cursor.
+        canvas.create_polygon(*CURSOR_SHAPE, fill=CURSOR_FILL, outline=CURSOR_EDGE, width=1.5, joinstyle='round')
+        win.update_idletasks()
+        win.update()
+        hwnd = _top_hwnd(win)
+        _make_click_through(hwnd, True)
+        if not _exclude_from_capture(hwnd):
+            self.protected = False
+        self.cursor = win
+        self.windows.append(win)
+        return True
+
+    def _place_cursor(self, x, y):
+        """Draw the agent's pointer at screen (x, y); None clears it."""
+        if x is None or y is None:
+            if self.cursor is not None:
+                self.cursor.withdraw()
+            self.cursor_pos = None
+            return True
+        if self.cursor is None and not self._make_cursor():
+            return False
+        x, y = int(x), int(y)
+        self.cursor_pos = (x, y)
+        hwnd = _top_hwnd(self.cursor)
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, x - CURSOR_OFFSET, y - CURSOR_OFFSET, CURSOR_W, CURSOR_H,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        return True
 
     def _hook_proc(self, n_code, w_param, l_param):
         if n_code < 0 or not self.visible or not self.button_rects:
@@ -512,6 +586,35 @@ class _Overlay:
         done.wait(timeout)
         return bool(args.get('result'))
 
+    def move_cursor(self, x, y):
+        """Place the agent's own pointer on the visible Computer Use overlay. Returns True if placed."""
+        if not IS_WINDOWS or os.environ.get('V_AGENT_NO_OVERLAY') == '1':
+            return False
+        with self.lock:
+            if not self.visible:
+                return False
+        done = threading.Event()
+        args = {'x': x, 'y': y, 'result': False}
+        self.cmds.put(('cursor', args, done))
+        done.wait(1.0)
+        return bool(args.get('result'))
+
+    def reset_cursor(self):
+        """Forget the agent's pointer when the whole Computer Use session ends (not between capture fallbacks)."""
+        if not IS_WINDOWS:
+            with self.lock:
+                self.cursor_pos = None
+            return
+        with self.lock:
+            self.cursor_pos = None
+            thread = self.thread
+            active = bool(self.visible and thread is not None and thread.is_alive()
+                          and threading.current_thread() is not thread)
+        if active:
+            done = threading.Event()
+            self.cmds.put(('cursor', {'x': None, 'y': None, 'result': False}, done))
+            done.wait(1.0)
+
     def hide(self):
         if not IS_WINDOWS:
             return
@@ -553,6 +656,16 @@ def hide():
     _OVERLAY.hide()
 
 
+def move_cursor(x, y):
+    """Place the agent's own pointer at screen (x, y) on the Computer Use overlay. Returns True if placed."""
+    return _OVERLAY.move_cursor(x, y)
+
+
+def reset_cursor():
+    """Forget the agent's pointer when the whole Computer Use session ends (not between capture fallbacks)."""
+    _OVERLAY.reset_cursor()
+
+
 def visible():
     return _OVERLAY.visible
 
@@ -565,4 +678,5 @@ def capture_protected():
 def layout():
     """Rectangles the current overlay uses, for diagnostics/tests (empty when hidden)."""
     return {'buttons': list(_OVERLAY.button_rects), 'visible': _OVERLAY.visible,
-            'protected': _OVERLAY.protected, 'hook': bool(_OVERLAY.hook)}
+            'protected': _OVERLAY.protected, 'hook': bool(_OVERLAY.hook),
+            'cursor': _OVERLAY.cursor_pos, 'cursor_window': _OVERLAY.cursor is not None}

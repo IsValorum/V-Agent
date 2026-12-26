@@ -8,7 +8,7 @@ assert.ok(start>=0&&end>start,'bridgeCommand exists');
 const bridge=tools.slice(start,end);
 assert.doesNotMatch(bridge,/openDock\s*\(/,'the model never opens the browser panel');
 assert.match(bridge,/markAgentUse\(true\)/,'the model use starts the green pulse');
-assert.match(bridge,/markAgentUse\(false\)/,'release ends the use pulse');
+assert.match(bridge,/markAgentUse\(false(?:,true)?\)/,'release ends the use pulse');
 assert.match(bridge,/newTab\('',true\)/,'a closed panel gets a background tab');
 assert.match(tools,/window\.VALBrowser=\{open:url=>\{openDock\(\);navigateActive\(url\);\}/,'the user can still open the panel to watch');
 const nstart=tools.indexOf('function normalUrl('),nend=tools.indexOf('function hostOf(',nstart);
@@ -23,7 +23,7 @@ assert.doesNotMatch(tools,/duckduckgo\.com\/\?q=/,'the omnibox no longer default
 assert.match(tools,/const show=open;/,'the tab stays visible when the browser panel is open, even under agent control');
 assert.match(tools,/visible:show/,'Tauri receives the visible flag');
 assert.match(tools,/let agentPulseTimer=0/,'pulse timer state exists');
-assert.match(tools,/function markAgentUse\(active=false\)/,'pulse helper exists');
+assert.match(tools,/function markAgentUse\(active=false(?:,immediate=false)?\)/,'pulse helper exists');
 const css=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
 assert.match(css,/@keyframes browserAgentPulse/,'green pulse animation exists');
 assert.match(css,/#22c55e/,'pulse is green');
@@ -73,7 +73,7 @@ assert.match(tools,/agentClose\.addEventListener\('click',\(\)=>closeDock\(\)\)/
 assert.match(tools,/window\.addEventListener\('val:turn-finished'[\s\S]*?setAgentControl\(false\)/,'the browser unlocks at the real end of the turn');
 assert.match(tools,/if\(action==='release'\)\{[\s\S]*?setAgentControl\(false\)/,'the model can release control explicitly');
 assert.match(tools,/if\(action==='close'\)\{[\s\S]*?setAgentControl\(false\)/,'closing from the model also releases control');
-assert.match(tools,/if\(action==='close'\)\{[^}]*setAgentControl\(false\);markAgentUse\(false\)/,'closing from the model also ends the use pulse');
+assert.match(tools,/if\(action==='close'\)\{[^}]*setAgentControl\(false\);markAgentUse\(false(?:,true)?\)/,'closing from the model also ends the use pulse');
 assert.doesNotMatch(tools,/agentTurnRunning/,'thinking or other tool calls do not release the browser lock');
 assert.match(tools,/id='val-agent-input-guard'/,'agent-controlled pages get a guard that keeps the user from interfering while remaining visible');
 assert.match(read('agent/ui/app/chat/composer.js'),/window\.dispatchEvent\(new Event\('val:turn-finished'\)\)/,'setBusy(false) announces the true end of the turn');

@@ -139,6 +139,57 @@ class FitTests(unittest.TestCase):
         r.fit(messages, 8192, force=True)
         self.assertEqual(json.dumps(messages), copy)
 
+    def test_older_tool_images_are_removed_when_context_overflows(self):
+        big_img = 'data:image/png;base64,' + ('A' * 60000)
+        messages = [
+            {'role': 'system', 'content': 'rules'},
+            {'role': 'user', 'content': 'look at screens'},
+            {'role': 'assistant', 'content': '', 'tool_calls': [
+                {'id': 'c1', 'type': 'function', 'function': {'name': 'computer__screen_capture', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'c1', 'content': [
+                {'type': 'text', 'text': 'old ocr'},
+                {'type': 'image_url', 'image_url': {'url': big_img}}]},
+            {'role': 'assistant', 'content': '', 'tool_calls': [
+                {'id': 'c2', 'type': 'function', 'function': {'name': 'computer__screen_capture', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'c2', 'content': [
+                {'type': 'text', 'text': 'new ocr'},
+                {'type': 'image_url', 'image_url': {'url': big_img}}]},
+        ]
+        out, report = r.fit(messages, 8192)
+        self.assertIsNotNone(report)
+        self.assertIsInstance(out[3]['content'], str)
+        self.assertIn('older image removed', out[3]['content'])
+        self.assertIn('old ocr', out[3]['content'])
+        self.assertNotIn('data:image/png;base64,', out[3]['content'])
+        # The latest screenshot remains intact for the current round.
+        self.assertIsInstance(out[5]['content'], list)
+
+    def test_context_archive_strips_data_url_images_and_keeps_text_preview(self):
+        import tempfile
+        import context_policy
+        from access_policy import AccessPolicy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = AccessPolicy(Path(tmp)).for_conversation('img-archive')
+            big_img = 'data:image/png;base64,' + ('B' * 10000)
+            messages = [
+                {'role': 'assistant', 'content': '', 'tool_calls': [
+                    {'id': 'c1', 'type': 'function', 'function': {'name': 'computer__screen_capture', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'c1', 'content': [
+                    {'type': 'text', 'text': 'OCR line 1'},
+                    {'type': 'image_url', 'image_url': {'url': big_img}}]},
+            ]
+            out, info = context_policy.project_messages(messages, workspace, keep_batches=0)
+            self.assertEqual(info['offloaded_batches'], 1)
+            self.assertIn('images were omitted to save space', out[1]['content'])
+            self.assertIn('OCR line 1', out[1]['content'])
+            self.assertNotIn("[{'type':", out[1]['content'])
+            archived_files = list((workspace.root / 'context').glob('*.json'))
+            self.assertEqual(len(archived_files), 1)
+            archived_text = archived_files[0].read_text(encoding='utf-8')
+            self.assertNotIn('B' * 100, archived_text)
+            self.assertIn('image omitted from archive', archived_text)
+
 
 if __name__ == '__main__':
     unittest.main()

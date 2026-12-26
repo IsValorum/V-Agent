@@ -148,6 +148,59 @@ def goal(chat_id, args):
         return 'Goal marked completed: %s' % current['text']
 
 
+def plan_snapshot(chat_id):
+    """Read-only view for the interface: the checklist steps of one conversation."""
+    key = _conversation(chat_id)
+    with _LOCK:
+        items = _PLANS.get(key)
+        return [dict(item) for item in items] if items else []
+
+
+def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
+    """Plan control from the interface: add, status, edit, remove, clear, replace."""
+    key = _conversation(chat_id)
+    if action == 'replace':
+        plan(key, {'todos': todos if isinstance(todos, list) else []})
+        return plan_snapshot(key)
+    with _LOCK:
+        items = [dict(item) for item in _PLANS.get(key, [])]
+        if action == 'clear':
+            _PLANS.pop(key, None)
+            return []
+        if action == 'add':
+            if len(items) >= MAX_TODOS:
+                raise ValueError('A plan can contain at most %d steps.' % MAX_TODOS)
+            content = _clean_text(text, MAX_TODO_CONTENT, 'step')
+            items.append({'content': content, 'status': 'pending'})
+            _PLANS[key] = items
+            return [dict(item) for item in items]
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index >= len(items):
+            raise ValueError('Invalid plan step index.')
+        if action == 'remove':
+            items.pop(index)
+            if items:
+                _PLANS[key] = items
+            else:
+                _PLANS.pop(key, None)
+            return [dict(item) for item in items]
+        if action == 'edit':
+            items[index]['content'] = _clean_text(text, MAX_TODO_CONTENT, 'step')
+            _PLANS[key] = items
+            return [dict(item) for item in items]
+        if action == 'status':
+            target = str(status or '').strip().lower()
+            if target not in STATUSES:
+                raise ValueError('status must be pending, in_progress or completed.')
+            if target == 'in_progress':
+                for i, item in enumerate(items):
+                    if i != index and item['status'] == 'in_progress':
+                        item['status'] = 'pending'
+            items[index]['status'] = target
+            _PLANS[key] = items
+            return [dict(item) for item in items]
+        raise ValueError('action must be add, status, edit, remove, clear or replace.')
+
+
 def goal_snapshot(chat_id):
     """Read-only view for the interface: the goal of one conversation, or None."""
     key = _conversation(chat_id)

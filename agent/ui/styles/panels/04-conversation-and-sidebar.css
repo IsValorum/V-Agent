@@ -157,13 +157,13 @@
 #chat .tool-overview-label{white-space:nowrap;font-weight:500;}
 #chat .tool-overview-detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10.5px/1.4 Consolas,monospace;opacity:.8;}
 #chat .tool-overview-detail .tool-overview-error{color:#d78f86!important;opacity:1;font-weight:600;}
-#chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview{padding:4px 10px 4px 8px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--accent) 20%,var(--border));background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--text);}
-#chat .msg.assistant>.bubble+.tool-trace-browser{margin-top:8px;}
-#chat .msg.assistant>.tool-trace-browser+.response-metrics{margin-top:10px;}
-#chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview:hover{background:color-mix(in srgb,var(--accent) 11%,var(--panel));border-color:color-mix(in srgb,var(--accent) 36%,var(--border));}
-#chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview .tool-overview-label{font-weight:600;color:var(--text);}
-#chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview .tool-overview-detail{font-family:var(--ui-font);font-size:11px;color:var(--muted);opacity:.95;}
-#chat .tool-trace-browser>details.tool-trace-group>summary.tool-overview[data-running=true] .tool-overview-detail{color:color-mix(in srgb,var(--accent) 78%,var(--text));}
+#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview{padding:4px 10px 4px 8px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--accent) 20%,var(--border));background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--text);}
+#chat .msg.assistant>.bubble+:is(.tool-trace-browser,.tool-trace-computer){margin-top:8px;}
+#chat .msg.assistant>:is(.tool-trace-browser,.tool-trace-computer)+.response-metrics{margin-top:10px;}
+#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview:hover{background:color-mix(in srgb,var(--accent) 11%,var(--panel));border-color:color-mix(in srgb,var(--accent) 36%,var(--border));}
+#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview .tool-overview-label{font-weight:600;color:var(--text);}
+#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview .tool-overview-detail{font-family:var(--ui-font);font-size:11px;color:var(--muted);opacity:.95;}
+#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview[data-running=true] .tool-overview-detail{color:color-mix(in srgb,var(--accent) 78%,var(--text));}
 #chatwrap{position:relative;isolation:isolate;}
 #chatWallpaperLayer{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;contain:strict;}
 #chatWallpaperLayer[hidden]{display:none!important;}

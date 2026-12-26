@@ -35,8 +35,10 @@ class FileToolTests(unittest.TestCase):
         (self.root / 'b.py').write_text('x = 1\n', encoding='utf-8')
         found = json.loads(self.call('fs_search', contains='TODO'))
         self.assertEqual(sorted(m['path'].replace('\\', '/') for m in found['matches']), ['a.py', 'docs/c.md'])
+        self.assertEqual(sorted(f['path'].replace('\\', '/') for f in found['files']), ['a.py', 'docs/c.md'])
         only_py = json.loads(self.call('fs_search', glob='**/*.py', contains='TODO'))
         self.assertEqual([m['path'] for m in only_py['matches']], ['a.py'])
+        self.assertEqual([f['path'] for f in only_py['files']], ['a.py'])
 
     def test_move_with_missing_source_never_touches_the_destination(self):
         (self.root / 'respaldo.txt').write_text('importante', encoding='utf-8')

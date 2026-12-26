@@ -170,6 +170,7 @@ class NoFeatureLeakTests(unittest.TestCase):
             with self.subTest(profile=profile):
                 tools, text = self._request_text(dict(BASE, **ALL_OPTIONAL), profile=profile, learning=True)
                 names = [t['function']['name'] for t in tools]
+                self.assertNotIn('memory__sessions', names)
                 self.assertNotIn('memory__search_sessions', names)
                 self.assertNotIn('memory__read_session', names)
                 self.assertNotRegex(text, r'search_sessions|read_session|past chat|earlier conversation')

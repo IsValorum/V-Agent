@@ -276,10 +276,10 @@ function readableEditDraft(call) {
   return result.length?result.join('\n\n'):readableDraft(call);
 }
 function toolTitle(call) {
-  const full=({memory__save:'Guardar en memoria',memory__search_sessions:'Buscar en chats',memory__read_session:'Leer conversación',skills__skill:'Habilidades',skills__list:'Listar habilidades',skills__view:'Ver habilidad',skills__save:'Guardar habilidad'})[String(call&&call.name||'')];
+  const full=({memory__save:'Guardar en memoria',memory__sessions:'Buscar en chats',memory__search_sessions:'Buscar en chats',memory__read_session:'Leer conversación',skills__skill:'Habilidades',skills__list:'Listar habilidades',skills__view:'Ver habilidad',skills__save:'Guardar habilidad'})[String(call&&call.name||'')];
   if(full)return uiText(full);
   const name=toolName(call);
-  return uiText(({web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',mouse:'Ratón',keyboard:'Teclado',browser:'Navegador',console:'Consola',sys_info:'Información del equipo',plan:'Plan de tareas',subagent:'Subagente',goal:'Objetivo de la tarea',schedule:'Tareas programadas'})[name]||name||'Herramienta');
+  return uiText(({web_search:'Web Search',web_visit:'Web Visit',http_request:'Petición HTTP',download:'Descargar archivo',fs_list:'Listar archivos',fs_read:'Leer archivo',doc_read:'Leer documento',fs_write:'Guardar archivo',fs_edit:'Editar archivo',fs_copy:'Copiar texto',fs_manage:'Gestionar archivos',fs_search:'Buscar en archivos',draft_resume:'Continuar borrador',file_history:'Versiones del archivo',code_check:'Comprobar código',project_map:'Mapa del proyecto',web_render:'Renderizar HTML',invalid_call:'Llamada inválida',ask_user:'Pregunta al usuario',retry:'Reintento automático',context:'Contexto acotado',draft:'Herramienta',shell_run:'Comandos',job:'Trabajos',job_wait:'Esperar trabajo',job_status:'Estado del trabajo',job_list:'Lista de trabajos',job_stop:'Detener trabajo',admin:'Administrador',skill:'Habilidades',window:'Ventana',window_list:'Ventana',window_focus:'Ventana',mouse:'Ratón',mouse_click:'Ratón',mouse_move:'Ratón',mouse_scroll:'Ratón',keyboard:'Teclado',keyboard_type:'Teclado',keyboard_key:'Teclado',screen_capture:'Captura de pantalla',ocr_image:'Leer texto de imagen',release:'Finalizar Computer Use',browser:'Navegador',console:'Consola',sys_info:'Información del equipo',plan:'Plan de tareas',subagent:'Subagente',goal:'Objetivo de la tarea',schedule:'Tareas programadas'})[name]||name||'Herramienta');
 }
 // What the agent did on its own (retry, trimmed context) or asked, in the interface language.
 function toolNotice(call) {
@@ -671,6 +671,34 @@ function isBrowserTraceCall(call){
   const short=toolName(call);
   return short==='browser'||full==='pc__browser'||full.startsWith('autobrowser__')||full==='web__download'||short==='download';
 }
+function isBrowserSessionCall(call){
+  const full=String(call&&call.name||'');
+  const short=toolName(call);
+  return short==='browser'||full==='pc__browser'||full.startsWith('autobrowser__');
+}
+function isSessionIndependentCall(call){
+  return ['agent__plan','agent__goal','agent__schedule','agent__ask_user','agent__subagent'].includes(String(call&&call.name||''));
+}
+function isComputerTraceCall(call){
+  return String(call&&call.name||'').startsWith('computer__');
+}
+function browserSessionReleased(calls){
+  if(!Array.isArray(calls))return false;
+  let last=null;
+  for(const call of calls){
+    const full=String(call&&call.name||'');
+    if(full!=='pc__browser'&&full!=='browser')continue;
+    if(call.status==='completed'&&call.ok!==false)last=call;
+  }
+  if(!last)return false;
+  return ['release','close'].includes(String(last.args?.action||'').toLowerCase());
+}
+function computerSessionReleased(calls){
+  if(!Array.isArray(calls))return false;
+  let last=null;
+  for(const call of calls)if(isComputerTraceCall(call)&&call.status==='completed'&&call.ok!==false)last=call;
+  return Boolean(last&&String(last.name||'').split('__').pop()==='release');
+}
 function browserHostHint(url){
   const raw=String(url||'').trim();
   if(!raw)return '';
@@ -728,7 +756,9 @@ function renderToolTrace(row,trace,full=trace,revealFn=null,browserMeta=null) {
 function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,browserMeta=null) {
   section._trace=trace;section._full=full;section._browserMeta=browserMeta||null;
   const browserOnly=Boolean(browserMeta?.browserSession||(trace.length>0&&trace.every(isBrowserTraceCall)));
+  const computerOnly=Boolean(browserMeta?.computerSession||(trace.length>0&&trace.every(isComputerTraceCall)));
   section.classList.toggle('tool-trace-browser',browserOnly);
+  section.classList.toggle('tool-trace-computer',computerOnly);
   let group=section.querySelector(':scope > details.tool-trace-group');
   if(!group){
     group=document.createElement('details');group.className='tool-trace-group';group.open=false;
@@ -743,22 +773,30 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
   }
   const overview=group.querySelector(':scope > .tool-overview'),labelEl=overview.querySelector('.tool-overview-label'),detailEl=overview.querySelector('.tool-overview-detail'),list=group.querySelector(':scope > .tool-trace-list');
   const activeCall=[...trace].reverse().find(call=>['running','drafting','validating','awaiting'].includes(call.status));
-  const thinkingNow=Boolean(browserOnly&&browserMeta?.thinkingNow&&!activeCall);
+  const thinkingNow=Boolean((browserOnly||computerOnly)&&browserMeta?.thinkingNow&&!activeCall);
   const running=Boolean(activeCall||thinkingNow);
   const failedCount=trace.filter(call=>call.ok===false||['error','blocked','interrupted','missing'].includes(call.status)).length;
   overview.dataset.running=String(running);
   overview.dataset.browser=String(browserOnly);
+  overview.dataset.computer=String(computerOnly);
   if(running)section._started=section._started||Date.now();else delete section._started;
   const seconds=section._started?Math.max(0,Math.round((Date.now()-section._started)/1000)):0;
   section._waiting=activeCall?.status==='awaiting';
-  section._baseLabel=browserOnly?(section._waiting?'Esperando permiso':'Usando navegador'):(section._waiting?'Esperando permiso':'Ejecutando');
-  if(browserOnly){
-    labelEl.textContent=running?(uiText(section._baseLabel)+' · '+seconds+' s'):uiText('Usando navegador');
+  const sessionActive=browserOnly?'Usando navegador':computerOnly?'Usando Computer Use':'';
+  const released=browserOnly?browserSessionReleased(trace):computerOnly?computerSessionReleased(trace):false;
+  const sessionLabel=released?(browserOnly?'Usé Navegador':'Usé Computer Use'):sessionActive;
+  section._baseLabel=browserOnly||computerOnly?(section._waiting?'Esperando permiso':sessionActive):(section._waiting?'Esperando permiso':'Ejecutando');
+  if(browserOnly||computerOnly){
+    labelEl.textContent=running?(uiText(section._baseLabel)+' · '+seconds+' s'):uiText(sessionLabel);
     if(thinkingNow){
       detailEl.textContent=uiText('Pensando…');
     }else if(running&&activeCall){
-      const step=browserStepInfo(activeCall);
-      detailEl.textContent=step.key==='Usando navegador'?'':(step.verb+(step.target?' · '+step.target:''));
+      if(browserOnly){
+        const step=browserStepInfo(activeCall);
+        detailEl.textContent=step.key==='Usando navegador'?'':(step.verb+(step.target?' · '+step.target:''));
+      }else{
+        detailEl.textContent=toolTitle(activeCall);
+      }
     }else if(failedCount){
       const errorPart=document.createElement('span');errorPart.className='tool-overview-error';
       errorPart.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
@@ -1030,12 +1068,16 @@ function thinkingLayout(text,trace,reasoning){
   const timeline=segments?segments.slice(0,-1).filter((segment,index)=>!(split&&index===0&&segment.think!==undefined)):null;
   return {segments,top,timeline,tail:segments?segments.at(-1).text:text};
 }
+function topReasoningInComputerSession(layout){
+  const first=layout&&Array.isArray(layout.timeline)?layout.timeline[0]:null;
+  return Boolean(first&&Array.isArray(first.calls)&&first.calls.some(isComputerTraceCall));
+}
 // A short single-paragraph update after a tool is shown already in its tool-update bubble while it
 // streams, not first as a plain reply bubble and only then moved. Browser calls used to be the
 // only case with this treatment; use the same rule for every tool.
 function isLiveUpdateTail(text){
   const trimmed=String(text||'').trim();
-  return Boolean(trimmed)&&trimmed.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s/.test(trimmed);
+  return Boolean(trimmed)&&trimmed.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s|\n\d+[.)]\s|^\s*\||\n\s*\|/.test(trimmed);
 }
 function thinkBlock(text){
   const think=document.createElement('details');think.className='think';
@@ -1046,51 +1088,119 @@ function thinkBlock(text){
 function renderToolTimeline(row,text,trace,reasoning){
   const layout=thinkingLayout(text,trace,reasoning);
   if(!layout.segments){renderToolTrace(row,trace);return text;}
-  const compact=collapseBrowserTimeline(layout.timeline,false);
+  const compact=typeof collapseToolSessions==='function'
+    ?collapseToolSessions(layout.timeline,kind=>kind==='computer',false)
+    :collapseBrowserTimeline(layout.timeline,false);
+  const computer=compact.find(segment=>segment.computerSession);
+  if(computer&&layout.top&&topReasoningInComputerSession(layout)){
+    // The first round's thinking also belongs inside the single Computer Use notification.
+    computer.history.unshift({think:layout.top,id:'cthink-top',live:false});
+    computer.historySig=sessionHistorySig(computer.history);
+  }
   for(const segment of compact){
-    if(segment.calls)renderToolTrace(row,segment.calls,trace,null,segment.browserSession?segment:null);
+    if(segment.calls)renderToolTrace(row,segment.calls,trace,null,(segment.browserSession||segment.computerSession)?segment:null);
     else if(segment.think!==undefined)row.append(thinkBlock(segment.think));
     else{const update=document.createElement('div');update.className='bubble tool-update';renderRich(update,segment.text.trim());row.append(update);}
   }
   return layout.tail;
 }
-function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail=keepTrailingAbove){
-  if(!Array.isArray(timeline)||!timeline.length)return timeline||[];
+function traceSessionKind(calls){
+  if(!Array.isArray(calls)||!calls.length)return null;
+  if(calls.every(isBrowserTraceCall))return 'browser';
+  if(calls.some(isComputerTraceCall))return 'computer';
+  return null;
+}
+function sessionHistorySig(history){return history.map(h=>h.call?('c:'+(h.call.id||'')):('t:'+h.id+':'+h.think.length+':'+(h.live?1:0))).join('|');}
+// One collapsible notification per session family: browser calls and Computer Use calls each become one
+// pinned session at the end of the reply, with their intermediate thinking blocks kept inside in order.
+function collapseToolSessions(rawTimeline,keepTrailingAbove=false,thinkingAtTail=keepTrailingAbove){
+  if(!Array.isArray(rawTimeline)||!rawTimeline.length)return rawTimeline||[];
+  // Split mixed rounds that combine integrated browser calls or independent agent tools (plan/goal/
+  // schedule/ask_user/subagent) with other calls so browser and Computer Use pills never disappear
+  // or swallow unrelated workflow calls. Plain rounds mixing file reads with computer calls stay
+  // grouped together with Computer Use.
+  const timeline=[];
+  for(const seg of rawTimeline){
+    if(seg.calls&&seg.calls.length>1){
+      const hasBrowser=seg.calls.some(isBrowserSessionCall);
+      const hasComputer=seg.calls.some(isComputerTraceCall);
+      const hasIndependent=seg.calls.some(isSessionIndependentCall);
+      if(hasBrowser&&!seg.calls.every(isBrowserTraceCall)){
+        const browserCalls=seg.calls.filter(isBrowserSessionCall);
+        const rest=seg.calls.filter(c=>!isBrowserSessionCall(c));
+        const indepCalls=hasComputer?rest.filter(isSessionIndependentCall):[];
+        const nonBrowser=hasComputer?rest.filter(c=>!isSessionIndependentCall(c)):rest;
+        if(hasComputer){
+          const compCalls=nonBrowser.filter(isComputerTraceCall);
+          const plainCalls=nonBrowser.filter(c=>!isComputerTraceCall(c));
+          if(plainCalls.length)timeline.push({calls:plainCalls});
+          if(indepCalls.length)timeline.push({calls:indepCalls});
+          timeline.push({calls:browserCalls});
+          timeline.push({calls:compCalls});
+        }else{
+          if(nonBrowser.length)timeline.push({calls:nonBrowser});
+          timeline.push({calls:browserCalls});
+        }
+        continue;
+      }
+      if(hasComputer&&hasIndependent){
+        const indepCalls=seg.calls.filter(isSessionIndependentCall);
+        const compCalls=seg.calls.filter(c=>!isSessionIndependentCall(c));
+        if(indepCalls.length)timeline.push({calls:indepCalls});
+        if(compCalls.length)timeline.push({calls:compCalls});
+        continue;
+      }
+    }
+    timeline.push(seg);
+  }
+  const keepTail=typeof keepTrailingAbove==='function'?keepTrailingAbove:()=>Boolean(keepTrailingAbove);
+  const liveTail=typeof thinkingAtTail==='function'?thinkingAtTail:()=>Boolean(thinkingAtTail);
   const out=[];
   let i=0;
   let thinkSeq=0;
+  let lastComputer=-1;
+  for(let index=0;index<timeline.length;index+=1){
+    const calls=timeline[index].calls;
+    if(calls&&calls.length&&calls.some(isComputerTraceCall))lastComputer=index;
+  }
   while(i<timeline.length){
     const seg=timeline[i];
-    if(seg.calls&&seg.calls.length&&seg.calls.every(isBrowserTraceCall)){
-      const merged={browserSession:true,calls:[...seg.calls],history:seg.calls.map(c=>({call:c})),thinkingNow:false,historySig:''};
+    const kind=seg.calls&&seg.calls.length?traceSessionKind(seg.calls):null;
+    if(kind){
+      const merged=kind==='browser'
+        ?{browserSession:true,calls:[...seg.calls],history:seg.calls.map(c=>({call:c})),thinkingNow:false,historySig:''}
+        :{computerSession:true,calls:[...seg.calls],history:seg.calls.map(c=>({call:c})),thinkingNow:false,historySig:''};
       const interleaved=[];
       let j=i+1;
       while(j<timeline.length){
         const next=timeline[j];
-        if(next.calls&&next.calls.length&&next.calls.every(isBrowserTraceCall)){
+        // A Computer Use session also absorbs the file reads and other calls made between its rounds:
+        // the whole task stays in one notification instead of being split into several tool rounds.
+        // Browser sessions and independent agent tools (plan/goal/schedule/ask_user/subagent) stay out.
+        if(next.calls&&next.calls.length&&(traceSessionKind(next.calls)===kind||(kind==='computer'&&j<=lastComputer&&traceSessionKind(next.calls)!=='browser'&&!next.calls.every(isSessionIndependentCall)))){
           merged.calls.push(...next.calls);
           for(const c of next.calls)merged.history.push({call:c});
           j+=1;
           continue;
         }
-        // Keep short text updates visible ABOVE "Usando navegador", while tucking intermediate
-        // thinking blocks INSIDE "Usando navegador"'s chronological history so they don't clutter
-        // the chat timeline outside the history.
+        // Keep short text updates visible ABOVE the notification, while tucking intermediate
+        // thinking blocks INSIDE its chronological history so they don't clutter the timeline outside.
         if(next.think!==undefined||next.text!==undefined){
           let look=j+1;
           while(look<timeline.length&&(timeline[look].think!==undefined||timeline[look].text!==undefined))look+=1;
-          const followedByBrowser=look<timeline.length&&timeline[look].calls&&timeline[look].calls.length&&timeline[look].calls.every(isBrowserTraceCall);
-          const trailingAtEnd=keepTrailingAbove&&look===timeline.length;
-          if(followedByBrowser||trailingAtEnd){
+          const followedBySame=look<timeline.length&&timeline[look].calls&&timeline[look].calls.length
+            &&(traceSessionKind(timeline[look].calls)===kind||(kind==='computer'&&look<=lastComputer&&traceSessionKind(timeline[look].calls)!=='browser'&&!timeline[look].calls.every(isSessionIndependentCall)));
+          const trailingAtEnd=keepTail(kind)&&look===timeline.length;
+          if(followedBySame||trailingAtEnd){
             for(let k=j;k<look;k+=1){
               const item=timeline[k];
               if(item.think!==undefined&&item.think.trim()){
-                merged.history.push({think:item.think,id:'bthink-'+(thinkSeq++),live:false});
+                merged.history.push({think:item.think,id:(kind==='browser'?'bthink-':'cthink-')+(thinkSeq++),live:false});
               }else if(item.text!==undefined&&item.text.trim()){
                 interleaved.push(item);
               }
             }
-            if(trailingAtEnd&&thinkingAtTail&&timeline[timeline.length-1].think!==undefined){
+            if(trailingAtEnd&&liveTail(kind)&&timeline[timeline.length-1].think!==undefined){
               merged.thinkingNow=true;
               const lastEntry=merged.history[merged.history.length-1];
               if(lastEntry&&lastEntry.think!==undefined)lastEntry.live=true;
@@ -1101,7 +1211,7 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
         }
         break;
       }
-      merged.historySig=merged.history.map(h=>h.call?('c:'+(h.call.id||'')):('t:'+h.id+':'+h.think.length+':'+(h.live?1:0))).join('|');
+      merged.historySig=sessionHistorySig(merged.history);
       for(const item of interleaved)out.push(item);
       out.push(merged);
       i=j;
@@ -1110,22 +1220,31 @@ function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail
     out.push(seg);
     i+=1;
   }
-  // The browser status is a pinned notification, not a chronological turn: keep it as the last
-  // block of the generated reply even when non-browser tools or later rounds follow it.
-  const browserSessions=out.filter(segment=>segment.browserSession);
-  if(browserSessions.length){
-    const session=browserSessions[0];
-    for(const extra of browserSessions.slice(1)){
-      session.calls.push(...extra.calls);
-      session.history.push(...extra.history);
-      if(extra.thinkingNow)session.thinkingNow=true;
+  // Session notifications stay pinned at the end of the reply, one per family, in first-appearance order.
+  const sessions=out.filter(segment=>segment.browserSession||segment.computerSession);
+  if(sessions.length){
+    const kinds=[];
+    const byKind=new Map();
+    for(const session of sessions){
+      const kind=session.browserSession?'browser':'computer';
+      if(!byKind.has(kind)){byKind.set(kind,session);kinds.push(kind);continue;}
+      const target=byKind.get(kind);
+      target.calls.push(...session.calls);
+      target.history.push(...session.history);
+      if(session.thinkingNow)target.thinkingNow=true;
     }
-    const ordered=out.filter(segment=>!segment.browserSession);
-    ordered.push(session);
-    session.historySig=session.history.map(h=>h.call?('c:'+(h.call.id||'')):('t:'+h.id+':'+h.think.length+':'+(h.live?1:0))).join('|');
+    const ordered=out.filter(segment=>!segment.browserSession&&!segment.computerSession);
+    for(const kind of kinds){
+      const session=byKind.get(kind);
+      session.historySig=sessionHistorySig(session.history);
+      ordered.push(session);
+    }
     return ordered;
   }
   return out;
+}
+function collapseBrowserTimeline(timeline,keepTrailingAbove=false,thinkingAtTail=keepTrailingAbove){
+  return collapseToolSessions(timeline,keepTrailingAbove,thinkingAtTail);
 }
 function recordToolEvent(trace,event,textAt,thinkAt) {
   let call=event.id?trace.find(item=>item.id===event.id):null;
@@ -1484,8 +1603,11 @@ function renderChat(skipIndex=-1) {
     }else{
     if(message.role==='assistant') {
       // the first round's thinking on top; later rounds' thinking shows after the tools before it (renderToolTimeline)
-      const top=thinkingLayout(String(message.content||''),message.tool_trace,message.reasoning_content||'').top;
-      if(top)row.append(thinkBlock(top));
+      const layout=thinkingLayout(String(message.content||''),message.tool_trace,message.reasoning_content||'');
+      const top=layout.top;
+      // A Computer Use reply keeps its first thinking inside the single Computer Use notification.
+      const topInComputer=Boolean(top&&topReasoningInComputerSession(layout));
+      if(top&&!topInComputer)row.append(thinkBlock(top));
     }
     // An assistant reply shows its updates between its tool groups; the bubble keeps what came after the last.
     const textContent=message.role==='assistant'?renderToolTimeline(row,String(message.content||''),message.tool_trace,message.reasoning_content||''):String(message.content||'');
@@ -1515,7 +1637,6 @@ function renderChat(skipIndex=-1) {
       row.append(bubble);
     }
     if(message.status){const state=document.createElement('div');state.className='response-state'+(message.status==='error'?' err':'');state.textContent=message.status==='stopped'?uiText('Respuesta detenida.'):message.error||uiText('No se pudo completar la respuesta.');row.append(state);}
-    if(message.role==='assistant')for(const browser of row.querySelectorAll(':scope > .tool-trace.tool-trace-browser'))row.append(browser);
     }
     renderedMessages.set(message,row);
     }

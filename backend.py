@@ -48,7 +48,7 @@ def main():
         admin_mcp.mcp.run()
     elif args.role=='computer':
         import computer_mcp
-        computer_mcp.mcp.run()
+        computer_mcp.run_server()
     elif args.role=='admin-helper':
         import admin_helper
         admin_helper.main()

@@ -123,18 +123,15 @@ def prompt_index(data_dir=None, learning=False, defer=False):
     if not skills:
         return ''
     if defer:
-        rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
-                'matches, load it via tools__call with name="skills__skill" and arguments={"action":"view","name":...} '
-                'and follow it.')
+        rule = ('Saved procedures. When one matches, load it via tools__call '
+                '{"name":"skills__skill","arguments":{"action":"view","name":...}}.')
         if learning:
-            rule += (' Save reusable procedures via tools__call with name="skills__skill" and '
-                     'arguments={"action":"save","name":...,"content":...}.')
+            rule += (' Save reusable procedures via tools__call '
+                     '{"name":"skills__skill","arguments":{"action":"save","name":...,"content":...}}.')
     else:
-        rule = ('The user keeps these procedures for specific tasks. Before replying, scan them: when one clearly '
-                'matches, load it with skills__skill (action "view", name) and follow it.')
+        rule = ('Saved procedures. When one matches, load it with skills__skill (action "view", name).')
         if learning:
-            rule += (' When you work out a better procedure or finish a reusable workflow, update or save it with '
-                     'skills__skill (action "save") so future chats reuse it.')
+            rule += ' Save/update reusable workflows with skills__skill (action "save").'
     lines = ['## Skills', rule]
     for skill in skills:
         description = skill['description'][:MAX_INDEX_DESCRIPTION]

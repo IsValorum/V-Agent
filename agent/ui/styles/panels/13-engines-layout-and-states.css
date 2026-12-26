@@ -141,6 +141,33 @@ a.release-notes-link,#settings-system a{display:inline-block;padding:4px 2px;}
 #goalWindow .goal-note{margin:8px 0 0;font-size:11px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;}
 #goalWindow .goal-note:empty{display:none;}
 
+/* Plan window: compact task checklist matching the goal panel. */
+#planWindow .plan-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;}
+#planWindow .plan-status{font-size:10.5px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid var(--border);color:var(--muted);}
+#planWindow .plan-status[data-status=active]{border-color:color-mix(in srgb,#eab308 60%,var(--border));color:#eab308;background:color-mix(in srgb,#eab308 14%,transparent);}
+#planWindow .plan-status[data-status=completed]{border-color:color-mix(in srgb,#22c55e 60%,var(--border));color:#22c55e;background:color-mix(in srgb,#22c55e 14%,transparent);}
+#planWindow .plan-clear{font-size:11px;padding:2px 8px;min-height:24px;border-radius:calc(var(--control-radius,10px) - 4px);}
+#planWindow .plan-progress{height:4px;border-radius:999px;background:color-mix(in srgb,var(--text) 10%,transparent);overflow:hidden;margin:0 0 10px;}
+#planWindow .plan-progress-fill{display:block;height:100%;border-radius:999px;background:#eab308;transition:width .2s ease;}
+#planWindow .plan-progress-fill[data-status=completed]{background:#22c55e;}
+#planWindow .plan-list{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:5px;max-height:280px;overflow:auto;}
+#planWindow .plan-item{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,var(--text) 3.5%,transparent);border:1px solid var(--soft-line,var(--border));font-size:12.5px;line-height:1.4;}
+#planWindow .plan-item[data-status=in_progress]{border-color:color-mix(in srgb,#eab308 45%,var(--border));background:color-mix(in srgb,#eab308 6%,transparent);}
+#planWindow .plan-item[data-status=completed] .plan-item-text{color:var(--muted);text-decoration:line-through;}
+#planWindow .plan-check{flex:0 0 18px;width:18px;height:18px;margin-top:1px;padding:0;border-radius:5px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:11px;line-height:1;font-weight:700;display:inline-grid;place-items:center;cursor:pointer;}
+#planWindow .plan-check[data-status=in_progress]{border-color:#eab308;color:#eab308;}
+#planWindow .plan-check[data-status=completed]{border-color:#22c55e;background:#22c55e;color:#0b1410;}
+#planWindow .plan-item-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;}
+#planWindow .plan-item-remove{flex:0 0 auto;border:0;background:transparent;color:var(--muted);font-size:14px;line-height:1;padding:0 3px;cursor:pointer;border-radius:4px;}
+#planWindow .plan-item-remove:hover{color:var(--text);background:color-mix(in srgb,var(--text) 10%,transparent);}
+#planWindow .plan-empty{margin:0 0 10px;line-height:1.5;color:var(--muted);}
+#planWindow .plan-add{display:flex;gap:6px;align-items:center;}
+#planWindow .plan-input{flex:1 1 auto;min-width:0;font:inherit;font-size:12px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 9px;}
+#planWindow .plan-input:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 70%,transparent);outline-offset:1px;border-color:var(--accent);}
+#planWindow .plan-add .soft-btn{flex:0 0 auto;font-size:11.5px;padding:5px 10px;min-height:30px;border-radius:calc(var(--control-radius,10px) - 4px);}
+#planWindow .plan-note{margin:8px 0 0;font-size:11px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;}
+#planWindow .plan-note:empty{display:none;}
+
 /* Per-engine configuration profiles bar (Auto / Custom / Saved presets). */
 .engine-profile-bar{margin:0 0 12px;padding:12px 14px;border:1px solid var(--soft-line,var(--border));border-radius:var(--control-radius,10px);background:var(--soft-fill,color-mix(in srgb,var(--text) 3.5%,transparent));}
 .engine-profile-bar h4{margin:0 0 4px;font-size:12.5px;font-weight:600;letter-spacing:.01em;}

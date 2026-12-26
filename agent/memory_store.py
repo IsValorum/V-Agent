@@ -18,31 +18,18 @@ from ui_preferences import atomic_json
 
 TARGETS = {'memory': 'MEMORY.md', 'profile': 'USER.md'}
 LIMITS = {'memory': 2200, 'profile': 1375}
-GUIDE_HISTORY = ('Past chats: use memory__search_sessions ONLY when the user explicitly asks to recall something from an '
-                 'earlier conversation (for example, "what did we say about..."). Never search past chats for greetings, '
-                 'identity questions or ordinary requests. Read one with memory__read_session before answering.\n')
-GUIDE = ('Skills and memory: reusable procedures and workflows belong in skills (skills__skill, action "save"), '
-         'which load only when relevant; memory notes are only for durable facts and preferences that apply to '
-         'every chat. Save a note when the user asks you to remember something, confirms a stable preference, or '
-         'states a lasting fact about themselves; write declarative facts, never secrets, passwords or one-off '
-         'task details. When memory is full, replace or consolidate stale notes; action "list" shows the current '
-         'notes, including ones saved earlier in this chat.')
-GUIDE_MANUAL = ('Skills and memory: reusable procedures and workflows belong in skills (skills__skill, action "save"), '
-                'which load only when relevant; memory notes are only for durable facts and preferences that apply '
-                'to every chat. Save or update notes only when the user explicitly asks you to remember or change '
-                'something; write declarative facts, never secrets, passwords or one-off task details. When memory is '
-                'full, replace or consolidate stale notes; action "list" shows the current notes, including ones '
-                'saved earlier in this chat.')
-GUIDE_MEMORY = ('Memory: memory notes are only for durable facts and preferences that apply to every chat. Save a '
-                'note when the user asks you to remember something, confirms a stable preference, or states a '
-                'lasting fact about themselves; write declarative facts, never secrets, passwords or one-off task '
-                'details. When memory is full, replace or consolidate stale notes; action "list" shows the current '
-                'notes, including ones saved earlier in this chat.')
-GUIDE_MEMORY_MANUAL = ('Memory: memory notes are only for durable facts and preferences that apply to every chat. '
-                       'Save or update notes only when the user explicitly asks you to remember or change something; '
-                       'write declarative facts, never secrets, passwords or one-off task details. When memory is '
-                       'full, replace or consolidate stale notes; action "list" shows the current notes, including '
-                       'ones saved earlier in this chat.')
+GUIDE_HISTORY = ('Past chats: use memory__sessions (action "search"/"read") ONLY when asked to recall an earlier chat; '
+                 'never for greetings/ordinary requests.\n')
+GUIDE = ('Skills and memory: procedures go in skills__skill (action "save"); memory notes hold durable facts/preferences '
+         'across chats (never secrets or one-off details). Save when the user asks or confirms a stable preference/fact; '
+         'when full, replace stale notes ("list" shows all).')
+GUIDE_MANUAL = ('Skills and memory: procedures go in skills__skill (action "save"); memory notes hold durable facts/preferences '
+                'across chats (never secrets or one-off details). Save/update only when the user explicitly asks; '
+                'when full, replace stale notes ("list" shows all).')
+GUIDE_MEMORY = ('Memory: memory notes hold durable facts/preferences across chats (never secrets or one-off details). '
+                'Save when the user asks or confirms a stable preference/fact; when full, replace stale notes ("list" shows all).')
+GUIDE_MEMORY_MANUAL = ('Memory: memory notes hold durable facts/preferences across chats (never secrets or one-off details). '
+                       'Save/update only when the user explicitly asks; when full, replace stale notes ("list" shows all).')
 
 _THREAD_LOCKS = {}
 _THREAD_LOCKS_GUARD = threading.Lock()

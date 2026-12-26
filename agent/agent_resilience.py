@@ -159,6 +159,32 @@ def _shorten_old(messages, keep_last, calls_everywhere=False, tools=None):
                                   'to keep the conversation within the model\'s context. Repeating the same call brings back the same long '
                                   'output; to see the missing part, ask for just that part%s.]\n' % (len(text) - 700, fs_hint) + text[-200:])
             removed += len(text) - 700
+        elif role == 'tool' and isinstance(message.get('content'), list):
+            parts = message['content']
+            raw_len = len(json.dumps(parts, ensure_ascii=False))
+            has_images = any(isinstance(p, dict) and p.get('type') in ('image_url', 'input_image', 'image') for p in parts)
+            if has_images or raw_len > 1200:
+                shortened_parts = []
+                for part in parts:
+                    if isinstance(part, dict) and part.get('type') in ('image_url', 'input_image', 'image'):
+                        shortened_parts.append({
+                            'type': 'text',
+                            'text': '[older image removed from context to stay within the model\'s window; call screen_capture or ocr_image again if you need to see it]',
+                        })
+                    elif isinstance(part, dict) and part.get('type') in ('text', 'input_text', 'output_text') and isinstance(part.get('text'), str) and len(part['text']) > 1200:
+                        text = part['text']
+                        shortened_parts.append({
+                            **part,
+                            'text': (text[:500] + '\n[... older tool output shortened: %d characters removed from the middle '
+                                     'to keep the conversation within the model\'s context.]\n' % (len(text) - 700) + text[-200:]),
+                        })
+                    else:
+                        shortened_parts.append(part)
+                new_content = '\n'.join(p['text'] for p in shortened_parts if isinstance(p, dict) and isinstance(p.get('text'), str)) if has_images else shortened_parts
+                new_len = len(json.dumps(new_content, ensure_ascii=False))
+                if new_len < raw_len:
+                    message['content'] = new_content
+                    removed += raw_len - new_len
         elif role == 'assistant':
             for call in message.get('tool_calls') or []:
                 function = call.get('function') or {}

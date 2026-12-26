@@ -791,23 +791,40 @@ class EngineManager:
         if self.kind=='llama' and saved.get('template'):argv+=['--chat-template-file',saved['template']]
         engine='Strata Rust' if self.kind=='rust' else 'llama.cpp'
         preparation.begin(model['id']);preparation.update(stage='loading',message='Cargando con '+engine+'…')
+        lazy_on='--lazy-mode' in argv[:-1] and argv[argv.index('--lazy-mode')+1]=='on'
+        weight_paths=[]
+        if not lazy_on and model.get('path'):
+            weight_paths.append(model['path'])
+        for idx in range(len(argv)-1):
+            if argv[idx] in ('--draft-model','--mmproj') or (not lazy_on and argv[idx] in ('--ple','--shard')):
+                weight_paths.append(argv[idx+1])
         path_dirs=[str(exe.parent)]+([str(exe.parent/'lib')] if (exe.parent/'lib').is_dir() else [])
         env={**os.environ,'PATH':os.pathsep.join(path_dirs+[os.environ.get('PATH','')])}
         if self.kind=='rust':
             # Same private key as llama-server; through the environment, so it stays out of the process list.
             env={**env,'STRATA_API_KEY':self.llama_key}
         try:
+            if weight_paths:
+                preparation.read_model_files(weight_paths)
+                preparation.update(stage='loading',message='Cargando con '+engine+'…')
+            elif lazy_on:
+                preparation.update(mode='on_demand',stage='loading',message='Cargando con '+engine+'…')
             from runtime_paths import log_for_append,log_tail
             log_path=log_for_append(LOG_ROOT/'llama-server.log')
             start=log_path.stat().st_size if log_path.exists() else 0
+            def _fail_if_exited():
+                if self.process.poll() is not None:
+                    raise ValueError(load_failure(engine,log_tail(log_path,since=start)))
             with log_path.open('a',encoding='utf8') as log:
                 self.process=subprocess.Popen(argv,cwd=exe.parent,stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
             deadline=time.monotonic()+600
             while time.monotonic()<deadline:
                 preparation.check_cancelled()
-                if self.process.poll() is not None:
-                    raise ValueError(load_failure(engine,log_tail(log_path,since=start)))
+                _fail_if_exited()
                 if self._ready(log_path,start):
+                    if self.kind=='llama' and preparation.snapshot().get('mode')=='preloaded':
+                        preparation.settle_process(self.process.pid,timeout=60)
+                        _fail_if_exited()
                     self.loaded=model['id'];self.loaded_context=context;self.online=True;preparation.finish();return
                 time.sleep(.3)
             raise TimeoutError(engine+' no terminó de cargar en diez minutos.')
@@ -961,6 +978,11 @@ class EngineManager:
                     raise ValueError('El motor se cerró y el modelo ya no está cargado. Vuelve a cargarlo; '
                                      'si vuelve a pasar, revisa el diagnóstico de carga.') from None
                 raise
+            try:
+                import socket
+                if connection.sock is not None:
+                    connection.sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+            except (OSError,AttributeError):pass
             control.attach(connection)
             req_path=(target.path or '/')+('?'+target.query if target.query else '')
             connection.request('POST',req_path,json.dumps(body,ensure_ascii=False).encode(),req_headers);response=connection.getresponse()
@@ -987,8 +1009,16 @@ class EngineManager:
                 splitter=ThinkSplit(thinking)
             for line in iter_http_lines(response):
                 if control.cancelled.is_set():return
-                if first is None and self.kind!='llama' and line.startswith(b'data: {') and b'"delta"' in line:
-                    first=time.monotonic();self._live_first=first;self.live_reading=False;self._emit_live()
+                if first is None and line.startswith(b'data: {') and b'"delta"' in line:
+                    if self.kind!='llama':has_first=True
+                    else:
+                        try:
+                            _d=((json.loads(line[6:]).get('choices') or [{}])[0].get('delta') or {})
+                            has_first=bool(_d.get('content') or _d.get('reasoning_content') or _d.get('tool_calls'))
+                        except (ValueError,AttributeError,IndexError,TypeError):has_first=False
+                    if has_first:
+                        was_reading_first=bool(self.live_reading)
+                        first=time.monotonic();self._live_first=first;self.live_reading=False;self._emit_live(force=was_reading_first)
                 if held is not None and line.startswith(b'data: [DONE]'):
                     if self.kind=='maya':yield self._with_maya_timings(held,maya_before,sent,first,control.cancelled.is_set)
                     else:yield self._with_engine_timings(held,control.cancelled.is_set)
@@ -1044,11 +1074,17 @@ class EngineManager:
                             else:was_reading=False
                             packet.pop('timings',None)
                             lt=self.live_timing or {};lp=self.live_progress or {}
-                            live_pkt={'state':'reading' if (self.live_reading or (lp.get('total') and lp.get('processed') is not None and lp['processed']<lp['total'] and not lt.get('predicted_n'))) else 'decoding'}
-                            if isinstance(lt.get('predicted_per_second'),(int,float)) and (lt.get('predicted_n') or 0)>0:live_pkt['tok_s']=round(lt['predicted_per_second'],1)
-                            if isinstance(lt.get('prompt_per_second'),(int,float)) and lt['prompt_per_second']>0:live_pkt['prefill']=round(lt['prompt_per_second'],1)
-                            if lp.get('processed') is not None and lp.get('total'):live_pkt['prompt_read']=lp['processed'];live_pkt['prompt_total']=lp['total']
-                            packet['live_telemetry']=live_pkt
+                            now_tel=time.monotonic()
+                            emit_tel=was_reading or bool(progress and not lt.get('predicted_n')) or (now_tel-getattr(self,'_last_tel_emit',0.0)>=0.2)
+                            if emit_tel:
+                                self._last_tel_emit=now_tel
+                                live_pkt={'state':'reading' if (self.live_reading or (lp.get('total') and lp.get('processed') is not None and lp['processed']<lp['total'] and not lt.get('predicted_n'))) else 'decoding'}
+                                if isinstance(lt.get('predicted_per_second'),(int,float)) and (lt.get('predicted_n') or 0)>0:live_pkt['tok_s']=round(lt['predicted_per_second'],1)
+                                if isinstance(lt.get('prompt_per_second'),(int,float)) and lt['prompt_per_second']>0:live_pkt['prefill']=round(lt['prompt_per_second'],1)
+                                if lp.get('processed') is not None and lp.get('total'):live_pkt['prompt_read']=lp['processed'];live_pkt['prompt_total']=lp['total']
+                                packet['live_telemetry']=live_pkt
+                            elif not (packet.get('choices') and any(isinstance(c,dict) and ((c.get('delta') or {}).get('content') or (c.get('delta') or {}).get('reasoning_content') or (c.get('delta') or {}).get('tool_calls')) for c in packet['choices'])):
+                                timing=None;self._emit_live(force=was_reading);continue
                             line=('data: '+json.dumps(packet,ensure_ascii=False)+'\n').encode()
                             timing=None;self._emit_live(force=was_reading)
                         if usage:
@@ -1101,7 +1137,7 @@ class EngineManager:
                 self.stop()
                 raise ValueError('El motor se cerró a mitad de la respuesta y el modelo ya no está cargado. '
                                  'Vuelve a cargarlo; si se repite, revisa el diagnóstico de carga.')
-        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;self._live_first=None;self._emit_live(force=True);control.detach(connection);connection.close()
+        finally:self.live=False;self.live_reading=False;self.live_prompt_tokens=None;self._live_first=None;self._last_tel_emit=0.0;self._emit_live(force=True);control.detach(connection);connection.close()
     def _emit_live(self,force=False):
         cb=getattr(self,'on_live',None)
         if not cb:return

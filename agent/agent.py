@@ -5,7 +5,7 @@ las marcadas por el modo y la interfaz. El agente ejecuta el bucle de tool calls
 envía eventos SSE al cliente Tauri (razonamiento, herramientas y texto en vivo).
 """
 import datetime
-import difflib
+import base64
 import hashlib
 import re
 import http.client
@@ -37,6 +37,7 @@ sys.path.insert(0, str(SOURCE_ROOT / "agent"))
 from model_import import inspect_local_model, register_local_model, pick_local_file
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
 from serve.frontend import declared_tool_name
+from remote_protocols import split_tool_images
 from serve import models as registry
 from ui_preferences import AppearanceStore
 import vram_policy
@@ -76,6 +77,15 @@ COMPUTER_CANCELLED_TEXT = (
     "Do not retry this call or call any computer tool again in this reply unless the user asks. "
     "Continue without controlling the computer or report what remains for the user."
 )
+# Two Computer Use habits that failed in a real session: Enter in Start opened a recent file instead of
+# the app, and a double-click meant for a file name landed on the left navigation tree.
+COMPUTER_USE_TIPS = (
+    " After typing in Start or a search box, wait for the results, capture the screen and click the exact result;"
+    " pressing Enter can open a recent file. In Explorer, double-click the file name line in the main list,"
+    " not a label in the left pane. Each OCR line includes box=[x1,y1,x2,y2], the whole clickable line:"
+    " click inside the box of the exact line you mean. OCR is enough to work; only if you decide you need"
+    " to see the picture, set include_image=true on screen_capture (or ocr_image) when the model has vision."
+)
 
 
 def cancel_active_computer_use():
@@ -104,6 +114,7 @@ def _hide_computer_overlay():
     try:
         import computer_overlay
         computer_overlay.hide()
+        computer_overlay.reset_cursor()
     except Exception:
         pass
 
@@ -115,6 +126,21 @@ def _computer_overlay_visible():
         return bool(module and module.visible())
     except Exception:
         return False
+
+
+def _show_computer_cursor(name, args):
+    """Move the agent's own on-screen pointer for a mouse call; the system cursor belongs to the user."""
+    try:
+        import computer_overlay
+        args = args if isinstance(args, dict) else {}
+        short = str(name or '').split('__')[-1]
+        action = str(args.get('action') or '').strip().lower()
+        if short in ('mouse_click', 'mouse_move') or (short == 'mouse' and action in ('', 'click', 'move')):
+            x, y = args.get('x'), args.get('y')
+            if isinstance(x, (int, float)) and isinstance(y, (int, float)) and not isinstance(x, bool) and not isinstance(y, bool):
+                computer_overlay.move_cursor(int(x), int(y))
+    except Exception:
+        pass
 
 
 def _hide_computer_overlay_for_capture():
@@ -139,25 +165,11 @@ WEB_MCP = str(DATA_ROOT/"engine-mcp.json")
 DEFAULT_CONFIG = str(ROOT/"strata-qwen36-apex.json")
 VRAM_AUTO = os.environ.get("STRATA_AGENT_VRAM_AUTO", "0") == "1"   # opt-in only; let engine/user control --vram-reserve-mib
 
-# Barrera de bucle descontrolado. Medido el 2026-11-03: tras guardar el fichero pedido, el
-# modelo siguio emitiendo 56 versiones distintas del mismo HTML (108 bloques, 166.871
-# caracteres) hasta llenar los 65.536 tokens de contexto. Con el tope de salida quitado por
-# pedido del usuario hace falta esto, que es una barrera de comportamiento y no un limite de
-# longitud: si repite el trabajo o sigue escribiendo despues de haberlo guardado, se corta.
-REFLEXIONES_MAX = 5           # fallos de FORMA seguidos (el harness no ejecuto nada) antes de parar
-COMPROBACIONES_MAX = 10       # fallos de CONTENIDO seguidos (la herramienta se ejecuto y devolvio
-                              # un error con la prueba delante: old_text repetido, NO APLICADO por el
-                              # lint, consola rota). Aqui el modelo SI que avanza: cada ronda descarta
-                              # una hipotesis, y cortarlo antes era dejar a medias lo que se ve en
-                              # SWE-agent (sus "requeries" tambien son sobre el fichero ya tocado).
-PARECIDO_MIN = 0.95           # similitud a partir de la cual dos contenidos son "la misma version"
-
-# Los umbrales salen de lo que ya hacen los harness abiertos, medido en sus repos el 2026-11-03:
-# aider `max_reflections = 3` por mensaje de usuario (coders/base_coder.py), SWE-agent
-# `max_requeries = 3` antes de salir, Roo Code `ToolRepetitionDetector` para a las 3 llamadas
-# identicas consecutivas (DEFAULT_CONSECUTIVE_MISTAKE_LIMIT = 3) y OpenHands manda un aviso en
-# el tercer error igual y se queda STUCK al cuarto. Aca no hay tope de tokens por pedido, asi
-# que el freno tiene que ser de comportamiento: repetición + no escribir sin guardar.
+# Umbrales de diagnóstico para fallos seguidos. No cierran la respuesta: los errores de
+# herramienta son informacion para el modelo, no una razon para truncar el turno. REFLEXIONES_MAX
+# tambien limita cuantas veces se reintenta una llamada que ni siquiera llego a ejecutarse.
+REFLEXIONES_MAX = 5
+COMPROBACIONES_MAX = 10
 
 
 _CONT_RE = re.compile(
@@ -245,87 +257,6 @@ def _should_nudge_incomplete_turn(content, messages, tools, workspace, wrote_fil
     return False, "", ""
 
 
-def _parecido(a, b):
-    """Si dos contenidos son la misma cosa con retoques (el caso de las 56 versiones).
-
-    SequenceMatcher sobre los primeros 20.000 caracteres: quick_ratio descarta lo claramente
-    distinto sin coste, y el ratio completo solo se pide cuando el recorte ya se parece.
-    """
-    a, b = str(a or ""), str(b or "")
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    cortado = 20000
-    x, y = a[:cortado], b[:cortado]
-    m = difflib.SequenceMatcher(None, x, y, autojunk=False)
-    if m.quick_ratio() < PARECIDO_MIN:
-        return False
-    return m.ratio() >= PARECIDO_MIN
-
-
-READ_ONLY_TOOLS = {
-    'pc__fs_read', 'pc__doc_read', 'pc__fs_list', 'pc__fs_search', 'pc__project_map',
-    'pc__code_check', 'pc__web_render', 'pc__file_history',
-    'search__web_search', 'search__web_visit', 'web__http_request',
-    'autobrowser__snapshot', 'autobrowser__text', 'autobrowser__screenshot',
-    'autobrowser__cookies', 'autobrowser__network', 'autobrowser__browser_console',
-    'autobrowser__wait', 'pc__job_wait', 'pc__job_status', 'pc__job_list', 'admin__status', 'computer__screen_capture', 'computer__ocr_image', 'computer__window_list',
-}
-
-
-def tool_is_observational(name, args):
-    """True when repeating the call does not change the world.
-
-    Mutating calls clear the duplicate guard so a later read/snapshot is allowed;
-    observational calls stay guarded for the whole turn. This keeps large models
-    from polling the same page/job/output and re-sending prefill.
-    """
-    if name == 'pc__fs_manage':
-        return args.get('action') == 'stat'
-    if name == 'web__http_request':
-        return str(args.get('method') or 'GET').upper() in ('GET', 'HEAD')
-    if name == 'autobrowser__tabs':
-        return args.get('action', 'list') == 'list'
-    if name == 'pc__browser':
-        act = args.get('action')
-        return act in ('snapshot', 'text', 'read_tabs') or (act == 'tabs' and args.get('tab_action', 'list') == 'list')
-    if name == 'pc__job':
-        return args.get('action', 'wait') in ('wait', 'status', 'list')
-    if name == 'admin__admin':
-        return args.get('action') == 'status'
-    if name == 'computer__window':
-        return args.get('action', 'list') == 'list'
-    if name == 'skills__skill':
-        return args.get('action', 'list') in ('list', 'view')
-    if name == 'agent__goal':
-        return (args.get('action') or 'get') == 'get'
-    if name == 'agent__schedule':
-        return (args.get('action') or 'list') == 'list'
-    return name in READ_ONLY_TOOLS and not (name == 'pc__file_history' and args.get('revision'))
-
-
-def _reread_allowed(name, args):
-    """Pure reads may run again on exact repeat instead of failing into the turn-abort breaker."""
-    args = args if isinstance(args, dict) else {}
-    if name in ('pc__fs_read', 'pc__fs_list', 'pc__fs_search', 'pc__doc_read', 'pc__project_map'):
-        return True
-    if name == 'pc__file_history' and not args.get('revision'):
-        return True
-    if name == 'memory__save' and args.get('action') == 'list':
-        return True
-    if name == 'skills__skill' and (args.get('action') or 'list') in ('list', 'view'):
-        return True
-    if name == 'agent__goal' and (args.get('action') or 'get') == 'get':
-        return True
-    if name == 'computer__release':
-        return True
-    if name == 'pc__browser':
-        act = args.get('action')
-        return act in ('snapshot', 'text', 'read_tabs') or (act == 'tabs' and (args.get('tab_action') or 'list') == 'list')
-    return False
-
-
 def nota_presupuesto(rnd, rounds):
     """El aviso de presupuesto que acompana al ultimo resultado de la ronda.
 
@@ -383,18 +314,18 @@ _PRESUPUESTO_CACHE = ()
 
 def cuenta_de_fallos(forma, contenido, ok, executed, status,
                      techo_forma=None, techo_contenido=None):
-    """(forma, contenido, motivo) despues del resultado de una herramienta.
+    """(forma, contenido, motivo) despues del resultado de una herramienta; el motivo es informativo.
 
     Distingue los dos fallos que antes valian lo mismo:
       * FORMA: el harness no llego a ejecutar nada (herramienta desconocida, argumentos que no
-        pasan el esquema, la misma llamada repetida, presupuesto). Repetirlo no cambia el mundo:
-        a las 3 se corta, que es el tope de aider / Roo / SWE-agent.
+        pasan el esquema, presupuesto).
       * CONTENIDO: la herramienta se ejecuto y devolvio su prueba ("old_text aparece 3 veces",
         "NO APLICADO: el cambio deja errores nuevos", la consola del navegador). Aqui cada
-        intento descarta una hipotesis sobre un fichero que ya existe, y cortarlo a las 3 dejaba
-        a medias justo la edicion dirigida que queremos. Tope aparte y mas holgado.
+        intento descarta una hipotesis sobre un fichero que ya existe.
 
-    Un resultado correcto pone los dos a cero: el contador es de fallos SEGUIDOS.
+    Un resultado correcto pone los dos a cero: el contador es de fallos SEGUIDOS. Estos contadores
+    ya no cierran la respuesta: un error de herramienta es informacion para el modelo, no una
+    razon para truncar el turno. El presupuesto de rondas sigue siendo el unico limite.
     """
     techo_forma = REFLEXIONES_MAX if techo_forma is None else int(techo_forma)
     techo_contenido = COMPROBACIONES_MAX if techo_contenido is None else int(techo_contenido)
@@ -563,6 +494,17 @@ DEFERRED_SYNONYMS = {
     'download': ('descargar', 'descarga', 'baixar', 'télécharger', 'herunterladen', 'scarica', 'ダウンロード', '下载', '다운로드', 'डाउनलोड', 'unduh', 'tải', 'ดาวน์โหลด', 'indir', 'تنزيل'),
     'upload': ('subir', 'enviar', 'carregar', 'envoyer', 'hochladen', 'carica', 'アップロード', '上传', '업로드', 'अपलोड', 'unggah', 'tải lên', 'อัปโหลด', 'yükle', 'تحميل'),
     'image': ('imagen', 'photo', 'bild', 'immagine', '画像', '图片', '이미지', 'छवि', 'gambar', 'hình', 'รูป', 'görüntü', 'صورة'),
+    'copy': ('copiar', 'copia', 'copier', 'kopieren', 'copiare', 'コピー', '复制', '복사', 'कॉपी', 'salin', 'sao chép', 'คัดลอก', 'kopyala', 'نسخ'),
+    'move': ('mover', 'mueve', 'déplacer', 'verschieben', 'spostare', '移動', '移动', '이동', 'स्थानांतरित', 'pindah', 'di chuyển', 'ย้าย', 'taşı', 'نقل'),
+    'rename': ('renombrar', 'renombra', 'renomear', 'renommer', 'umbenennen', 'rinominare', '名前変更', '重命名', '이름 바꾸기', 'नाम बदलें', 'ganti nama', 'đổi tên', 'เปลี่ยนชื่อ', 'yeniden adlandır', 'إعادة تسمية'),
+    'document': ('documento', 'pdf', 'docx', 'xlsx', 'pptx', 'document', 'dokument', 'documento', 'ドキュメント', '文档', '문서', 'दस्तावेज़', 'dokumen', 'tài liệu', 'เอกสาร', 'belge', 'مستند'),
+    'code': ('codigo', 'código', 'sintaxis', 'syntax', 'check', 'comprobar', 'verificar', 'code', 'código', 'コード', '代码', '코드', 'कोड', 'kode', 'mã', 'โค้ด', 'kod', 'شيفرة'),
+    'subagent': ('subagente', 'subagent', 'delegar', 'delegate', 'subagente', 'サブエージェント', '子代理', '서브에이전트', 'उपएजेंट', 'subagen', 'tác nhân con', 'ตัวแทนย่อย', 'alt ajan', 'وكيل فرعي'),
+    'memory': ('memoria', 'nota', 'notas', 'recuerdo', 'recordar', 'memória', 'mémoire', 'erinnerung', 'メモリ', '记忆', '메모리', 'स्मृति', 'memori', 'bộ nhớ', 'หน่วยความจำ', 'bellek', 'ذاكرة'),
+    'history': ('historial', 'pasado', 'pasados', 'anterior', 'anteriores', 'historico', 'histórico', 'historique', 'verlauf', '履歴', '历史', '기록', 'इतिहास', 'riwayat', 'lịch sử', 'ประวัติ', 'geçmiş', 'سجل'),
+    'window': ('ventana', 'ventanas', 'janela', 'fenêtre', 'fenster', 'finestra', 'ウィンドウ', '窗口', '창', 'विंडो', 'jendela', 'cửa sổ', 'หน้าต่าง', 'pencere', 'نافذة'),
+    'ocr': ('ocr', 'leer imagen', 'texto de imagen', 'extraer texto', 'text from image'),
+    'skill': ('habilidad', 'habilidades', 'procedimiento', 'procedure', 'workflow', 'compétence', 'fähigkeiten', 'スキル', '技能', '스킬', 'कौशल', 'keterampilan', 'kỹ năng', 'ทักษะ', 'beceri', 'مهارة'),
 }
 
 # Japanese and Chinese do not separate words with spaces, so a whole phrase has to be matched as it
@@ -580,6 +522,8 @@ DEFERRED_PHRASES = {
 
 _DEFERRED_ENGLISH_RELATED = {
     'folder': ('directory',), 'terminal': ('shell',), 'search': ('find',), 'command': ('shell', 'run'),
+    'document': ('doc', 'pdf'), 'code': ('check', 'syntax'), 'history': ('session', 'sessions'),
+    'rename': ('move', 'manage'), 'ocr': ('image',), 'move': ('manage', 'copy'),
 }
 
 
@@ -895,6 +839,55 @@ def http_json(url, payload=None, timeout=60):
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
+
+
+def vision_ready(timeout=3):
+    """Whether the loaded model can take image parts right now (Strata, llama.cpp, Maya or a remote API)."""
+    try:
+        status = http_json("http://127.0.0.1:%d/api/vision/status" % PORT, timeout=timeout)
+        vision = status.get("vision") if isinstance(status, dict) else None
+        return bool(isinstance(vision, dict) and vision.get("enabled"))
+    except Exception:
+        return False
+
+
+_SCREENSHOT_IMAGE_MAX = 24 * 1024 * 1024
+_TOOL_IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
+
+
+def screenshot_tool_content(text, model_text):
+    """A screenshot/ocr_image result with its image as an image part, for vision-capable models.
+
+    Returns None when the result has no usable image; the caller then keeps the plain text result.
+    """
+    try:
+        info = json.loads(text)
+        if not isinstance(info, dict) or not info.get("ok"):
+            return None
+        path = Path(str(info.get("path") or ""))
+        mime = _TOOL_IMAGE_MIME.get(path.suffix.lower())
+        if not mime or not path.is_file():
+            return None
+        if path.stat().st_size > _SCREENSHOT_IMAGE_MAX:
+            return None
+        if mime == "image/bmp":
+            # Anthropic only accepts PNG, JPEG, GIF or WebP image sources. Convert the BMP here
+            # so every vision engine and API receives the same universal image format.
+            import io
+            from PIL import Image
+            with Image.open(path) as picture:
+                converted = io.BytesIO()
+                picture.save(converted, "PNG")
+                encoded = base64.b64encode(converted.getvalue()).decode("ascii")
+            mime = "image/png"
+        else:
+            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    note = ("\n[Image attached as an image part. Look at it directly for layout, colours, icons and controls "
+            "that the OCR text cannot describe.]")
+    return [{"type": "text", "text": model_text + note},
+            {"type": "image_url", "image_url": {"url": "data:" + mime + ";base64," + encoded}}]
 
 
 def strata_post(path, payload, timeout=600):
@@ -1700,59 +1693,76 @@ def tool_rule(tools, full_access=False):
             parts.append("pc__fs_write creates or replaces files via tools__call instead of only showing the code in your reply; check with code_check or web_render.")
         if any(str(name).startswith("computer__") for name in pool):
             parts.append("Computer control: when you will not use the computer again in this task, run computer__release via tools__call."
+                         + COMPUTER_USE_TIPS
                          + (" Computer Use is still active." if _computer_overlay_visible() else ""))
         if "search__web_search" in pool:
             parts.append("Web search: find search tools via tools__search and run via tools__call instead of guessing.")
         if "web__http_request" in pool:
             parts.append("Never use http_request for web search.")
+        if pool & _PATH_BEARING_TOOLS or any(str(name).startswith("computer__") for name in pool):
+            parts.append(IMAGE_REPLY_RULE)
         parts.append(PROGRESS_RULE)
         return " ".join(parts)
     extra = []
     if "agent__ask_user" in full_names:
-        extra.append('Need user answers? Call agent__ask_user (never plain text): question+options for one, or questions=[{"question":"...","options":[...]}] for several in one card.')
+        extra.append('Need user input? Call agent__ask_user (never plain text): question+options or questions=[{question,options}].')
     if "agent__schedule" in full_names:
-        extra.append('V-Agent reminders/schedules: agent__schedule action="create" (never cron/schtasks/scripts).')
+        extra.append('Schedules/reminders: agent__schedule action="create" (never cron/schtasks/scripts).')
     if "skills__skill" in full_names:
-        extra.append('Skills/procedures (save/list/read steps): skills__skill action save/list/view'
+        extra.append('Skills/procedures: skills__skill save/list/view'
                      + (', not memory notes.' if memory_on else '.'))
     if "agent__plan" in full_names:
-        extra.append('Chat plan/checklist: agent__plan todos=[{content,status}] (pending/in_progress/completed)'
-                     + (', not memory notes' if memory_on else '') + ' or only a table.')
+        extra.append('Chat checklist: agent__plan todos=[{content,status}]'
+                     + (' (not memory/table).' if memory_on else ' (not only a table).'))
     if "agent__goal" in full_names:
-        extra.append('This chat goal: agent__goal action set/get/pause/resume/complete/clear'
-                     + (' (not memory notes)' if memory_on else '')
-                     + '. Clean goal text only in goal; status only via pause/resume/complete.')
+        extra.append('Chat goal: agent__goal set/get/pause/resume/complete/clear'
+                     + (' (not memory)' if memory_on else '')
+                     + '; clean text in goal, status only via pause/resume/complete.')
     if "agent__subagent" in full_names:
-        extra.append('Delegate to helper agent: agent__subagent (task, context) launches a real child AI agent, not a Python/shell script.')
+        extra.append('Delegate: agent__subagent spawns a real child AI agent, not a script.')
     if "memory__save" in full_names:
-        extra.append('Memory writes: call memory__save (add, or replace/remove with old_text) and confirm only on success, never claim without calling.')
+        extra.append('Memory writes: call memory__save (add; replace/remove need old_text), confirm only on success.')
     if any(str(name).startswith("computer__") for name in full_names):
-        extra.append('Computer control: call computer__release when you will not use the computer again in this task.'
+        extra.append('Computer control: call computer__release when done.'
+                     + COMPUTER_USE_TIPS
                      + (' Computer Use is still active.' if _computer_overlay_visible() else ''))
     path_context = bool(names & _PATH_BEARING_TOOLS) or any(
         _has_path_arguments(t.get('function')) for t in (tools or []))
     rule = _tool_rule(names, full_access, path_context) if names else ""
     choice = _web_choice_rule(names) if names else ""
-    return " ".join(part for part in (rule, choice, *extra, REQUIRED_FIELDS_RULE, PROGRESS_RULE) if part)
+    show_images = not (names and names <= {"web_search", "web_visit"})
+    tail = (REQUIRED_FIELDS_RULE, IMAGE_REPLY_RULE, PROGRESS_RULE) if show_images else (REQUIRED_FIELDS_RULE, PROGRESS_RULE)
+    return " ".join(part for part in (rule, choice, *extra, *tail) if part)
 
 
-PROGRESS_RULE = ("Before each tool group write one brief sentence on what you are doing or just found "
-                 "(e.g. \"Reading config\"). Do not repeat it in the final answer.")
+PROGRESS_RULE = ("Before each tool group write one short sentence on what you are doing/found (not repeated in final reply).")
 
-REQUIRED_FIELDS_RULE = ("Send every parameter marked Required, plus fields required by the action you choose.")
+IMAGE_REPLY_RULE = ("Show images with ![desc](path) (optional {size=large|small}). 2+ on consecutive lines as their own paragraph = gallery. All open in viewer.")
+
+REQUIRED_FIELDS_RULE = ("Send all Required fields plus action-required fields.")
 
 
 def _deferred_rule(resident_direct=()):
     """How to run tools that are not declared directly, listing exact names and required fields."""
-    direct = (" Direct tools here: " + ", ".join(resident_direct) + " (call them directly, NOT via tools__call).") if resident_direct else ""
+    direct = ("Direct (not via tools__call): " + ", ".join(resident_direct) + ". ") if resident_direct else ""
     manifest_rows = []
     for name, fn in sorted(DIFERIDAS.items()):
-        params = _compact_parameters((fn or {}).get('parameters'))['parameters']
-        manifest_rows.append('%s (%s)' % (name, params))
-    manifest = (' Available on-demand tool names and their fields (* = required, run via tools__call): '
-                + '; '.join(manifest_rows) + '.') if manifest_rows else ''
-    manifest_clean = manifest.replace(' Available on-demand tool names and their fields (* = required, run via tools__call): ',
-                                      ' On-demand tools and their fields (* = required): ')
+        schema = (fn or {}).get('parameters') if isinstance((fn or {}).get('parameters'), dict) else {}
+        props = schema.get('properties') if isinstance(schema.get('properties'), dict) else {}
+        required = [k for k in (schema.get('required') or []) if k in props]
+        shown = [k + '*' for k in required]
+        if 'action' in props and 'action' not in required:
+            shown.insert(0, 'action')
+        has_extra = any(k not in required and k != 'action' for k in props)
+        if shown:
+            sig = ', '.join(shown) + (',...' if has_extra else '')
+        elif has_extra:
+            sig = '...'
+        else:
+            sig = ''
+        manifest_rows.append('%s(%s)' % (name, sig))
+    manifest = ('On-demand (*=required; for any tool with ..., call tools__search(query="<exact tool name>") '
+                'first so you do not guess fields): ' + '; '.join(manifest_rows) + '.') if manifest_rows else ''
     ex_name, ex_args = '', {}
     if 'pc__fs_read' in DIFERIDAS:
         ex_name, ex_args = 'pc__fs_read', {'path': 'notes.txt'}
@@ -1768,10 +1778,10 @@ def _deferred_rule(resident_direct=()):
             props = params_s.get('properties') or {}
             req = [k for k in (params_s.get('required') or []) if isinstance(k, str) and k in props]
             ex_args = {req[0]: ('web search' if 'query' in req[0] else 'text')} if req else ({'query': 'web search'} if 'query' in props else {})
-    example_str = (' Example: tools__call with ' + json.dumps({'name': ex_name, 'arguments': ex_args}, ensure_ascii=False) + '.') if ex_name else ' Use tools__search to find exact tool names first.'
+    example_str = (' Ex: tools__call ' + json.dumps({'name': ex_name, 'arguments': ex_args}, ensure_ascii=False) + '.') if ex_name else ' Use tools__search first.'
     return (
-        "On-demand:" + direct + " Other tools: tools__call name=EXACT name below, arguments=every * field:"
-        + manifest_clean + " Unsure of schema: tools__search query=exact tool name or action (e.g. 'web search', not topic)."
+        direct + manifest
+        + " Run via tools__call(name, arguments) with all * fields."
         + example_str
     )
 
@@ -2202,7 +2212,7 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     if fn.get("console") and full_access:
         enabled.add("console")
     # The assistant's own notes, skills and past-chat search: the switches decide which of them travel.
-    enabled.update({"save","search_sessions","read_session","skill","list","view"})
+    enabled.update({"save","sessions","search_sessions","read_session","skill","list","view"})
     if fn.get('admin'):enabled.update({'admin','start','status','run','stop'})
     if fn.get('computer'):enabled.update({'screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key'})
     for key in ('plan', 'goal', 'subagent', 'schedule', 'ask_user'):
@@ -2224,7 +2234,7 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     # Native tools go through compact_tools too so PARAMETER_DESCRIPTIONS (agent__plan/goal/schedule) and
     # lean schemas reach the model instead of only the MCP schemas getting them.
     tools = permitted_families(mcp_tools + native_tools_for(fn, agent_profile, full_access), fn)
-    tools = compact_tools(tools, learning=learning)
+    tools = compact_tools(tools, learning=learning, full_pc=full_access)
     from mcp_prompt import lean_tools
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
@@ -3001,6 +3011,7 @@ def _run_chat_stream(body, control=None, runtime=None):
     # Every message this turn adds to the engine's history, exactly as the engine saw it. "done" carries it
     # so the interface sends the same rounds back next turn instead of a reconstruction.
     turn_log = []
+    vision_available = None
 
     def add(message):
         messages.append(message)
@@ -3041,12 +3052,8 @@ def _run_chat_stream(body, control=None, runtime=None):
     llamadas = 0
     last_round_failed = False
     wrote_file = False
-    llamadas_hechas = {}          # (herramienta, argumentos) ya ejecutados: la misma llamada
-    searches_hechas = set()       # firmas de tools__search ya hechas en este turno (no se borran por escrituras)
-                                  # repetida es el bucle que se vio, y no aporta nada
     fallos_forma = 0              # fallos de FORMA seguidos (no se ejecuto nada)
     fallos_contenido = 0          # fallos de CONTENIDO seguidos (ejecuto y devolvio la prueba)
-    guardados_previos = {}        # ruta -> ultimo contenido guardado: para la "otra version" igual
     blocked_search_tools = set()
     wrap_up = False
     reasoning = ""
@@ -3070,9 +3077,10 @@ def _run_chat_stream(body, control=None, runtime=None):
             messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, token_counter=PROMPT_TOKEN_COUNTER)
             if ajuste:
                 yield from _tarjeta_contexto(rnd, ajuste)
+        wire_messages = strip_all_reasoning(messages) if stable_reasoning else messages
         payload = {
             "model": model,
-            "messages": strip_all_reasoning(messages) if stable_reasoning else messages,
+            "messages": split_tool_images(wire_messages),
             "stream": True,
             "return_progress": True,
             "conversation_id": body.get("conversation_id"),
@@ -3593,6 +3601,7 @@ def _run_chat_stream(body, control=None, runtime=None):
         failed_file = False
         llamadas += len(ordered)
         round_had_failure = False
+        round_used_computer = False
         turn_trace_ids = set()
         for i, c in enumerate(ordered):
             if control.cancelled.is_set():
@@ -3614,7 +3623,6 @@ def _run_chat_stream(body, control=None, runtime=None):
             source_chars = None
             aviso = None
             status = "error"
-            firma = (name, hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).digest())
             try:
                 bridge_answered = False
                 from tool_approvals import APPROVALS, needs_approval, live_mode
@@ -3623,17 +3631,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                     approval_mode = 'ask'
                 full_pc_access = ACCESS.snapshot()['mode'] == 'full_pc'
                 if name == 'tools__search' and name in allowed:
-                    if firma in searches_hechas:
-                        text = ('error: that exact tools__search already ran and its results are above. Do not repeat '
-                                'it: call tools__call with one of those tool names, or search for a different TOOL '
-                                'ACTION (e.g. query="web search", "read file", "run shell command") or list a family '
-                                'with empty query and group="pc"/"search"/"web".')
-                        status = 'blocked'; bridge_answered = True
-                    else:
-                        searches_hechas.add(firma)
-                        text = json.dumps(deferred_search(args.get('query'), args.get('limit'),
-                                                          args.get('group')), ensure_ascii=False)
-                        ok = True; status = 'completed'; executed = True; bridge_answered = True
+                    text = json.dumps(deferred_search(args.get('query'), args.get('limit'),
+                                                      args.get('group')), ensure_ascii=False)
+                    ok = True; status = 'completed'; executed = True; bridge_answered = True
                 elif name == 'tools__call' and name in allowed:
                     inner = str(args.get('name') or '').strip()
                     inner_args = args.get('arguments')
@@ -3771,27 +3771,6 @@ def _run_chat_stream(body, control=None, runtime=None):
                     ok = True
                     status = "completed"
                     executed = False
-                elif firma in llamadas_hechas and not _reread_allowed(name, args):
-                    # La misma llamada exacta, otra vez: es el bucle observado (versiones del
-                    # mismo fichero) y cada vuelta cuesta prefill y contexto.
-                    if name.startswith("pc__fs_") and any(t in allowed or t in DIFERIDAS for t in ("pc__fs_copy", "pc__fs_edit", "pc__fs_write")):
-                        next_action = "use the earlier result, or switch to pc__fs_copy / pc__fs_edit / pc__fs_write with corrected arguments."
-                    else:
-                        next_action = "use the earlier result, or change arguments or choose another enabled tool."
-                    text = ("error: that exact tool call already ran in this conversation and returned: %s. "
-                            "Do not repeat the same call; %s"
-                            % (str(llamadas_hechas[firma])[:160], next_action))
-                    status, ok = "blocked", False
-                elif name == "pc__fs_write" and isinstance(args.get("path"), str) and args["path"] in guardados_previos and \
-                        _parecido(args.get("content"), guardados_previos[args["path"]]):
-                    # No es la llamada exacta, pero el contenido es la misma version con retoques:
-                    # SWE-agent directamente no deja crear sobre un fichero que ya existe.
-                    text = ("error: content is almost identical to the version saved at %s "
-                            "(similarity >= %d%%). Do not rewrite the whole file; edit only the affected block "
-                            "using pc__fs_edit (exact, unique old_text), then validate with the appropriate checker. "
-                            "For HTML use pc__web_render to inspect console errors."
-                            % (args["path"], int(PARECIDO_MIN * 100)))
-                    status, ok = "blocked", False
                 elif name == ask_user.NAME:
                     # One call can carry several questions. The interface shows them one per screen,
                     # numbered, and returns one line per question in the same order.
@@ -3803,6 +3782,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                     else:
                         preguntas += 1
                         yield {"type": "tool_state", "id": trace_id, "name": name, "status": "running"}
+                        _hide_computer_overlay()
                         question = ask_user.QUESTIONS.create(pending_questions, chat_id)
                         yield {**question, "tool_id": trace_id}
                         executed = True
@@ -3890,6 +3870,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                         raise ValueError('background=true is not available here: background jobs need Full-PC access with the background job tool enabled. Run the command in the foreground, or change access/mode to use pc__job.')
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
+                    if name == "computer__screen_capture" and ticket is not None:
+                        # Same conversation id as the sandbox folder, so captures are grouped per chat.
+                        call_args['pc_workspace'] = ticket['id']
                     if name.startswith(('pc__','web__')) or name == 'autobrowser__fill':
                         full_access = ACCESS.snapshot()['mode'] == 'full_pc'
                         if name.startswith('pc__'):workspace.check_tool(name.split('__', 1)[1], call_args, full_access)
@@ -3908,6 +3891,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                     # The light profile insists on a prompt per command, so it never keeps grants.
                     remember_in = approval_chat_id if agent_profile != "light" else None
                     if needs_approval(mode,name,args,agent_profile,full_pc) and not APPROVALS.granted(remember_in,name):
+                        _hide_computer_overlay()
                         approval=APPROVALS.create(name,args,remember_in)
                         yield approval
                         if not APPROVALS.wait(approval['id'],control.cancelled):
@@ -3921,7 +3905,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                         executed = False
                     else:
                         if name.startswith("computer__"):
+                            round_used_computer = True
                             _show_computer_overlay()
+                            _show_computer_cursor(name, call_args)
                         capture_hidden = False
                         try:
                             if name == "computer__screen_capture":
@@ -4022,11 +4008,25 @@ def _run_chat_stream(body, control=None, runtime=None):
                                    "repeating the same call.]")
                 else:
                     limit_note += "\n[Output truncated by the tool server.]"
-            if ok and firma in llamadas_hechas and _reread_allowed(name, args):
-                limit_note += ("\n[note: that exact read already ran earlier in this turn. Use this result "
-                               "to answer instead of repeating the same call.]")
             result_limit = max(0, limite - len(limit_note))
             model_text = text[:result_limit] + limit_note
+            tool_content = model_text
+            # The model decides whether it needs the picture: OCR alone is the default and works for
+            # every engine. include_image=true attaches the PNG only when the loaded model has vision.
+            if (ok and name in ("computer__screen_capture", "computer__ocr_image")
+                    and args.get("include_image") is True):
+                if vision_available is None:
+                    vision_available = vision_ready()
+                if vision_available:
+                    attached = screenshot_tool_content(text, model_text)
+                    if attached is not None:
+                        tool_content = attached
+                    else:
+                        model_text += "\n[Image not attached: the tool result has no readable image. Use the OCR text.]"
+                        tool_content = model_text
+                else:
+                    model_text += "\n[Image not attached: vision is not enabled for the loaded model. Use the OCR text above.]"
+                    tool_content = model_text
             yield {"type": "tool_result", "id": trace_id, "call_id": c.get("id") or "", "name": name,
                    "result": text, "model_result": model_text, "ok": ok,
                    "executed": executed, "status": status, "denied": bool(denegada) and not executed,
@@ -4054,31 +4054,18 @@ def _run_chat_stream(body, control=None, runtime=None):
                 else:
                     model_text += ("\n[Recovery: the file was NOT saved. Fix only the cause above and call "
                                    "fs_write once more with the same content.]")
+                    tool_content = model_text
             if ok and name in ("pc__fs_write", "pc__fs_edit", "pc__fs_copy"):
-                # A partir de aqui, seguir escribiendo ficheros es el desborde que vimos:
-                # el trabajo ya esta en disco y lo que viene son versiones de recambio.
-                # (fs_copy also writes a file; "pc__fs_append" was listed here but no such tool exists.)
                 saved_args = args if isinstance(args, dict) else (c["parsed_args"] or {})
                 guardado_en_turno = str(saved_args.get("path") or saved_args.get("destination") or saved_args.get("destino") or name)
-                if name == "pc__fs_write" and saved_args.get("path"):
-                    guardados_previos[guardado_en_turno] = str(saved_args.get("content") or "")[:20000]
-            if ok:
-                # A successful change invalidates earlier observations. Keep the
-                # current signature so an immediate duplicate write stays blocked.
-                if not tool_is_observational(name, args):
-                    llamadas_hechas.clear()
-                llamadas_hechas[firma] = text[:200]
-            elif executed and status not in ('blocked', 'interrupted'):
-                # Identical failing calls loop too; remember their result so the next exact repeat is stopped.
-                llamadas_hechas[firma] = text[:200]
-            fallos_forma, fallos_contenido, motivo = cuenta_de_fallos(
+            fallos_forma, fallos_contenido, _motivo = cuenta_de_fallos(
                 fallos_forma, fallos_contenido, ok, executed, status)
-            if motivo:
-                control.bucle = motivo
             if control.cancelled.is_set():
                 return
-            add({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": model_text})
+            add({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": tool_content})
         last_round_failed = round_had_failure
+        if not round_used_computer and _computer_overlay_visible():
+            _hide_computer_overlay()
         if denegada:
             final = "".join(full).rstrip()
             final += ("\n\n" if final else "") + ("No he ejecutado `%s` porque denegaste el permiso. "
@@ -4383,6 +4370,55 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {'version':1,'storage':'local','sessions':True,'run_journal':True,'file_versions':True,
                              'diagnostics':['python','json','javascript','html','toml','xml','yaml','project_checks'],'projects':True,'optional_vision':True,'context_projection':'selective_cpu',
                              'native_turn':True,'browser_required':False})
+            return
+        if urllib.parse.urlsplit(self.path).path == '/api/v1/files/image':
+            try:
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                cid = conversation_id((query.get('conversation_id') or [''])[0])
+                wanted = (query.get('path') or [''])[0].strip()
+                if not wanted:
+                    raise ValueError('Falta la ruta de la imagen.')
+                full = ACCESS.snapshot()['mode'] == 'full_pc'
+                candidates = []
+                try:
+                    candidates.append(PROJECTS.workspace(ACCESS, cid).path(wanted, full))
+                except (ValueError, OSError, AccessDenied):
+                    pass
+                try:
+                    candidates.append(ACCESS.for_conversation(cid).path(wanted, full))
+                except (ValueError, OSError, AccessDenied):
+                    pass
+                # Computer Use captures live outside the sandbox, in screenshots/<conversation-id>.
+                try:
+                    shot_root = (DATA_ROOT / 'screenshots' / cid).resolve()
+                    candidate = Path(wanted)
+                    if not candidate.is_absolute():
+                        candidate = shot_root / candidate
+                    candidate = candidate.resolve()
+                    if candidate.is_relative_to(shot_root):
+                        candidates.append(candidate)
+                except (ValueError, OSError):
+                    pass
+                path = next((item for item in candidates if item.is_file()), None)
+                if path is None:
+                    raise FileNotFoundError('La imagen ya no existe.')
+                kinds = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                         '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp'}
+                kind = kinds.get(path.suffix.lower())
+                if not kind:
+                    raise ValueError('Ese archivo no es una imagen compatible.')
+                if path.stat().st_size > 24 * 1024 * 1024:
+                    raise ValueError('La imagen supera 24 MB.')
+                raw = path.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', kind)
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(raw)
+            except (ValueError, OSError, AccessDenied) as error:
+                self._json(400, {'error': str(error)})
             return
         if self.engine_route():
             self.proxy_engine()

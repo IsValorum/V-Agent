@@ -143,6 +143,8 @@ const VISUAL_DEFAULTS = {messageRadius:14,composerRadius:22,lineHeight:165,codeB
 const COMPOSER_IDS=['attach','modelBtn','responseBtn','ctxBtn','searchToggle','mcpBtn','scopeBtn','send'];
 const COMPOSER_LABELS={attach:'Añadir',modelBtn:'Modelo',responseBtn:'Pensamiento',ctxBtn:'Contexto',searchToggle:'Búsqueda web',mcpBtn:'Herramientas',scopeBtn:'Acceso',send:'Enviar'};
 const DEFAULT_COMPOSER={left:COMPOSER_IDS.slice(0,-1),right:['send'],emptyRaised:true};
+const TOPBAR_IDS=['openCommandPalette','openPromptLibrary','openConsole','openBrowser','openPlan','openGoal','themeBtn'];
+const DEFAULT_TOPBAR=TOPBAR_IDS.slice();
 let draggingControl=null;
 function normalizeComposer(value){
   if(!value||!Array.isArray(value.left)||!Array.isArray(value.right))return structuredClone(DEFAULT_COMPOSER);
@@ -151,7 +153,14 @@ function normalizeComposer(value){
   for(const id of COMPOSER_IDS)if(!seen.has(id))result[id==='send'?'right':'left'].push(id);
   return result;
 }
-const DEF_THEME = {mode:'night',name:'V-Agent',visualVersion:3,composerLayout:structuredClone(DEFAULT_COMPOSER),
+function normalizeTopbar(value){
+  if(!Array.isArray(value))return structuredClone(DEFAULT_TOPBAR);
+  const seen=new Set(),result=[];
+  for(const id of value)if(TOPBAR_IDS.includes(id)&&!seen.has(id)){result.push(id);seen.add(id);}
+  for(const id of TOPBAR_IDS)if(!seen.has(id))result.push(id);
+  return result;
+}
+const DEF_THEME = {mode:'night',name:'V-Agent',visualVersion:3,composerLayout:structuredClone(DEFAULT_COMPOSER),topbarLayout:structuredClone(DEFAULT_TOPBAR),
   night:{...VISUAL_DEFAULTS,codeBg:'#101716',userBg:'#29291f',accent:'#d2ad78',bg:'#101313',panel:'#191e1d',text:'#efe8dc',g1:'#453b2c',g2:'#263b36',g3:'#41322c'},
   day:{...VISUAL_DEFAULTS,codeBg:'#f3eee5',userBg:'#ebe0cd',accent:'#886333',bg:'#f4efe5',panel:'#fffcf5',text:'#30291f',g1:'#a9d4c5',g2:'#b6cce0',g3:'#d2e5d7'}
 };
@@ -160,6 +169,7 @@ function normalizeTheme(input) {
   const result={mode:obj.mode==='day'?'day':'night',name:typeof obj.name==='string'?obj.name.trim().slice(0,32)||'V-Agent':'V-Agent',visualVersion:3};
   if(['VAL'+' Harness','VAL'+' Agent'].includes(result.name))result.name='V-Agent'; // names used by older builds
   result.composerLayout=normalizeComposer(obj.composerLayout);
+  result.topbarLayout=normalizeTopbar(obj.topbarLayout);
   for(const mode of ['night','day']) {
     const source=obj[mode]&&typeof obj[mode]==='object'?obj[mode]:{};
     result[mode]={...DEF_THEME[mode]};
@@ -320,6 +330,7 @@ function applyUiScale(percent) {
 }
 function applyTheme(persist=true) {
   applyComposerLayout();
+  if(typeof applyTopbarLayout==='function')applyTopbarLayout();
   const p = TH[TH.mode], r = document.documentElement.style;
   applyUiScale(p.uiScale);
   for (const k of ["accent", "bg", "panel", "text","codeBg","userBg"]) r.setProperty("--" + k, p[k]);
@@ -348,7 +359,7 @@ const MOON_ICON = '<svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true">
 const THEME_PENDING_KEY='strataThemePendingV1';
 const themeClientId=crypto.randomUUID();
 let themeSequence=0,themeSeenRevision=0,themePending=new Set(),themeInFlight=[],themeSeed=false,themeSaving=false,themeSavePromise=null,themeSaveTimer,themeRendered=null,themeSaveError=false,themeExternalPending=false;
-const THEME_PATHS=['mode','name','composerLayout',...['night','day'].flatMap(mode=>[...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS),'showMark'].map(field=>mode+'.'+field))];
+const THEME_PATHS=['mode','name','composerLayout','topbarLayout',...['night','day'].flatMap(mode=>[...THEME_COLORS,...Object.keys(THEME_RANGES),...Object.keys(THEME_ENUMS),'showMark'].map(field=>mode+'.'+field))];
 const themePathValue=(theme,path)=>path.includes('.')?theme[path.split('.')[0]][path.split('.')[1]]:theme[path];
 function setThemePath(theme,path,value){if(path.includes('.')){const [mode,field]=path.split('.');theme[mode][field]=value;}else theme[path]=value;}
 function setThemeSaveState(text,error=false){const status=$('#themeSaveState');status.textContent=text;$('#retryThemeSave').hidden=!error;}

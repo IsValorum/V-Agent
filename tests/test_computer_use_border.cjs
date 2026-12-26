@@ -30,7 +30,7 @@ assert.match(overlay, /def _is_injected\(flags\)/, 'injected click filtering is 
 assert.match(overlay, /_hit_button\(self\.button_rects, x, y\)/, 'only a click on a cancel button cancels');
 assert.match(overlay, /threading\.Thread\(target=self\._fire_cancel/, 'physical button click invokes the cancel callback');
 assert.match(overlay, /_border_strips\(\[m\['rect'\] for m in monitors\]/, 'the blue frame is drawn around every monitor');
-assert.match(overlay, /_button_rects\(monitors\)/, 'a cancel button is placed on every monitor');
+assert.match(overlay, /_button_rects\(monitors, width=button_width\)/, 'a cancel button is placed on every monitor, sized for its label');
 assert.match(overlay, /Cancelar Computer use/, 'locale key is used for the button text');
 assert.match(overlay, /AppPreferences\(\)\.get\(\)\.get\('language'\)/, 'the button follows the interface language');
 

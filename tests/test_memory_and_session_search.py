@@ -45,9 +45,9 @@ class MemoryStoreTests(unittest.TestCase):
         memory_store.add('memory', 'Keeps the guide only with active notes.')
         self.assertTrue(memory_store.has_enabled())
         self.assertIn('memory__save', memory_store.prompt_section())
-        self.assertNotIn('memory__search_sessions', memory_store.prompt_section())
-        self.assertIn('memory__search_sessions', memory_store.prompt_section(history=True))
-        self.assertIn('memory__search_sessions', memory_store.prompt_section(history=True, memory=False))
+        self.assertNotIn('memory__sessions', memory_store.prompt_section())
+        self.assertIn('memory__sessions', memory_store.prompt_section(history=True))
+        self.assertIn('memory__sessions', memory_store.prompt_section(history=True, memory=False))
         self.assertEqual(memory_store.prompt_section(memory=False), '')
         self.assertIn('only when the user explicitly asks', memory_store.prompt_section())
         self.assertIn('Skills and memory:', memory_store.prompt_section())
@@ -59,7 +59,7 @@ class MemoryStoreTests(unittest.TestCase):
         memory_store.delete_all()
         self.assertEqual(memory_store.prompt_section(), '')
         history_only = memory_store.prompt_section(history=True)
-        self.assertIn('memory__search_sessions', history_only)
+        self.assertIn('memory__sessions', history_only)
         self.assertNotIn('Skills and memory:', history_only)
 
     def test_limits_and_the_legacy_files_are_imported_once(self):
@@ -152,9 +152,11 @@ class ApprovalTests(unittest.TestCase):
     def test_past_chat_reads_ask_and_saving_a_note_asks(self):
         from tool_approvals import needs_approval
         for mode in ('ask', 'auto'):
+            self.assertTrue(needs_approval(mode, 'memory__sessions', {'action': 'search'}, 'balanced', False), mode)
             self.assertTrue(needs_approval(mode, 'memory__search_sessions', {}, 'balanced', False), mode)
             self.assertTrue(needs_approval(mode, 'memory__read_session', {}, 'balanced', False), mode)
             self.assertTrue(needs_approval(mode, 'memory__save', {'action': 'add'}, 'balanced', False), mode)
+        self.assertFalse(needs_approval('run', 'memory__sessions', {'action': 'read'}, 'balanced', False))
         self.assertFalse(needs_approval('run', 'memory__search_sessions', {}, 'balanced', False))
         self.assertFalse(needs_approval('run', 'memory__save', {'action': 'add'}, 'balanced', False))
         self.assertTrue(needs_approval('ask', 'pc__fs_write', {'path': 'a.txt'}, 'balanced', False))
@@ -201,6 +203,27 @@ class SessionSearchTests(unittest.TestCase):
         self.assertEqual(self.search.search('tortilla'), [])
         with self.assertRaises(ValueError):
             self.search.read('chat-b')
+
+
+    def test_unified_memory_sessions_supports_search_read_inference_and_legacy_routes(self):
+        import json
+        import memory_mcp
+        with patch.object(memory_mcp, '_search', return_value=self.search):
+            found = memory_mcp.call('sessions', {'action': 'search', 'query': 'Claude'})
+            self.assertEqual([r['id'] for r in found['results']], ['chat-a'])
+            inferred_search = memory_mcp.call('sessions', {'query': 'Claude'})
+            self.assertEqual([r['id'] for r in inferred_search['results']], ['chat-a'])
+            read = memory_mcp.call('sessions', {'action': 'read', 'id': 'chat-a'})
+            self.assertIn('cache_control', json.dumps(read))
+            inferred_read = memory_mcp.call('sessions', {'id': 'chat-a'})
+            self.assertIn('cache_control', json.dumps(inferred_read))
+            # Legacy routes remain callable identically.
+            legacy_search = memory_mcp.call('search_sessions', {'query': 'Claude'})
+            self.assertEqual([r['id'] for r in legacy_search['results']], ['chat-a'])
+            legacy_read = memory_mcp.call('read_session', {'id': 'chat-a'})
+            self.assertIn('cache_control', json.dumps(legacy_read))
+            with self.assertRaises(ValueError):
+                memory_mcp.call('sessions', {'action': 'delete'})
 
 
 if __name__ == '__main__':

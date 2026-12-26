@@ -173,12 +173,18 @@ class KeyboardKeySequenceTests(unittest.TestCase):
         self.assertEqual(computer_mcp._key_sequence('Shift+Tab'), [0x10, 0x09])
         self.assertEqual(computer_mcp._key_sequence('Alt+F4'), [0x12, 0x73])
 
-    def test_keyboard_type_rejects_silent_truncation(self):
+    def test_keyboard_type_chunks_long_text_without_limit(self):
         import computer_mcp
-        assert '4000' in mcp_prompt.DESCRIPTIONS['computer__keyboard_type']
-        assert '4000' in mcp_prompt.PARAMETER_DESCRIPTIONS['computer__keyboard_type']['text']
-        with self.assertRaisesRegex(ValueError, 'max 4000 characters'):
-            computer_mcp.keyboard_type('x' * 4001)
+        sent = []
+        self.assertNotIn('4000', mcp_prompt.DESCRIPTIONS['computer__keyboard_type'])
+        self.assertNotIn('4000', mcp_prompt.PARAMETER_DESCRIPTIONS['computer__keyboard_type']['text'])
+        self.assertNotIn('4000', mcp_prompt.PARAMETER_DESCRIPTIONS['computer__keyboard']['text'])
+        with patch.object(computer_mcp, '_send', side_effect=lambda *items: sent.extend(items)), \
+             patch.object(computer_mcp.time, 'sleep'):
+            result = json.loads(computer_mcp.keyboard_type('x' * 4500))
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['characters'], 4500)
+        self.assertEqual(len(sent), 9000, 'each ASCII char emits key-down and key-up without truncation')
 
     def test_ocr_image_description_lists_bmp(self):
         self.assertIn('BMP', mcp_prompt.DESCRIPTIONS['computer__ocr_image'])

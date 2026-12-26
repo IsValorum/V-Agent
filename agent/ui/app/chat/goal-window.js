@@ -176,7 +176,7 @@
       actions.append(makeButton(uiText('Pausar'), false, () => change('pause')));
     }
     if (goal.status !== 'completed') actions.append(makeButton(uiText('Marcar completado'), false, () => change('complete')));
-    const remove = makeButton(uiText('Eliminar'), false, () => change('clear'));
+    const remove = makeButton(uiText('Quitar'), false, () => change('clear'));
     remove.classList.add('goal-danger');
     actions.append(remove);
     box.append(actions, element('p', 'mini goal-note', ''));

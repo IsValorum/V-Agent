@@ -4,79 +4,83 @@ import re
 
 DESCRIPTIONS = {
     'pc__file_history': 'List saved versions of a file (omit revision) or restore by revision id in place (or to destination without changing path). Always restore via revision id, never retype previews.',
-    'pc__code_check': 'Check a file without running it by default: returns JSON syntax and static results. ok=false means a real checker found errors; ok=null is advisory (no compiler available). Python checks undefined names, unused imports and missing modules. HTML/CSS/JS report missing local files and missing IDs. Passing syntax or one check does not prove completion. For a directory pass only path to list its checks; run=true with a check ID runs one (Full-PC). run=true on a .py file executes it and returns run.exit_code/stdout/stderr.',
-    'pc__draft_resume': 'Resume the latest interrupted file draft in this chat (no arguments) into recuperados/ with tail preview and no regeneration. Finish with fs_copy(mode="new") then fs_edit. Never read drafts/ directly with fs_read.',
-    'search__web_search': 'Use this first for web search. Returns a JSON list with title, link and snippet. When results look relevant, read the 1-3 best URLs with search__web_visit before answering. Snippets may be stale or incomplete.',
-    'search__web_visit': 'Open and read a web page or public URL (the preferred reader for web pages and search results). Returns clean content, page_id, next_offset and has_more. Use it on chosen results instead of answering from snippets. Continue only if needed with same url or page_id and offset=next_offset; find_in_page focuses keywords.',
-    'pc__fs_list': 'List a directory. "." is the working folder. Accepts paths relative to the working folder, or absolute with Full-PC.',
-    'pc__fs_read': 'Read a UTF-8 text file numbered by line. Path relative to working folder, or absolute with Full-PC; use fs_list for directories. Only path reads the whole file; pass line and end_line for one block. Also reads saved outputs/ files.',
-    'pc__doc_read': 'Extract text, tables and metadata from PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, EPUB, RTF, HTML, XML, CSV, TXT, Markdown and JSON.',
-    'pc__fs_write': "Create or overwrite a UTF-8 text file (needs path and content). Creates missing parent folders. To create an EMPTY FOLDER use fs_manage action='mkdir', not fs_write.",
-    'pc__fs_edit': 'Replace exact blocks in an existing file with one old_text/new_text pair or an edits array, up to 12 per call, all or nothing. old_text must match verbatim and appear once, else widen it or set all=true. fs_write creates.',
-    'pc__fs_copy': 'Copy or move selected text lines (UTF-8) between files without retyping. For whole files or directories untouched, prefer fs_manage. mode new creates or replaces destination; insert_before and insert_after insert around anchor; replace replaces anchor. cut=true moves lines. Omit line and end_line for all source lines.',
-    'pc__fs_search': 'Search files under path by glob and/or text/regex. Default path is ".", any directory with Full-PC. Put literal text or a regex pattern in contains; set regex=true for a regular expression. Skips binaries and symlinks when searching contents (plus files over max_file_bytes) and reports skipped counts. Returns bounded path and line matches.',
-    'pc__fs_manage': 'Whole file/folder operations: move/rename, copy, delete, stat (size/dates, no "inspect" action) or mkdir. Move or rename a whole file with action=move, path=old name, destination=new path/name. overwrite=true replaces an existing destination on copy or move; recursive=true deletes or copies non-empty folders. For partial lines use fs_edit or fs_copy.',
-    'admin__start': 'Start the elevated Administrator helper session (prompts Windows UAC once).',
-    'admin__status': 'Report whether the elevated Administrator helper is running or on standby (ready to auto-start on admin__run or admin__start).',
-    'admin__run': 'Run a PowerShell or CMD command with elevated Administrator privileges (auto-starts the UAC helper on first call if on standby).',
-    'admin__stop': 'Stop the elevated Administrator helper session.',
-    'web__http_request': 'Fetch one URL or call an API directly with explicit method, headers, cookies and body. Not a search engine. Does not execute page JavaScript. Reading truncates cleanly at max_bytes. format="readability" or extract="readability" gives clean text. For large files use web__download.',
-    'web__download': 'Download a file/URL directly to disk (not http_request or shell curl). Returns saved path, bytes and sha256; does not execute the file. Pass allow_private=true (Full-PC) for localhost/LAN. HTTP 4xx/5xx errors are the remote server refusing or missing the URL: try another URL, do not retry the same one.',
+    'pc__code_check': 'Static check (no run by default): ok=false = checker error; ok=null = advisory (no compiler). Python: undefined names, unused imports, missing modules. HTML/CSS/JS: missing files/IDs. Passing syntax or one check does not prove completion. Directory: path only lists checks; run=true+check runs one (Full-PC). run=true on .py runs it (run.exit_code/stdout/stderr).',
+    'pc__draft_resume': 'Resume latest interrupted draft (no args) into recuperados/ (tail preview, no regen). Finish with fs_copy(mode="new") then fs_edit. Never read drafts/ directly with fs_read.',
+    'search__web_search': 'Use first for web search. Returns JSON [{title,link,snippet}]. Read 1-3 best URLs with search__web_visit before answering; snippets may be stale.',
+    'search__web_visit': 'Preferred reader for public URLs/search results. Returns content, page_id, next_offset, has_more. Paginate with offset=next_offset+page_id; find_in_page filters sections.',
+    'pc__fs_list': 'List directory ("." = working folder).',
+    'pc__fs_read': 'Read UTF-8 file numbered by line (use fs_list for folders, doc_read for PDF/Office). Omit line and end_line for whole file; also reads saved outputs/.',
+    'pc__doc_read': 'Extract text/tables/metadata from PDF, DOCX, XLSX, PPTX, ODF, EPUB, RTF, HTML, XML, CSV, TXT, MD, JSON.',
+    'pc__fs_write': "Create/overwrite UTF-8 file (creates parent dirs). Empty folder: fs_manage action='mkdir'.",
+    'pc__fs_edit': 'Replace exact blocks in existing file: old_text/new_text or edits (up to 12 per call, all or nothing). old_text must appear once (else widen or all=true). fs_write creates.',
+    'pc__fs_copy': 'Copy/move selected text lines (UTF-8) only; for whole files/binaries/folders prefer fs_manage. mode: new (overwrite), insert_before/insert_after (anchor), replace (anchor). cut=true moves; omit line/end_line for all.',
+    'pc__fs_search': 'Search under path by glob and/or contains (regex=true treats contains as regex). Skips binaries and symlinks (and >max_file_bytes), reports counts.',
+    'pc__fs_manage': 'Whole file/folder ops: move/rename (action=move, path, destination), copy, delete, stat (size/dates, no "inspect") or mkdir. overwrite=true replaces existing on copy/move; recursive=true for non-empty folders. Partial lines: fs_edit or fs_copy.',
+    'admin__start': 'Start elevated Administrator helper (UAC once).',
+    'admin__status': 'Report Administrator helper state (active or standby).',
+    'admin__run': 'Run elevated PowerShell/CMD command (auto-starts UAC helper).',
+    'admin__stop': 'Stop elevated Administrator helper.',
+    'web__http_request': 'Fetch one known URL/API (method, headers, cookies, body). No JS execution. Truncates at max_bytes. format/extract="readability" gives clean text. Large files: web__download.',
+    'web__download': 'Download URL to disk (returns path, bytes, sha256; does not run). allow_private=true (Full-PC) for localhost/LAN. Do not retry remote HTTP 4xx/5xx.',
     'autobrowser__open': 'Open or navigate the autonomous browser; new_tab=true opens and activates a new tab (returns active_index). Use pc__browser or search__web_search if a site blocks headless browsers with a server-side CAPTCHA. Get selectors with snapshot before click/fill.',
     'autobrowser__snapshot': 'Return title, URL, text excerpt and compact interactive selectors (default max_items=50) from the autonomous browser.',
     'autobrowser__screenshot': 'Capture a PNG of the autonomous browser page and return its path.',
     'autobrowser__browser_console': 'Read console messages from the autonomous browser.',
     'autobrowser__browser_download': 'Download a URL through the autonomous browser.',
-    'computer__screen_capture': "Capture the full desktop as PNG (saved under data/screenshots) and return the active window and the OCR text, each line followed by [x,y], the screen point at its centre to use with computer__mouse(action='click').",
-    'computer__window_list': 'List visible windows and the active one.',
-    'computer__window_focus': 'Focus a visible window by title substring.',
+    'computer__screen_capture': "Capture full desktop PNG (data/screenshots/<conversation-id>); returns active window + OCR lines ending in [x,y] (centre) and box=[x1,y1,x2,y2] (clickable rect). Work from OCR by default; set include_image=true only when you need to see the picture (attached only if model has vision). View saved capture via computer__ocr_image(path, include_image=true).",
+    'computer__window_list': 'List visible windows with screen rects and active marker.',
+    'computer__window_focus': 'Focus visible window by title substring.',
     'computer__mouse_click': 'Click absolute screen coordinates.',
-    'computer__keyboard_type': 'Type Unicode text into the focused control (max 4000 characters per call; split longer text).',
+    'computer__keyboard_type': 'Type Unicode text.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
-    'pc__web_render': 'Execute HTML. Reports runtime errors, log output, visible text and scene diagnostics. Path may include ?query and #fragment. In Sandbox the headless renderer runs inside the Windows process container, network blocked, workspace files only. In Full-PC it runs normally. Timeouts are inconclusive. No reported errors does not prove correct visuals, interactions or requirements.',
-    'pc__shell_run': 'Run a Windows cmd command by default or shell="powershell". Not bash. No ls, cat, grep or which. Cmd quoting uses double quotes, single quotes are literal. Use %VAR% not $VAR, & or && between commands. No interactive input. Pass flags like -y. Multiple lines run as a script. Timeout 60 s default, max 300. With limited access it runs CMD built-ins and python with shell="cmd" inside the Windows process container, offline; PowerShell there handles cmdlets only (child stdout is lost). Background jobs need Full-PC. Use pc__fs_list or pc__fs_read for files. For servers, watchers and long builds use background=true, then pc__job(action="wait", job_id=..., until="ready text"). Each call starts in the working folder. cd/set are not kept. Use pc__console for a persistent session.',
-    'pc__job': "Manage background jobs from shell_run(background=true). wait waits for finish or until='ready text'. status reads new output without waiting. list lists all jobs. stop terminates a job.",
-    'admin__admin': "Manage V-Agent's elevated Administrator helper (not Windows services) and run elevated commands. Prefer non-elevated commands when sufficient. UAC only if Windows policy prompts (once/session; none on silent-elevation PCs). Declined UAC: never loop. status gives active (helper running) and admin (elevated token).",
-    'computer__window': 'Manage desktop windows. list lists open windows. focus brings a window matching title_contains to foreground.',
-    'computer__mouse': 'Control the desktop mouse in physical screen pixels from computer__screen_capture OCR [x,y]. click clicks x,y with button and clicks. move moves to x,y. scroll turns the wheel by amount (positive up, negative down, e.g. 120 or -120) or direction (up/down; top/bottom are aliases).',
-    'computer__keyboard': 'Type Unicode text or press a shortcut in the focused window. type types text verbatim (action="text" is an alias). key presses a key or combo, e.g. Enter, Tab, Ctrl+L, Alt+F4.',
-    'computer__release': 'End the current Computer Use session when you will not control the computer again in this task. Calling a computer tool later starts a new session.',
-    'skills__skill': 'List, view, or save reusable skills (procedures for recurring tasks). action="list"; action="view" (needs name); action="save" (needs name, content, optional one-line description): use it when the user asks you to remember how to do something or teaches a process; never save on your own otherwise.',
-    'pc__browser': 'Visible V-Agent browser, works with panel closed. Local URLs follow workspace policy. Use tab_index for any tab. open_tabs, read_tabs and queries[] run in parallel with === TAB === blocks. snapshot gives clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect. Click selector, report final url in reply, never decode redirects with eval. On CAPTCHA, switch engine or ask user. Agent keeps control until turn end. Closing the panel does not release it. End with release (panel stays) or close (hides and releases). eval only for specific advanced extraction.',
-    'pc__console': 'Use the visible persistent terminal session. Working directory and environment survive between calls. Full-PC only. Light mode requires approval for each execution. Exit 0 only confirms completion. The default shell is Windows PowerShell 5.1: it rejects && and ||; use ; or if ($?) { next-command } instead, or set shell="cmd".',
-    'pc__project_map': 'Project structure map in one call: supported project files (code, styles, markup, config, text and RTF/PDF documents listed by name) with main functions/classes where recognized (no whole-file reads). Bounded list; reports when truncated. Use first for project map/structure questions.',
-    'computer__ocr_image': 'Run Windows OCR on an existing PNG, JPEG or BMP and return its text, each line followed by [x,y] in image pixels.',
-    'memory__search_sessions': 'Search past chat messages by exact words in their original language (not saved notes). Only when user asks about earlier chats. Returns id/title/ts/snippet; read one with memory__read_session.',
-    'memory__read_session': 'Read a past conversation found by memory__search_sessions only when the user asked about that earlier conversation. Returns messages with roles, up to about 16000 characters.',
-    'agent__ask_user': 'Ask the user on an interactive card and wait for the answer (use this, never plain-text questions, when you must wait for user input). Only when blocked by a decision/preference/fact only the user has: not for permission, plan confirmation or tool-findable facts. Do not ask tool permission. Send EITHER question (+options) OR questions (2-4, one screen each), never both. Offer 2-4 short options per question; user can type custom text. multi=true allows several choices. If skipped, use best judgment and state the assumption.',
-    'agent__subagent': 'Call this tool to spawn a real child AI agent (NOT a Python script and NOT a shell command) for one self-contained task. The child uses the same model, workspace and permissions. Provide a concrete objective and expected result, including paths or facts it cannot discover. It returns a report to verify and relay and cannot delegate further. Prefer direct tools for ordinary work; delegation suits multi-file investigations or multi-step jobs that need their own context.',
-    'agent__plan': "This chat's visible task checklist/plan panel (not a reply table). Send the complete ordered list every update (pending, in_progress or completed; at most one in_progress). Mark done promptly. Skip for trivial replies.",
-    'agent__goal': "This chat's goal tracker in its goal panel: set/get/pause/resume/complete/clear. Status changes ONLY via pause/resume/complete actions, never via set or status words in goal text. Complete only after verifying the result. Clear removes it. Not for per-step checklists.",
+    'pc__web_render': 'Execute HTML: reports runtime errors, log output, visible text and scene diagnostics. Path may include ?query and #fragment. In Sandbox: offline Windows container, workspace files only. In Full-PC: normal. Timeouts are inconclusive. No errors does not prove correct visuals, interactions or requirements.',
+    'pc__shell_run': 'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, %VAR%, & or &&, no interactive input, flags like -y. Multiline OK. In Sandbox (this tool only): cmd built-ins/python offline; PowerShell cmdlets only (child stdout lost); Full-PC returns all stdout. Background jobs need Full-PC. cd/set not kept.',
+    'pc__job': "Manage shell_run(background=true) jobs: wait (until finish or 'until'), status (new output), list, stop.",
+    'admin__admin': "V-Agent elevated Administrator helper (not Windows services). Prefer non-elevated commands. UAC once/session if prompted; never loop if declined. status reports active and admin token.",
+    'computer__window': 'Desktop windows: list or focus (title_contains).',
+    'computer__mouse': 'Desktop mouse in physical pixels from OCR [x,y]. move places agent overlay cursor only; click (x,y, button and clicks) and scroll (move first to aim) use it then return user pointer. scroll: amount (positive up, negative down, e.g. 120/-120) or direction (up/down; top/bottom aliases).',
+    'computer__keyboard': 'Type verbatim (action="type", text) or press key/combo (action="key", keys: "Enter", "Tab", "Ctrl+L", "Alt+F4").',
+    'computer__release': 'End Computer Use session when done (later computer call starts a new one).',
+    'skills__skill': 'Reusable skills/procedures (not memory): "list", "view" (name), "save" (name, content, optional one-line description) for recurring tasks; never save on your own otherwise.',
+    'pc__browser': 'Visible V-Agent browser, works with panel closed. Local URLs follow workspace policy. Use tab_index for any tab. open_tabs, read_tabs and queries[] run in parallel with === TAB === blocks. snapshot gives text, modals, selectors, absolute link URLs and auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect. Click selector, report final url in reply, never decode redirects with eval. On CAPTCHA, switch engine or ask user. Agent keeps control until turn end. Closing the panel does not release it. End with release (panel stays) or close (hides and releases). eval only for specific advanced extraction.',
+    'pc__console': 'Persistent visible terminal (keeps cwd/env). Full-PC only; Light mode asks per run. PowerShell/cmd return full stdout (including child programs). Default PowerShell 5.1 rejects && and || (use ; or if ($?) { ... } or shell="cmd").',
+    'pc__project_map': 'One-call project map (code, styles, config, text, RTF/PDF) with main functions/classes. Bounded; reports truncation.',
+    'computer__ocr_image': 'Windows OCR on PNG/JPEG/BMP (image pixels [x,y] and box=[x1,y1,x2,y2], NOT screen coords unless full-desktop capture). Multi-scale+contrast retries. include_image=true also attaches image if model has vision.',
+    'memory__search_sessions': 'Search past chats by exact words in original language (not notes). Only when user asks about earlier chats. Read hit with memory__read_session.',
+    'memory__read_session': 'Read past chat from memory__search_sessions (only when asked). Up to ~16000 chars.',
+    'memory__sessions': 'Search/read past chats in original language (not notes) ONLY when user asks about earlier chats. search returns id/title/ts/snippet; read returns messages (~16000 chars).',
+    'agent__ask_user': 'Ask user via interactive card and wait (max 3/turn, 15m timeout; never plain text). Only for decisions/preferences/facts only user has. Do not ask tool permission. EITHER question(+options) OR questions(2-4), never both. 2-4 short options (custom text allowed); multi=true allowed. If skipped, use best judgment and state the assumption.',
+    'agent__subagent': 'Spawn a real child AI agent (not script/shell) with same model, workspace and permissions; cannot delegate further and has no parent chat memory/plan/goal/schedule. Prefer direct tools for simple work.',
+    'agent__plan': "Visible chat task checklist (not reply table). Send complete ordered list (pending/in_progress/completed; at most one in_progress). Mark done promptly. Skip for trivial replies.",
+    'agent__goal': "Chat goal panel: set/get/pause/resume/complete/clear. Status ONLY via pause/resume/complete (clean text in goal). Complete only after verifying the result. Clear removes it. Not a per-step checklist.",
 }
 
 # Parameter prose for the tools whose field labels carry most of the schema cost.
 # Names, types, defaults, enums, limits and required lists stay untouched.
 PARAMETER_DESCRIPTIONS = {
+    'computer__screen_capture': {
+        'include_image': 'Default false: OCR only. Set true when you decide you need to see the screenshot; it is attached only if the loaded model has vision.',
+    },
     'pc__browser': {
-        'action': 'Required. Action. Fields: open|navigate=url(new_tab?,tab_index?); search=query(or queries[]); open_tabs=urls; read_tabs=tab_indices?; tabs=tab_action(tab_index? url?) for list/new/switch/close; scroll=direction; click=selector; fill=selector,text; press=key; upload=selector,paths; eval=script; snapshot|text|back|forward|reload|release|close=no extra fields. Never omit action: to close a tab use action="tabs", tab_action="close"; action="close" closes the browser.',
-        'url': 'URL or local HTML path. Required for open/navigate; optional for tabs new.',
-        'urls': 'Required for open_tabs: array of URLs (recommended 2-6).',
-        'queries': 'Parallel search queries (recommended 2-4) for action="search"; single uses query.',
-        'new_tab': 'Open in new tab instead of active (open/navigate/search).',
-        'tab_action': 'For tabs: list, new, switch or close (pass explicitly, never action="tabs_list").',
-        'tab_index': '0-based browser tab index (any action). Required for tabs switch; this is the field for tab numbers, not tab.',
-        'tab_indices': '0-based indexes for read_tabs (omit for all).',
-        'mode': 'Output for open_tabs/read_tabs ("none" only for open_tabs).',
-        'query': 'Search keywords, not URL. Required for search unless queries given.',
+        'action': 'Fields: open|navigate=url(new_tab?,tab_index?); search=query|queries[]; open_tabs=urls(mode?); read_tabs=tab_indices?(mode?); tabs=tab_action(tab_index?,url?); scroll=direction; click=selector; fill=selector,text; press=key; upload=selector,paths; eval=script; snapshot|text|back|forward|reload|release|close=none. Close tab: action="tabs", tab_action="close".',
+        'url': 'URL/local HTML (open/navigate; optional tabs new).',
+        'urls': 'URLs for open_tabs (2-6 recommended).',
+        'queries': 'Parallel queries for search (2-4 recommended).',
+        'new_tab': 'Open in new tab (open/navigate/search).',
+        'tab_action': 'list, new (optional url), switch (needs tab_index) or close (optional tab_index; default active tab). Pass explicitly.',
+        'tab_index': '0-based tab index (not tab).',
+        'tab_indices': '0-based indexes for read_tabs (omit=all).',
+        'mode': 'Output: text (default), snapshot or none (open_tabs only).',
+        'query': 'Keywords (not URL) for search.',
         'engine': 'Search engine for action="search" (default google).',
-        'tab': 'Search section only for action="search": all, images, news or videos. Never a tab number: use tab_index for browser tabs.',
+        'tab': 'Search category only: all (default), images, news or videos. Never a tab number.',
         'direction': 'Scroll direction (default down).',
-        'selector': 'CSS selector from snapshot. Required for click/fill/upload; optional for press.',
-        'text': 'Fill value: text, <select> label or true/false for checkbox.',
-        'paths': 'Required for upload: non-empty array of local file paths, relative to the working folder or absolute with Full-PC.',
-        'key': 'Key to press, e.g. Enter, Tab, Escape (default Enter).',
-        'script': 'Required for eval: JavaScript expression (e.g. document.title).',
-        'timeout': 'Timeout seconds (5-90, default 40).',
+        'selector': 'CSS selector (click/fill/upload; optional press).',
+        'text': "Fill value: text, <select> label or 'true'/'false' for checkbox/radio (alias for press key).",
+        'paths': 'Non-empty array of local file paths for upload (selector = file input).',
+        'key': 'Key for press (default Enter).',
+        'script': 'JS expression for eval.',
+        'timeout': 'Seconds (5-90, default 40).',
     },
     'pc__fs_edit': {
         'path': 'Existing file path to edit.',
@@ -102,7 +106,6 @@ PARAMETER_DESCRIPTIONS = {
         'pages': '1-based page/slide/sheet range (e.g. "1-5" or "1,3,6").',
         'mode': 'Extraction format override.',
         'offset': 'Start character offset (default 0).',
-        'max_chars': 'Max chars (0 unlimited; omit for MCP setting).',
     },
     'pc__fs_manage': {
         'action': 'mkdir, delete, move, copy or stat. Every action needs path; move and copy also need destination. Move/rename whole file: action=move, path=old name, destination=new path/name (one call).',
@@ -142,6 +145,7 @@ PARAMETER_DESCRIPTIONS = {
     },
     'computer__ocr_image': {
         'path': 'PNG, JPEG or BMP to read; relative to the working folder or absolute with Full-PC.',
+        'include_image': 'Default false: OCR only. Set true to also receive this image when the loaded model has vision.',
     },
     'search__web_visit': {
         'url': 'Public http:// or https:// URL of the page to read.',
@@ -176,10 +180,10 @@ PARAMETER_DESCRIPTIONS = {
         'allow_private': 'Allow localhost/LAN URLs (requires Full-PC).',
     },
     'memory__save': {
-        'action': 'Required. "add" (not "save") stores note, "list" lists, "replace" or "remove" (need old_text) edit/delete. Notes only, no procedures.',
-        'target': 'Target: "memory" (durable facts, default) or "profile" (stable user facts).',
-        'text': 'Required for add/replace: note text to save. Omit for list/remove.',
-        'old_text': 'Required for replace/remove: exact existing text in note (from list). Omit for add/list.',
+        'action': '"add" (not "save"), "list", "replace" or "remove" (remove deletes ALL notes matching old_text).',
+        'target': '"memory" (default) or "profile".',
+        'text': 'Note text (for add/replace).',
+        'old_text': 'Exact match from list (for replace/remove).',
     },
     'memory__search_sessions': {
         'query': 'Words to search for in past conversations.',
@@ -187,7 +191,12 @@ PARAMETER_DESCRIPTIONS = {
     },
     'memory__read_session': {
         'id': 'Required. Conversation id returned by search_sessions.',
-        'max_chars': 'Maximum characters to return (2000-32000, default 16000).',
+    },
+    'memory__sessions': {
+        'action': '"search" (query) or "read" (id from search).',
+        'query': 'Words for action="search".',
+        'limit': 'Max search hits (1-20, default 8).',
+        'id': 'Conversation id from action="search" (not a note id from memory__save).',
     },
     'skills__skill': {
         'action': 'Use "save" (NOT "add") to store a skill/procedure (needs name and content); "view" to read steps (needs name); "list" to list skills. Omit to auto-infer.',
@@ -203,17 +212,17 @@ PARAMETER_DESCRIPTIONS = {
         'goal': 'Concrete objective text only (no status words). Required for action="set".',
     },
     'agent__schedule': {
-        'action': 'Operation: list, create, update, delete, enable, disable or run.',
-        'id': 'Task id from list. Required for update, delete, enable, disable and run.',
-        'name': 'Task name (max 80 chars). Required for create; optional on update.',
-        'prompt': 'Prompt sent on each run. Required for create; optional on update.',
-        'daily_at': 'Daily local time HH:MM (create needs daily_at OR every_minutes, not both).',
-        'every_minutes': 'Interval minutes, 5-1440 (create needs every_minutes OR daily_at, not both).',
-        'enabled': 'Optional enabled flag on create; for existing tasks use enable/disable.',
+        'action': 'list, create, update, delete, enable, disable or run.',
+        'id': 'Task id from list (update/delete/enable/disable/run).',
+        'name': 'Name, max 80 chars (required for create).',
+        'prompt': 'Prompt per run (required for create).',
+        'daily_at': 'Local HH:MM (create: daily_at OR every_minutes).',
+        'every_minutes': '5-1440 (create: every_minutes OR daily_at).',
+        'enabled': 'Enabled flag on create (use enable/disable later).',
     },
     'pc__shell_run': {
         'command': 'Shell command to run (several lines run as one script).',
-        'shell': 'Shell: "cmd" or "powershell". In Sandbox use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout is lost).',
+        'shell': 'Shell: "cmd" or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). In Sandbox (this tool only) use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout lost); Full-PC returns all stdout.',
         'timeout': 'Seconds (5-300, default from settings).',
         'background': 'Start without waiting; requires Full-PC access and a mode with job tools.',
     },
@@ -229,7 +238,7 @@ PARAMETER_DESCRIPTIONS = {
         'mode': 'Required on existing files >3 lines: new (overwrite), insert_before/insert_after (at anchor) or replace (anchor range). Omit on new files or to append to a short existing file (<=3 lines).',
         'line': 'First source line, 1-based. Omit with end_line for all source lines.',
         'end_line': 'Last source line, inclusive.',
-        'anchor': 'Destination line or range (e.g. 24 or 24-31). Required for insert_before, insert_after and replace.',
+        'anchor': 'Destination line number or range (e.g. "24" or "24-31", NOT text). Required for insert_before, insert_after and replace.',
         'cut': 'Move the lines from source instead of copying them.',
     },
     'pc__job': {
@@ -287,7 +296,7 @@ PARAMETER_DESCRIPTIONS = {
         'amount': 'Wheel delta. Positive scrolls up, negative down, e.g. 120 or -120.',
     },
     'computer__keyboard_type': {
-        'text': 'Unicode text to type into the focused window (max 4000 characters; split longer text).',
+        'text': 'Unicode text to type into the focused window.',
     },
     'computer__keyboard_key': {
         'keys': 'Key or shortcut to press, e.g. Enter, Tab, Ctrl+L, Alt+F4.',
@@ -305,16 +314,16 @@ PARAMETER_DESCRIPTIONS = {
         'job_id': 'Job ID returned by shell_run(background=true).',
     },
     'agent__ask_user': {
-        'question': 'Single question text (send this or questions array, never both).',
-        'options': 'Optional 2-4 choices for question, e.g. ["JSON","CSV"] (strings or {label,detail}).',
-        'questions': '2-4 questions in one card instead of question: [{"question":"...","options":["A","B"]}] (options optional). Always use this for several questions, never plain text.',
+        'question': 'Single question (or use questions, never both).',
+        'options': '2-4 choices (string or {label, detail?, recommended?}; label required if object).',
+        'questions': '2-4 questions [{question,options?,multi?}] in one card.',
     },
     'agent__subagent': {
         'task': 'Required. Complete self-contained instruction for the child AI agent: what files to read or create and the exact answer format to return.',
         'context': 'Optional facts/paths/constraints the child cannot know itself.',
     },
 }
-_HOST_ONLY_PROPERTIES = ('pc_access_key', 'pc_workspace', '_pc_access_key', '_pc_workspace', 'download_dir')
+_HOST_ONLY_PROPERTIES = ('pc_access_key', 'pc_workspace', '_pc_access_key', '_pc_workspace', 'download_dir', 'max_chars')
 
 def compact_schema(schema):
     """Preserve complete parameter descriptions and schema instructions."""
@@ -368,7 +377,7 @@ def _memory_save_description(learning, enabled_names=None):
     return text + ' Never store secrets, API keys, passwords or one-off details. "list" also shows notes saved earlier in this chat.'
 
 
-def _dynamic_description(name, enabled_names, learning=False):
+def _dynamic_description(name, enabled_names, learning=False, full_pc=None):
     """Describe alternatives using only tools actually enabled in this request."""
     if name == 'web__http_request':
         has_search = 'search__web_search' in enabled_names
@@ -434,13 +443,15 @@ def _dynamic_description(name, enabled_names, learning=False):
         has_jobs = 'pc__job' in enabled_names or 'pc__job_wait' in enabled_names
         background_note = ('Background jobs need Full-PC access.' if has_jobs
                            else 'Background jobs are not available in this mode.')
+        access_note = (
+            'Full-PC: cmd and PowerShell return full stdout. '
+            if full_pc is True else
+            'With limited access (this tool only): cmd built-ins/python offline; PowerShell cmdlets only (child stdout lost); Full-PC returns all stdout. '
+        )
         parts = [
-            'Run a Windows cmd command by default or shell="powershell". Not bash. No ls, cat, grep or which. '
-            'Cmd quoting uses double quotes, single quotes are literal. Use %VAR% not $VAR, & or && between '
-            'commands. No interactive input. Pass flags like -y. Multiple lines run as a script. Timeout '
-            + str(limit) + ' s default, max 300. With limited access it runs CMD built-ins and python with '
-            'shell="cmd" inside the Windows process container, offline; PowerShell there handles cmdlets only '
-            'and loses child stdout. ' + background_note + fs_hint
+            'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, '
+            '%VAR%, & or &&, no interactive input, flags like -y. Multiline OK. Timeout '
+            + str(limit) + 's default, max 300. ' + access_note + background_note + fs_hint
         ]
         if 'pc__job' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true, then '
@@ -488,7 +499,7 @@ def _mark_required_descriptions(schema):
         _mark_required_descriptions(items)
 
 
-def compact_tools(tools, learning=False):
+def compact_tools(tools, learning=False, full_pc=None):
     enabled_names = {((tool.get('function') or {}).get('name') or '') for tool in tools}
     output = []
     for tool in tools:
@@ -509,7 +520,7 @@ def compact_tools(tools, learning=False):
         elif name in ('skills__skill', 'skills__save'):
             fn['description'] = _skills_description(name, learning, 'memory__save' in enabled_names)
         elif name in DESCRIPTIONS:
-            fn['description'] = _dynamic_description(name, enabled_names, learning)
+            fn['description'] = _dynamic_description(name, enabled_names, learning, full_pc=full_pc)
             if name == 'search__web_search':
                 # Search only searches: url/page_id/offset belong to search__web_visit, and region/timelimit
                 # come from user settings (the server's web_search function rejects them as kwargs).
@@ -525,7 +536,10 @@ def compact_tools(tools, learning=False):
         for prop, text in PARAMETER_DESCRIPTIONS.get(name, {}).items():
             field = props.get(prop)
             if isinstance(field, dict):
-                field['description'] = text
+                if name == 'pc__shell_run' and prop == 'shell' and full_pc is True:
+                    field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). Full-PC returns full stdout'
+                else:
+                    field['description'] = text
         _mark_required_descriptions(schema)
         output.append(item)
     return output
@@ -832,16 +846,36 @@ def _validate_tool_arguments(schema, args, strict=True):
                 raise ValueError(f'Argument {key}: {value} is below the minimum {num_schema["minimum"]}.')
             if 'maximum' in num_schema and value > num_schema['maximum']:
                 raise ValueError(f'Argument {key}: {value} is above the maximum {num_schema["maximum"]}.')
+        if isinstance(value, str):
+            if 'minLength' in field and len(value) < field['minLength']:
+                raise ValueError(f'Argument {key}: length {len(value)} is below minimum {field["minLength"]}.')
+            if 'maxLength' in field and len(value) > field['maxLength']:
+                raise ValueError(f'Argument {key}: length {len(value)} exceeds maximum {field["maxLength"]}.')
+            if 'pattern' in field and re.search(field['pattern'], value) is None:
+                raise ValueError(f'Argument {key}: {value!r} does not match expected format {field["pattern"]}.')
         if isinstance(value, list):
+            if 'minItems' in field and len(value) < field['minItems']:
+                raise ValueError(f'Argument {key}: expected at least {field["minItems"]} items, got {len(value)}.')
+            if 'maxItems' in field and len(value) > field['maxItems']:
+                raise ValueError(f'Argument {key}: at most {field["maxItems"]} items allowed, got {len(value)}.')
             items_schema = (matched_branch.get('items') if matched_branch else None) or field.get('items')
-            if isinstance(items_schema, dict) and isinstance(items_schema.get('type'), str):
-                item_kind = items_schema['type']
-                for idx, item in enumerate(value):
-                    if item_kind == 'string' and type(item) is int:
-                        value[idx] = str(item)
-                        continue
-                    if not _matches_kind(item, item_kind):
-                        raise ValueError(f'Argument {key}[{idx}]: expected {item_kind}, got {_shown(item)}.')
+            if isinstance(items_schema, dict):
+                if isinstance(items_schema.get('type'), str) and items_schema['type'] != 'object':
+                    item_kind = items_schema['type']
+                    for idx, item in enumerate(value):
+                        if item_kind == 'string' and type(item) is int:
+                            value[idx] = str(item)
+                            continue
+                        if not _matches_kind(item, item_kind):
+                            raise ValueError(f'Argument {key}[{idx}]: expected {item_kind}, got {_shown(item)}.')
+                elif items_schema.get('type') == 'object' and isinstance(items_schema.get('properties'), dict):
+                    for idx, item in enumerate(value):
+                        if not isinstance(item, dict):
+                            raise ValueError(f'Argument {key}[{idx}]: expected object, got {_shown(item)}.')
+                        try:
+                            _validate_tool_arguments(items_schema, item, strict=False)
+                        except ValueError as item_err:
+                            raise ValueError(f'Argument {key}[{idx}]: {item_err}') from None
 
 
 # The path rule every file tool used to repeat in its own "path" description (six to seven times a

@@ -98,7 +98,7 @@ TOOLS = [
          "pages": {"type": "string", "description": "Optional 1-based page/slide/sheet range, e.g. '1-5' or '1,3,6'."},
          "mode": {"type": "string", "enum": ["auto", "markdown", "text", "tables"], "description": "Optional extraction format override."},
          "offset": {"type": "integer", "minimum": 0, "description": "Starting character offset; default 0."},
-         "max_chars": {"type": "integer", "minimum": 0, "description": "Max characters to return (0 = unlimited; omit to use MCP Options)."}},
+         "max_chars": {"type": "integer", "minimum": 0, "description": "Internal character limit."}},
          "required": ["path"]}},
     {"name": "fs_write", "description": "Write UTF-8 text; creates parent directories and replaces existing files.",
      "inputSchema": {"type": "object", "properties": {
@@ -214,7 +214,7 @@ TOOLS = [
          "action": {"type": "string", "enum": ["run","status","stop","clear"], "default": "run"},
          "command": {"type": "string", "description": "Command; may span lines."},
          "shell": {"type": "string", "enum": ["powershell","cmd"], "default": "powershell"},
-         "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds to wait; default 90."}},
+         "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds to wait (default from settings)."}},
          "required": []}},
 ]
 
@@ -2497,7 +2497,11 @@ def call(name, args, *, full_access=False, policy=None):
             if time.monotonic() > deadline:
                 truncated = True
                 break
-            if len(files) + len(matches) >= limit:
+            if needle is None:
+                if len(files) >= limit:
+                    truncated = True
+                    break
+            elif len(matches) >= limit:
                 truncated = True
                 break
             try:
@@ -2521,11 +2525,15 @@ def call(name, args, *, full_access=False, policy=None):
                     skipped["binary"] += 1
                     continue
                 text = raw.decode("utf-8", errors="replace")
+                file_matched = False
                 for number, line in enumerate(text.splitlines(), 1):
                     hit = matcher.search(line) if matcher else (str(needle) in line if args.get("case_sensitive") else str(needle).lower() in line.lower())
                     if hit:
+                        if not file_matched:
+                            files.append({"path": relative, "bytes": size})
+                            file_matched = True
                         matches.append({"path": relative, "line": number, "text": line[:400]})
-                        if len(files) + len(matches) >= limit:
+                        if len(matches) >= limit:
                             truncated = True
                             break
             except (OSError, ValueError):

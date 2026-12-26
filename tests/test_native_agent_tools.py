@@ -297,6 +297,29 @@ class PlanningToolsTests(unittest.TestCase):
         self.assertEqual(planning_tools.plan('chat-a', {'todos': []}), 'Plan cleared.')
         self.assertNotIn('chat-a', planning_tools._PLANS)
 
+    def test_plan_snapshot_and_edit_from_ui(self):
+        self.assertEqual(planning_tools.plan_snapshot('chat-p'), [])
+        todos = planning_tools.plan_edit('chat-p', 'add', text='  Step  one ')
+        self.assertEqual(todos, [{'content': 'Step one', 'status': 'pending'}])
+        todos = planning_tools.plan_edit('chat-p', 'add', text='Step two')
+        self.assertEqual(len(todos), 2)
+        todos = planning_tools.plan_edit('chat-p', 'status', index=0, status='in_progress')
+        self.assertEqual(todos[0]['status'], 'in_progress')
+        # Setting another step in_progress moves the previous one back to pending.
+        todos = planning_tools.plan_edit('chat-p', 'status', index=1, status='in_progress')
+        self.assertEqual([t['status'] for t in todos], ['pending', 'in_progress'])
+        todos = planning_tools.plan_edit('chat-p', 'edit', index=0, text='Renamed step')
+        self.assertEqual(todos[0]['content'], 'Renamed step')
+        todos = planning_tools.plan_edit('chat-p', 'status', index=1, status='completed')
+        self.assertEqual(todos[1]['status'], 'completed')
+        todos = planning_tools.plan_edit('chat-p', 'remove', index=0)
+        self.assertEqual(todos, [{'content': 'Step two', 'status': 'completed'}])
+        self.assertEqual(planning_tools.plan_snapshot('chat-p'), todos)
+        with self.assertRaisesRegex(ValueError, 'Invalid plan step index'):
+            planning_tools.plan_edit('chat-p', 'remove', index=5)
+        self.assertEqual(planning_tools.plan_edit('chat-p', 'clear'), [])
+        self.assertEqual(planning_tools.plan_snapshot('chat-p'), [])
+
     def test_goal_roundtrip_and_completion(self):
         self.assertIn('No goal', planning_tools.goal('chat-b', {'action': 'get'}))
         with self.assertRaisesRegex(ValueError, 'No goal is set'):

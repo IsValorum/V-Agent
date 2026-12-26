@@ -362,10 +362,11 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
     let agentControlLocked=false,agentControlStopped=false,stoppedBridgeId='',bridgeCurrent=null;
     const AGENT_PULSE_HOLD=1600;
     const AGENT_STOPPED_MESSAGE="The user stopped the agent's use of the browser and took control. Do not retry browser actions until the user asks you to continue.";
-    function markAgentUse(active=false){
+    function markAgentUse(active=false,immediate=false){
       const button=document.getElementById('openBrowser');if(!button)return;
       clearTimeout(agentPulseTimer);
       if(active){button.classList.add('agent-active');return;}
+      if(immediate){button.classList.remove('agent-active');return;}
       agentPulseTimer=setTimeout(()=>button.classList.remove('agent-active'),AGENT_PULSE_HOLD);
     }
     function pageGuardScript(locked){
@@ -927,7 +928,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
         if(!S.functions.browser)throw new Error('Agent browser use is disabled in settings.');
         if(!hasTauri())throw new Error('Desktop browser window is not available.');
         if(action==='release'){
-          setAgentControl(false);markAgentUse(false);result={released:true};
+          setAgentControl(false);markAgentUse(false,true);result={released:true};
         }else{
           markAgentUse(true);
           if(!agentControlLocked)setAgentControl(true);
@@ -1037,7 +1038,7 @@ if(response.ok&&epoch===reqEpoch&&seq===warmSeq)paint(await response.json());
               throw new Error('Unsupported tab action. Use list, new, switch, or close.');
             }
           }else if(action==='close'){
-            closeDock();setAgentControl(false);markAgentUse(false);result={open:false,url:'',released:true};
+            closeDock();setAgentControl(false);markAgentUse(false,true);result={open:false,url:'',released:true};
           }else{
             const tab=resolveTargetTab(args);
             if(!tab||!tab.view)throw new Error('No page is open in that browser tab. Use action="open" or action="search" first.');

@@ -14,27 +14,26 @@ def memory_available():
     memory = psutil.virtual_memory()
     return memory.available, memory.total
 
-def weight_files(config_path):
-    config_path = Path(config_path)
-    config = json.loads(config_path.read_text(encoding='utf-8-sig'))
-    args = config.get('args') or []
-    root = Path(config.get('cwd') or config_path.parent)
+def _expand_gguf_parts(path):
+    path = Path(path).resolve()
+    if path.suffix.lower() != '.gguf':
+        return []
+    match = re.fullmatch(r'(.+)-(\d{5})-of-(\d{5})\.gguf', path.name, re.I)
+    if match:
+        count = int(match[3])
+        if not 1 <= count <= 1000:
+            raise ValueError('Número de partes del modelo no válido.')
+        return [path.with_name(f'{match[1]}-{index:05d}-of-{count:05d}{path.suffix}') for index in range(1, count + 1)]
+    return [path]
+
+
+def _collect_weight_files(paths):
     files = []
     identities = set()
-    for flag in ('--model', '--draft-model'):
-        if flag not in args[:-1]:
+    for raw in paths or ():
+        if not raw:
             continue
-        path = (root / args[args.index(flag) + 1]).resolve()
-        if path.suffix.lower() != '.gguf':
-            continue
-        match = re.fullmatch(r'(.+)-(\d{5})-of-(\d{5})\.gguf', path.name, re.I)
-        parts = [path]
-        if match:
-            count = int(match[3])
-            if not 1 <= count <= 1000:
-                raise ValueError('Número de partes del modelo no válido.')
-            parts = [path.with_name(f'{match[1]}-{index:05d}-of-{count:05d}{path.suffix}') for index in range(1, count + 1)]
-        for part in parts:
+        for part in _expand_gguf_parts(raw):
             stat = part.stat()
             if not part.is_file() or stat.st_size <= 0:
                 raise ValueError('No se puede leer el archivo de pesos: ' + str(part))
@@ -43,6 +42,19 @@ def weight_files(config_path):
                 identities.add(identity)
                 files.append((part, stat.st_size, stat.st_mtime_ns))
     return files
+
+
+def weight_files(config_path):
+    config_path = Path(config_path)
+    config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+    args = config.get('args') or []
+    root = Path(config.get('cwd') or config_path.parent)
+    candidates = []
+    for flag in ('--model', '--draft-model'):
+        if flag not in args[:-1]:
+            continue
+        candidates.append(root / args[args.index(flag) + 1])
+    return _collect_weight_files(candidates)
 
 
 class LoadCancelled(RuntimeError):
@@ -89,7 +101,14 @@ class ModelPreparation:
 
     def read_weights(self, config_path):
         self.check_cancelled()
-        files = weight_files(config_path)
+        self._read_files(weight_files(config_path))
+
+    def read_model_files(self, paths):
+        self.check_cancelled()
+        self._read_files(_collect_weight_files(paths))
+
+    def _read_files(self, files):
+        self.check_cancelled()
         total = sum(size for _, size, _ in files)
         available, physical = memory_available()
         reserve = max(3 * GIB, int(physical * .1))
@@ -131,6 +150,44 @@ class ModelPreparation:
                               revision=self.state.get('revision', 0) + 1,
                               message='Modelo preparado.' if mode == 'preloaded' else 'Modelo cargado; parte de los pesos se leerá bajo demanda.')
 
+    def _settle_processes(self, processes, timeout=120):
+        import psutil
+        self.update(stage='settling', message='Terminando la preparación en RAM…')
+        def counters():
+            values = []
+            for p in processes:
+                try:
+                    values.append((p.io_counters().read_bytes, p.memory_info().rss))
+                except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                    values.append(None)
+            return values
+        previous = counters()
+        quiet = time.monotonic()
+        deadline = quiet + timeout
+        while time.monotonic() < deadline:
+            if self.cancelled.wait(.25):
+                self.check_cancelled()
+            current = counters()
+            if all(item is None for item in current):
+                return
+            if any(old and now and (now[0] - old[0] > 65536 or abs(now[1] - old[1]) > 4 * 1024 ** 2) for old, now in zip(previous, current)):
+                quiet = time.monotonic()
+            elif time.monotonic() - quiet >= 1.25:
+                return
+            previous = current
+        self.update(mode='on_demand', message='El motor sigue preparando pesos en segundo plano; lectura bajo demanda.')
+
+    def settle_process(self, pid, timeout=60):
+        """Wait for a direct native engine process (e.g. llama-server) to stop faulting weights after ready."""
+        if self.snapshot().get('mode') != 'preloaded' or not pid:
+            return
+        import psutil
+        try:
+            proc = psutil.Process(pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            return
+        self._settle_processes([proc], timeout=timeout)
+
     def settle(self, config_path, server_pid, timeout=120):
         """Let the native engine finish its background mapped-page reader too.
 
@@ -160,30 +217,7 @@ class ModelPreparation:
         if not processes:
             self.update(mode='on_demand', message='No se pudo comprobar la preparación de la memoria del motor.')
             return
-        self.update(stage='settling', message='Terminando la preparación en RAM…')
-        def counters():
-            values = []
-            for p in processes:
-                try:
-                    values.append((p.io_counters().read_bytes, p.memory_info().rss))
-                except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-                    values.append(None)
-            return values
-        previous = counters()
-        quiet = time.monotonic()
-        deadline = quiet + timeout
-        while time.monotonic() < deadline:
-            if self.cancelled.wait(.25):
-                self.check_cancelled()
-            current = counters()
-            if all(item is None for item in current):
-                return
-            if any(old and now and (now[0] - old[0] > 65536 or abs(now[1] - old[1]) > 4 * 1024 ** 2) for old, now in zip(previous, current)):
-                quiet = time.monotonic()
-            elif time.monotonic() - quiet >= 1.25:
-                return
-            previous = current
-        self.update(mode='on_demand', message='El motor sigue preparando pesos en segundo plano; lectura bajo demanda.')
+        self._settle_processes(processes, timeout=timeout)
 
     def fail(self, error):
         self.update(active=False, stage='error', message=str(error), finished_at=time.time())

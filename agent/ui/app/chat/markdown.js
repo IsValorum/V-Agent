@@ -1,9 +1,45 @@
 /* ---------- markdown + código ---------- */
 function escHTML(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 
+function mdImageSrc(raw) {
+  const value = String(raw || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!value) return '';
+  if (/^(?:data:image\/(?:png|jpe?g|webp|gif|bmp);base64,|https?:\/\/|blob:)/i.test(value)) return value;
+  if ((/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) || typeof activeChatId !== 'function' || !activeChatId()) return '';
+  return '/api/v1/files/image?conversation_id=' + encodeURIComponent(activeChatId()) + '&path=' + encodeURIComponent(value);
+}
+function mdImageSize(attrs) {
+  const m = String(attrs || '').toLowerCase().match(/(?:^|[\s,])(?:size\s*=\s*|\.)?(small|normal|large)\b/);
+  return m ? m[1] : '';
+}
+const MD_IMAGE_TOKEN = /!\[[^\]]*\]\((?:<[^>\n]+>|[^)\n]+)\)(?:[ \t]*\{[^{}\n]*\})?/g;
+function mdImageLineHTML(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
+  const tokens = trimmed.match(MD_IMAGE_TOKEN) || [];
+  if (!tokens.length || trimmed.replace(MD_IMAGE_TOKEN, '').trim()) return null;
+  const rendered = tokens.map(inlineMD);
+  // Reject lines containing non-rendered schemes (e.g. javascript:, ftp:) so plain text never wraps as a gallery.
+  if (rendered.some(part => !part.startsWith('<img class="md-image'))) return null;
+  return { count: rendered.length, html: rendered.join('') };
+}
 function inlineMD(s) {
-  const codes = [], links = [];
-  let text = escHTML(s).replace(/`([^`]+)`/g, (_, code) => "\u0000" + (codes.push(code)-1) + "\u0000");
+  const codes = [], links = [], images = [];
+  const rawCodes = [];
+  let text = String(s).replace(/`([^`]+)`/g, (_, code) => {
+    rawCodes.push('`' + code + '`');
+    return "\u0000" + (codes.push(escHTML(code))-1) + "\u0000";
+  });
+  const restoreRawCodes = value => String(value || '').replace(/\u0000(\d+)\u0000/g, (_, i) => rawCodes[+i]);
+  text = text.replace(/!\[([^\]]*)\]\((?:<([^>\n]+)>|([^)\n]+))\)(?:[ \t]*\{([^{}\n]*)\})?/g, (whole, alt, angled, plain, attrs) => {
+    const src = mdImageSrc(restoreRawCodes(angled ?? plain));
+    if (!src) return whole;
+    const title = escHTML(restoreRawCodes(alt || ''));
+    const size = mdImageSize(restoreRawCodes(attrs));
+    const cls = 'md-image' + (size && size !== 'normal' ? ' size-' + size : '');
+    return "\u0002" + (images.push('<img class="' + cls + '" src="' + escHTML(src) + '" alt="' + title + '" title="' + title + '" loading="lazy" draggable="false" tabindex="0" role="button">')-1) + "\u0002";
+  });
+  text = escHTML(text);
   text = text.replace(/\[([^\[\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (whole, label, url) => {
     // A code span inside a URL is still a NUL marker here; restoring its <code> later would put markup
     // inside href and could break out of the attribute. Leave such a link as plain text.
@@ -12,7 +48,7 @@ function inlineMD(s) {
   })
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  return text.replace(/\u0001(\d+)\u0001/g, (_, i) => links[+i]).replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
+  return text.replace(/\u0001(\d+)\u0001/g, (_, i) => links[+i]).replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>").replace(/\u0002(\d+)\u0002/g, (_, i) => images[+i]);
 }
 function mdHTML(text) {
   const lines = text.split(/\r?\n/); let html = "", list = "", quoteLines = [], lastWasBlock = true, pendingBreak = false;
@@ -77,6 +113,24 @@ function mdHTML(text) {
       html += `<h${lv}>`+inlineMD(h[2])+`</h${lv}>`;
       lastWasBlock = true;
     } else {
+      const prevBlank = i === 0 || !lines[i-1].trim();
+      const firstImg = prevBlank ? mdImageLineHTML(line) : null;
+      if (firstImg) {
+        let j = i + 1, count = firstImg.count, parts = [firstImg.html];
+        while (j < lines.length) {
+          const nextImg = mdImageLineHTML(lines[j]);
+          if (!nextImg) break;
+          count += nextImg.count; parts.push(nextImg.html); j++;
+        }
+        const nextBlank = j >= lines.length || !lines[j].trim();
+        if (count >= 2 && nextBlank) {
+          flushBreak();
+          html += '<div class="md-gallery">' + parts.join('') + '</div>';
+          lastWasBlock = true;
+          i = j - 1;
+          continue;
+        }
+      }
       flushBreak();
       html += "<div>"+inlineMD(line)+"</div>";
       lastWasBlock = false;

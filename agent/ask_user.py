@@ -22,15 +22,7 @@ MAX_OPTION_HELP = 200
 MAX_ANSWER = 4000
 
 _OPTION_ITEM_SCHEMA = {
-    'description': 'Option: string or {label (required), detail, recommended}',
-    'anyOf': [
-        {'type': 'string'},
-        {'type': 'object', 'properties': {
-            'label': {'type': 'string', 'description': 'Required. Short label'},
-            'detail': {'type': 'string'},
-            'recommended': {'type': 'boolean'}},
-         'required': ['label']},
-    ],
+    'anyOf': [{'type': 'string'}, {'type': 'object'}],
 }
 
 TOOL = {'type': 'function', 'function': {
@@ -43,7 +35,7 @@ TOOL = {'type': 'function', 'function': {
     'parameters': {'type': 'object', 'properties': {
         'question': {'type': 'string', 'description': "Question in the user's language (required unless you send questions)"},
         'options': {'type': 'array', 'maxItems': MAX_OPTIONS,
-                    'description': 'Optional choices (strings or {label, detail} objects), max 4',
+                    'description': 'Choices (string or {label, detail?, recommended?}), max 4',
                     'items': _OPTION_ITEM_SCHEMA},
         'multi': {'type': 'boolean', 'description': 'For a single question (with question/options): allow selecting several options.'},
         'questions': {'type': 'array', 'maxItems': MAX_QUESTIONS,
@@ -51,7 +43,7 @@ TOOL = {'type': 'function', 'function': {
                       'items': {'type': 'object', 'properties': {
                           'question': {'type': 'string', 'description': "Required. Question text in the user's language"},
                           'options': {'type': 'array', 'maxItems': MAX_OPTIONS,
-                                      'description': 'Optional choices (strings or {label, detail, recommended}), max 4',
+                                      'description': 'Choices (string or {label, detail?, recommended?}), max 4',
                                       'items': _OPTION_ITEM_SCHEMA},
                           'multi': {'type': 'boolean', 'description': 'Several options may be chosen'},
                       }, 'required': ['question']}},

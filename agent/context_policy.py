@@ -25,14 +25,24 @@ def project_messages(messages, workspace, keep_batches=4, block=1):
     for start,end in old:
         batch=messages[start:end]
         import json
+        def _strip_data_images(value):
+            if isinstance(value, str) and value.startswith('data:image/') and ';base64,' in value[:64]:
+                return '[image omitted from archive; %d chars]' % len(value)
+            if isinstance(value, list):
+                return [_strip_data_images(item) for item in value]
+            if isinstance(value, dict):
+                return {key: _strip_data_images(item) for key, item in value.items()}
+            return value
         raw=json.dumps(batch,ensure_ascii=False)
         if len(raw)<4000:continue
-        digest=hashlib.sha256(raw.encode()).hexdigest()[:24]
+        archived_batch=_strip_data_images(batch)
+        archived_raw=json.dumps(archived_batch,ensure_ascii=False)
+        digest=hashlib.sha256(archived_raw.encode()).hexdigest()[:24]
         relative='context/'+digest+'.json';path=workspace.path(relative)
         path.parent.mkdir(parents=True,exist_ok=True)
         if not path.exists():
             from ui_preferences import atomic_json
-            atomic_json(path,batch)
+            atomic_json(path,archived_batch)
         # The batch keeps its shape: the same call (long texts inside its arguments shortened) and one short
         # result per call. Written as plain assistant text ("[Archived tool data] {...calls...}"), Qwen4 took
         # its own past calls for that text format, wrote its next call the same way and the turn ended there,
@@ -52,10 +62,18 @@ def project_messages(messages, workspace, keep_batches=4, block=1):
                 function['arguments']=json.dumps(short(parsed),ensure_ascii=False) if isinstance(raw,str) else short(parsed)
         results=[]
         for result in batch[1:]:
-            result=copy.deepcopy(result);text=str(result.get('content',''))
-            # Verbatim short outcome, not a model-invented success claim.
-            result['content']=('[Archived tool data: the full result is in %s; read it with fs_read if you need it.]\n%s'
-                               %(relative,text[:240]+(' [...]' if len(text)>240 else '')))
+            result=copy.deepcopy(result);content=result.get('content','')
+            if isinstance(content,list):
+                has_img=any(isinstance(part,dict) and part.get('type') in ('image_url','input_image','image') for part in content)
+                text='\n'.join(part['text'] for part in content if isinstance(part,dict) and part.get('type') in ('text','input_text','output_text') and isinstance(part.get('text'),str))
+                note='; images were omitted to save space' if has_img else ''
+                result['content']=('[Archived tool data: the full text is in %s%s; read it with fs_read if you need it.]\n%s'
+                                   %(relative,note,text[:240]+(' [...]' if len(text)>240 else '')))
+            else:
+                text=str(content)
+                # Verbatim short outcome, not a model-invented success claim.
+                result['content']=('[Archived tool data: the full result is in %s; read it with fs_read if you need it.]\n%s'
+                                   %(relative,text[:240]+(' [...]' if len(text)>240 else '')))
             results.append(result)
         replacements[start]=(end,[assistant,*results])
     output=[];i=0
@@ -154,4 +172,7 @@ def project_map(workspace, relative='.', full_access=False):
         note('%d large files over 1 MB skipped' % skipped_large)
     if limits:
         text = ((text + '\n') if text else '') + '[truncated: ' + '; '.join(limits) + '. Narrow with path.]'
-    return text or '(No supported files.)'
+    return text or (
+        '(No supported files found. Supported: code (.py, .js, .ts, .html, .css, .go, .rs, ...), '
+        'config/data (.json, .yaml, .toml, .csv, .sql, .xml, .ini) and docs (.md, .txt, .pdf, .rtf).)'
+    )

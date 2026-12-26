@@ -265,6 +265,10 @@ svg .ico-arc{stroke-width:1.95;}
 .ico-play svg.ico-browser{animation:icoGlobeTilt var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-browser .ico-meridian{animation:icoMeridianSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-browser .ico-orbit{animation:icoSpark var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-plan .ico-frame{animation:icoSoftBounce var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-plan .ico-check{animation:icoCheckPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-target{animation:icoShieldPop var(--ico-dur) cubic-bezier(.22,1,.36,1);}
+.ico-play svg.ico-target .ico-core{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-sun .ico-rays{animation:icoSunSpin var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-sun .ico-core{animation:icoCorePulse var(--ico-dur) cubic-bezier(.22,1,.36,1);}
 .ico-play svg.ico-moon .ico-crescent{animation:icoMoonSwing var(--ico-dur) cubic-bezier(.22,1,.36,1);}

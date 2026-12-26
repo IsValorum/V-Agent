@@ -16,7 +16,7 @@ ALL_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
  'web_render','draft_resume','file_history','code_check','project_map','browser','console','shell_run',
  'http_request','download','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key',
- 'save','search_sessions','read_session','skill','list','view',
+ 'save','sessions','search_sessions','read_session','skill','list','view',
  'plan','goal','subagent','schedule','ask_user',
 }
 ADMIN_TOOLS={'admin','start','status','run','stop'}
@@ -70,4 +70,5 @@ def distinct_tools(tools):
     if 'computer__window' in names:redundant.update({'computer__window_list','computer__window_focus'})
     if 'computer__mouse' in names:redundant.update({'computer__mouse_click','computer__mouse_move','computer__mouse_scroll'})
     if 'computer__keyboard' in names:redundant.update({'computer__keyboard_type','computer__keyboard_key'})
+    if 'memory__sessions' in names:redundant.update({'memory__search_sessions','memory__read_session'})
     return [item for item in tools if item['function']['name'] not in redundant]

@@ -224,6 +224,9 @@ function activityPhase(generation){
       const step=browserStepInfo(call);
       return {text:uiText('Usando navegador')+' · '+step.verb+(step.target?' · '+step.target.slice(0,48):''),since:generation.callSince.get(key)};
     }
+    if(typeof isComputerTraceCall==='function'&&isComputerTraceCall(call)){
+      return {text:uiText('Computer Use')+' · '+toolTitle(call),since:generation.callSince.get(key)};
+    }
     const args=call.args&&typeof call.args==='object'?call.args:{};
     const hint=String(args.path||args.url||args.query||args.command||'').split(/\r?\n/)[0].slice(0,60);
     return {text:(call.status==='drafting'?uiText('Redactando')+': ':'')+toolTitle(call)+(hint?' · '+hint:''),since:generation.callSince.get(key)};
@@ -495,7 +498,8 @@ async function generateResponse(replaceIndex=null) {
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
-  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedThinkStreaming=false,paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0,lastRafTs=0,frameMs=(typeof window!=='undefined'&&window.VALDisplay?.frameMs?.())||16.67,revealPausedUntil=0;const toolTrace=[];generation.trace=toolTrace;
+  let mayUseTools=true;
+  let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedThinkStreaming=false,paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0,lastRafTs=0,frameMs=(typeof window!=='undefined'&&window.VALDisplay?.frameMs?.())||16.67;const toolTrace=[];generation.trace=toolTrace;
   startActivity();
   setBusy(true);renderChat(replaceIndex??-1);
   const box=addAssistantBox(),think=box.querySelector('.think'),thinkSummary=think?.querySelector('summary'),thinkBody=box.querySelector('.think-body'),bubble=box.querySelector('.bubble');box.dataset.index=replaceIndex??messages.length;box.dataset.generating='true';generation.box=box;const metricLabels=box.querySelectorAll('.response-metrics small');if(metricLabels[0])metricLabels[0].textContent=uiText('Generación');if(metricLabels[1])metricLabels[1].textContent=uiText('Lectura');bubble.classList.add('stream-status');bubble.textContent=uiText('Preparando respuesta…');
@@ -557,18 +561,40 @@ async function generateResponse(replaceIndex=null) {
     const tail=layout.tail;
     const toolsRunning=toolTrace.some(c=>['running','drafting','validating','awaiting'].includes(c.status));
     const tailTrim=tail.trim();
-    const lastTraceCall=toolTrace.at(-1);
-    const activeBrowserPending=!streamComplete&&Boolean(lastTraceCall&&typeof isBrowserTraceCall==='function'&&isBrowserTraceCall(lastTraceCall)&&!(['close','release'].includes(String(lastTraceCall.args?.action||'').toLowerCase())&&lastTraceCall.status==='completed'));
+    const lastBrowserCall=typeof isBrowserTraceCall==='function'?toolTrace.findLast(isBrowserTraceCall):null;
+    const lastComputerCall=typeof isComputerTraceCall==='function'?toolTrace.findLast(isComputerTraceCall):null;
+    const lastComputerShort=String(lastComputerCall?.name||'').split('__').pop();
+    const activeBrowserPending=!streamComplete&&Boolean(lastBrowserCall&&!(['close','release'].includes(String(lastBrowserCall.args?.action||'').toLowerCase())&&lastBrowserCall.status==='completed'));
+    const activeComputerPending=!streamComplete&&Boolean(lastComputerCall&&!(lastComputerShort==='release'&&lastComputerCall.status==='completed'));
     const liveTailShape=Boolean(layout.segments)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail(tail);
+    // Before the first tool event arrives there is no timeline yet, but a short live update already has
+    // the shape it will keep once the tool call lands. Show it in that capsule from the first character
+    // instead of flashing it as the final answer bubble until the call arrives.
+    const initialLiveUpdate=!streamComplete&&!layout.segments&&!toolTrace.length
+      &&mayUseTools&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail(tail);
     const liveBrowserTail=activeBrowserPending&&liveTailShape;
     const keepBrowserTrailing=activeBrowserPending&&(!tailTrim||liveBrowserTail);
-    const timeline=typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
+    // Computer Use keeps its thinking inside the one notification even while intermediate text streams:
+    // the notification stays pinned at the end, like the browser one.
+    const timeline=typeof collapseToolSessions==='function'
+      ?collapseToolSessions(rawTimeline,kind=>kind==='computer'||keepBrowserTrailing,kind=>kind==='computer'?activeComputerPending&&!tailTrim&&!toolsRunning:activeBrowserPending&&!tailTrim&&!toolsRunning)
+      :typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
     let renderTail=tail;
-    if(!streamComplete&&liveTailShape&&toolTrace.length>0){
-      const bIdx=activeBrowserPending?timeline.findLastIndex(seg=>seg.browserSession):-1;
-      timeline.splice(bIdx>=0?bIdx:timeline.length,0,{text:tail,_liveTail:true});renderTail='';
+    if(initialLiveUpdate){
+      timeline.splice(timeline.length,0,{text:tail,_liveTail:true});renderTail='';
+    }else if(!streamComplete&&liveTailShape&&toolTrace.length>0){
+      const sIdx=activeBrowserPending||activeComputerPending?timeline.findLastIndex(seg=>seg.browserSession||seg.computerSession):-1;
+      timeline.splice(sIdx>=0?sIdx:timeline.length,0,{text:tail,_liveTail:true});renderTail='';
     }
-    const topReasoning=layout.top;
+    let topReasoning=layout.top;
+    if(topReasoning&&typeof topReasoningInComputerSession==='function'&&topReasoningInComputerSession(layout)){
+      const computer=timeline.find(seg=>seg.computerSession);
+      if(computer){
+        computer.history.unshift({think:topReasoning,id:'cthink-top',live:false});
+        computer.historySig=sessionHistorySig(computer.history);
+        topReasoning='';
+      }
+    }
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
     // showed when it retries or strips raw call markers). Groups are only redrawn when their calls changed.
     {
@@ -580,12 +606,12 @@ async function generateResponse(replaceIndex=null) {
         let view=traceViews[index];
         if(view&&view._kind!==kind){
           for(const old of traceViews.splice(index)){
-            if(!recycledBrowser&&old._browserMeta?.browserSession)recycledBrowser=old;
+            if(!recycledBrowser&&(old._browserMeta?.browserSession||old._browserMeta?.computerSession))recycledBrowser=old;
             else old.remove();
           }
           view=null;
         }
-        const bMeta=segment.browserSession?segment:null;
+        const bMeta=(segment.browserSession||segment.computerSession)?segment:null;
         if(!view){
           const holder=document.createElement('div');
           if(kind==='calls'&&bMeta&&recycledBrowser){view=recycledBrowser;recycledBrowser=null;updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);}
@@ -596,7 +622,7 @@ async function generateResponse(replaceIndex=null) {
         }else if(kind==='calls'&&(callsChanged||Boolean(bMeta?.thinkingNow)!==Boolean(view._browserMeta?.thinkingNow)||bMeta?.historySig!==view._browserMeta?.historySig||view._trace?.length!==segment.calls.length||(revealOn&&!streamComplete&&(bMeta?.thinkingNow||segment.calls.some(c=>c.status==='drafting'))&&revealPending())))updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);
         if(kind==='text'){
           const liveText=!streamComplete&&(segment._liveTail||(index===timeline.length-1&&!renderTail.trim()&&!toolsRunning));
-          const shownText=liveText?revealed(segment._liveTail?'tail':'text-'+index,segment.text):segment.text;
+          const shownText=liveText?revealed(segment._liveTail?('live-'+toolTrace.length):'text-'+index,segment.text):segment.text;
           // Text already split into a capsule before a tool call is settled: render it complete
           // (not in streaming/plain mode). Live updates and the reply end still switch modes once.
           const streamingText=!streamComplete&&liveText;
@@ -604,7 +630,7 @@ async function generateResponse(replaceIndex=null) {
         }
         if(kind==='think'){
           // the newest block is the one being written while the model thinks after a tool round
-          const isLatestThink=index===timeline.length-1||(index===timeline.length-2&&timeline[timeline.length-1]?.browserSession);
+          const isLatestThink=index===timeline.length-1||(index===timeline.length-2&&(timeline[timeline.length-1]?.browserSession||timeline[timeline.length-1]?.computerSession));
           const live=!streamComplete&&isLatestThink&&!tailTrim&&!toolsRunning;
           const streaming=String(live);if(view.dataset.streaming!==streaming)view.dataset.streaming=streaming;
           const label=view.querySelector('summary');if(label){const text=uiText(live?'Pensando…':'Pensamiento');if(label.textContent!==text)label.textContent=text;}
@@ -621,10 +647,6 @@ async function generateResponse(replaceIndex=null) {
       });
       for(const old of traceViews.splice(timeline.length))old.remove();
       if(recycledBrowser)recycledBrowser.remove();
-      // The browser status stays below the generated text (and the streaming answer bubble),
-      // never buried between earlier tool turns.
-      const browserView=traceViews.find(view=>view?._browserMeta?.browserSession);
-      if(browserView&&bubble.nextElementSibling!==browserView)bubble.after(browserView);
     }
     const hasReasoning=Boolean(finalReasoning);
     const hasTools=toolTrace.length>0;
@@ -645,7 +667,7 @@ async function generateResponse(replaceIndex=null) {
       bubble.classList.remove('stream-status');
       const shown=revealed('tail',renderTail);
       if(shown!==paintedBubble){renderRich(bubble,shown,{streaming:!streamComplete});paintedBubble=shown;}
-    }else if(hasReasoning||hasTools||streamComplete){
+    }else if(hasReasoning||hasTools||initialLiveUpdate||streamComplete){
       // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.
       bubble.hidden=true;
       bubble.classList.remove('stream-status');
@@ -657,22 +679,19 @@ async function generateResponse(replaceIndex=null) {
     }
     scrollDown();
     paintCost = performance.now() - startNow;
-    // Brief adaptive backoff if a heavy frame exceeds budget; recovers automatically instead of killing smooth text for the whole turn.
-    revealCost = revealCost*0.8 + paintCost*0.2;
     const nowDone = performance.now();
-    if (revealOn && revealCost > 24) { revealPausedUntil = nowDone + 400; revealCost = 10; queuePaint(); }
-    else if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) {
+    if (revealOn && !streamComplete && !paintFrame && !paintTimer && revealPending()) {
       const following = typeof followStream === 'undefined' || followStream;
       const scrolling = typeof userScrollingUntil === 'number' && nowDone < userScrollingUntil;
       if (following && !scrolling) paintFrame = requestAnimationFrame(paintStream);
       else queuePaint();
     }
   }
-  let paintCost = 0, revealCost = 0;
-  // Smooth text: what one batch brings is drawn over the next frames at the display's native refresh rate
-  // (60/120/144/240 Hz). Never slower than the engine: every frame draws at least the measured arrival speed
-  // over the real elapsed frame time, plus dt/REVEAL_LAG of any queued tail, so it stays tightly synced.
-  const REVEAL_LAG = 55, reveals = new Map();
+  let paintCost = 0;
+  // Smooth text at the display's native refresh rate (60/120/144/240 Hz) with zero artificial lag across
+  // any decode speed (6 tok/s to 500+ tok/s): normal tokens and bursts appear on the very next frame;
+  // only giant sudden dumps (>200 chars in one batch) glide smoothly over a couple of frames.
+  const REVEAL_LAG = 16, reveals = new Map();
   let revealOn = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   try { revealOn = revealOn && localStorage.getItem('valSmoothStream') !== '0'; } catch {}
   function syncSmoothPref(){
@@ -683,8 +702,7 @@ async function generateResponse(replaceIndex=null) {
   }
   function revealed(key, text){
     const now = performance.now();
-    const paused = typeof revealPausedUntil === 'number' && now < revealPausedUntil;
-    if (!revealOn || streamComplete || paused) { reveals.delete(key); return text; }
+    if (!revealOn || streamComplete) { reveals.delete(key); return text; }
     const following = typeof followStream === 'undefined' || followStream;
     const scrolling = (typeof userScrollingUntil === 'number' && now < userScrollingUntil) || Boolean(typeof window !== 'undefined' && window.VALSmoothScroll?.isScrolling?.());
     if ((!following && !key.startsWith('think')) || scrolling) {
@@ -697,9 +715,9 @@ async function generateResponse(replaceIndex=null) {
     // A block opened late (reasoning shown after it was written) appears whole; only new text is revealed.
     if (!r) { r = {source:text.length > 400 ? text : '', shown:text.length > 400 ? text.length : 0, at:now, grewAt:now, rate:0}; reveals.set(key, r); }
     if (text.length > r.source.length) {
-      // Arrival speed in characters per ms, smoothed over recent batches (supports high-Hz screens down to 4 ms).
+      // Track arrival speed asymmetrically so bursts ramp up immediately without idle gaps dragging pace down.
       const added = text.length - r.source.length, speed = added / Math.max(4, now - r.grewAt);
-      r.rate = r.rate ? r.rate * 0.55 + speed * 0.45 : speed;
+      r.rate = r.rate ? (speed > r.rate ? r.rate * 0.35 + speed * 0.65 : r.rate * 0.7 + speed * 0.3) : speed;
       r.grewAt = now;
     }
     const wasIdle = r.shown >= r.source.length;
@@ -712,11 +730,12 @@ async function generateResponse(replaceIndex=null) {
     r.source = text;
     const hidden = text.length - r.shown;
     if (hidden > 0) {
-      // Use real elapsed frame time (up to 120 ms) so text never falls behind on slow frames or high-Hz monitors;
-      // after a pause (nothing was pending) advance one native display frame instead of the whole idle gap.
-      const stepMs = typeof frameMs === 'number' && frameMs > 0 ? frameMs : 16;
-      const dt = wasIdle ? stepMs : Math.min(120, Math.max(1, now - r.at));
-      let end = r.shown + Math.ceil(r.rate * dt + hidden * Math.min(1, dt / REVEAL_LAG));
+      // Zero artificial lag: normal tokens/bursts (hidden <= 200 chars) drain in one frame (lag = stepMs);
+      // only giant dumps glide over ~2-3 frames so nothing flashes harshly. Never clamp active dt.
+      const stepMs = typeof frameMs === 'number' && frameMs > 0 ? frameMs : REVEAL_LAG;
+      const dt = wasIdle ? stepMs : Math.max(1, now - r.at);
+      const lag = Math.max(stepMs, Math.min(48, hidden * 0.08));
+      let end = r.shown + Math.ceil(r.rate * dt + hidden * Math.min(1, dt / lag));
       if (end < text.length) { const code = text.charCodeAt(end - 1); if (code >= 0xD800 && code <= 0xDBFF) end++; }
       r.shown = Math.min(text.length, end);
     }
@@ -726,12 +745,11 @@ async function generateResponse(replaceIndex=null) {
   function revealPending(){ for (const r of reveals.values()) if (r.shown < r.source.length) return true; return false; }
   function queuePaint(){
     if (paintFrame || paintTimer) return;
-    // Schedule directly on requestAnimationFrame at the monitor's native refresh rate (60/120/144/240 Hz).
-    // Only add a short timer backoff when actively scrolling, not following, or after an expensive frame.
+    // Always paint on the next native requestAnimationFrame while following (zero artificial delay).
     const now = performance.now();
     const scrolling = (typeof userScrollingUntil === 'number' && now < userScrollingUntil) || Boolean(typeof window !== 'undefined' && window.VALSmoothScroll?.isScrolling?.());
     const following = typeof followStream === 'undefined' || followStream;
-    const minInterval = paintCost > 12 ? Math.min(120, Math.round(paintCost * 3)) : ((!following || scrolling) ? 24 : 0);
+    const minInterval = (!following || scrolling) ? 24 : 0;
     const delay = minInterval > 0 ? Math.max(0, minInterval - (now - lastPaint)) : 0;
     if (delay <= 4) {
       paintFrame = requestAnimationFrame(paintStream);
@@ -751,6 +769,7 @@ async function generateResponse(replaceIndex=null) {
     if(conflictedSessions.has(currentId))throw new Error('Vuelve a abrir el chat para usar la versión actual del disco. La copia en conflicto está conservada.');
     const functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,effectiveFunc(key)]));
     if(pcAccess.mode!=='full_pc'&&!pcAccess.isolation?.available)functions.shell=false;
+    mayUseTools=Object.entries(functions).some(([key,enabled])=>key!=='date'&&Boolean(enabled));
     const resumeDraftId=autoResumeDraftId(history,functions);
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();
@@ -824,6 +843,7 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
         traceDirty = true;
         if(event.type==='tool_result'&&event.notice?.kind==='context')generation.usage=null;
         if(event.type==='tool_result'&&event.name==='agent__goal')window.VALGoalWindow?.refresh?.();
+        if(event.type==='tool_result'&&event.name==='agent__plan')window.VALPlanWindow?.refresh?.();
         if(!finalText)streamNote=uiText(event.type==='tool_draft'?'Redactando llamada…':event.type==='tool_result'?'Preparando respuesta…':'Consultando herramienta…');
       }
       else if(event.type==='usage'){

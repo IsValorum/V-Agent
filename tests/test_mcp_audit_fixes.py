@@ -416,7 +416,8 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
              patch.object(buscador_mcp, '_extract_doc_bytes', return_value={'text': 'D' * 2000}), \
              patch.object(buscador_mcp, 'options', side_effect=lambda srv: opts_map[srv]):
             out = buscador_mcp.read_public_page('https://example.com/big.pdf')
-        self.assertIn('documents.max_chars=500', out)
+        self.assertIn('Document truncated at 500 of 2000 chars', out)
+        self.assertNotIn('documents.max_chars', out)
         self.assertTrue(out.startswith('D' * 500))
 
     def test_agent_respects_menu_budgets_and_keeps_diagnostics_intact(self):

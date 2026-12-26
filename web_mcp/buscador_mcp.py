@@ -205,8 +205,7 @@ def read_public_page(url, find_in_page=None):
                 doc_max = int(options('documents').get('max_chars') or 0)
                 if doc_max > 0 and len(text) > doc_max:
                     text = text[:doc_max] + (
-                        f"\n\n[Document truncated at documents.max_chars={doc_max} (of {len(text)} chars). "
-                        "The user can set documents.max_chars to 0 in MCP Options for unlimited.]"
+                        f"\n\n[Document truncated at {doc_max} of {len(text)} chars.]"
                     )
             elif looks_html:
                 text = trafilatura.extract(raw, url=current, output_format='markdown',

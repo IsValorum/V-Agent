@@ -145,7 +145,7 @@ async function openEngineProfileMenu(anchor,prof){
   remove.onclick=async()=>{
     close();
     const engine=activeEngine;
-    if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Eliminar',danger:true}))return;
+    if(!await valConfirm({title:'¿Eliminar este perfil?',message:prof.name,confirm:'Borrar',danger:true}))return;
     if(engine!==activeEngine)return;
     try{
       const res=await requestJSON('/api/harness/engine-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',engine,id:prof.id})});

@@ -230,6 +230,43 @@ class TextRecoveryTests(unittest.TestCase):
         self.assertEqual([(c['name'], c['parsed_args']) for c in calls], [('read', ARGS)])
         self.assertEqual(clean, 'Done:\n```js\nconst x = 1;\n```\n')
 
+    def test_recover_spark_glm_gemma_dsml_lfm2_nemotron_and_atem_calls(self):
+        from tool_markup import recover_text_calls
+        allowed = {'pc__fs_read': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'lines': {'type': 'integer'}}}}
+        samples = [
+            ('glm', '<tool_call>pc__fs_read<arg_key>path</arg_key><arg_value>a.txt</arg_value><arg_key>lines</arg_key><arg_value>3</arg_value></tool_call>'),
+            ('spark', '<tool_call><function=pc__fs_read><arg_key>path</arg_key><arg_value>a.txt</arg_value><arg_key>lines</arg_key><arg_value>3</arg_value></function></tool_call>'),
+            ('gemma', '<|channel>thought\nLet me read it.<channel|><|tool_call>call:pc__fs_read{path:<|"|>a.txt<|"|>,lines:3}<tool_call|>'),
+            ('dsml', '<｜DSML｜tool_calls><｜DSML｜invoke name="pc__fs_read"><｜DSML｜parameter name="path" string="true">a.txt</｜DSML｜parameter><｜DSML｜parameter name="lines" string="false">3</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>'),
+            ('lfm2', '<|tool_call_start|>[pc__fs_read(path=\'a.txt\', lines=3)]<|tool_call_end|>'),
+            ('nemotron', '<toolcall>{"name":"pc__fs_read","arguments":{"path":"a.txt","lines":3}}</toolcall>'),
+            ('atem', 'to=self\nChecking file.\nto=pc__fs_read\n{"path":"a.txt","lines":3}\n'),
+            ('atem_ns', 'to=functions.pc__fs_read\n{"path":"a.txt","lines":3}'),
+        ]
+        for label, text in samples:
+            with self.subTest(dialect=label):
+                calls, clean, attempted = recover_text_calls(text, allowed)
+                self.assertTrue(attempted, label)
+                self.assertEqual([(c['name'], c['parsed_args']) for c in calls], [('pc__fs_read', {'path': 'a.txt', 'lines': 3})], label)
+                self.assertNotIn('<arg_key>', clean)
+                self.assertNotIn('<|tool_call>', clean)
+                self.assertNotIn('｜DSML｜', clean)
+                self.assertNotIn('<|tool_call_start|>', clean)
+                self.assertNotIn('<toolcall>', clean)
+                self.assertNotIn('to=pc__fs_read', clean)
+        # Normal prose containing "to=" must never be treated as an ATEM call.
+        prose = 'Set auto=true and go to=home later.\n{"path":"a.txt"}'
+        calls, clean, attempted = recover_text_calls(prose, allowed)
+        self.assertEqual(calls, [])
+        self.assertFalse(attempted)
+        self.assertEqual(clean, prose)
+        # Unknown tool names in ATEM stay untouched.
+        unknown = 'to=unknown_tool\n{"path":"a.txt"}'
+        calls, clean, attempted = recover_text_calls(unknown, allowed)
+        self.assertEqual(calls, [])
+        self.assertFalse(attempted)
+        self.assertEqual(clean, unknown)
+
 
 class ExtraOptionKindsTests(unittest.TestCase):
     HELP = """--poll <0...100>                        polling level (default: 50)

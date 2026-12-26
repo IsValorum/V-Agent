@@ -471,7 +471,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                             'parameters': source['function']['parameters']}})))
                     expected_same_set = {
                         t['function']['name']: t['function']
-                        for t in mcp_prompt.compact_tools(compact_input)
+                        for t in mcp_prompt.compact_tools(compact_input, full_pc=full_pc)
                     }
                     by_profile[profile] = {t['function']['name']: t['function'] for t in offered}
                     for item in offered:

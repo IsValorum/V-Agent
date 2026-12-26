@@ -159,8 +159,76 @@ class ComputerCancelStateTests(unittest.TestCase):
         self.assertIn("'computer_overlay'", (ROOT / 'scripts' / 'core.spec').read_text(encoding='utf-8'))
 
 
+    def test_ocr_lines_are_returned_in_reading_order(self):
+        import computer_mcp
+        result = {'text': 'raw', 'lines': [
+            ('right bottom', 500, 300, 600, 320),
+            ('left top', 10, 10, 90, 26),
+            ('left bottom', 10, 300, 90, 316),
+            ('right top', 400, 20, 500, 36),
+        ]}
+        self.assertEqual(computer_mcp._located_text(result, 100, 50).split('\n'), [
+            'left top [150,68] box=[110,60,190,76]', 'right top [550,78] box=[500,70,600,86]',
+            'left bottom [150,358] box=[110,350,190,366]', 'right bottom [650,360] box=[600,350,700,370]'],
+            'OCR lines are read top to bottom, left to right and carry the whole clickable box')
+
+    def test_overlay_button_width_fits_the_measured_translated_label(self):
+        import computer_overlay as co
+        self.assertGreaterEqual(co._button_width(245), 245 + 2 * co.BUTTON_TEXT_PAD,
+                                'a long translated label must not be clipped by the old fixed width')
+        self.assertEqual(co._button_width(10), co.BUTTON_W, 'short labels keep the minimum width')
+        source = (ROOT / 'agent' / 'computer_overlay.py').read_text(encoding='utf-8')
+        self.assertIn('_button_rects(monitors, width=button_width)', source)
+        self.assertIn('_button_width(measured)', source)
+
+    def test_ocr_worker_is_prewarmed_when_the_server_starts(self):
+        import computer_mcp
+        source = (ROOT / 'agent' / 'computer_mcp.py').read_text(encoding='utf-8')
+        backend = (ROOT / 'backend.py').read_text(encoding='utf-8')
+        self.assertIn('def _warm_ocr_worker', source)
+        self.assertIn('def run_server', source)
+        self.assertIn('computer_mcp.run_server()', backend,
+                      'the real MCP entry point (backend.py --role computer) must start the prewarm')
+        with patch.object(computer_mcp, '_start_ocr_worker') as start:
+            computer_mcp._warm_ocr_worker()
+        start.assert_called_once()
+        class ImmediateThread:
+            def __init__(self, target=None, daemon=None, name=None): self.target = target
+            def start(self): self.target()
+        with patch.object(computer_mcp.threading, 'Thread', ImmediateThread), \
+             patch.object(computer_mcp, '_warm_ocr_worker') as warm, \
+             patch.object(computer_mcp.mcp, 'run') as run:
+            computer_mcp.run_server()
+        warm.assert_called_once()
+        run.assert_called_once()
+
+    def test_tool_rule_teaches_start_search_and_explorer_precision(self):
+        rule = agent.tool_rule([tool_schema('computer__screen_capture')], True)
+        self.assertIn('After typing in Start or a search box', rule)
+        self.assertIn('double-click the file name line in the main list', rule)
+        saved = dict(agent.DIFERIDAS)
+        agent.DIFERIDAS.clear()
+        agent.DIFERIDAS['computer__screen_capture'] = tool_schema('computer__screen_capture')['function']
+        try:
+            deferred = agent.tool_rule([tool_schema('tools__search'), tool_schema('tools__call'),
+                                        tool_schema('computer__screen_capture')], True)
+        finally:
+            agent.DIFERIDAS.clear()
+            agent.DIFERIDAS.update(saved)
+        self.assertIn('After typing in Start or a search box', deferred,
+                      'the on-demand prompt keeps the same Computer Use guidance')
+
+    def test_agent_cursor_is_forgotten_when_the_session_ends(self):
+        import computer_overlay as co
+        with patch.object(co, 'hide') as hide, patch.object(co, 'reset_cursor') as reset:
+            agent._hide_computer_overlay()
+        hide.assert_called_once_with()
+        reset.assert_called_once_with()
+
+
 class ComputerUseLoopTests(unittest.TestCase):
-    def _run(self, control, rounds, tools, hub, conversation='c-computer', overlay_events=None, capture_hidden=False):
+    def _run(self, control, rounds, tools, hub, conversation='c-computer', overlay_events=None, capture_hidden=False,
+             messages=None):
         state = {'n': 0}
         payloads = []
 
@@ -206,7 +274,8 @@ class ComputerUseLoopTests(unittest.TestCase):
                  patch.object(agent, '_hide_computer_overlay_for_capture', side_effect=fake_hide_for_capture):
                 events = list(agent._run_chat_stream({
                     'model': 'test', 'conversation_id': conversation, 'agent_profile': 'advanced',
-                    'permission_mode': 'run', 'messages': [{'role': 'user', 'content': 'Control the PC'}],
+                    'permission_mode': 'run',
+                    'messages': messages if messages is not None else [{'role': 'user', 'content': 'Control the PC'}],
                 }, control))
         return events, payloads, showed, hidden_for_capture
 
@@ -251,6 +320,239 @@ class ComputerUseLoopTests(unittest.TestCase):
             tools, Hub(), 'c-overlay-fallback', overlay_events=order, capture_hidden=True)
         self.assertEqual(order, ['show', 'hide_for_capture', 'show'], 'fallback hides around capture then restores')
         self.assertEqual(len(hidden), 1)
+
+    def test_screen_capture_png_is_opt_in_and_reaches_the_model_as_a_user_image(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory(prefix='vagent-vision-test-') as tmp:
+            shot = Path(tmp) / 'shot.png'
+            Image.new('RGB', (8, 8), 'white').save(shot)
+            result = json.dumps({'ok': True, 'path': str(shot), 'ocr': 'hello'})
+
+            class Hub:
+                def routes(self):
+                    return {'computer__screen_capture': ('computer', 'screen_capture')}
+
+                def call(self, name, args, cancel=None):
+                    return {'ok': True, 'text': result}
+
+            tools = [tool_schema('computer__screen_capture', {'include_image': {'type': 'boolean'}})]
+            rounds = [lambda: sse_tool([('computer__screen_capture', {'include_image': True}, 'cap-vision')]), lambda: sse_text('Listo.')]
+            with patch.object(agent, 'vision_ready', return_value=True):
+                events, payloads, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-vision')
+            messages = payloads[1]['messages']
+            tool_message = next(m for m in messages if m.get('role') == 'tool')
+            self.assertIsInstance(tool_message['content'], str, 'the tool message itself stays text')
+            self.assertIn('Image attached as an image part', tool_message['content'])
+            image_message = next(m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), list))
+            content = image_message['content']
+            self.assertIsInstance(content, list)
+            self.assertEqual([part['type'] for part in content], ['text', 'image_url'])
+            self.assertIn('Image(s) returned by the tool call above', content[0]['text'])
+            self.assertTrue(content[1]['image_url']['url'].startswith('data:image/png;base64,'))
+            tool_result = next(e for e in events if e.get('type') == 'tool_result')
+            self.assertIsInstance(tool_result['model_result'], str, 'the transcript shown to the UI stays plain text')
+
+            # OCR-only is the default: even with vision available, no image is sent unless requested.
+            ocr_rounds = [lambda: sse_tool([('computer__screen_capture', {}, 'cap-ocr')]), lambda: sse_text('Listo.')]
+            with patch.object(agent, 'vision_ready', return_value=True) as vision:
+                _, payloads, _, _ = self._run(agent.GenerationControl(), ocr_rounds, tools, Hub(), 'c-ocr-only')
+            self.assertFalse(vision.called)
+            self.assertFalse(any(m.get('role') == 'user' and isinstance(m.get('content'), list)
+                                 for m in payloads[1]['messages']))
+
+            with patch.object(agent, 'vision_ready', return_value=False):
+                _, payloads, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-vision-off')
+            tool_message = next(m for m in payloads[1]['messages'] if m.get('role') == 'tool')
+            self.assertIsInstance(tool_message['content'], str, 'without vision the OCR text result is unchanged')
+            self.assertIn('vision is not enabled', tool_message['content'])
+
+    def test_opt_in_image_rounds_extend_the_exact_cached_prefix(self):
+        from PIL import Image
+        conversation = 'c-vision-prefix-cache'
+        self.addCleanup(agent.invalidate_prompt_cache, conversation)
+        agent.invalidate_prompt_cache(conversation)
+        with tempfile.TemporaryDirectory(prefix='vagent-vision-cache-') as tmp:
+            shot = Path(tmp) / 'shot.png'
+            Image.new('RGB', (8, 8), 'white').save(shot)
+            result = json.dumps({'ok': True, 'path': str(shot), 'ocr': 'hello'})
+
+            class Hub:
+                def routes(self):
+                    return {'computer__screen_capture': ('computer', 'screen_capture')}
+
+                def call(self, name, args, cancel=None):
+                    return {'ok': True, 'text': result}
+
+            tools = [tool_schema('computer__screen_capture', {'include_image': {'type': 'boolean'}})]
+            rounds = [
+                lambda: sse_tool([('computer__screen_capture', {'include_image': True}, 'cache-cap-1')]),
+                lambda: sse_tool([('computer__screen_capture', {}, 'cache-cap-2')]),
+                lambda: sse_text('Listo.'),
+            ]
+            with patch.object(agent, 'vision_ready', return_value=True):
+                events, payloads, _, _ = self._run(
+                    agent.GenerationControl(), rounds, tools, Hub(), conversation)
+            self.assertEqual(len(payloads), 3)
+            for earlier, later in zip(payloads, payloads[1:]):
+                self.assertEqual(later['messages'][:len(earlier['messages'])], earlier['messages'],
+                                 'each round only appends to the previous request, never rewrites its prefix')
+                self.assertEqual(later['tools'], earlier['tools'], 'tool schemas stay byte-identical across rounds')
+            added_after_text_only = payloads[2]['messages'][len(payloads[1]['messages']):]
+            self.assertFalse(any(m.get('role') == 'user' and isinstance(m.get('content'), list)
+                                 for m in added_after_text_only),
+                             'a round without include_image gets no synthetic user message')
+
+            done = next(e for e in events if e.get('type') == 'done')
+            next_messages = ([{'role': 'user', 'content': 'Control the PC'}] + done['turn']
+                             + [{'role': 'assistant', 'content': done['final']['content']},
+                                {'role': 'user', 'content': 'next'}])
+            with patch.object(agent, 'vision_ready', return_value=True):
+                _, next_payloads, _, _ = self._run(
+                    agent.GenerationControl(), [lambda: sse_text('Seguimos.')], tools, Hub(), conversation,
+                    messages=next_messages)
+            before, after = payloads[-1]['messages'], next_payloads[0]['messages']
+            self.assertEqual(after[:len(before)], before,
+                             'the next user turn reuses the whole previous request as its prefix')
+            self.assertEqual(after[0], before[0], 'the frozen system prompt is not rebuilt')
+
+    def test_repeating_browser_tab_close_is_allowed_after_the_state_changes(self):
+        class Hub:
+            def __init__(self):
+                self.calls = 0
+
+            def routes(self):
+                return {'pc__browser': ('pc', 'browser')}
+
+            def call(self, name, args, cancel=None):
+                self.calls += 1
+                return {'ok': True, 'text': json.dumps({'closed': True, 'tab_count': 5 - self.calls})}
+
+        hub = Hub()
+        tools = [tool_schema('pc__browser', {
+            'action': {'type': 'string'}, 'tab_action': {'type': 'string'}, 'tab_index': {'type': 'integer'}})]
+        args = {'action': 'tabs', 'tab_action': 'close', 'tab_index': 0}
+        rounds = [lambda: sse_tool([('pc__browser', args, 'close-1')]),
+                  lambda: sse_tool([('pc__browser', args, 'close-2')]),
+                  lambda: sse_text('Listo.')]
+        events, _, _, _ = self._run(agent.GenerationControl(), rounds, tools, hub, 'c-browser-close-repeat')
+        self.assertEqual(hub.calls, 2, 'closing tab 0 again must close the next tab, not be blocked as a duplicate')
+        results = [event for event in events if event.get('type') == 'tool_result']
+        self.assertEqual([event.get('ok') for event in results], [True, True])
+
+    def test_repeated_tool_calls_are_not_blocked(self):
+        class Hub:
+            def __init__(self):
+                self.calls = 0
+
+            def routes(self):
+                return {'pc__fs_write': ('pc', 'fs_write')}
+
+            def call(self, name, args, cancel=None):
+                self.calls += 1
+                return {'ok': True, 'text': 'saved'}
+
+        hub = Hub()
+        tools = [tool_schema('pc__fs_write', {'path': {'type': 'string'}, 'content': {'type': 'string'}},
+                             ['path', 'content'])]
+        write = {'path': 'repeat.txt', 'content': 'same content'}
+        rounds = [lambda: sse_tool([('pc__fs_write', write, f'write-{index}')]) for index in range(3)]
+        rounds.append(lambda: sse_text('Respuesta final.'))
+        events, _, _, _ = self._run(agent.GenerationControl(), rounds, tools, hub, 'c-blocked-not-cut')
+        self.assertEqual(hub.calls, 3, 'every exact repeat reaches the tool: there is no duplicate-call guard')
+        results = [event for event in events if event.get('type') == 'tool_result']
+        self.assertEqual([event.get('status') for event in results], ['completed', 'completed', 'completed'])
+        self.assertTrue(all(event.get('ok') for event in results))
+
+    def test_blocked_tool_calls_do_not_cut_the_reply(self):
+        class Hub:
+            def routes(self):
+                return {'pc__fs_write': ('pc', 'fs_write')}
+
+            def call(self, name, args, cancel=None):
+                raise AssertionError('invalid arguments must not reach the tool')
+
+        tools = [tool_schema('pc__fs_write', {'path': {'type': 'string'}, 'content': {'type': 'string'}},
+                             ['path', 'content'])]
+        rounds = [lambda index=index: sse_tool([('pc__fs_write', {'path': f'missing-{index}.txt'}, f'bad-{index}')])
+                  for index in range(5)]
+        rounds.append(lambda: sse_text('Respuesta final.'))
+        events, _, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-blocked-not-cut')
+        done = next(event for event in events if event.get('type') == 'done')
+        self.assertIn('Respuesta final.', done.get('content', ''))
+        self.assertNotIn('Se cortó la respuesta', done.get('content', ''))
+        blocked = [event for event in events if event.get('type') == 'tool_result' and event.get('ok') is False]
+        self.assertEqual(len(blocked), 5)
+
+    def test_repeated_tool_search_is_not_blocked(self):
+        calls = []
+
+        def search(query, limit, group):
+            calls.append((query, limit, group))
+            return {'tools': [], 'query': query}
+
+        tools = [tool_schema('tools__search', {'query': {'type': 'string'}}, ['query'])]
+        args = {'query': 'web search'}
+        rounds = [lambda: sse_tool([('tools__search', args, 'search-1')]),
+                  lambda: sse_tool([('tools__search', args, 'search-2')]),
+                  lambda: sse_text('Listo.')]
+
+        class Hub:
+            def routes(self):
+                return {}
+
+            def call(self, name, args, cancel=None):
+                raise AssertionError('tools__search is handled by the deferred search bridge')
+
+        saved = dict(agent.DIFERIDAS)
+        agent.DIFERIDAS.clear()
+        agent.DIFERIDAS['computer__window'] = tool_schema('computer__window')['function']
+        try:
+            with patch.object(agent, 'deferred_search', side_effect=search):
+                events, _, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-search-repeat')
+        finally:
+            agent.DIFERIDAS.clear()
+            agent.DIFERIDAS.update(saved)
+        self.assertEqual(calls, [('web search', None, None), ('web search', None, None)])
+        results = [event for event in events if event.get('type') == 'tool_result']
+        self.assertTrue(all(event.get('ok') for event in results))
+
+    def test_large_browser_result_saves_txt_and_its_path_reaches_the_model(self):
+        class Hub:
+            def routes(self):
+                return {'pc__browser': ('pc', 'browser')}
+
+            def call(self, name, args, cancel=None):
+                return {'ok': True, 'text': 'contenido de la página. ' * 3000}
+
+        tools = [tool_schema('pc__browser', {'action': {'type': 'string'}}),
+                 tool_schema('pc__fs_read', {'path': {'type': 'string'}})]
+        rounds = [lambda: sse_tool([('pc__browser', {'action': 'text'}, 'big-browser')]),
+                  lambda: sse_text('Listo.')]
+        events, payloads, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-browser-output')
+        result = next(event for event in events if event.get('type') == 'tool_result')
+        self.assertTrue(result['truncated'])
+        self.assertIn('Full output saved at outputs/', result['model_result'])
+        self.assertIn('read it with fs_read', result['model_result'])
+        tool_message = next(message for message in payloads[1]['messages'] if message.get('role') == 'tool')
+        self.assertIn('Full output saved at outputs/', tool_message['content'],
+                      'the saved-output path reaches the next model request, not only the UI trace')
+
+    def test_failed_large_fs_write_sends_recovery_note_to_the_model(self):
+        class Hub:
+            def routes(self):
+                return {'pc__fs_write': ('pc', 'fs_write')}
+
+            def call(self, name, args, cancel=None):
+                return {'ok': False, 'text': 'error: path not found'}
+
+        tools = [tool_schema('pc__fs_write', {'path': {'type': 'string'}, 'content': {'type': 'string'}},
+                             ['path', 'content'])]
+        rounds = [lambda: sse_tool([('pc__fs_write', {'path': 'bad/file.txt', 'content': 'x' * 600}, 'fail-write')]),
+                  lambda: sse_text('Lo intento de nuevo.')]
+        _, payloads, _, _ = self._run(agent.GenerationControl(), rounds, tools, Hub(), 'c-write-recovery')
+        tool_message = next(message for message in payloads[1]['messages'] if message.get('role') == 'tool')
+        self.assertIn('[Recovery: the file was NOT saved.', tool_message['content'],
+                      'the recovery hint must reach the model in tool_content, not be appended only to dead model_text')
 
     def test_release_tool_is_offered_only_for_computer_control_and_ends_overlay(self):
         with patch.object(agent.ACCESS, 'snapshot', return_value={'mode': 'full_pc'}):
