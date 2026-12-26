@@ -50,7 +50,7 @@ assert(backtickSrc.includes('path=%60foo%60.png')&&!backtickSrc.includes('%00'),
 const oneImage=scope.mdHTML('![Uno](a.png)');
 assert(!oneImage.includes('class="md-gallery"'),'one image is not turned into a gallery');
 
-const viewer=fs.readFileSync(path.join(root,'agent/ui/app/chat/image-viewer.js'),'utf8');
+const viewer=fs.readFileSync(path.join(root,'agent/ui/app/chat/image-viewer.js'),'utf8').replace(/\r\n/g,'\n');
 assert(viewer.includes("addEventListener('wheel'"),'wheel zoom');
 assert(viewer.includes("addEventListener('dblclick'"),'double click zoom');
 assert(viewer.includes('setPointerCapture'),'drag to pan');
