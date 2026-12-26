@@ -65,7 +65,7 @@ class CleanTests(unittest.TestCase):
 
     def test_batch_script_runs_every_line_and_keeps_the_exit_code(self):
         script = h.batch_script('echo one\necho two\n')
-        self.assertTrue(script.startswith('@echo off\r\nchcp 65001 >nul\r\n'))
+        self.assertTrue(script.startswith('@echo off\r\nchcp 65001 <nul >nul\r\n'))
         self.assertIn('echo one\r\necho two\r\n', script)
         self.assertTrue(script.endswith('exit /b %errorlevel%\r\n'))
 
@@ -151,6 +151,152 @@ class NoteTests(unittest.TestCase):
                         r'mkdir src\utils', r'del /q build\*.tmp'):
             self.assertEqual(h.command_notes(command, 'cmd'), '', command)
         self.assertEqual(h.command_notes("Write-Output 'a && b'; Get-Date", 'powershell'), '')
+
+    def test_mixed_utf8_and_utf16le_wsl_output_decodes_cleanly(self):
+        cmd_mixed = (
+            b'git version 2.55.0.windows.3\nPython 3.13.15\r\n'
+            + '  NAME      STATE\r\n* ApexSmoke Stopped'.encode('utf-16-le')
+            + b'\r\x00\n\x00'
+        )
+        decoded = h.decode(cmd_mixed)
+        self.assertNotIn('[binary output', decoded)
+        self.assertIn('git version 2.55.0.windows.3', decoded)
+        self.assertIn('ApexSmoke Stopped', decoded)
+
+        pwsh_wsl = (
+            b'WSL decode:\r\n'
+            b' \x00 \x00N\x00A\x00M\x00E\x00\r\n\x00\r\n\x00*\x00 \x00k\x00i\x00t\x00l\x00a\x00b\x00\r\n\x00\r\n\r\nexit=0\r\n'
+        )
+        decoded_ps = h.decode(pwsh_wsl)
+        self.assertNotIn('[binary output', decoded_ps)
+        self.assertIn('WSL decode:', decoded_ps)
+        self.assertIn('NAME', decoded_ps)
+        self.assertIn('* kitlab', decoded_ps)
+        self.assertIn('exit=0', decoded_ps)
+
+        # Real binary output and NUL-delimited C strings stay rejected.
+        self.assertIn('[binary output', h.decode(b'\x89PNG\r\n\x1a\n' + b'\x00' * 12 + b'IHDR' + bytes(range(64))))
+        self.assertIn('[binary output', h.decode(b'abc\x00def\x00ghi\x00jkl\x00' * 6))
+
+    def test_pwsh_midline_ampersand_and_cmd_delayed_expansion_notes(self):
+        self.assertIn('PSRemotingJob', h.command_notes('$a = 1 & $b = 2 & "sum"', 'pwsh'))
+        self.assertIn('PSRemotingJob', h.command_notes('Write-Output "a" & Write-Output "b"', 'pwsh'))
+        self.assertIn('PSRemotingJob', h.command_notes('echo hi &', 'pwsh'))
+        # Must NOT false-positive on &&, redirections, quoted &, call operator, or new-line call operator.
+        for ok in (
+            'cmd /c exit 1 && echo fail || echo ok',
+            'wsl -l -v 2>&1 | Out-String',
+            '& "C:\\Program Files\\Git\\bin\\git.exe" status',
+            'try { & $exe } catch {}',
+            'echo a; & "C:\\b.exe"',
+            "$env:FOO = 'bar'\n& 'C:\\a.exe'",
+            'cmd /c "echo a & b"',
+            "Write-Output 'a & b'",
+        ):
+            self.assertEqual(h.command_notes(ok, 'pwsh'), '', ok)
+
+        self.assertIn('setlocal EnableDelayedExpansion', h.command_notes(
+            'setlocal EnableDelayedExpansion & set x=hola & set B=!x!-fin & echo !B!', 'cmd'))
+        self.assertEqual(h.command_notes('setlocal EnableDelayedExpansion\nset x=hola & set B=!x!-fin', 'cmd'), '')
+
+    def test_powershell_quote_and_ampersand_and_persistent_timeout_hints(self):
+        hint = h.failure_hint('$p = "via \\\\?\\": test"', 'ParserError: Token inesperado ":"')
+        self.assertIn('backtick', hint)
+        hint_amp = h.failure_hint('$a = 1 & $b = 2', 'The ampersand (&) character is not allowed.')
+        self.assertIn('";"', hint_amp)
+        hint_persist = h.failure_hint('set /p X=name:', '', timed_out=True, allow_background=False, persistent=True)
+        self.assertIn('action="run" waits', hint_persist)
+        self.assertIn('action="input"', hint_persist)
+        hint_readline = h.failure_hint('powershell -Command "[Console]::In.ReadLine()"', '',
+                                       timed_out=True, allow_background=False, persistent=True)
+        self.assertIn('action="run" waits', hint_readline)
+        hint_long = h.failure_hint('cmd /c echo %BIG%', 'La línea escrita es demasiado larga.')
+        self.assertIn('8191', hint_long)
+        hint_long2 = h.failure_hint('cmd /c echo %BIG%', 'La línea de comandos es demasiado larga.')
+        self.assertIn('8191', hint_long2)
+        hint_long_en = h.failure_hint('cmd /c echo %BIG%', 'The command line is too long.')
+        self.assertIn('8191', hint_long_en)
+        # When input was passed (interactive=True), set /p failure should NOT claim non-interactive shell.
+        self.assertEqual(h.failure_hint('set /p A=1?\nset /p B=2?', '1?2?', interactive=True), '')
+        self.assertEqual(h.format_stdin('uno\ndos', 'cmd'), 'uno\r\ndos\r\n')
+        self.assertEqual(h.format_stdin('uno\ndos', 'powershell'), 'uno\ndos\n')
+
+    def test_powershell_sets_utf8_input_encoding(self):
+        if sys.platform != 'win32':
+            return
+        with tempfile.TemporaryDirectory() as root:
+            out = pc_mcp.call('shell_run', {'command': '[Console]::InputEncoding.WebName', 'shell': 'powershell'},
+                              full_access=True, policy=AccessPolicy(Path(root)))
+        self.assertIn('utf-8', out.lower())
+
+    def test_win32_0xe9_title_noise_errorlevel_note_and_saved_label(self):
+        noisy = (
+            'READY\n'
+            'Se produjo el error interno de Win32 "No hay ningún proceso en el otro extremo de la canalización." '
+            '0xE9 al establecer el título de la ventana de la consola. Póngase en contacto con los servicios de soporte.\n'
+        )
+        self.assertEqual(h.clean(noisy), 'READY')
+        self.assertIn('!errorlevel!', h.command_notes('cmd /c "exit /b 42" & echo ERR=%errorlevel%', 'cmd'))
+        self.assertEqual(h.command_notes('echo %errorlevel% & echo ok', 'cmd'), '')
+        self.assertEqual(h.command_notes('cmd /v:on /c "exit /b 42 & echo !errorlevel!"', 'cmd'), '')
+        saved = h.fit_output('x' * 500, 100, lambda _: 'outputs/t.txt', saved_label='tail excerpt saved')
+        self.assertIn('tail excerpt saved at outputs/t.txt', saved)
+
+    def test_clean_strips_bell_c0_noise_and_applies_backspaces_and_cmd_c_notes(self):
+        self.assertEqual(h.clean('\x07bell\x07\n\x08backspace\x08\nHello\x00\x01World\n/\x08-\x08\\'),
+                         'bell\nbackspac\nHelloWorld\n\\')
+        self.assertIn('separate lines', h.command_notes('cmd /c "set A=1 & echo %A%"', 'cmd'))
+        self.assertEqual(h.command_notes('cmd /v:on /c "set A=1 & echo !A!"', 'cmd'), '')
+        no_bg = h.background_idiom('python server.py &', 'cmd', sandboxed=False, allow_background=False)
+        self.assertIn('Not run', no_bg)
+        self.assertNotIn('background=true', no_bg)
+        self.assertNotIn('job_wait', no_bg)
+        with_bg = h.background_idiom('python server.py &', 'cmd', sandboxed=False, allow_background=True)
+        self.assertIn('pc__job(action="wait"', with_bg)
+        self.assertNotIn('call job_wait', with_bg)
+
+    def test_stateless_shell_run_prefeeds_stdin_when_input_is_given(self):
+        if sys.platform != 'win32':
+            return
+        with tempfile.TemporaryDirectory() as root:
+            pol = AccessPolicy(Path(root))
+            out_cmd = pc_mcp.call('terminal', {'command': 'set /p X=Name:\necho GOT=%X%', 'shell': 'cmd', 'input': 'IsValorum'},
+                                  full_access=True, policy=pol)
+            self.assertIn('GOT=IsValorum', out_cmd)
+            out_cmd_multi = pc_mcp.call(
+                'terminal',
+                {'command': 'setlocal enabledelayedexpansion\nset /p A=1?\nset /p B=2?\necho A=!A! B=!B!', 'shell': 'cmd', 'input': 'uno\ndos'},
+                full_access=True, policy=pol,
+            )
+            self.assertIn('A=uno B=dos', out_cmd_multi)
+            out_ps = pc_mcp.call('terminal', {'command': '$x = Read-Host "Ask"; "PS:$x"', 'shell': 'powershell', 'input': 'ValPS'},
+                                 full_access=True, policy=pol)
+            self.assertIn('PS:ValPS', out_ps)
+            out_py = pc_mcp.call('terminal', {'command': f'"{sys.executable}" -c "print(\'PY:\' + input())"', 'input': 'hola_in'},
+                                 full_access=True, policy=pol)
+            self.assertIn('PY:hola_in', out_py)
+
+    def test_reads_stdin_detection_and_interactive_note(self):
+        self.assertTrue(h.reads_stdin('$x = Read-Host "Name"'))
+        self.assertTrue(h.reads_stdin('set /p X=Name:'))
+        self.assertTrue(h.reads_stdin('python -c "print(input())"'))
+        self.assertTrue(h.reads_stdin('python -c "import sys; sys.stdin.readline()"'))
+        self.assertFalse(h.reads_stdin('Write-Output "hello"'))
+        self.assertIn('Non-interactive shell', h.command_notes('Read-Host "name"', 'pwsh'))
+        self.assertEqual(h.command_notes('Read-Host "name"', 'pwsh', interactive=True), '')
+
+    def test_single_line_cmd_uses_quiet_flag(self):
+        argv, _ = pc_mcp._background_argv('for /l %i in (1,1,3) do echo %i', 'cmd')
+        self.assertIn('/d /q /v:off /s /c', argv)
+
+    def test_single_line_cmd_for_loop_does_not_echo_prompt(self):
+        if sys.platform != 'win32':
+            return
+        with tempfile.TemporaryDirectory() as root:
+            out = pc_mcp.call('shell_run', {'command': 'for /l %i in (1,1,3) do echo LINE %i'},
+                              full_access=True, policy=AccessPolicy(Path(root)))
+        self.assertIn('LINE 1\nLINE 2\nLINE 3', out)
+        self.assertNotIn('>echo LINE 1', out)
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows shell')

@@ -119,6 +119,7 @@ function updateControls() {
   // (Enter then says why it cannot send yet): the composer is not locked, only sending is.
   $('#input').disabled=accessChanging||draftSaving;
   $('#draftSource').disabled=$('#draftBrowse').disabled=busy||blocked||!$('#model').value;
+  if($('#draftBrowseFolder'))$('#draftBrowseFolder').disabled=busy||blocked||!$('#model').value;
   $('#draftTokens').disabled=busy||blocked||!$('#draftSource').value;
   // Pending draft/context/load changes apply from the pinned banner under the window title.
   $('#draftReload').disabled=true;

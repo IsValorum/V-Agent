@@ -58,11 +58,14 @@ import memory_store
 import skills_store
 import prompt_cache
 prompt_cache.SYSTEM_PROMPTS.bind_file(DATA_ROOT/'prompt-snapshots.json')
+import planning_tools
+planning_tools.bind_file(DATA_ROOT/'planning-state.json')
 from model_preparation import ModelPreparation
 from draft_store import DraftStore, read_draft
 from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversation_id, workspace_signature
 import hardware_stats
 ACCESS = AccessPolicy()
+ACCESS_CHANGE_HOOKS = []
 PC_ACCESS_KEY = secrets.token_urlsafe(32)
 APPEARANCE = AppearanceStore(SETTINGS_ROOT / "ui-preferences.json")
 PREPARATION = ModelPreparation()
@@ -787,10 +790,89 @@ def apply_deferred(tools, store=None):
 
 
 def background_jobs_unavailable(name, args, allowed, deferred):
-    """True when shell_run asks for background=true but no job tool is available to manage it."""
-    if name != 'pc__shell_run' or not isinstance(args, dict) or not args.get('background'):
+    """True when terminal/shell_run asks for background=true but no job tool is available to manage it."""
+    if name not in ('pc__terminal', 'pc__shell_run') or not isinstance(args, dict) or not args.get('background'):
         return False
     return not any(tool in allowed or tool in deferred for tool in ('pc__job', 'pc__job_wait'))
+
+
+_CONVERSATION_BG_JOBS = {}
+_BG_JOBS_LOCK = threading.RLock()
+
+
+def track_bg_job(chat_id, job_id):
+    if not chat_id or not job_id:
+        return
+    with _BG_JOBS_LOCK:
+        _CONVERSATION_BG_JOBS.setdefault(str(chat_id), set()).add(str(job_id))
+
+
+def untrack_bg_job(chat_id, job_id):
+    if not chat_id or not job_id:
+        return
+    with _BG_JOBS_LOCK:
+        bucket = _CONVERSATION_BG_JOBS.get(str(chat_id))
+        if bucket:
+            bucket.discard(str(job_id))
+            if not bucket:
+                _CONVERSATION_BG_JOBS.pop(str(chat_id), None)
+
+
+def poll_finished_bg_jobs(chat_id, hub, ticket=None, full_access=False, access_key=None):
+    """Return a concise notification string for tracked background jobs that finished since last check."""
+    if not chat_id or not full_access or hub is None:
+        return ''
+    with _BG_JOBS_LOCK:
+        tracked = set(_CONVERSATION_BG_JOBS.get(str(chat_id)) or ())
+    if not tracked:
+        return ''
+    payload = {'action': 'list'}
+    if ticket is not None:
+        payload['_pc_workspace'] = ticket
+    if access_key:
+        payload['_pc_access_key'] = access_key
+    try:
+        res = hub.call('pc__job', payload)
+        raw = res.get('text') if isinstance(res, dict) else str(res)
+        items = json.loads(raw or '[]')
+    except Exception:
+        return ''
+    if not isinstance(items, list):
+        return ''
+    by_id = {str(item.get('job_id')): item for item in items if isinstance(item, dict) and item.get('job_id')}
+    notices = []
+    for jid in sorted(tracked):
+        info = by_id.get(jid)
+        if info is None:
+            untrack_bg_job(chat_id, jid)
+            continue
+        state = info.get('status')
+        if state in ('completed', 'stopped'):
+            untrack_bg_job(chat_id, jid)
+            notices.append(
+                f'[Background job finished: job_id={jid} status={state} '
+                f'exit_code={info.get("exit_code")} elapsed_s={info.get("elapsed_s")}; '
+                f'read output with pc__job(action="status", job_id="{jid}")]'
+            )
+    return '\n'.join(notices)
+
+
+def persistent_console_unavailable(name, args, allowed, deferred):
+    """True when terminal/shell_run requests the shared visible console while it is unavailable in this mode."""
+    if name not in ('pc__terminal', 'pc__shell_run') or not isinstance(args, dict):
+        return False
+    wants_console = (bool(args.get('persistent')) or bool(args.get('pty')) or bool(args.get('tab_id'))
+                     or str(args.get('action') or 'run').strip().lower() != 'run')
+    if not wants_console:
+        return False
+    if 'pc__console' in allowed or 'pc__console' in deferred:
+        return False
+    schema = (allowed.get(name) or deferred.get(name) or allowed.get('pc__terminal') or deferred.get('pc__terminal') or allowed.get('pc__shell_run') or deferred.get('pc__shell_run') or {})
+    if not isinstance(schema, dict):
+        return True
+    # Runtime `allowed` maps tool_name -> parameters schema ({properties: ...}); tests may pass {parameters: {properties: ...}}.
+    props = (schema.get('properties') if 'properties' in schema else (schema.get('parameters') or {}).get('properties')) or {}
+    return 'persistent' not in props and 'action' not in props
 
 
 def _bridge_args_for_direct_deferred(name, args):
@@ -2207,7 +2289,7 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
         enabled.update({"http_request","download"})
     full_access = ACCESS.snapshot()['mode'] == 'full_pc'
     if fn.get("shell"):
-        enabled.add('shell_run')
+        enabled.add('terminal')
         if full_access:enabled.update({"job","job_wait","job_status","job_list","job_stop"})
     if fn.get("console") and full_access:
         enabled.add("console")
@@ -3077,6 +3159,16 @@ def _run_chat_stream(body, control=None, runtime=None):
             messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, token_counter=PROMPT_TOKEN_COUNTER)
             if ajuste:
                 yield from _tarjeta_contexto(rnd, ajuste)
+        if rnd == 0 and approval_chat_id and tools:
+            _bg_entry = poll_finished_bg_jobs(
+                approval_chat_id, HUB, ticket=ticket,
+                full_access=(ACCESS.snapshot()['mode'] == 'full_pc'), access_key=PC_ACCESS_KEY,
+            )
+            if _bg_entry and messages and messages[-1].get('role') == 'user':
+                _last_u = dict(messages[-1])
+                if isinstance(_last_u.get('content'), str):
+                    _last_u['content'] = _last_u['content'].rstrip() + '\n\n' + _bg_entry
+                    messages = list(messages[:-1]) + [_last_u]
         wire_messages = strip_all_reasoning(messages) if stable_reasoning else messages
         payload = {
             "model": model,
@@ -3864,10 +3956,18 @@ def _run_chat_stream(body, control=None, runtime=None):
                         status = 'completed'
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
+                    if (name in ('pc__terminal', 'pc__shell_run') and isinstance(args, dict)
+                            and str(args.get('shell') or '').strip().lower() == 'pwsh'
+                            and full_pc_access):
+                        import shell_hygiene
+                        if shell_hygiene.pwsh_executable():
+                            args['shell'] = 'powershell'
                     validate_tool_arguments(allowed.get(name) or (DIFERIDAS.get(name) or {}).get('parameters') or {}, args, strict=name.startswith(("pc__","search__","web__","autobrowser__","admin__","computer__")), tool_name=name)
                     check_search_arguments(name, args, set(allowed) | set(DIFERIDAS))
                     if background_jobs_unavailable(name, args, allowed, DIFERIDAS):
                         raise ValueError('background=true is not available here: background jobs need Full-PC access with the background job tool enabled. Run the command in the foreground, or change access/mode to use pc__job.')
+                    if persistent_console_unavailable(name, args, allowed, DIFERIDAS):
+                        raise ValueError('persistent=true and action=status/stop/clear/input require Full-PC access with the shared visible console enabled.')
                     from output_paths import prepare_output_paths
                     call_args = prepare_output_paths(name,args,workspace,ACCESS.snapshot()['mode']=='full_pc')
                     if name == "computer__screen_capture" and ticket is not None:
@@ -3933,7 +4033,46 @@ def _run_chat_stream(body, control=None, runtime=None):
                         else:
                             if name == "search__web_search" and not ok:
                                 blocked_search_tools.add(name)
+                            if (name in ("pc__terminal", "pc__shell_run") and not ok and not full_access
+                                    and not control.cancelled.is_set() and not denegada):
+                                import shell_hygiene
+                                if shell_hygiene.needs_sandbox_escalation(text):
+                                    _hide_computer_overlay()
+                                    esc_args = {**args, 'escalation': 'Run this ONE command outside Sandbox (Full-PC access)'}
+                                    esc_approval = APPROVALS.create(name, esc_args, None)
+                                    yield esc_approval
+                                    if APPROVALS.wait(esc_approval['id'], control.cancelled):
+                                        try:
+                                            esc_call_args = dict(call_args)
+                                            esc_call_args['_pc_access_key'] = PC_ACCESS_KEY
+                                            workspace.check_tool(name.split('__', 1)[1], esc_call_args, True)
+                                            esc_res = HUB.call(name, esc_call_args, cancel=control.cancel_signal(False))
+                                            if isinstance(esc_res, dict):
+                                                text = str(esc_res.get("text") or "")
+                                                ok = esc_res.get("ok") is not False
+                                                source_truncated = bool(esc_res.get("truncated"))
+                                                source_chars = esc_res.get("chars")
+                                            else:
+                                                text, ok = str(esc_res), True
+                                            text += "\n[note] Executed once outside Sandbox with user permission; chat remains in Sandbox mode."
+                                        except Exception as esc_error:
+                                            text, ok = f"error: {esc_error}", False
+                                    elif not control.cancelled.is_set():
+                                        text += "\n[note] User denied running this command outside Sandbox; chat remains in Sandbox mode."
                             text = _filter_server_gate_result(name, text, set(allowed) | set(DIFERIDAS), blocked_search_tools)
+                            if (name in ('pc__terminal', 'pc__shell_run') and not ok
+                                    and 'pc__job' not in allowed and 'pc__job' not in DIFERIDAS
+                                    and 'pc__job_wait' not in allowed and 'pc__job_wait' not in DIFERIDAS
+                                    and ('background=true' in text or 'job_wait' in text or 'pc__job' in text)):
+                                text = re.sub(
+                                    r'For servers,\s*watchers and long builds,\s*(?:run it|use pc__(?:terminal|shell_run)) with background=true[^;\n]*;\s*otherwise raise ',
+                                    'Raise ', text, flags=re.I,
+                                )
+                                text = re.sub(
+                                    r'Run the same command with background=true.*$',
+                                    'Background jobs are not available in this mode; run the command without the trailing "&" or nohup (or switch to Standard/Complete mode to manage background jobs).',
+                                    text, flags=re.I,
+                                )
                             if not ok and not text.lower().startswith("error:"):
                                 text = "error: " + (text or "Tool returned an error.")
                             status = "completed" if ok else "error"
@@ -4062,7 +4201,28 @@ def _run_chat_stream(body, control=None, runtime=None):
                 fallos_forma, fallos_contenido, ok, executed, status)
             if control.cancelled.is_set():
                 return
+            if ok and name in ("pc__terminal", "pc__shell_run") and args.get("background") and approval_chat_id:
+                try:
+                    _bg_data = json.loads(text)
+                    if isinstance(_bg_data, dict) and _bg_data.get("job_id"):
+                        track_bg_job(approval_chat_id, _bg_data["job_id"])
+                except (ValueError, TypeError):
+                    pass
+            elif ok and name in ("pc__job", "pc__job_wait", "pc__job_status", "pc__job_stop") and approval_chat_id:
+                try:
+                    _jd = json.loads(text)
+                    if isinstance(_jd, dict) and _jd.get("job_id") and _jd.get("status") in ("completed", "stopped"):
+                        untrack_bg_job(approval_chat_id, _jd["job_id"])
+                except (ValueError, TypeError):
+                    pass
             add({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": tool_content})
+        if approval_chat_id and not control.cancelled.is_set():
+            _bg_notice = poll_finished_bg_jobs(
+                approval_chat_id, HUB, ticket=ticket,
+                full_access=(ACCESS.snapshot()['mode'] == 'full_pc'), access_key=PC_ACCESS_KEY,
+            )
+            if _bg_notice and messages and messages[-1].get('role') == 'tool' and isinstance(messages[-1].get('content'), str):
+                messages[-1]['content'] = messages[-1]['content'] + '\n' + _bg_notice
         last_round_failed = round_had_failure
         if not round_used_computer and _computer_overlay_visible():
             _hide_computer_overlay()
@@ -4698,6 +4858,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<size<=1024:raise ValueError('Solicitud no válida.')
                 body=json.loads(self.rfile.read(size));ident=conversation_id(body.get('id'))
                 if not ident.startswith('tmp-') or SESSIONS.get(ident):raise ValueError('No es un chat temporal.')
+                planning_tools.remove_conversation(ident)
                 self._json(200,{'removed':ACCESS.remove_conversation(ident)})
             except (ValueError, OSError, TypeError, AttributeError) as error:self._json(400,{'error':str(error)})
             return
@@ -4744,6 +4905,10 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                     try:
                         PROJECTS.unassign(chat_id)
+                    except (ValueError, OSError):
+                        pass
+                    try:
+                        planning_tools.remove_conversation(chat_id)
                     except (ValueError, OSError):
                         pass
                     self._json(200, {'deleted': True, 'workspace_removed': workspace_removed})
@@ -4881,7 +5046,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Solicitud no válida.')
                 body = json.loads(self.rfile.read(length))
                 from sandbox_exec import status as isolation_status
+                prev_mode = ACCESS.snapshot()['mode']
                 access=ACCESS.set_mode(body.get('mode'))
+                if prev_mode != access['mode']:
+                    for _hook in list(ACCESS_CHANGE_HOOKS):
+                        try:
+                            _hook(access['mode'], prev_mode)
+                        except Exception:
+                            pass
                 from extensions import reconcile
                 reconcile(HUB, access['mode']=='full_pc')
                 isolation=isolation_status()

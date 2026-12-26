@@ -1092,8 +1092,8 @@ def apply_family_settings(path: Path, updates: dict) -> dict:
         # GLM passes --dflash only with the DFlash2 strategy (the file is kept for when it is chosen), and Qwen's
         # "none" needs the --mtp path already in place.
         raw = str(updates.get('draft_file') or '').strip()
-        if raw and not Path(raw).is_file():
-            raise ValueError('El archivo de borrador seleccionado no existe.')
+        if raw and not Path(raw).exists():
+            raise ValueError('El borrador seleccionado no existe.')
         if family == 'qwen':
             args = _set_flag(args, '--mtp', raw or None)
         else:

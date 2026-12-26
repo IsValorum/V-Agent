@@ -394,13 +394,15 @@ await runMayaAction('uninstall');
 // The draft file itself (a traditional MTP head, or a DFlash/DSpark drafter): "Elegir…" fills its path.
 function bindMayaDraftBrowse(root,status){
   const input=root.querySelector('[data-maya-key="draft_file"]');
-  root.querySelector('#mayaDraftBrowse')?.addEventListener('click',async()=>{
+  const pick=async(kind)=>{
     if(busy||engineBusy||!input)return;
     try{
-      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'draft'})});
+      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});
       if(picked&&!picked.cancelled&&picked.path)input.value=picked.path;
     }catch(error){if(status)status.textContent=error.message;}
-  });
+  };
+  root.querySelector('#mayaDraftBrowse')?.addEventListener('click',()=>pick('draft'));
+  root.querySelector('#mayaDraftBrowseFolder')?.addEventListener('click',()=>pick('draft-folder'));
 }
 // Project Maya's draft rows, moved from its settings into the draft section under the context, with their own
 // save (only what changed is sent, as the main save does).  Returns the box, or null when the section is missing.
@@ -474,7 +476,7 @@ function syncMayaModelSettings(){
       ${row('reserve_gb','Reserva VRAM (GB)',`<input type="number" min="0" step="0.5" data-maya-key="reserve_gb" value="${escAttr(cfg.reserve_gb)}" placeholder="auto">`)}
       ${row('cache_gb','Caché de expertos (GB)',`<input type="number" min="0" step="1" data-maya-key="cache_gb" value="${escAttr(cfg.cache_gb)}" placeholder="auto">`)}
       ${row('draft','Estrategia Draft / MTP',`<select data-maya-key="draft">${opt(cfg.schema?.draft_options||['auto','none'],cfg.draft)}</select>`)}
-      ${row('draft_file','Archivo del borrador',`<span class="maya-draft-file"><input type="text" data-maya-key="draft_file" value="${escAttr(cfg.draft_file)}" placeholder="${escAttr(uiText('Ninguno'))}"><button type="button" id="mayaDraftBrowse" class="soft-btn">${uiText('Elegir…')}</button></span>`)}
+      ${row('draft_file','Archivo del borrador',`<span class="maya-draft-file"><input type="text" data-maya-key="draft_file" value="${escAttr(cfg.draft_file)}" placeholder="${escAttr(uiText('Ninguno'))}"><button type="button" id="mayaDraftBrowse" class="soft-btn">${uiText('Elegir…')}</button><button type="button" id="mayaDraftBrowseFolder" class="soft-btn">${uiText('Elegir carpeta…')}</button></span>`)}
       ${row('dspark_conf','Umbral DSpark (0–1)',`<input type="number" min="0" max="1" step="0.05" data-maya-key="dspark_conf" value="${escAttr(cfg.dspark_conf)}" placeholder="auto">`)}
       ${row('tp','Paralelismo tensorial (TP)',`<input type="number" min="1" max="16" data-maya-key="tp" value="${escAttr(cfg.tp)}" placeholder="1">`)}
       ${row('mmap','Memoria mapeada (mmap)',`<select data-maya-key="mmap">${opt(cfg.schema?.mmap_options||['auto','on','off'],cfg.mmap)}</select>`)}

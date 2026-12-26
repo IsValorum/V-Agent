@@ -79,11 +79,11 @@ class NativePolicyTests(unittest.TestCase):
         functions = {key: True for key in ('files', 'shell', 'browser', 'web', 'plan', 'goal',
                                            'subagent', 'schedule', 'ask_user')}
         names = set(self.names(functions, 'balanced', full=False,
-                               mcp=[function('pc__fs_read'), function('pc__shell_run')]))
+                               mcp=[function('pc__fs_read'), function('pc__terminal')]))
         for name in ('agent__plan', 'agent__goal', 'agent__subagent', 'agent__schedule', 'agent__ask_user'):
             self.assertIn(name, names)
         self.assertIn('pc__fs_read', names)
-        self.assertIn('pc__shell_run', names)
+        self.assertIn('pc__terminal', names)
 
     def test_planning_and_subagent_wrapper_do_not_prompt_but_schedule_changes_do(self):
         for name, args in [('agent__plan', {'todos': []}),

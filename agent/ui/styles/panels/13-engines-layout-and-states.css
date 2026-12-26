@@ -314,8 +314,14 @@ body[data-theme-mode=day] .gpu-layers-mem-warn{color:#9a5b00;}
 #composerControls #draftSettings .field-label{display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;}
 #composerControls #draftSettings .field-label label{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 #composerControls #draftSettings>.row select{width:auto;min-width:104px;max-width:140px;}
+#composerControls #draftSettings .draft-browse-row{grid-column:1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
 #composerControls #draftSettings #draftBrowse{
   grid-column:1;justify-self:start;padding:5px 10px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));
+  border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--accent) 6%,transparent);color:var(--text);
+  font-size:11px;line-height:1.25;transition:border-color calc(var(--motion-duration,620ms) * .24),color calc(var(--motion-duration,620ms) * .24),background calc(var(--motion-duration,620ms) * .24);
+}
+#composerControls #draftSettings #draftBrowseFolder{
+  padding:5px 10px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));
   border-radius:var(--control-radius,8px);background:color-mix(in srgb,var(--accent) 6%,transparent);color:var(--text);
   font-size:11px;line-height:1.25;transition:border-color calc(var(--motion-duration,620ms) * .24),color calc(var(--motion-duration,620ms) * .24),background calc(var(--motion-duration,620ms) * .24);
 }
@@ -324,6 +330,11 @@ body[data-theme-mode=day] .gpu-layers-mem-warn{color:#9a5b00;}
 }
 #composerControls #draftSettings #draftBrowse:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 #composerControls #draftSettings #draftBrowse:disabled{opacity:.5;cursor:not-allowed;}
+#composerControls #draftSettings #draftBrowseFolder:hover,#composerControls #draftSettings #draftBrowseFolder:focus-visible{
+  border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent);
+}
+#composerControls #draftSettings #draftBrowseFolder:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+#composerControls #draftSettings #draftBrowseFolder:disabled{opacity:.5;cursor:not-allowed;}
 #composerControls #draftSettings #draftStatus,#composerControls #draftSettings #draftReload{grid-column:1;}
 #composerControls #draftSettings #draftStatus{margin:0;}
 #controls-model>#visionSettings>summary{padding-top:0;}

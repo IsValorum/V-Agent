@@ -158,19 +158,30 @@ TOOLS = [
          "mode": {"type": "string", "enum": ["new", "insert_before", "insert_after", "replace"]},
          "cut": {"type": "boolean", "description": "Move instead of copying."}},
          "required": ["source", "destination"]}},
-    {"name": "shell_run", "description": "Run a Windows cmd (default) or PowerShell command; not bash, so no ls/cat/grep/which. "
-        "Each call starts in the working folder (cd does not persist). No keyboard input: pass flags such as -y. "
-        "Several lines run as a batch script. "
-        "Returns exit code, stdout and stderr. With limited access it runs CMD built-ins plus Windows PowerShell (shell='powershell') and python inside the Windows process container, offline; background jobs need Full-PC access. Use fs_list/fs_read for files.",
+    {"name": "terminal", "description": "Run a Windows cmd (default) or PowerShell command; not bash (no ls/cat/grep/which). "
+        "Each call starts in the working folder unless persistent=true or pty=true (shared visible console, Full-PC only). "
+        "Returns exit code, stdout and stderr. In Sandbox it runs offline inside the Windows process container "
+        "(cmd built-ins + python; PowerShell cmdlets only). Background jobs and persistent/PTY console need Full-PC access. Use fs_list/fs_read for files.",
      "inputSchema": {"type": "object", "properties": {
-         "command": {"type": "string", "description": "Command to run."},
+         "command": {"type": "string", "description": "Command to run (required for action='run' or 'start')."},
          "shell": {"type": "string", "enum": ["cmd", "powershell"], "default": "cmd"},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds; omit for user settings."},
-         "background": {"type": "boolean", "description": "Start without waiting (Full-PC access only); manage later with job(action='wait'|'status'|'list'|'stop')."}}, "required": ["command"]}},
-    {"name": "job", "description": "Manage background shell jobs started with shell_run(background=true). action: wait=wait for finish or until='ready text'; status=read new output without waiting; list=list all jobs; stop=terminate a job.",
+         "background": {"type": "boolean", "description": "Start without waiting (Full-PC only); manage with job(action='wait'|'status'|'list'|'stop'|'input')."},
+         "interactive": {"type": "boolean", "description": "With background=true, keep stdin open for job(action='input'); with persistent=true/pty=true, launch without waiting."},
+         "persistent": {"type": "boolean", "description": "Run in the shared visible console keeping cwd/env (Full-PC only). Omit/false for an independent command."},
+         "pty": {"type": "boolean", "description": "Run in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C."},
+         "tab_id": {"type": "string", "description": "Target console tab ID (e.g. 't2'), or 'new' to open a dedicated tab."},
+         "action": {"type": "string", "enum": ["run", "start", "wait", "status", "input", "signal", "stop", "clear", "tabs"], "default": "run",
+                    "description": "run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true."},
+         "input": {"type": "string", "description": "Stdin text to send (with action='input', or pre-fed on action='run'/'start')."},
+         "until": {"type": "string", "description": "With action='wait' or 'input', return as soon as new output contains this text."},
+         "signal": {"type": "string", "enum": ["ctrl_c", "ctrl_d", "ctrl_z", "esc", "kill"], "default": "ctrl_c",
+                    "description": "Control signal for action='signal' (ctrl_c keeps session alive)."}}, "required": []}},
+    {"name": "job", "description": "Manage background shell jobs started with terminal(background=true). action: wait=wait for finish or until='ready text'; status=read new output without waiting; list=list all jobs; input=send stdin line (interactive jobs); stop=terminate a job.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["wait", "status", "list", "stop"], "default": "wait"},
-         "job_id": {"type": "string", "description": "Job ID returned by shell_run (required for wait, status, stop)."},
+         "action": {"type": "string", "enum": ["wait", "status", "list", "input", "stop"], "default": "wait"},
+         "job_id": {"type": "string", "description": "Job ID returned by terminal (required for wait, status, input, stop)."},
+         "input": {"type": "string", "description": "Text line to send to stdin (required for action='input')."},
          "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds to wait (action=wait); default 60."},
          "until": {"type": "string", "description": "Stop waiting when new output contains this text (action=wait), e.g. 'ready'."}}}},
     {"name": "job_wait", "description": "Wait for a background shell job to finish, or until its output shows a given text (e.g. a server's ready line), and return the output that is new since the last check. Prefer this over repeated job_status polling.",
@@ -258,7 +269,7 @@ def _foreground(process):
         _kill_tree(process.pid)
 
 
-def _background_argv(command: str, mode: str):
+def _background_argv(command: str, mode: str, *, allow_stdin: bool = False):
     windows = os.environ.get("SystemRoot", r"C:\Windows")
     environment = os.environ.copy()
     environment.pop('STRATA_PC_ACCESS_KEY', None)
@@ -274,23 +285,31 @@ def _background_argv(command: str, mode: str):
             argv = f'"{executable}" /d /s /c ""{batch}""'
         else:
             environment["STRATA_MCP_COMMAND"] = command
-            argv = (f'"{executable}" /d /v:on /s /c "chcp 65001>nul & '
-                    f'"{executable}" /d /v:off /s /c "!STRATA_MCP_COMMAND!""')
-    elif mode == "powershell":
-        executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            argv = (f'"{executable}" /d /v:on /s /c "chcp 65001<nul >nul & '
+                    f'"{executable}" /d /q /v:off /s /c "!STRATA_MCP_COMMAND!""')
+    elif mode in ("powershell", "pwsh"):
+        if mode == "pwsh":
+            executable = shell_hygiene.pwsh_executable()
+            if not executable:
+                raise ValueError("pwsh (PowerShell 7) is not installed on this PC; use shell='powershell' or shell='cmd'.")
+        else:
+            executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         nl = chr(10)
         script = ("$ProgressPreference = 'SilentlyContinue'; "
+                  "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
                   "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                  "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+                  "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Continue'; "
+                  "$global:LASTEXITCODE = $null; "
                   # Error messages in English for the model (Windows writes them in the system language).
                   "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + nl +
-                  "try { & {" + nl + command + nl + "}" + nl +
+                  "try {" + nl + command + nl +
                   "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + nl +
                   "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
         encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-        argv = [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded]
+        flags = ["-NoLogo", "-NoProfile"] + ([] if allow_stdin else ["-NonInteractive"]) + ["-OutputFormat", "Text", "-EncodedCommand", encoded]
+        argv = [executable, *flags]
     else:
-        raise ValueError("shell must be cmd or powershell")
+        raise ValueError("shell must be cmd, powershell, or pwsh")
     return argv, environment
 
 def _start_background(args, policy):
@@ -305,37 +324,53 @@ def _start_background(args, policy):
         finished = [key for key, job in JOBS.items() if job["process"].poll() is not None]
         for key in finished[:max(0, len(finished) - 20)]:
             JOBS.pop(key, None)
-    argv, environment = _background_argv(command, args.get("shell", "cmd"))
+    shell_mode = shell_hygiene.resolve_windows_shell(args.get("shell") or "cmd", full_access=True)
+    interactive = bool(args.get("interactive", False))
+    argv, environment = _background_argv(command, shell_mode, allow_stdin=interactive)
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = subprocess.SW_HIDE
     # Bytes, not text mode: text mode turns every \r of a progress bar into a new line, and the job's
     # output became hundreds of lines; shell_hygiene.clean collapses them when the \r are kept.
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(policy.root),
+    stdin_mode = subprocess.PIPE if interactive else subprocess.DEVNULL
+    process = subprocess.Popen(argv, stdin=stdin_mode, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(policy.root),
                                env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
     ident = uuid.uuid4().hex[:10]
     job = {"id": ident, "process": process, "lines": collections.deque(), "chars": 0, "kept": 0, "read": 0,
-           "command": command[:500], "started": time.time(), "exit": None}
+           "command": command[:500], "started": time.time(), "exit": None, "interactive": interactive, "shell": shell_mode}
     with JOBS_LOCK:
         JOBS[ident] = job
     def reader():
         assert process.stdout is not None
-        for raw in process.stdout:
-            line = shell_hygiene.decode(raw)
+        try:
+            for raw in process.stdout:
+                line = shell_hygiene.decode(raw)
+                with JOBS_LOCK:
+                    _job_append(job, line)
+            process.wait()
             with JOBS_LOCK:
-                _job_append(job, line)
-        process.wait()
-        with JOBS_LOCK:
-            job["exit"] = process.returncode
-        if environment.get("STRATA_MCP_BATCH"):
+                job["exit"] = process.returncode
+        finally:
             try:
-                os.unlink(environment["STRATA_MCP_BATCH"])
+                process.stdout.close()
             except OSError:
                 pass
+            if interactive and process.stdin:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+            if environment.get("STRATA_MCP_BATCH"):
+                try:
+                    os.unlink(environment["STRATA_MCP_BATCH"])
+                except OSError:
+                    pass
     threading.Thread(target=reader, daemon=True).start()
-    reply = {"job_id": ident, "status": "running", "command": command[:500],
-             "hint": "Use job_wait once with this id; for a server pass until with a word it prints when ready (e.g. until=\"Serving\" or until=\"listening\"); do not poll."}
-    notes = shell_hygiene.command_notes(command, args.get("shell", "cmd")).replace("\n[note] ", " ").strip()
+    reply = {"job_id": ident, "status": "running", "command": command[:500], "interactive": interactive,
+             "hint": ("Use pc__job(action='input', job_id=..., input=...) to send stdin, and pc__job(action='wait', job_id=...) for output."
+                      if interactive else
+                      "Use pc__job(action='wait', job_id=...) once with this id; for a server pass until with a word it prints when ready (e.g. until=\"Serving\" or until=\"listening\"); do not poll.")}
+    notes = shell_hygiene.command_notes(command, shell_mode, interactive=interactive).replace("\n[note] ", " ").strip()
     if notes:
         reply["note"] = notes
     return json.dumps(reply, ensure_ascii=False)
@@ -377,7 +412,8 @@ def _job_view(job, include_output=True):
     # A job ended by job_stop was "completed" with taskkill's exit code 1, as if the program had finished and failed.
     stopped = code is not None and job.get("stopped")
     view = {"job_id": job["id"], "status": "running" if code is None else "stopped" if stopped else "completed",
-            "exit_code": None if stopped else code, "chars": job["chars"], "elapsed_s": round(time.time() - job["started"], 1)}
+            "exit_code": None if stopped else code, "chars": job["chars"], "elapsed_s": round(time.time() - job["started"], 1),
+            "interactive": bool(job.get("interactive"))}
     if include_output:
         import shell_hygiene
         text = _job_new_text(job)
@@ -402,15 +438,39 @@ def job(args):
     action = str(args.get("action") or "wait").strip().lower()
     if action == "list":
         return job_list(args)
-    if action not in ("wait", "status", "stop"):
-        raise ValueError(f"Invalid job action {action!r}; valid actions are: wait, status, list, stop.")
+    if action not in ("wait", "status", "input", "stop"):
+        raise ValueError(f"Invalid job action {action!r}; valid actions are: wait, status, list, input, stop.")
     if not str(args.get("job_id") or "").strip():
         raise ValueError(f"job_id is required for job(action={action!r}); call job(action='list') to see running job IDs.")
     if action == "wait":
         return job_wait(args)
     if action == "status":
         return job_status(args)
+    if action == "input":
+        return job_input(args)
     return job_stop(args)
+
+
+def job_input(args):
+    job = _job(args.get("job_id"))
+    text = args.get("input")
+    if not isinstance(text, str) or len(text) > 16000:
+        raise ValueError("input must be a string (max 16000 chars).")
+    if not job.get("interactive") or job["process"].stdin is None:
+        raise ValueError("This job was not started with interactive=true. Re-start it with background=true and interactive=true to send stdin.")
+    if job["process"].poll() is not None:
+        raise ValueError("Job is no longer running.")
+    import shell_hygiene
+    payload = shell_hygiene.format_stdin(text, job.get("shell") or "cmd")
+    try:
+        job["process"].stdin.write(payload.encode("utf-8"))
+        job["process"].stdin.flush()
+    except OSError:
+        raise ValueError("Could not write to job stdin (process closed stdin).") from None
+    with JOBS_LOCK:
+        view = _job_view(job, include_output=False)
+    view["sent_chars"] = len(payload)
+    return json.dumps(view, ensure_ascii=False)
 
 
 def job_wait(args):
@@ -470,6 +530,11 @@ def job_stop(args):
     job = _job(args.get("job_id"))
     if job["process"].poll() is None:
         job["stopped"] = True
+        if job["process"].stdin:
+            try:
+                job["process"].stdin.close()
+            except OSError:
+                pass
         try:
             subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
                             "/F", "/T", "/PID", str(job["process"].pid)],
@@ -547,27 +612,40 @@ def _save_output(policy, text):
 def shell_run(args, policy=None):
     policy = POLICY if policy is None else policy
     command = args.get("command")
-    if not isinstance(command, str) or not command.strip():
+    if not isinstance(command, str) or not command.strip() or "\x00" in command:
         raise ValueError("command must contain a shell command.")
-    mode = args.get("shell", "cmd")
+    raw_mode = args.get("shell") or "cmd"
     cwd = str(policy.root)
     raw_t = args.get("timeout")
     timeout = max(5, min(int(options("pc")["command_timeout"] if raw_t is None else raw_t), 300))
     windows = os.environ.get("SystemRoot", r"C:\Windows")
     import shell_hygiene
+    mode = shell_hygiene.resolve_windows_shell(raw_mode, full_access=True)
+    stdin_text = args.get("input")
+    if stdin_text is not None and (not isinstance(stdin_text, str) or len(stdin_text) > 16000):
+        raise ValueError("input must be a string (max 16000 chars).")
     # The same command line as a background job (one place: cmd's code page and quoting, PowerShell's
     # UTF-8 and exit code), so both ways of running a command behave alike.
-    argv, environment = _background_argv(command, mode)
+    argv, environment = _background_argv(command, mode, allow_stdin=stdin_text is not None)
     batch = environment.get("STRATA_MCP_BATCH")
     # A hidden console lets chcp take effect for cmd and its children. Without a
     # console Windows falls back to OEM encoding and loses non-ASCII characters.
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = subprocess.SW_HIDE
-    # Temp files avoid pipe handle inheritance deadlocks when a command spawns a GUI app (e.g. start notepad).
+    # Temp files avoid pipe handle inheritance deadlocks when a command spawns a GUI app (e.g. start notepad),
+    # and a seekable temp file for stdin also prevents cmd.exe `set /p` from discarding lines buffered on a pipe.
     timed_out = False
-    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file, cwd=cwd,
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file, tempfile.TemporaryFile() as in_file:
+        if stdin_text is not None:
+            payload_in = shell_hygiene.format_stdin(stdin_text, mode)
+            in_file.write(payload_in.encode("utf-8"))
+            in_file.flush()
+            in_file.seek(0)
+            stdin_mode = in_file
+        else:
+            stdin_mode = subprocess.DEVNULL
+        p = subprocess.Popen(argv, stdin=stdin_mode, stdout=out_file, stderr=err_file, cwd=cwd,
                              env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
         _foreground(p)
         try:
@@ -602,7 +680,7 @@ def shell_run(args, policy=None):
     if err:
         result += "\n[stderr]\n" + err
     result = shell_hygiene.fit_output(result, options("pc")["max_result_chars"], lambda text: _save_output(policy, text))
-    result += shell_hygiene.command_notes(command, mode)
+    result += shell_hygiene.command_notes(command, mode, interactive=stdin_text is not None)
     _foreground(None)
     if CANCELLED.is_set():
         raise RuntimeError("Stopped by the user before it finished.\n" + result)
@@ -611,7 +689,7 @@ def shell_run(args, policy=None):
                            shell_hygiene.failure_hint(command, out + "\n" + err, timed_out=True))
     if p.returncode:
         raise RuntimeError(shell_hygiene.add_hint(result, command_failure_hint(command, err) or
-                                                  shell_hygiene.failure_hint(command, out + "\n" + err)))
+                                                  shell_hygiene.failure_hint(command, out + "\n" + err, interactive=stdin_text is not None)))
     return result
 
 
@@ -1145,7 +1223,7 @@ def _local_json(path, body=None, timeout=15):
         raise ValueError(_english(payload.get('error')) or ('HTTP ' + str(error.code)))
     except urllib.error.URLError as error:
         if '/console' in path:
-            hint = 'Use pc__shell_run to run commands directly.'
+            hint = 'Use pc__terminal to run commands directly.'
             target = 'Visible V-Agent console'
         else:
             hint = 'Make sure the V-Agent desktop app is running with its window open.'
@@ -1636,55 +1714,332 @@ def _browser_tool(args, full_access=False, policy=None):
     return json.dumps(result, ensure_ascii=False)
 
 
+def _clean_pty_command_output(raw_text, command=''):
+    """Strip the echoed prompt+command header (even if wrapped across multiple terminal rows)
+    and trailing idle prompt line from PTY output so the model receives pure command stdout."""
+    lines = str(raw_text or '').splitlines()
+    cmd_first = (str(command or '').strip().splitlines()[:1] or [''])[0].strip()
+    if lines and cmd_first:
+        first_stripped = lines[0].strip()
+        if re.match(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>', first_stripped) or first_stripped.startswith(cmd_first[:12]):
+            # Match across up to 4 wrapped terminal rows by collapsing line-wrap breaks.
+            target_compact = re.sub(r'\s+', '', cmd_first)
+            acc = ''
+            prompt_re = re.compile(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*')
+            for idx in range(min(4, len(lines))):
+                piece = prompt_re.sub('', lines[idx], count=1) if idx == 0 else lines[idx]
+                acc += re.sub(r'\s+', '', piece)
+                if acc == target_compact or acc.endswith(target_compact):
+                    lines = lines[idx + 1:]
+                    break
+    if lines and re.fullmatch(r'(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', lines[-1].strip()):
+        lines = lines[:-1]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return '\n'.join(lines)
+
+
+def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False):
+    params = []
+    if tab_id:
+        params.append('tab=' + urllib.parse.quote(str(tab_id)))
+    if shell_name:
+        params.append('shell=' + urllib.parse.quote(str(shell_name)))
+    if pty:
+        params.append('pty=1')
+    if full:
+        params.append('full=1')
+    return '/api/harness/console' + (('?' + '&'.join(params)) if params else '')
+
+
 def _console_tool(args, full_access, policy):
+    if not full_access:
+        raise ValueError('Shared console requires Full-PC access.')
     action = args.get('action') or 'run'
-    if action == 'run':
+    tab_id = str(args.get('tab_id') or '').strip() or None
+    use_pty = bool(args.get('pty', False))
+    if action == 'tabs':
+        if not full_access:
+            raise ValueError('Shared console requires Full-PC access.')
+        tab_action = str(args.get('tab_action') or 'list').strip().lower()
+        if tab_action not in ('list', 'new', 'close'):
+            raise ValueError(f"Invalid tab_action {tab_action!r}; valid values: list, new, close.")
+        if tab_action == 'list':
+            data = _local_json('/api/harness/console', {'action': 'tabs', 'source': 'agent'}, timeout=10)
+            return json.dumps(data, ensure_ascii=False)
+        if tab_action == 'new':
+            import shell_hygiene
+            req_shell = shell_hygiene.resolve_windows_shell(args.get('shell') or 'cmd', full_access=True) if args.get('shell') else None
+            payload = {
+                'action': 'new_tab', 'cwd': str(policy.root), 'source': 'agent',
+                'mode': 'pty' if use_pty else 'structured',
+            }
+            if req_shell:
+                payload['shell'] = req_shell
+            if args.get('title'):
+                payload['title'] = str(args['title'])[:40]
+            state = _local_json('/api/harness/console', payload, timeout=15)
+            reply = {key: state.get(key) for key in ('tab_id', 'title', 'mode', 'shell', 'cwd', 'tabs')}
+            return json.dumps(reply, ensure_ascii=False)
+        if not tab_id:
+            raise ValueError("tab_id is required for action='tabs', tab_action='close'.")
+        state = _local_json('/api/harness/console', {'action': 'close_tab', 'tab_id': tab_id, 'source': 'agent'}, timeout=15)
+        return json.dumps({'closed': tab_id, 'active_tab': state.get('active_tab'), 'tabs': state.get('tabs')}, ensure_ascii=False)
+    if action in ('run', 'start'):
         if not full_access:
             raise ValueError('Shared console requires Full-PC access.')
         command = args.get('command')
-        if not isinstance(command, str) or not command.strip():
+        if not isinstance(command, str) or not command.strip() or '\x00' in command:
             raise ValueError('command must contain a non-empty command string')
+        stdin_text = args.get('input')
+        if stdin_text is not None and (not isinstance(stdin_text, str) or len(stdin_text) > 16000):
+            raise ValueError('input must be a string (max 16000 chars).')
         shell = args.get('shell') or 'powershell'
-        if shell not in ('powershell', 'cmd'):
-            raise ValueError('shell must be powershell or cmd')
+        if shell not in ('powershell', 'cmd', 'pwsh'):
+            raise ValueError('shell must be powershell, cmd, or pwsh')
+        import shell_hygiene
+        if stdin_text is not None and not use_pty:
+            # The shared structured console feeds stdin to the same pipe that carries its own commands. Leftover
+            # input would be executed as the next command, so only a single line for a visible stdin
+            # reader is accepted here. action='start' + action='input' (or pty=true) is the general way to interact.
+            one_line = stdin_text.rstrip('\r\n')
+            if '\n' in one_line or '\r' in one_line:
+                raise ValueError("input for the shared console must be one line. Send the first line here "
+                                 "and the rest with action='input' after checking the prompt.")
+            if not shell_hygiene.reads_stdin(command):
+                raise ValueError("input was given, but the command does not appear to read stdin "
+                                 "(Read-Host, set /p, input(), sys.stdin...). In the shared console any input "
+                                 "the command does not consume is executed as the next command. Use "
+                                 "action='start' and action='input' to answer a prompt that is already waiting.")
+        if shell == 'pwsh':
+            if not shell_hygiene.pwsh_executable():
+                raise ValueError("pwsh (PowerShell 7) is not installed on this PC; use shell='powershell' or shell='cmd'.")
         cmd_set_mismatch = bool(not args.get('shell') and shell == 'powershell'
                                 and re.match(r'^\s*set\s+[A-Za-z_]\w*(=|\s*$)', command, re.I))
         raw_t = args.get('timeout')
         timeout = max(5, min(int(options('pc')['command_timeout'] if raw_t is None else raw_t), 300))
-        state = _local_json('/api/harness/console',
-                            {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root)},
-                            timeout=15)
+        req_body = {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root),
+                    'workspace_root': str(policy.root), 'source': 'agent'}
+        if tab_id:
+            req_body['tab_id'] = tab_id
+        if use_pty:
+            req_body['pty'] = True
+        if stdin_text is not None:
+            req_body['input'] = stdin_text
+        try:
+            state = _local_json('/api/harness/console', req_body, timeout=15)
+        except Exception as error:
+            if 'already running' in str(error).lower():
+                raise ValueError(
+                    "The shared visible console is already running a command. "
+                    "Check it with action='status' or 'wait', send stdin with action='input', interrupt with action='signal', "
+                    "stop it with action='stop', open another tab with action='tabs' (tab_action='new'), "
+                    "or omit persistent=true to run an independent command."
+                ) from None
+            raise
+        actual_tab = state.get('tab_id') or tab_id
+        is_pty_tab = use_pty or state.get('mode') == 'pty'
+        poll_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab, pty=is_pty_tab)
+        if action == 'start' or is_pty_tab:
+            until_text = args.get('until')
+            if is_pty_tab:
+                wait_sec = 0.6 if action == 'start' else timeout
+                wait_body = {
+                    'action': 'wait', 'tab_id': actual_tab, 'timeout': wait_sec,
+                    'wait_for_finish': (action == 'run' and not until_text), 'source': 'agent',
+                }
+                if until_text:
+                    wait_body['until'] = str(until_text)
+                state = _local_json('/api/harness/console', wait_body, timeout=wait_sec + 10)
+                if action == 'run' and state.get('running'):
+                    # Command exceeded timeout in PTY: interrupt cleanly with Ctrl+C keeping the session alive.
+                    try:
+                        state = _local_json('/api/harness/console', {'action': 'signal', 'signal': 'ctrl_c', 'tab_id': actual_tab, 'source': 'agent'}, timeout=15)
+                    except Exception:
+                        pass
+                    output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '', command)
+                    header = f"exit=none (timed out; Ctrl+C sent, session kept)\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
+                    raise RuntimeError(header + '\n[stdout]\n' + (output[-8000:] if output else '(no output)'))
+                output = _clean_pty_command_output(state.get('run_text') or state.get('new_output') or '', command)
+                if state.get('running'):
+                    header = f"status=running\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
+                    return header + '\n[stdout]\n' + (output[-8000:] if output else '(waiting for output/input)')
+                ec = state.get('exit_code')
+                exit_line = f"exit={ec}" if ec is not None else "status=completed"
+                header = f"{exit_line}\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
+                result = header + '\n[stdout]\n' + (output or '(no output)')
+                result = shell_hygiene.fit_output(
+                    result, options('pc')['max_result_chars'],
+                    lambda text: _save_output(policy, text))
+                if ec not in (0, None):
+                    raise RuntimeError(result)
+                return result
+            settle = time.monotonic() + 0.6
+            while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
+                time.sleep(0.1)
+                state = _local_json(poll_url, None, timeout=10)
+            output = shell_hygiene.clean(state.get('run_text') or '')
+            tab_info = f" tab={actual_tab}" if actual_tab else ''
+            if state.get('running'):
+                header = f"shell={state.get('shell')} cwd={state.get('cwd')} status=running{tab_info}"
+                return header + '\n[stdout]\n' + (output[-8000:] if output else '(waiting for output/input)')
+            header = f"shell={state.get('shell')} cwd={state.get('cwd')} exit={state.get('exit_code')}{tab_info}"
+            result = header + '\n[stdout]\n' + (output or '(no output)')
+            if state.get('exit_code') not in (0, None):
+                raise RuntimeError(result)
+            return result
         deadline = time.monotonic() + timeout
         timed_out = False
+        interrupted_state = None
+        cancelled_by_user = False
         while state.get('running') and time.monotonic() < deadline and not CANCELLED.is_set():
             time.sleep(0.2)
-            state = _local_json('/api/harness/console', None, timeout=10)
+            state = _local_json(poll_url, None, timeout=10)
         if state.get('running'):
-            timed_out = True
+            cancelled_by_user = CANCELLED.is_set()
+            timed_out = not cancelled_by_user
+            int_payload = {'action': 'interrupt', 'shell': shell, 'source': 'agent'}
+            if actual_tab:
+                int_payload['tab_id'] = actual_tab
             try:
-                state = _local_json('/api/harness/console', {'action': 'stop'}, timeout=15)
+                state = _local_json('/api/harness/console', int_payload, timeout=15)
+                interrupted_state = state.get('interrupted')
+            except Exception:
+                stop_payload = {'action': 'stop', 'shell': shell, 'source': 'agent'}
+                if actual_tab:
+                    stop_payload['tab_id'] = actual_tab
+                try:
+                    state = _local_json('/api/harness/console', stop_payload, timeout=15)
+                    interrupted_state = 'stopped'
+                except Exception:
+                    pass
+        if not state.get('running') and state.get('run_text_truncated'):
+            try:
+                full_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab, full=True)
+                full_state = _local_json(full_url, None, timeout=15)
+                if isinstance(full_state, dict) and full_state.get('run_text') is not None:
+                    state = full_state
             except Exception:
                 pass
-        import shell_hygiene
         output = shell_hygiene.clean(state.get('run_text') or '')
-        header = 'shell=' + str(state.get('shell')) + ' cwd=' + str(state.get('cwd')) + ' exit=' + str(state.get('exit_code'))
-        if timed_out:
-            header += ' (timed out; session stopped)'
+        tab_info = f" tab={actual_tab}" if actual_tab else ''
+        header = 'shell=' + str(state.get('shell')) + ' cwd=' + str(state.get('cwd')) + ' exit=' + str(state.get('exit_code')) + tab_info
+        if cancelled_by_user:
+            header += ' (stopped by user; session kept)' if interrupted_state == 'kept' else ' (stopped by user)'
+        elif timed_out:
+            if interrupted_state == 'kept':
+                header += ' (timed out; command interrupted, session kept with cwd/env)'
+            else:
+                header += ' (timed out; session restarted, cwd/env reset)'
         result = header + '\n[shared console]\n' + (output or '(no output)')
-        result = shell_hygiene.fit_output(result, options('pc')['max_result_chars'], lambda text: _save_output(policy, text))
-        result += shell_hygiene.command_notes(command, shell)
+        saved_label = 'tail excerpt saved' if state.get('run_text_truncated') else 'full output saved'
+        result = shell_hygiene.fit_output(
+            result, options('pc')['max_result_chars'],
+            lambda text: _save_output(policy, text), saved_label=saved_label)
+        result += shell_hygiene.command_notes(command, shell, interactive=True)
         if cmd_set_mismatch:
             result += ("\n[note] This console defaulted to shell='powershell', so CMD set ran as PowerShell Set-Variable "
                        "and printed nothing useful. For CMD set commands pass shell='cmd', or in PowerShell use $env:NAME='value'.")
+        if cancelled_by_user:
+            raise RuntimeError("Stopped by the user before it finished.\n" + result)
         if timed_out or state.get('exit_code') not in (0, None):
-            result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(command, output, timed_out=timed_out, allow_background=False))
+            result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(
+                command, output, timed_out=timed_out, allow_background=False, persistent=True, interactive=True))
+            raise RuntimeError(result)
         return result
+    if action == 'wait':
+        if not full_access:
+            raise ValueError('Shared console requires Full-PC access.')
+        raw_t = args.get('timeout')
+        wait_t = max(1, min(int(15 if raw_t is None else raw_t), 300))
+        payload = {'action': 'wait', 'timeout': wait_t, 'source': 'agent'}
+        if tab_id:
+            payload['tab_id'] = tab_id
+        if args.get('shell'):
+            payload['shell'] = args['shell']
+        if args.get('until'):
+            payload['until'] = str(args['until'])
+        state = _local_json('/api/harness/console', payload, timeout=wait_t + 10)
+        import shell_hygiene
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'until_found', 'quiet_settled')}
+        new_raw = state.get('new_output') or ''
+        reply['output'] = shell_hygiene.clean(new_raw)[-6000:]
+        if state.get('mode') == 'pty' and state.get('screen_text'):
+            reply['screen'] = str(state['screen_text'])[-6000:]
+        return json.dumps(reply, ensure_ascii=False)
+    if action == 'signal':
+        if not full_access:
+            raise ValueError('Shared console requires Full-PC access.')
+        sig = str(args.get('signal') or 'ctrl_c').strip().lower()
+        payload = {'action': 'signal', 'signal': sig, 'source': 'agent'}
+        if tab_id:
+            payload['tab_id'] = tab_id
+        if args.get('shell'):
+            payload['shell'] = args['shell']
+        state = _local_json('/api/harness/console', payload, timeout=15)
+        import shell_hygiene
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'interrupted', 'signaled', 'signal')}
+        if state.get('mode') == 'pty' and state.get('screen_text'):
+            reply['screen'] = str(state['screen_text'])[-4000:]
+        else:
+            reply['output'] = shell_hygiene.clean(state.get('run_text') or '')[-4000:]
+        return json.dumps(reply, ensure_ascii=False)
+    if action == 'input':
+        if not full_access:
+            raise ValueError('Shared console requires Full-PC access.')
+        text = args.get('input')
+        if not isinstance(text, str) or len(text) > 16000:
+            raise ValueError('input must be a string (max 16000 chars).')
+        payload = {'action': 'input', 'text': text, 'raw': bool(args.get('raw', False)), 'source': 'agent'}
+        if tab_id:
+            payload['tab_id'] = tab_id
+        if args.get('shell'):
+            payload['shell'] = args['shell']
+        state = _local_json('/api/harness/console', payload, timeout=10)
+        actual_tab = state.get('tab_id') or tab_id
+        until_text = args.get('until')
+        if until_text:
+            wait_t = max(1, min(int(args.get('timeout') or 15), 120))
+            state = _local_json('/api/harness/console', {
+                'action': 'wait', 'tab_id': actual_tab, 'until': str(until_text), 'timeout': wait_t, 'source': 'agent',
+            }, timeout=wait_t + 10)
+        else:
+            poll_url = _console_poll_url(shell_name=args.get('shell') if not actual_tab else None, tab_id=actual_tab, pty=state.get('mode') == 'pty')
+            settle = time.monotonic() + 0.8
+            while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
+                time.sleep(0.1)
+                state = _local_json(poll_url, None, timeout=10)
+        import shell_hygiene
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd')}
+        if state.get('mode') == 'pty' and state.get('screen_text'):
+            reply['screen'] = str(state['screen_text'])[-4000:]
+        reply['output'] = shell_hygiene.clean(state.get('new_output') or state.get('run_text') or '')[-4000:]
+        return json.dumps(reply, ensure_ascii=False)
     if action == 'status':
-        state = _local_json('/api/harness/console', None, timeout=10)
-        return json.dumps({key: state.get(key) for key in ('id','running','exit_code','shell','cwd','session')}, ensure_ascii=False)
+        url = _console_poll_url(shell_name=args.get('shell') if not tab_id else None, tab_id=tab_id, pty=use_pty)
+        state = _local_json(url, None, timeout=10)
+        import shell_hygiene
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'session')}
+        reply['output'] = shell_hygiene.clean(state.get('run_text') or '')[-4000:]
+        if state.get('mode') == 'pty' and state.get('screen_text'):
+            reply['screen'] = str(state['screen_text'])[-4000:]
+        return json.dumps(reply, ensure_ascii=False)
     if action in ('stop', 'clear'):
-        state = _local_json('/api/harness/console', {'action': action}, timeout=15)
-        return json.dumps({key: state.get(key) for key in ('id','running','exit_code','shell','cwd')}, ensure_ascii=False)
+        payload = {'action': action, 'source': 'agent'}
+        if tab_id:
+            payload['tab_id'] = tab_id
+        if args.get('shell'):
+            payload['shell'] = args['shell']
+        state = _local_json('/api/harness/console', payload, timeout=15)
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd')}
+        if action == 'stop':
+            stopped = bool(state.get('stopped', True))
+            reply['stopped'] = stopped
+            if not stopped:
+                reply['note'] = 'No command was running; idle session kept.'
+        return json.dumps(reply, ensure_ascii=False)
     raise ValueError('Unsupported console action.')
 
 
@@ -2106,9 +2461,9 @@ def call(name, args, *, full_access=False, policy=None):
         size = os.path.getsize(path)
         if size > 64 * 2**20:
             slice_hint = (
-                "read a slice with shell_run(shell=\"powershell\", command='Get-Content \"...\" -Tail 200')"
+                "read a slice with terminal(shell=\"powershell\", command='Get-Content \"...\" -Tail 200')"
                 if full_access else
-                "read a slice with python via shell_run"
+                "read a slice with python via terminal"
             )
             raise ValueError(f"{path} is {size // 2**20} MB, too large to read in parts; search it with fs_search "
                              f"(contains=...) or {slice_hint}.")
@@ -2678,21 +3033,81 @@ def call(name, args, *, full_access=False, policy=None):
         if action in alias_map:
             raise ValueError(f"Invalid fs_manage action {action!r}; use action={alias_map[action]!r} (valid actions: mkdir, delete, move, copy, stat).")
         raise ValueError(f"Invalid fs_manage action {action!r}; valid actions are: mkdir, delete, move, copy, stat.")
-    if name == "shell_run":
+    if name in ("terminal", "shell_run"):
         import shell_hygiene
-        refusal = shell_hygiene.background_idiom(args.get("command"), args.get("shell", "cmd"), sandboxed=not full_access)
+        action = str(args.get("action") or "run").strip().lower()
+        if action not in ("run", "start", "wait", "status", "stop", "signal", "clear", "input", "tabs"):
+            raise ValueError(f"Invalid action {action!r}; valid actions are: run, start, wait, status, stop, signal, clear, input, tabs.")
+        persistent = args.get("persistent", False)
+        if type(persistent) is not bool:
+            raise ValueError("persistent must be true or false.")
+        pty = args.get("pty", False)
+        if type(pty) is not bool:
+            raise ValueError("pty must be true or false.")
+        background = args.get("background", False)
+        if type(background) is not bool:
+            raise ValueError("background must be true or false.")
+        interactive = args.get("interactive", False)
+        if type(interactive) is not bool:
+            raise ValueError("interactive must be true or false.")
+        if action not in ("run", "start"):
+            if not full_access:
+                raise ValueError("Persistent shared console requires Full-PC access.")
+            if background or interactive:
+                raise ValueError(f"Do not pass background=true or interactive=true with action={action!r}.")
+            if args.get("command"):
+                raise ValueError(f"Do not pass command with action={action!r}; use action='run' to execute a command.")
+            payload = {"action": action}
+            if args.get("tab_id"):
+                payload["tab_id"] = args.get("tab_id")
+            if args.get("shell"):
+                payload["shell"] = shell_hygiene.resolve_windows_shell(args.get("shell"), full_access=True)
+            if pty:
+                payload["pty"] = True
+            for opt_key in ("input", "raw", "until", "timeout", "signal", "tab_action", "title"):
+                if args.get(opt_key) is not None:
+                    payload[opt_key] = args.get(opt_key)
+            return _console_tool(payload, full_access, policy)
+        if persistent or pty or action == "start" or args.get("tab_id"):
+            if not full_access:
+                raise ValueError("persistent=true (shared visible console) requires Full-PC access. Omit persistent to run in Sandbox.")
+            if background:
+                raise ValueError("Use either persistent=true (shared visible console) or background=true (managed with pc__job), not both.")
+            shell = shell_hygiene.resolve_windows_shell(args.get("shell") or "cmd", full_access=True)
+            refusal = shell_hygiene.background_idiom(args.get("command"), shell, sandboxed=False)
+            if refusal:
+                raise ValueError(refusal)
+            con_payload = {
+                "action": "start" if (action == "start" or interactive) else "run",
+                "command": args.get("command"),
+                "shell": shell,
+                "timeout": args.get("timeout"),
+                "pty": pty,
+            }
+            for opt_key in ("input", "tab_id", "until"):
+                if args.get(opt_key) is not None:
+                    con_payload[opt_key] = args.get(opt_key)
+            return _console_tool(con_payload, full_access, policy)
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            raise ValueError("command is required for action='run'.")
+        if interactive and not background:
+            raise ValueError("interactive=true requires background=true (send stdin later with pc__job(action='input', job_id=..., input=...)).")
+        shell = shell_hygiene.resolve_windows_shell(args.get("shell") or "cmd", full_access=full_access)
+        refusal = shell_hygiene.background_idiom(command, shell, sandboxed=not full_access)
         if refusal:
             raise ValueError(refusal)
         if not full_access:
             from sandbox_exec import run
             raw_t = args.get('timeout')
             pc_cfg = options('pc')
-            return run(policy.root, args.get('command'), args.get('shell','cmd'),
+            return run(policy.root, command, shell,
                        pc_cfg['command_timeout'] if raw_t is None else raw_t,
-                       args.get('background',False), max_chars=pc_cfg['max_result_chars'])
-        if args.get("background"):
-            return _start_background(args, policy)
-        return shell_run(args, policy)
+                       background, max_chars=pc_cfg['max_result_chars'])
+        run_args = {**args, "shell": shell}
+        if background:
+            return _start_background(run_args, policy)
+        return shell_run(run_args, policy)
     if name == "job":
         return job(args)
     if name == "job_wait":

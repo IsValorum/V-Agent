@@ -401,19 +401,21 @@ $('#draftSource').onchange=()=>{
 };
 $('#draftTokens').onchange=()=>{markModelReloadNeeded();saveDraftSettings();};
 $('#draftReload').onclick=()=>applyAndReloadModel();
-$('#draftBrowse').onclick=async()=>{
+const pickDraftPath=async(kind)=>{
   if(busy||engineBusy||draftSaving)return;
   const model=$('#model').value;
   try {
-    const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'strata-draft'})});
+    const result=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});
     if(result.cancelled||!result.path||$('#model').value!==model)return;
     const select=$('#draftSource');
     if(![...select.options].some(option=>option.value===result.path))select.add(new Option(result.path.split(/[\\/]/).pop(),result.path));
-    select.value=result.path;$('#draftTokens').value='2';
+    select.value=result.path;if($('#draftTokens').value==='0')$('#draftTokens').value='2';
     markModelReloadNeeded();
     await saveDraftSettings();
   }catch(error){$('#draftStatus').textContent=error.message;}
 };
+$('#draftBrowse').onclick=()=>pickDraftPath('strata-draft');
+if($('#draftBrowseFolder'))$('#draftBrowseFolder').onclick=()=>pickDraftPath('draft-folder');
 
 /* ---------- contexto ---------- */
 function updateContextSlider() {

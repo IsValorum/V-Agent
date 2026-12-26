@@ -2,8 +2,12 @@
 
 These tools do not grant permissions or hide actions from the user: they only
 give the model a stable place to keep an objective and checklist between turns.
-State is intentionally in memory, like the current turn's approval grants.
+When bound to a file via bind_file(), state persists atomically per conversation
+across restarts.
 """
+import json
+import os
+from pathlib import Path
 import threading
 
 PLAN_NAME = 'agent__plan'
@@ -45,6 +49,77 @@ GOAL_TOOL = {'type': 'function', 'function': {
 _LOCK = threading.RLock()
 _PLANS = {}
 _GOALS = {}
+_STATE_FILE = None
+_LOADED = False
+
+
+def bind_file(path):
+    """Bind per-conversation plans and goals to a JSON file so they survive app restarts."""
+    global _STATE_FILE, _LOADED
+    with _LOCK:
+        _STATE_FILE = Path(path) if path else None
+        _LOADED = False
+        _ensure_loaded()
+
+
+def _ensure_loaded():
+    global _LOADED
+    if _LOADED:
+        return
+    _LOADED = True
+    if _STATE_FILE is None:
+        return
+    try:
+        raw = json.loads(_STATE_FILE.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError, TypeError):
+        return
+    if not isinstance(raw, dict):
+        return
+    plans = raw.get('plans')
+    if isinstance(plans, dict):
+        for cid, items in plans.items():
+            if isinstance(cid, str) and cid and isinstance(items, list):
+                cleaned = [
+                    {'content': str(it.get('content', ''))[:MAX_TODO_CONTENT],
+                     'status': str(it.get('status', 'pending'))}
+                    for it in items[:MAX_TODOS]
+                    if isinstance(it, dict) and str(it.get('content', '')).strip()
+                    and str(it.get('status', 'pending')) in STATUSES
+                ]
+                if cleaned:
+                    _PLANS[cid] = cleaned
+    goals = raw.get('goals')
+    if isinstance(goals, dict):
+        for cid, item in goals.items():
+            if (isinstance(cid, str) and cid and isinstance(item, dict)
+                    and str(item.get('text', '')).strip()
+                    and item.get('status') in ('active', 'paused', 'completed')):
+                _GOALS[cid] = {'text': str(item['text'])[:MAX_GOAL], 'status': item['status']}
+
+
+def _save_locked():
+    if _STATE_FILE is None:
+        return
+    try:
+        _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({'plans': _PLANS, 'goals': _GOALS}, ensure_ascii=False, indent=2)
+        tmp = _STATE_FILE.with_name(_STATE_FILE.name + '.tmp')
+        tmp.write_text(payload, encoding='utf-8')
+        os.replace(tmp, _STATE_FILE)
+    except OSError:
+        pass
+
+
+def remove_conversation(chat_id):
+    """Drop stored plan and goal when a conversation is permanently deleted."""
+    if not isinstance(chat_id, str) or not chat_id:
+        return
+    with _LOCK:
+        _ensure_loaded()
+        had_plan = _PLANS.pop(chat_id, None) is not None
+        had_goal = _GOALS.pop(chat_id, None) is not None
+        if had_plan or had_goal:
+            _save_locked()
 
 
 def _conversation(chat_id):
@@ -99,10 +174,12 @@ def plan(chat_id, args):
         raise ValueError('Only one todo may be in_progress at a time (items %s).' %
                          ', '.join(str(i) for i in active))
     with _LOCK:
+        _ensure_loaded()
         if todos:
             _PLANS[key] = todos
         else:
             _PLANS.pop(key, None)
+        _save_locked()
     if not todos:
         return 'Plan cleared.'
     marks = {'pending': ' ', 'in_progress': '>', 'completed': 'x'}
@@ -120,6 +197,7 @@ def goal(chat_id, args):
     if action not in ('get', 'set', 'complete', 'pause', 'resume', 'clear'):
         raise ValueError('action must be get, set, complete, pause, resume or clear.')
     with _LOCK:
+        _ensure_loaded()
         current = _GOALS.get(key)
         if action == 'get':
             if not current:
@@ -128,9 +206,11 @@ def goal(chat_id, args):
         if action == 'set':
             text = _clean_text(args.get('goal'), MAX_GOAL, 'goal')
             _GOALS[key] = {'text': text, 'status': 'active'}
+            _save_locked()
             return 'Goal set (active): %s' % text
         if action == 'clear':
             _GOALS.pop(key, None)
+            _save_locked()
             return 'Goal cleared.'
         if not current:
             raise ValueError('No goal is set for this conversation. Use action="set" to set one first.')
@@ -140,11 +220,14 @@ def goal(chat_id, args):
             if current['status'] == 'paused':
                 return 'Goal is already paused: %s' % current['text']
             current['status'] = 'paused'
+            _save_locked()
             return 'Goal paused: %s (use action="resume" to continue it)' % current['text']
         if action == 'resume':
             current['status'] = 'active'
+            _save_locked()
             return 'Goal resumed (active): %s' % current['text']
         current['status'] = 'completed'
+        _save_locked()
         return 'Goal marked completed: %s' % current['text']
 
 
@@ -152,6 +235,7 @@ def plan_snapshot(chat_id):
     """Read-only view for the interface: the checklist steps of one conversation."""
     key = _conversation(chat_id)
     with _LOCK:
+        _ensure_loaded()
         items = _PLANS.get(key)
         return [dict(item) for item in items] if items else []
 
@@ -163,9 +247,11 @@ def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
         plan(key, {'todos': todos if isinstance(todos, list) else []})
         return plan_snapshot(key)
     with _LOCK:
+        _ensure_loaded()
         items = [dict(item) for item in _PLANS.get(key, [])]
         if action == 'clear':
             _PLANS.pop(key, None)
+            _save_locked()
             return []
         if action == 'add':
             if len(items) >= MAX_TODOS:
@@ -173,6 +259,7 @@ def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
             content = _clean_text(text, MAX_TODO_CONTENT, 'step')
             items.append({'content': content, 'status': 'pending'})
             _PLANS[key] = items
+            _save_locked()
             return [dict(item) for item in items]
         if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index >= len(items):
             raise ValueError('Invalid plan step index.')
@@ -182,10 +269,12 @@ def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
                 _PLANS[key] = items
             else:
                 _PLANS.pop(key, None)
+            _save_locked()
             return [dict(item) for item in items]
         if action == 'edit':
             items[index]['content'] = _clean_text(text, MAX_TODO_CONTENT, 'step')
             _PLANS[key] = items
+            _save_locked()
             return [dict(item) for item in items]
         if action == 'status':
             target = str(status or '').strip().lower()
@@ -197,6 +286,7 @@ def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
                         item['status'] = 'pending'
             items[index]['status'] = target
             _PLANS[key] = items
+            _save_locked()
             return [dict(item) for item in items]
         raise ValueError('action must be add, status, edit, remove, clear or replace.')
 
@@ -205,6 +295,7 @@ def goal_snapshot(chat_id):
     """Read-only view for the interface: the goal of one conversation, or None."""
     key = _conversation(chat_id)
     with _LOCK:
+        _ensure_loaded()
         current = _GOALS.get(key)
         return dict(current) if current else None
 
@@ -213,24 +304,33 @@ def goal_edit(chat_id, action, text=None):
     """Goal control from the interface: set, pause, resume, complete, clear."""
     key = _conversation(chat_id)
     with _LOCK:
+        _ensure_loaded()
         current = _GOALS.get(key)
         if action == 'set':
             value = _clean_text(text, MAX_GOAL, 'goal')
             _GOALS[key] = {'text': value, 'status': 'active'}
+            _save_locked()
             return dict(_GOALS[key])
         if current is None:
             raise ValueError('No goal is set for this conversation.')
         if action == 'clear':
             _GOALS.pop(key, None)
+            _save_locked()
             return None
         if action in ('pause', 'resume', 'complete'):
             current['status'] = {'pause': 'paused', 'resume': 'active', 'complete': 'completed'}[action]
+            _save_locked()
             return dict(current)
         raise ValueError('action must be set, pause, resume, complete or clear.')
 
 
-def reset_state():
-    """Test helper: forget every plan and goal."""
+def reset_state(clear_file=False):
+    """Test helper: forget every plan and goal (optionally removing the bound file)."""
     with _LOCK:
         _PLANS.clear()
         _GOALS.clear()
+        if clear_file and _STATE_FILE is not None:
+            try:
+                _STATE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass

@@ -227,6 +227,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
         allowed_adv = {t["function"]["name"] for t in offered_adv}
         allowed_light = {t["function"]["name"] for t in offered_light}
         consolidated_legacy = {
+            "pc__console",
             "pc__job_wait", "pc__job_status", "pc__job_list", "pc__job_stop",
             "admin__start", "admin__status", "admin__run", "admin__stop",
             "computer__window_list", "computer__window_focus",
@@ -238,7 +239,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
         self.assertEqual(allowed_adv, (raw_names - autobrowser_tools - consolidated_legacy) | {'computer__release'})
         self.assertTrue({"pc__job", "admin__admin", "computer__window", "computer__mouse", "computer__keyboard"}.issubset(allowed_adv))
         self.assertFalse([name for name in allowed_adv if name.startswith("autobrowser__")], "the autonomous browser is no longer offered")
-        self.assertTrue({"search__web_search", "pc__fs_read", "pc__shell_run"}.issubset(allowed_light))
+        self.assertTrue({"search__web_search", "pc__fs_read", "pc__terminal"}.issubset(allowed_light))
         self.assertTrue(all("parameters" in t["function"] for t in compact_tools(offered_adv)))
 
         schemas = {t["function"]["name"]: t["function"]["parameters"] for t in all_raw}
@@ -257,7 +258,7 @@ class McpSevenServerAuditTests(unittest.TestCase):
         self.assertEqual(http_args["timeout"], 10.0)
 
         for fn_name, bad_args, expect_sub in (
-            ("pc__shell_run", {"cmd": "dir"}, "Allowed arguments:"),
+            ("pc__terminal", {"cmd": "dir"}, "Allowed arguments:"),
             ("autobrowser__open", {"url": "https://a.com", "wait": True}, "Allowed arguments:"),
             ("pc__fs_manage", {"action": "chmod", "path": "a.txt"}, "expected one of:"),
             ("autobrowser__tabs", {"action": "switch", "index": "abc"}, "expected integer or null"),
@@ -298,13 +299,13 @@ class McpSevenServerAuditTests(unittest.TestCase):
 
         r_con = self._call("pc__console", {"action": "status"})
         self.assertFalse(r_con["ok"])
-        self.assertIn("pc__shell_run", r_con["text"])
+        self.assertIn("pc__terminal", r_con["text"])
 
         r_br = self._call("pc__browser", {"action": "snapshot"})
         self.assertFalse(r_br["ok"])
         self.assertIn("Visible V-Agent browser", r_br["text"])
 
-        r_sh = self._call("pc__shell_run", {"command": "echo hello_audit", "timeout": 0})
+        r_sh = self._call("pc__terminal", {"command": "echo hello_audit", "timeout": 0})
         self.assertTrue(r_sh["ok"] and "hello_audit" in r_sh["text"], r_sh["text"])
 
         r_ck0 = self._call("computer__mouse_click", {"x": 10, "y": 10, "clicks": 0})

@@ -240,7 +240,15 @@ class FakeElement {
   assert(mixedDetail.textContent.includes('Leer archivo'), 'the successful tool names remain in the summary');
   const summaryCss = fs.readFileSync(path.join(ROOT, 'agent/ui/styles/panels/04-conversation-and-sidebar.css'), 'utf8');
   assert(!summaryCss.includes('#chat .tool-overview-detail[data-error=true]{color:#d78f86'), 'the whole summary line is not painted red');
-  assert.match(summaryCss, /#chat \.tool-overview-detail \.tool-overview-error\{color:#d78f86!important/, 'only the error span gets the danger colour');
+  assert.match(summaryCss, /#chat \.tool-overview-detail \.tool-overview-error\{color:#d78f86;/, 'only the error span gets the danger colour');
+  const dayCss = fs.readFileSync(path.join(ROOT, 'agent/ui/styles/panels/14-style-presets.css'), 'utf8');
+  assert(!dayCss.includes('#chat .tool-overview-detail[data-error=true]'), 'day mode must not paint the whole summary line red');
+  assert(dayCss.includes('#chat .tool-overview-detail .tool-overview-error'), 'day mode must paint only the error span red');
+  // Intermediate step updates (.bubble.tool-update) must scale with --chat-font and never blow up markdown headings inside them.
+  assert(dayCss.includes('#chat .md h1{font-size:calc(var(--chat-font) * 1.6);'), 'markdown h1 scales with --chat-font');
+  assert(dayCss.includes('#chat .msg.assistant>.bubble.tool-update.md :is(h1,h2,h3,h4,h5,h6){font-size:1em;'), 'headings inside intermediate tool-update stay compact at 1em of the step update');
+  assert(dayCss.includes('#chat .msg.assistant>.bubble.tool-update>:first-child>:first-child>:first-child{margin-top:0;}'), 'nested renderRich blocks inside tool-update have zero top margin');
+  assert(dayCss.includes('font-size:calc(var(--chat-font,14px) * .82)'), 'tool-update downward arrow scales with --chat-font');
 }
 
 // ---------------------------------------------------------------------------

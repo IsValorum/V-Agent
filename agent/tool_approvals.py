@@ -31,7 +31,12 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     if name in SELF_TOOLS:return False
     if name=='skills__skill' and args.get('action','list') in ('list','view'):return False
     if agent_profile=="light" and name=="pc__console" and args.get("action","run")=="run":return True
-    if agent_profile=="light" and name=="pc__shell_run":return True
+    _term_act = str(args.get("action") or "run").strip().lower()
+    _term_read_only = (
+        (_term_act in ("status", "wait") or (_term_act == "tabs" and str(args.get("tab_action") or "list").strip().lower() == "list"))
+        and not args.get("command") and not args.get("background") and not args.get("input")
+    )
+    if agent_profile=="light" and name in ("pc__terminal","pc__shell_run") and not _term_read_only:return True
     if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True
     # Every argument that names a file: copy/move use desde/destino/source/destination/src/from/dest/to, not only path.
     sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','source','destination','src','from','dest','to'))
@@ -52,6 +57,7 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
     if name=='pc__job' and args.get('action','wait') in ('list','status','wait'):return False
     if name=='computer__window' and args.get('action','list')=='list':return False
     if name=='pc__console' and args.get('action')=='status':return False
+    if name in ('pc__terminal','pc__shell_run') and _term_read_only:return False
     if name=='admin__admin' and args.get('action')=='status':return False
     return True
 

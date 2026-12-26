@@ -106,7 +106,7 @@ class LeanSchemaQuestionMarkTests(unittest.TestCase):
 class ShellBackgroundContractTests(unittest.TestCase):
     def _tools(self, names):
         shell = {'type': 'function', 'function': {
-            'name': 'pc__shell_run', 'description': 'old shell',
+            'name': 'pc__terminal', 'description': 'old shell',
             'parameters': {'type': 'object', 'properties': {
                 'command': {'type': 'string'},
                 'shell': {'type': 'string', 'enum': ['cmd', 'powershell']},
@@ -132,26 +132,433 @@ class ShellBackgroundContractTests(unittest.TestCase):
         self.assertIn('Background jobs are not available in this mode.', shell['description'])
         self.assertNotIn('pc__job', shell['description'])
         import agent
-        self.assertTrue(agent.background_jobs_unavailable('pc__shell_run', {'background': True}, {'pc__shell_run': {}}, {}))
-        self.assertFalse(agent.background_jobs_unavailable('pc__shell_run', {'background': False}, {'pc__shell_run': {}}, {}))
-        self.assertFalse(agent.background_jobs_unavailable('pc__shell_run', {'background': True}, {'pc__job': {}}, {}))
-        self.assertFalse(agent.background_jobs_unavailable('pc__shell_run', {'background': True}, {}, {'pc__job': {}}))
+        self.assertTrue(agent.background_jobs_unavailable('pc__terminal', {'background': True}, {'pc__terminal': {}}, {}))
+        self.assertFalse(agent.background_jobs_unavailable('pc__terminal', {'background': False}, {'pc__terminal': {}}, {}))
+        self.assertFalse(agent.background_jobs_unavailable('pc__terminal', {'background': True}, {'pc__job': {}}, {}))
+        self.assertFalse(agent.background_jobs_unavailable('pc__terminal', {'background': True}, {}, {'pc__job': {}}))
 
     def test_shell_run_with_job_tools_keeps_background_instructions(self):
         out = mcp_prompt.compact_tools(self._tools(['pc__job', 'pc__console']))
         by_name = {tool['function']['name']: tool['function'] for tool in out}
-        shell = by_name['pc__shell_run']
+        shell = by_name['pc__terminal']
         self.assertIn('background', shell['parameters']['properties'])
         self.assertEqual(shell['parameters']['properties']['background']['description'],
                          'Start without waiting; requires Full-PC access and a mode with job tools.')
         self.assertIn('Background jobs need Full-PC access.', shell['description'])
         self.assertIn('pc__job(action="wait"', shell['description'])
-        self.assertIn('For background jobs use pc__shell_run when the mode exposes job tools.', by_name['pc__console']['description'])
+        self.assertIn('For background jobs use pc__terminal when the mode exposes job tools.', by_name['pc__console']['description'])
 
     def test_console_hint_is_qualified_even_without_job_tools(self):
         out = mcp_prompt.compact_tools(self._tools(['pc__console']))
         console = next(tool['function'] for tool in out if tool['function']['name'] == 'pc__console')
-        self.assertIn('For background jobs use pc__shell_run when the mode exposes job tools.', console['description'])
+        self.assertIn('For background jobs use pc__terminal when the mode exposes job tools.', console['description'])
+
+
+class UnifiedShellRunTests(unittest.TestCase):
+    def _full_shell_tools(self, *, with_job=True, with_console=True):
+        import pc_mcp
+        names = {'terminal'}
+        if with_job:
+            names.add('job')
+        if with_console:
+            names.add('console')
+        return [
+            {'type': 'function', 'function': {
+                'name': 'pc__' + item['name'],
+                'description': item['description'],
+                'parameters': item['inputSchema'],
+            }}
+            for item in pc_mcp.TOOLS if item['name'] in names
+        ]
+
+    def test_schema_adapts_cleanly_to_sandbox_light_and_full_pc(self):
+        import agent_profiles
+        # Sandbox: only command (required), shell, timeout; no background/persistent/action/pc__console.
+        sb = agent_profiles.distinct_tools(mcp_prompt.compact_tools(self._full_shell_tools(with_job=False, with_console=False), full_pc=False))
+        self.assertEqual([t['function']['name'] for t in sb], ['pc__terminal'])
+        sb_params = sb[0]['function']['parameters']
+        self.assertEqual(set(sb_params['properties']), {'command', 'shell', 'timeout'})
+        self.assertEqual(sb_params.get('required'), ['command'])
+        self.assertIn('child stdout lost', sb[0]['function']['description'].lower())
+
+        # Full-PC Light: persistent + streamlined ConPTY/tab/signal/wait fields exposed, background + interactive stripped, pc__console hidden.
+        console_fields = {'persistent', 'pty', 'tab_id', 'action', 'input', 'until', 'signal'}
+        light = agent_profiles.distinct_tools(mcp_prompt.compact_tools(self._full_shell_tools(with_job=False, with_console=True), full_pc=True))
+        self.assertEqual([t['function']['name'] for t in light], ['pc__terminal'])
+        light_params = light[0]['function']['parameters']
+        self.assertEqual(set(light_params['properties']), {'command', 'shell', 'timeout'} | console_fields)
+        self.assertNotIn('command', light_params.get('required') or [])
+        self.assertNotIn('child stdout lost', light[0]['function']['description'].lower())
+
+        # Full-PC Balanced/Advanced: all fields exposed, pc__console hidden.
+        full = agent_profiles.distinct_tools(mcp_prompt.compact_tools(self._full_shell_tools(with_job=True, with_console=True), full_pc=True))
+        self.assertEqual({t['function']['name'] for t in full}, {'pc__terminal', 'pc__job'})
+        full_shell = next(t['function'] for t in full if t['function']['name'] == 'pc__terminal')
+        self.assertEqual(set(full_shell['parameters']['properties']), {'command', 'shell', 'timeout', 'background', 'interactive'} | console_fields)
+        self.assertNotIn('command', full_shell['parameters'].get('required') or [])
+        self.assertNotIn('child stdout lost', full_shell['description'].lower())
+
+        # Full-PC with console disabled: persistent + action + input stripped, command required again.
+        no_con = agent_profiles.distinct_tools(mcp_prompt.compact_tools(self._full_shell_tools(with_job=True, with_console=False), full_pc=True))
+        no_con_shell = next(t['function'] for t in no_con if t['function']['name'] == 'pc__terminal')
+        self.assertEqual(set(no_con_shell['parameters']['properties']), {'command', 'shell', 'timeout', 'background', 'interactive'})
+        self.assertEqual(no_con_shell['parameters'].get('required'), ['command'])
+
+    def test_backend_enforces_sandbox_isolation_and_mutual_exclusion(self):
+        import pc_mcp
+        from unittest.mock import patch
+        # Fail-closed in Sandbox.
+        with self.assertRaisesRegex(ValueError, 'Full-PC'):
+            pc_mcp.call('shell_run', {'command': 'echo hi', 'persistent': True}, full_access=False)
+        for act in ('status', 'stop', 'clear'):
+            with self.assertRaisesRegex(ValueError, 'Full-PC'):
+                pc_mcp.call('shell_run', {'action': act}, full_access=False)
+        # Mutual exclusion and clear validation errors in Full-PC.
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            pc_mcp.call('shell_run', {'command': 'echo hi', 'persistent': True, 'background': True}, full_access=True)
+        with self.assertRaisesRegex(ValueError, 'Do not pass command'):
+            pc_mcp.call('shell_run', {'action': 'status', 'command': 'echo hi'}, full_access=True)
+        with self.assertRaisesRegex(ValueError, 'Do not pass background'):
+            pc_mcp.call('shell_run', {'action': 'clear', 'background': True}, full_access=True)
+        with self.assertRaisesRegex(ValueError, 'required'):
+            pc_mcp.call('shell_run', {'action': 'run'}, full_access=True)
+        with self.assertRaisesRegex(ValueError, 'true or false'):
+            pc_mcp.call('shell_run', {'command': 'echo hi', 'persistent': 'yes'}, full_access=True)
+        # Consistent cmd default when routing persistent=True through unified shell_run.
+        with patch.object(pc_mcp, '_console_tool', return_value='ok') as mock_con:
+            self.assertEqual(pc_mcp.call('shell_run', {'command': 'echo hi', 'persistent': True, 'shell': None}, full_access=True), 'ok')
+            self.assertEqual(mock_con.call_args[0][0]['shell'], 'cmd')
+            pc_mcp.call('shell_run', {'action': 'status'}, full_access=True)
+            self.assertEqual(mock_con.call_args[0][0], {'action': 'status'})
+        # Busy console error gives actionable guidance.
+        with patch.object(pc_mcp, '_local_json', side_effect=ValueError('A command is already running. Stop it first.')):
+            with self.assertRaisesRegex(ValueError, "action='status'"):
+                pc_mcp._console_tool({'action': 'run', 'command': 'echo hi', 'shell': 'cmd'}, True, pc_mcp.POLICY)
+        # Stateless null shell normalizes to cmd.
+        with patch.object(pc_mcp, 'shell_run', return_value='ok') as mock_run:
+            pc_mcp.call('shell_run', {'command': 'echo hi', 'shell': None}, full_access=True)
+            self.assertEqual(mock_run.call_args[0][0]['shell'], 'cmd')
+        # action=start/input/status/stop forward shell and include live cleaned output.
+        seen_calls = []
+        def fake_console_api(path, body=None, timeout=10):
+            seen_calls.append((path, body))
+            if body and body.get('action') == 'run':
+                return {'running': True, 'shell': 'cmd', 'cwd': 'C:\\w', 'tab_id': 't2', 'run_text': 'Name? '}
+            if body and body.get('action') == 'input':
+                return {'running': False, 'exit_code': 0, 'shell': 'cmd', 'cwd': 'C:\\w', 'tab_id': 't2', 'run_text': 'Name? Ana\nHello Ana'}
+            if body and body.get('action') == 'stop':
+                return {'running': False, 'exit_code': 0, 'shell': 'cmd', 'cwd': 'C:\\w', 'tab_id': 't2', 'stopped': False}
+            return {'running': True, 'shell': 'cmd', 'cwd': 'C:\\w', 'tab_id': 't2', 'session': 1, 'run_text': 'Name? '}
+        with patch.object(pc_mcp, '_local_json', side_effect=fake_console_api), patch.object(pc_mcp.time, 'sleep', return_value=None):
+            started = pc_mcp.call('terminal', {'action': 'start', 'command': 'set /p N=Name? ', 'shell': 'cmd'}, full_access=True)
+            self.assertIn('status=running', started)
+            self.assertIn('Name?', started)
+            st = json.loads(pc_mcp.call('terminal', {'action': 'status', 'shell': 'cmd'}, full_access=True))
+            self.assertEqual(st['output'], 'Name?')
+            self.assertTrue(any('shell=cmd' in p for p, b in seen_calls if b is None))
+            ans = json.loads(pc_mcp.call('terminal', {'action': 'input', 'shell': 'cmd', 'input': 'Ana'}, full_access=True))
+            self.assertFalse(ans['running'])
+            self.assertIn('Hello Ana', ans['output'])
+            st_stop = json.loads(pc_mcp.call('terminal', {'action': 'stop', 'shell': 'cmd'}, full_access=True))
+            self.assertFalse(st_stop['stopped'])
+            self.assertIn('idle session kept', st_stop['note'])
+
+    def test_shared_console_prefeed_rejects_leftover_risk(self):
+        import pc_mcp
+        import shell_hygiene
+        # A command that does not read stdin would leave the text in the pipe for the shell to execute.
+        with self.assertRaisesRegex(ValueError, 'does not appear to read stdin'):
+            pc_mcp._console_tool({'action': 'run', 'command': 'Write-Output hi', 'shell': 'powershell', 'input': 'leftover'},
+                                 True, pc_mcp.POLICY)
+        # Only one line is pre-fed; the rest is sent with action='input' once the command is running.
+        with self.assertRaisesRegex(ValueError, 'must be one line'):
+            pc_mcp._console_tool({'action': 'run', 'command': '$a = Read-Host "A"; $b = Read-Host "B"',
+                                  'shell': 'powershell', 'input': 'a\nb'}, True, pc_mcp.POLICY)
+        self.assertTrue(shell_hygiene.reads_stdin('$x = Read-Host "Name"'))
+        self.assertFalse(shell_hygiene.reads_stdin('Write-Output hi'))
+
+    def test_approvals_and_host_guard_for_unified_shell(self):
+        import agent
+        from tool_approvals import needs_approval
+        # auto mode allows read-only status checks without prompting, asks for everything else.
+        for prof in ('light', 'balanced', 'advanced'):
+            self.assertFalse(needs_approval('auto', 'pc__shell_run', {'action': 'status'}, prof, True))
+            self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'status', 'command': 'echo x'}, prof, True))
+            self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'run', 'command': 'echo x', 'persistent': True}, prof, True))
+            self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'stop'}, prof, True))
+            self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'clear'}, prof, True))
+        # ask mode always asks; run mode never asks.
+        self.assertTrue(needs_approval('ask', 'pc__shell_run', {'action': 'status'}, 'balanced', True))
+        self.assertFalse(needs_approval('run', 'pc__shell_run', {'action': 'run', 'command': 'echo x', 'persistent': True}, 'light', True))
+        # Host-side guard blocks persistent/action when schema does not expose them (both flat runtime and wrapped test shapes).
+        sb_schema = {'pc__shell_run': {'parameters': {'properties': {'command': {}, 'shell': {}}}}}
+        full_schema = {'pc__shell_run': {'parameters': {'properties': {'command': {}, 'persistent': {}, 'action': {}}}}}
+        flat_sb_schema = {'pc__terminal': {'type': 'object', 'properties': {'command': {}, 'shell': {}}}}
+        flat_full_schema = {'pc__terminal': {'type': 'object', 'properties': {'command': {}, 'persistent': {}, 'action': {}}}}
+        self.assertTrue(agent.persistent_console_unavailable('pc__shell_run', {'command': 'echo x', 'persistent': True}, sb_schema, {}))
+        self.assertTrue(agent.persistent_console_unavailable('pc__terminal', {'command': 'echo x', 'persistent': True}, flat_sb_schema, {}))
+        self.assertTrue(agent.persistent_console_unavailable('pc__shell_run', {'action': 'status'}, sb_schema, {}))
+        self.assertTrue(agent.persistent_console_unavailable('pc__shell_run', {'action': 'input', 'input': 'hi'}, sb_schema, {}))
+        self.assertFalse(agent.persistent_console_unavailable('pc__shell_run', {'command': 'echo x'}, sb_schema, {}))
+        self.assertFalse(agent.persistent_console_unavailable('pc__shell_run', {'command': 'echo x', 'persistent': True}, full_schema, {}))
+        self.assertFalse(agent.persistent_console_unavailable('pc__terminal', {'command': 'echo x', 'persistent': True}, flat_full_schema, {}))
+        self.assertFalse(agent.persistent_console_unavailable('pc__terminal', {'action': 'status'}, flat_full_schema, {}))
+        self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'input', 'input': 'y'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'pc__shell_run', {'action': 'status', 'input': 'y'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'pc__job', {'action': 'input', 'job_id': 'x', 'input': 'y'}, 'balanced', True))
+        # New read-only actions (wait, tabs list) auto-allow in auto mode; mutating (signal, tabs new, pty) require approval.
+        self.assertFalse(needs_approval('auto', 'pc__terminal', {'action': 'wait', 'tab_id': 't2'}, 'balanced', True))
+        self.assertFalse(needs_approval('auto', 'pc__terminal', {'action': 'tabs', 'tab_action': 'list'}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'pc__terminal', {'action': 'tabs', 'tab_action': 'new', 'pty': True}, 'balanced', True))
+        self.assertTrue(needs_approval('auto', 'pc__terminal', {'action': 'signal', 'signal': 'ctrl_c'}, 'balanced', True))
+        self.assertTrue(agent.persistent_console_unavailable('pc__terminal', {'command': 'python', 'pty': True}, flat_sb_schema, {}))
+        self.assertTrue(agent.persistent_console_unavailable('pc__terminal', {'command': 'dir', 'tab_id': 't2'}, flat_sb_schema, {}))
+
+    def test_terminal_tabs_wait_signal_and_pty_actions(self):
+        import pc_mcp
+        seen = []
+        def fake_api(path, body=None, timeout=10):
+            seen.append((path, body))
+            act = (body or {}).get('action')
+            if act == 'tabs':
+                return {'tabs': [{'id': 't1', 'mode': 'structured'}], 'active_tab': 't1', 'pty_available': True}
+            if act == 'new_tab':
+                return {'tab_id': 't2', 'title': 'REPL', 'mode': 'pty', 'shell': 'cmd', 'cwd': 'C:\\w', 'tabs': []}
+            if act == 'wait':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'until_found': True, 'new_output': 'READY\n', 'screen_text': '>>> READY'}
+            if act == 'signal':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'signaled': True, 'signal': 'ctrl_c', 'interrupted': 'kept', 'screen_text': '^C\n>>> '}
+            if act == 'close_tab':
+                return {'active_tab': 't1', 'tabs': [{'id': 't1'}]}
+            return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'shell': 'cmd', 'cwd': 'C:\\w', 'screen_text': '>>> '}
+        with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+            listed = json.loads(pc_mcp.call('terminal', {'action': 'tabs'}, full_access=True))
+            self.assertTrue(listed['pty_available'])
+            opened = json.loads(pc_mcp.call('terminal', {'action': 'tabs', 'tab_action': 'new', 'pty': True, 'title': 'REPL', 'shell': 'cmd'}, full_access=True))
+            self.assertEqual(opened['tab_id'], 't2')
+            self.assertEqual(opened['mode'], 'pty')
+            waited = json.loads(pc_mcp.call('terminal', {'action': 'wait', 'tab_id': 't2', 'until': 'READY', 'timeout': 10}, full_access=True))
+            self.assertTrue(waited['until_found'])
+            self.assertIn('READY', waited['screen'])
+            sig = json.loads(pc_mcp.call('terminal', {'action': 'signal', 'tab_id': 't2', 'signal': 'ctrl_c'}, full_access=True))
+            self.assertTrue(sig['signaled'])
+            self.assertEqual(sig['interrupted'], 'kept')
+            closed = json.loads(pc_mcp.call('terminal', {'action': 'tabs', 'tab_action': 'close', 'tab_id': 't2'}, full_access=True))
+            self.assertEqual(closed['closed'], 't2')
+
+
+class ConsoleHarnessUpgradeTests(unittest.TestCase):
+    def test_pwsh_gating_and_command_notes(self):
+        import pc_mcp
+        import shell_hygiene
+        from unittest.mock import patch
+        # Sandbox always rejects pwsh and keeps powershell as 5.1.
+        with self.assertRaisesRegex(ValueError, 'Sandbox'):
+            pc_mcp.call('shell_run', {'command': 'echo ok', 'shell': 'pwsh'}, full_access=False)
+        with patch.object(shell_hygiene, 'pwsh_executable', return_value='pwsh.exe'):
+            self.assertEqual(shell_hygiene.resolve_windows_shell('powershell', full_access=False), 'powershell')
+        # Missing pwsh gives clear fallback hint and warns about PowerShell 5.1 ';'.
+        with patch.object(shell_hygiene, 'pwsh_executable', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'not installed'):
+                pc_mcp.call('shell_run', {'command': 'echo ok', 'shell': 'pwsh'}, full_access=True)
+            self.assertEqual(shell_hygiene.resolve_windows_shell('powershell', full_access=True), 'powershell')
+            no_ps7 = mcp_prompt.compact_tools([{'type': 'function', 'function': {
+                'name': 'pc__terminal', 'description': 'd',
+                'parameters': dict(next(t['inputSchema'] for t in pc_mcp.TOOLS if t['name'] == 'terminal')),
+            }}], full_pc=True)
+            ps5_desc = no_ps7[0]['function']['parameters']['properties']['shell']['description']
+            self.assertEqual(no_ps7[0]['function']['parameters']['properties']['shell']['enum'], ['cmd', 'powershell'])
+            self.assertIn('5.1 rejects && and ||', ps5_desc)
+        # Available pwsh auto-upgrades 'powershell' in Full-PC and removes the false ';' warning.
+        with patch.object(shell_hygiene, 'pwsh_executable', return_value='pwsh.exe'):
+            self.assertEqual(shell_hygiene.resolve_windows_shell('powershell', full_access=True), 'pwsh')
+            full = mcp_prompt.compact_tools([{'type': 'function', 'function': {
+                'name': 'pc__terminal', 'description': 'd',
+                'parameters': dict(next(t['inputSchema'] for t in pc_mcp.TOOLS if t['name'] == 'terminal')),
+            }}], full_pc=True)
+            ps7_desc = full[0]['function']['parameters']['properties']['shell']['description']
+            self.assertEqual(full[0]['function']['parameters']['properties']['shell']['enum'], ['cmd', 'powershell'])
+            self.assertIn('PowerShell 7', ps7_desc)
+            self.assertNotIn('rejects && and ||', ps7_desc)
+            self.assertIn('supports && and ||', full[0]['function']['description'])
+            self.assertEqual(shell_hygiene.command_notes('echo a && echo b', 'pwsh'), '')
+            self.assertIn('5.1', shell_hygiene.command_notes('echo a && echo b', 'powershell'))
+
+    def test_console_tool_raises_on_nonzero_and_uses_interrupt_on_timeout(self):
+        import pc_mcp
+        from unittest.mock import patch
+        # Non-zero exit raises RuntimeError (consistent with stateless shell_run).
+        with patch.object(pc_mcp, '_local_json', return_value={
+            'running': False, 'exit_code': 2, 'shell': 'cmd', 'cwd': 'C:\\x', 'run_text': 'boom', 'tab_id': 't2',
+        }):
+            with self.assertRaisesRegex(RuntimeError, 'exit=2'):
+                pc_mcp._console_tool({'action': 'run', 'command': 'bad', 'shell': 'cmd'}, True, pc_mcp.POLICY)
+        # Timeout calls interrupt first and reports session kept.
+        calls = []
+        def fake_local(path, body=None, timeout=10):
+            calls.append(body)
+            if body and body.get('action') == 'run':
+                return {'running': True, 'shell': 'cmd', 'cwd': 'C:\\x', 'tab_id': 't2'}
+            if body and body.get('action') == 'interrupt':
+                return {'running': False, 'exit_code': 1, 'shell': 'cmd', 'cwd': 'C:\\x', 'run_text': 'partial', 'tab_id': 't2', 'interrupted': 'kept'}
+            return {'running': True, 'shell': 'cmd', 'cwd': 'C:\\x', 'tab_id': 't2'}
+        with patch.object(pc_mcp, '_local_json', side_effect=fake_local):
+            with patch.object(pc_mcp.time, 'sleep', return_value=None):
+                with patch.object(pc_mcp.time, 'monotonic', side_effect=[0.0, 0.0, 999.0]):
+                    with self.assertRaisesRegex(RuntimeError, 'session kept'):
+                        pc_mcp._console_tool({'action': 'run', 'command': 'slow', 'shell': 'cmd', 'timeout': 5}, True, pc_mcp.POLICY)
+        self.assertTrue(any(c and c.get('action') == 'interrupt' and c.get('source') == 'agent' for c in calls))
+        self.assertTrue(any(c and c.get('action') == 'run' and c.get('source') == 'agent' for c in calls))
+
+    def test_interactive_background_job_stdin_and_completion_notification(self):
+        import json
+        import pc_mcp
+        import agent
+        # interactive=True without background=True is rejected cleanly.
+        with self.assertRaisesRegex(ValueError, 'background=true'):
+            pc_mcp.call('shell_run', {'command': 'echo x', 'interactive': True}, full_access=True)
+        # Real interactive Python background job receives stdin and prints echo.
+        cmd = f'"{sys.executable}" -u -c "x=input(); print(\'ECHO:\'+x)"'
+        started = json.loads(pc_mcp._start_background({'command': cmd, 'shell': 'cmd', 'interactive': True}, pc_mcp.POLICY))
+        jid = started['job_id']
+        try:
+            self.assertTrue(started['interactive'])
+            sent = json.loads(pc_mcp.job({'action': 'input', 'job_id': jid, 'input': 'hola_job'}))
+            self.assertGreater(sent['sent_chars'], 0)
+            done = json.loads(pc_mcp.job({'action': 'wait', 'job_id': jid, 'timeout': 10}))
+            self.assertEqual(done['status'], 'completed')
+            self.assertIn('ECHO:hola_job', done['output'])
+            # Non-interactive job rejects input clearly.
+            ni = json.loads(pc_mcp._start_background({'command': 'echo hi', 'shell': 'cmd'}, pc_mcp.POLICY))
+            try:
+                with self.assertRaisesRegex(ValueError, 'interactive=true'):
+                    pc_mcp.job({'action': 'input', 'job_id': ni['job_id'], 'input': 'x'})
+            finally:
+                pc_mcp.job({'action': 'wait', 'job_id': ni['job_id'], 'timeout': 10})
+        finally:
+            pc_mcp.job({'action': 'stop', 'job_id': jid})
+        # Background job completion notification fires once and does not repeat.
+        agent.track_bg_job('chat_test_bg', jid)
+        class _FakeHub:
+            def call(self, name, args):
+                return {'ok': True, 'text': json.dumps([{'job_id': jid, 'status': 'completed', 'exit_code': 0, 'elapsed_s': 1.2}])}
+        notice = agent.poll_finished_bg_jobs('chat_test_bg', _FakeHub(), full_access=True, access_key='k')
+        self.assertIn(jid, notice)
+        self.assertIn('exit_code=0', notice)
+        self.assertEqual(agent.poll_finished_bg_jobs('chat_test_bg', _FakeHub(), full_access=True, access_key='k'), '')
+
+    def test_sandbox_escalation_detector_precision(self):
+        import shell_hygiene
+        self.assertTrue(shell_hygiene.needs_sandbox_escalation('[WinError 10013] An attempt was made to access a socket'))
+        self.assertTrue(shell_hygiene.needs_sandbox_escalation('curl: (6) Could not resolve host: example.com'))
+        self.assertTrue(shell_hygiene.needs_sandbox_escalation('socket.gaierror: [Errno 11001] getaddrinfo failed'))
+        self.assertFalse(shell_hygiene.needs_sandbox_escalation('SyntaxError: invalid syntax'))
+        self.assertFalse(shell_hygiene.needs_sandbox_escalation('Re-send this command with shell="cmd". WinError 10013'))
+        self.assertFalse(shell_hygiene.needs_sandbox_escalation('exit=1\nisolation=Windows process container (preview); network blocked\n[stdout]\n(empty)'))
+
+    def test_pwsh_write_error_chcp_notes_and_interactive_timeout(self):
+        import pc_mcp
+        import shell_hygiene
+        from unittest.mock import patch
+        # PowerShell Write-Error does not abort subsequent statements or overwrite explicit exit 7.
+        with self.assertRaises(RuntimeError) as ctx:
+            pc_mcp.call('shell_run', {'command': 'Write-Error "a"; exit 7', 'shell': 'powershell'}, full_access=True)
+        self.assertIn('exit=7', str(ctx.exception))
+        self.assertIn('Write-Error', str(ctx.exception))
+        out = pc_mcp.call('terminal', {'command': 'Write-Error "a"; Write-Output "b"', 'shell': 'powershell'}, full_access=True)
+        self.assertIn('[stdout]\nb', out)
+        self.assertIn('Write-Error', out)
+        # Handled try/catch and || fallback return exit=0; unhandled cmdlet/native errors return non-zero.
+        caught = pc_mcp.call('terminal', {'command': 'try { Get-Item "no_such_file_xyz" -ErrorAction Stop } catch { Write-Output "caught" }', 'shell': 'powershell'}, full_access=True)
+        self.assertIn('exit=0', caught)
+        self.assertIn('caught', caught)
+        or_fb = pc_mcp.call('terminal', {'command': 'cmd /c "exit 1" || Write-Output "OR-FALLBACK"', 'shell': 'powershell'}, full_access=True)
+        self.assertIn('exit=0', or_fb)
+        self.assertIn('OR-FALLBACK', or_fb)
+        with self.assertRaisesRegex(RuntimeError, 'exit=1'):
+            pc_mcp.call('terminal', {'command': 'Get-Item "no_such_file_xyz"', 'shell': 'powershell'}, full_access=True)
+        with self.assertRaisesRegex(RuntimeError, 'exit=7'):
+            pc_mcp.call('terminal', {'command': 'cmd /c "echo err 1>&2 & exit 7"', 'shell': 'powershell'}, full_access=True)
+        # Nested quoting hint catches cmd /c "... & b" instead of suggesting where b, without firing on &&.
+        nq = shell_hygiene.failure_hint('cmd /c "echo a & b"', '"b" no se reconoce como un comando interno o externo')
+        self.assertIn('Nested quoting', nq)
+        self.assertNotIn('where b', nq)
+        nq_and = shell_hygiene.failure_hint('cmd /c "echo a && fake_missing_tool"', '"fake_missing_tool" is not recognized')
+        self.assertNotIn('Nested quoting', nq_and)
+        self.assertIn('where fake_missing_tool', nq_and)
+        # Multiline cmd lone % note (does not fire on %VAR% or single-line).
+        self.assertIn('%%', shell_hygiene.command_notes('echo literal-%s\necho end', 'cmd'))
+        self.assertEqual(shell_hygiene.command_notes('echo %PATH%\necho end', 'cmd'), '')
+        # Timeout hint rewrite regex matches real failure_hint output with semicolon.
+        import re
+        raw_hint = shell_hygiene.failure_hint('ping -n 10 127.0.0.1', '', timed_out=True)
+        rewritten = re.sub(
+            r'For servers,\s*watchers and long builds,\s*(?:run it|use pc__(?:terminal|shell_run)) with background=true[^;\n]*;\s*otherwise raise ',
+            'Raise ', raw_hint, flags=re.I,
+        )
+        self.assertNotIn('background=true', rewritten)
+        self.assertIn('Raise timeout', rewritten)
+        # chcp cp1252 mojibake fixed while keeping cp850 OEM intact.
+        self.assertEqual(shell_hygiene.decode('Página de códigos activa: 850'.encode('cp1252')), 'Página de códigos activa: 850')
+        self.assertEqual(shell_hygiene.decode('Carácter'.encode('cp850')), 'Carácter')
+        # Single-& set trap, Read-Host, heredoc, and interactive timeout hints.
+        self.assertIn('separate lines', shell_hygiene.command_notes('set T=abc & echo %T%', 'cmd'))
+        self.assertIn('Read-Host', shell_hygiene.command_notes('Read-Host "name"', 'pwsh'))
+        self.assertIn('here-strings', shell_hygiene.command_notes('cat <<EOF', 'powershell'))
+        self.assertIn('interactive input', shell_hygiene.failure_hint('Read-Host "x"', '', timed_out=True))
+        # Persistent console user cancel reports Stopped by the user, not timed out.
+        pc_mcp.CANCELLED.set()
+        try:
+            with patch.object(pc_mcp, '_local_json', side_effect=[
+                {'running': True, 'shell': 'cmd', 'cwd': 'C:\\x', 'tab_id': 't2'},
+                {'running': False, 'exit_code': 1, 'shell': 'cmd', 'cwd': 'C:\\x', 'run_text': '', 'tab_id': 't2', 'interrupted': 'kept'},
+            ]):
+                with self.assertRaisesRegex(RuntimeError, 'Stopped by the user'):
+                    pc_mcp._console_tool({'action': 'run', 'command': 'slow', 'shell': 'cmd', 'timeout': 5}, True, pc_mcp.POLICY)
+        finally:
+            pc_mcp.CANCELLED.clear()
+
+    def test_dflash_folder_and_planning_persistence(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        import draft_models
+        import planning_tools
+        with tempfile.TemporaryDirectory() as td:
+            df = Path(td) / 'Muse-DFlash-Q4_K'
+            df.mkdir()
+            (df / 'config.json').write_text(json.dumps({'dflash_config': {'target_layer_ids': [0, 4]}}), encoding='utf-8')
+            (df / 'model.safetensors').write_bytes(b'x' * 64)
+            self.assertEqual(draft_models.infer_type(df), 'draft-dflash')
+            # llama.cpp requires a GGUF draft file, not a raw safetensors folder.
+            with self.assertRaisesRegex(ValueError, 'GGUF draft file'):
+                draft_models.arguments({'enabled': True, 'path': str(df), 'type': 'auto', 'max': 7, 'min': 0})
+            rargs = draft_models.rust_arguments({'enabled': True, 'path': str(df), 'type': 'auto', 'max': 7, 'min': 0}, help_text='--draft-model --mtp')
+            self.assertIn('--draft-model', rargs)
+            self.assertIn('7', rargs)
+            self.assertEqual(draft_models.weight_bytes({'enabled': True, 'path': str(df), 'type': 'auto', 'max': 7, 'min': 0}), 64)
+            # Planning state persists across simulated restarts and clears BOTH plan and goal on delete.
+            sf = Path(td) / 'planning-state.json'
+            try:
+                planning_tools.bind_file(sf)
+                planning_tools.goal('c1', {'action': 'set', 'goal': 'Keep across restart'})
+                planning_tools.plan('c1', {'todos': [{'content': 'Step A', 'status': 'in_progress'}]})
+                planning_tools._PLANS.clear()
+                planning_tools._GOALS.clear()
+                planning_tools._LOADED = False
+                planning_tools.bind_file(sf)
+                self.assertEqual(planning_tools.goal_snapshot('c1'), {'text': 'Keep across restart', 'status': 'active'})
+                self.assertEqual(planning_tools.plan_snapshot('c1'), [{'content': 'Step A', 'status': 'in_progress'}])
+                planning_tools.remove_conversation('c1')
+                planning_tools._PLANS.clear()
+                planning_tools._GOALS.clear()
+                planning_tools._LOADED = False
+                planning_tools.bind_file(sf)
+                self.assertIsNone(planning_tools.goal_snapshot('c1'))
+                self.assertEqual(planning_tools.plan_snapshot('c1'), [])
+            finally:
+                planning_tools.bind_file(None)
+                planning_tools.reset_state()
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows keyboard layout API')

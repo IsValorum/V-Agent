@@ -409,14 +409,14 @@ def prepare_local_model(config_path):
     return True
 
 def pick_local_file(kind='model'):
-    if kind not in ('model','template','draft','strata-draft','shard','shard-models','mmproj','encoder','project','engine','plugin','maya','models','browser'):
+    if kind not in ('model','template','draft','draft-folder','strata-draft','shard','shard-models','mmproj','encoder','project','engine','plugin','maya','models','browser'):
         raise ValueError('Tipo de archivo no válido.')
     flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     result = subprocess.run(command('pick',kind),capture_output=True,text=True,encoding='utf-8',timeout=300,creationflags=flags)
     if result.returncode:
         # ValueError: the UI shows the message as is (a RuntimeError was wrapped in "Could not add the model: ...",
         # even when the user was picking a project folder).
-        if kind in ('project','plugin','maya','models'):
+        if kind in ('project','plugin','maya','models','draft-folder'):
             raise ValueError('No se pudo abrir el selector de carpetas. Puedes pegar la ruta de la carpeta.')
         raise ValueError('No se pudo abrir el selector de archivos. Puedes pegar la ruta del archivo.')
     return json.loads(result.stdout)

@@ -264,4 +264,7 @@ def bootstrap():
     os.environ['STRATA_AGENT_DATA']=str(DATA_ROOT)
     os.environ['STRATA_AGENT_BROWSER_PROFILE']=str(DATA_ROOT/'cache/browser')
     os.environ['STRATA_AGENT_NO_OPEN']='1'
-    os.environ['PATH']=str(RUNTIME_ROOT)+os.pathsep+os.environ.get('PATH','')
+    _current_path = os.environ.get('PATH', '')
+    _root_norm = os.path.normcase(os.path.normpath(str(RUNTIME_ROOT)))
+    if not any(os.path.normcase(os.path.normpath(p)) == _root_norm for p in _current_path.split(os.pathsep) if p):
+        os.environ['PATH'] = str(RUNTIME_ROOT) + os.pathsep + _current_path

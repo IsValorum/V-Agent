@@ -13,7 +13,7 @@ import agent_profiles  # noqa: E402
 from test_doc_extractor import _build_pdf_bytes  # noqa: E402
 
 ALL_NAMES = {
-    'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'shell_run', 'browser', 'console',
+    'web_search', 'web_visit', 'fs_list', 'fs_read', 'fs_write', 'terminal', 'browser', 'console',
     'http_request', 'download', 'job', 'job_wait', 'job_status', 'job_list', 'job_stop', 'open', 'navigate', 'snapshot', 'text', 'click', 'fill', 'press', 'evaluate', 'wait',
     'screenshot', 'cookies', 'network', 'browser_console', 'browser_download', 'tabs', 'close', 'admin', 'start',
     'status', 'run', 'stop', 'screen_capture', 'ocr_image', 'window', 'window_list', 'window_focus', 'mouse',
@@ -32,13 +32,13 @@ class ModeMatrixTests(unittest.TestCase):
 
     def test_light_has_essentials_commands_and_console_but_no_browsers_http_or_hf(self):
         full = agent_profiles.filter_enabled(ALL_NAMES, 'light', True)
-        for name in ('web_search', 'web_visit', 'fs_read', 'fs_write', 'shell_run', 'console', 'save', 'skill'):
+        for name in ('web_search', 'web_visit', 'fs_read', 'fs_write', 'terminal', 'console', 'save', 'skill'):
             self.assertIn(name, full)
         for name in ('browser', 'http_request', 'download', 'admin', 'screen_capture',
                      'job', 'job_wait', 'search_sessions', 'read_session'):
             self.assertNotIn(name, full)
         sandbox = agent_profiles.filter_enabled(ALL_NAMES, 'light', False)
-        self.assertIn('shell_run', sandbox)
+        self.assertIn('terminal', sandbox)
         self.assertNotIn('console', sandbox)
 
     def test_standard_is_the_middle_tier_between_light_and_complete(self):
@@ -55,7 +55,7 @@ class ModeMatrixTests(unittest.TestCase):
         self.assertNotIn('console', sandbox)
         self.assertNotIn('job', sandbox)
         self.assertIn('browser', sandbox)
-        self.assertIn('shell_run', sandbox)
+        self.assertIn('terminal', sandbox)
 
     def test_optional_feature_flags_follow_the_mode(self):
         source = {'skills': True, 'memory': True, 'history': True}
@@ -69,7 +69,7 @@ class ModeMatrixTests(unittest.TestCase):
         from tool_approvals import needs_approval
         calls = [
             ('pc__console', {'action': 'run', 'command': 'echo hi'}),
-            ('pc__shell_run', {'command': 'echo hi'}),
+            ('pc__terminal', {'command': 'echo hi'}),
             ('pc__fs_write', {'path': 'a.txt', 'content': 'x'}),
             ('admin__admin', {'action': 'run', 'command': 'whoami'}),
             ('computer__mouse', {'action': 'click', 'x': 1, 'y': 1}),

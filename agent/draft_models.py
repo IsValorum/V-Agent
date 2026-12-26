@@ -172,12 +172,32 @@ def effective(value, model_path=None, allow_external=True):
 
 
 def infer_type(path):
-    """Read the draft GGUF architecture only; never load its weights."""
+    """Read the draft GGUF architecture or safetensors config.json; never load weights."""
+    candidate = Path(path)
+    # A DFlash / DFlash2 / DSpark drafter can be a folder containing config.json + *.safetensors
+    # (or one of those .safetensors files): check config.json before trying GGUF inspection.
+    folder = candidate if candidate.is_dir() else (candidate.parent if candidate.suffix.lower() == '.safetensors' else None)
+    if folder is not None:
+        try:
+            import json
+            cfg = json.loads((folder / 'config.json').read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            cfg = {}
+        if isinstance(cfg, dict) and isinstance(cfg.get('dflash_config'), dict):
+            return 'draft-dflash'
+        low_name = folder.name.lower()
+        if any(tag in low_name for tag in ('dflash', 'dspark', 'lilicorr')):
+            return 'draft-dflash'
+        if 'eagle' in low_name:
+            return 'draft-eagle3'
+        if 'mtp' in low_name:
+            return 'draft-mtp'
+        return 'draft-dflash'
     feature = {}
     meta = {}
     try:
         from gguf_catalog import inspect
-        feature = inspect(Path(path))
+        feature = inspect(candidate)
         meta = feature.get('metadata') or {}
         architecture = str(meta.get('general.architecture') or '').lower()
     except Exception:  # a corrupt GGUF only loses the guess
@@ -206,7 +226,13 @@ def arguments(value, model_path=None):
         if settings['min']:
             args += ['--spec-draft-n-min', str(settings['min'])]
         return args
-    path = str(Path(settings['path']).resolve())
+    resolved = Path(settings['path']).resolve()
+    if resolved.is_dir() or resolved.suffix.lower() == '.safetensors':
+        raise ValueError(
+            'llama.cpp requires a GGUF draft file (not a safetensors folder). '
+            'Select a DFlash .gguf file for llama.cpp, or use Strata/PolyStrata for a safetensors DFlash2 folder.'
+        )
+    path = str(resolved)
     spec = settings['type'] if settings['type'] != 'auto' else infer_type(path)
     args = ['--spec-draft-model', path, '--spec-type', spec, '--spec-draft-n-max', str(settings['max'])]
     if settings['min']:

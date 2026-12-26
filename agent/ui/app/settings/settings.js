@@ -217,6 +217,7 @@ function syncAccessControls(){
   $('#scopeLabel').textContent=uiText(pcAccess.mode==='full_pc'?'Toda la PC':'Sandbox')+' · '+uiText(S.permissionMode==='ask'?'Preguntar':S.permissionMode==='auto'?'Confirmar cambios':'Automático');
   $('#scopeBtn').dataset.scope=pcAccess.mode;
   $('#scopeBtn').setAttribute('aria-label','Acceso del agente: '+$('#scopeLabel').textContent+'. Cambiar acceso');
+  if(typeof window.refreshConsoleAccess==='function')window.refreshConsoleAccess();
 }
 $('#pcAccess').onchange=async()=>{
   const mode=$('#pcAccess').value;if(busy||engineBusy||accessChanging){syncAccessControls();return;}

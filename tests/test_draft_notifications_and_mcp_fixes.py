@@ -444,7 +444,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
         raw_tools = asyncio.run(_build_tools())
 
         raw_by_name = {t['function']['name']: t for t in raw_tools}
-        routing_dynamic = {'pc__shell_run', 'web__http_request', 'web__download', 'autobrowser__open'}
+        routing_dynamic = {'pc__terminal', 'web__http_request', 'web__download', 'autobrowser__open'}
 
         class FakeHub:
             def wait(self, timeout=None):
@@ -478,7 +478,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                         fn = item['function']
                         name = fn['name']
                         self.assertGreaterEqual(len(fn['description']), len(expected_same_set[name]['description']), f'{profile}/{name} shortened below compact_tools')
-                        if name not in mcp_prompt.DESCRIPTIONS and name != 'pc__shell_run':
+                        if name not in mcp_prompt.DESCRIPTIONS and name != 'pc__terminal':
                             self.assertGreaterEqual(len(fn['description'].strip()), len(raw_by_name[name]['function']['description'].strip()), f'{profile}/{name} shorter than raw')
                         if name == 'pc__fs_edit':
                             self.assertIn('appear once', fn['description'])
@@ -488,8 +488,9 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 if name not in routing_dynamic:
                     self.assertEqual(light_fn['description'], by_profile['balanced'][name]['description'])
                     self.assertEqual(light_fn['description'], by_profile['advanced'][name]['description'])
-                self.assertEqual(light_fn['parameters'], by_profile['balanced'][name]['parameters'])
-                self.assertEqual(light_fn['parameters'], by_profile['advanced'][name]['parameters'])
+                if name != 'pc__terminal':
+                    self.assertEqual(light_fn['parameters'], by_profile['balanced'][name]['parameters'])
+                self.assertEqual(by_profile['balanced'][name]['parameters'], by_profile['advanced'][name]['parameters'])
 
         seen_kwargs = {}
 
@@ -779,16 +780,16 @@ class CrossModelAndProfileTests(unittest.TestCase):
 
             tools_with_read = [
                 {'type': 'function', 'function': {'name': 'pc__' + t['name'], 'description': mcp_prompt.DESCRIPTIONS['pc__' + t['name']], 'parameters': t['inputSchema']}}
-                for t in pc_mcp.TOOLS if t['name'] in ('shell_run', 'fs_read')
+                for t in pc_mcp.TOOLS if t['name'] in ('terminal', 'fs_read')
             ]
             big_out = '\n'.join(big_lines)
 
             class OutputHub:
                 def routes(self):
-                    return {'pc__shell_run': ('pc', 'shell_run'), 'pc__fs_read': ('pc', 'fs_read')}
+                    return {'pc__terminal': ('pc', 'terminal'), 'pc__fs_read': ('pc', 'fs_read')}
 
                 def call(self, name, args, cancel=None):
-                    if name == 'pc__shell_run':
+                    if name == 'pc__terminal':
                         return {'ok': True, 'text': big_out}
                     return {'ok': True, 'text': pc_mcp.call('fs_read', args, full_access=False, policy=policy)}
 
@@ -799,7 +800,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 calls['n'] += 1
                 seen_msgs.append(list(payload.get('messages') or []))
                 if calls['n'] == 1:
-                    yield ('data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 's1', 'type': 'function', 'function': {'name': 'pc__shell_run', 'arguments': '{"command":"dir"}'}}]}, 'finish_reason': 'tool_calls'}]})).encode()
+                    yield ('data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 's1', 'type': 'function', 'function': {'name': 'pc__terminal', 'arguments': '{"command":"dir"}'}}]}, 'finish_reason': 'tool_calls'}]})).encode()
                     yield b'data: [DONE]'
                 elif calls['n'] == 2:
                     tool_msg = next(m['content'] for m in reversed(seen_msgs[-1]) if m.get('role') == 'tool')
@@ -834,7 +835,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
             self.assertGreater(len(read_res['model_result']), 4000)
 
             # Without pc__fs_read enabled, must NOT tell the model to call fs_read
-            tools_no_read = [t for t in tools_with_read if t['function']['name'] == 'pc__shell_run']
+            tools_no_read = [t for t in tools_with_read if t['function']['name'] == 'pc__terminal']
             calls['n'] = 0
             seen_no_read = []
 
@@ -842,7 +843,7 @@ class CrossModelAndProfileTests(unittest.TestCase):
                 calls['n'] += 1
                 seen_no_read.append(list(payload.get('messages') or []))
                 if calls['n'] == 1:
-                    yield ('data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 's2', 'type': 'function', 'function': {'name': 'pc__shell_run', 'arguments': '{"command":"dir"}'}}]}, 'finish_reason': 'tool_calls'}]})).encode()
+                    yield ('data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 's2', 'type': 'function', 'function': {'name': 'pc__terminal', 'arguments': '{"command":"dir"}'}}]}, 'finish_reason': 'tool_calls'}]})).encode()
                     yield b'data: [DONE]'
                 else:
                     yield ('data: ' + json.dumps({'choices': [{'delta': {'content': 'Salida truncada reportada.'}, 'finish_reason': 'stop'}]})).encode()

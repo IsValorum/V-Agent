@@ -811,10 +811,12 @@ def install(a):
     a.kv_settings.FORMATS['bf16']=('BF16','Formato BF16 de llama.cpp.')
     # No check of its own here: a format this build or model does not take is refused by the engine at load, with
     # its own message.  The lists the interface offers come from the installed executables.
-    from local_console import ConsoleHub
+    from local_console import ConsoleHub, pty_available
     from browser_bridge import BrowserBridge
     console=ConsoleHub()
     browser=BrowserBridge()
+    if hasattr(a,'ACCESS_CHANGE_HOOKS'):
+        a.ACCESS_CHANGE_HOOKS.append(lambda new_mode,prev_mode: console.lockdown_for_sandbox() if new_mode=='sandbox' and prev_mode=='full_pc' else None)
     import atexit
     atexit.register(console.close)
     atexit.register(browser.close)
@@ -998,27 +1000,51 @@ def install(a):
                 from urllib.parse import parse_qs,urlsplit
                 qs=parse_qs(urlsplit(self.path).query)
                 tab=(qs.get('tab') or [''])[0] or None
+                shell=(qs.get('shell') or [''])[0] or None
                 ui=(qs.get('ui') or [''])[0]=='1'
-                self._json(200,console.snapshot(tab,ui=ui));return
+                full=(qs.get('full') or [''])[0]=='1'
+                pty=(qs.get('pty') or [''])[0]=='1'
+                mode_now=a.ACCESS.snapshot()['mode']
+                self._json(200,console.snapshot(tab,ui=ui,shell_name=shell,full=full,pty=pty,access_mode=mode_now));return
             if self.path.split('?',1)[0]=='/api/harness/console/stream':
                 import time
                 from urllib.parse import parse_qs,urlsplit
-                tab=(parse_qs(urlsplit(self.path).query).get('tab') or [''])[0] or None
+                qs=parse_qs(urlsplit(self.path).query)
+                tab=(qs.get('tab') or [''])[0] or None
+                use_delta=(qs.get('delta') or [''])[0]=='1'
                 self.send_response(200)
                 self.send_header('Content-Type','text/event-stream; charset=utf-8')
                 self.send_header('Cache-Control','no-cache')
                 self.send_header('Connection','close')
                 self.end_headers()
                 last_seq=-1
+                last_tab=None
+                last_session=None
+                last_total=None
+                last_access=None
                 last_ping=time.monotonic()
                 try:
                     while not getattr(self.server,'_BaseServer__shutdown_request',False):
-                        snap=console.snapshot(tab,ui=True)
-                        if snap['hub_seq']!=last_seq:
+                        mode_now=a.ACCESS.snapshot()['mode']
+                        if use_delta and last_seq>=0 and mode_now==last_access:
+                            cur_tab=tab or console.active_id
+                            if cur_tab==last_tab:
+                                snap=console.snapshot_delta(tab,since_total=last_total,since_session=last_session,ui=True,access_mode=mode_now)
+                            else:
+                                snap=console.snapshot(tab,ui=True,access_mode=mode_now)
+                                snap['full_replace']=True
+                        else:
+                            snap=console.snapshot(tab,ui=True,access_mode=mode_now)
+                        if snap['hub_seq']!=last_seq or mode_now!=last_access:
                             self.wfile.write(('data: '+json.dumps(snap,ensure_ascii=False)+'\n\n').encode('utf-8'))
                             self.wfile.flush()
                             last_seq=snap['hub_seq']
+                            last_tab=snap.get('tab_id')
+                            last_session=snap.get('session')
+                            last_total=snap.get('total_chars')
+                            last_access=mode_now
                             last_ping=time.monotonic()
+                            time.sleep(0.025)
                         elif time.monotonic()-last_ping>=5.0:
                             self.wfile.write(b': \n\n');self.wfile.flush()
                             last_ping=time.monotonic()
@@ -1293,7 +1319,16 @@ def install(a):
                     body=self._read_json_dict(20000,'Invalid console request.')
                     action=body.get('action')
                     tab_id=body.get('tab_id')
+                    req_shell=body.get('shell') or None
+                    mode_now=a.ACCESS.snapshot()['mode']
+                    is_full=(mode_now=='full_pc')
+                    def _sandbox_cwd():
+                        if body.get('conversation_id'):
+                            return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
+                        return a.ACCESS.root
                     def _resolve_cwd():
+                        if not is_full:
+                            return _sandbox_cwd()
                         if body.get('cwd'):
                             p=Path(str(body['cwd'])).expanduser().resolve()
                             if not p.is_dir():raise ValueError('La carpeta de la consola no existe.')
@@ -1301,29 +1336,66 @@ def install(a):
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
                         return DATA_ROOT
-                    if action=='stop':result=console.stop(tab_id)
-                    elif action=='clear':result=console.clear(tab_id)
-                    elif action=='complete':
-                        cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else DATA_ROOT
-                        result=console.complete(body.get('text',''),cwd,tab_id)
-                    elif action=='input':result=console.send_input(body.get('text',''),tab_id)
-                    elif action=='new_tab':
-                        cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else None
-                        result=console.new_tab(body.get('shell') or None,cwd,body.get('title'))
+                    if action=='stop':result=console.stop(tab_id,shell_name=req_shell)
+                    elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell)
+                    elif action=='clear':result=console.clear(tab_id,shell_name=req_shell)
+                    elif action=='tabs':
+                        result={'tabs':console.list_tabs(),'active_tab':console.active_id,'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
                     elif action=='select_tab':result=console.select_tab(tab_id)
                     elif action=='rename_tab':result=console.rename_tab(tab_id,body.get('title'))
-                    elif action=='close_tab':result=console.close_tab(tab_id)
-                    elif action=='cwd':
-                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
-                        result=console.set_cwd(_resolve_cwd(),tab_id)
-                    elif action in ('run','warm','restart'):
-                        if a.ACCESS.snapshot()['mode']!='full_pc':raise ValueError('La consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
-                        cwd=_resolve_cwd()
-                        shell=body.get('shell') or None
-                        if action=='warm':result=console.warm(shell,cwd,tab_id)
-                        elif action=='restart':result=console.restart(shell,cwd,tab_id)
-                        else:result=console.start(body.get('command'),shell,cwd,tab_id)
+                    elif action=='close_tab':
+                        if not is_full and body.get('source')=='agent':
+                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                        result=console.close_tab(tab_id)
+                    elif action=='complete':
+                        if is_full:
+                            cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else DATA_ROOT
+                            result=console.complete(body.get('text',''),cwd,tab_id)
+                        else:
+                            scwd=_sandbox_cwd()
+                            result=console.complete(body.get('text',''),scwd,tab_id,confine_root=scwd)
+                    elif action=='new_tab':
+                        is_agent=(body.get('source')=='agent')
+                        if not is_full and is_agent:
+                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                        req_mode=body.get('mode') or ('pty' if body.get('pty') else 'structured')
+                        if not is_full and req_mode=='pty':
+                            raise ValueError('El modo ConPTY requiere «Toda la PC».')
+                        cwd=_resolve_cwd() if (body.get('cwd') or body.get('conversation_id') or not is_full) else None
+                        sh=(body.get('shell') or ('cmd' if not is_full else None))
+                        if not is_full and sh=='pwsh':sh='powershell'
+                        result=console.new_tab(sh,cwd,body.get('title'),mode=('structured' if not is_full else req_mode),
+                                               cols=body.get('cols',120),rows=body.get('rows',32),agent=is_agent)
+                    elif action=='run' and not is_full:
+                        if body.get('pty') or body.get('source')=='agent':
+                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                        scwd=_sandbox_cwd()
+                        result=console.run_sandboxed(body.get('command'),body.get('shell') or 'cmd',scwd,tab_id=tab_id,timeout=body.get('timeout') or 60)
+                    elif action in ('signal','resize','wait','input','cwd','run','warm','restart'):
+                        if not is_full:
+                            raise ValueError('Esta acción de consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
+                        if action=='signal':result=console.send_signal(body.get('signal') or 'ctrl_c',tab_id,shell_name=req_shell)
+                        elif action=='resize':result=console.resize(body.get('cols',120),body.get('rows',32),tab_id)
+                        elif action=='wait':
+                            result=console.wait_output(tab_id,shell_name=req_shell,until=body.get('until'),
+                                                       timeout=body.get('timeout',15),quiet_seconds=body.get('quiet_seconds',2.5),
+                                                       wait_for_finish=bool(body.get('wait_for_finish')))
+                        elif action=='input':result=console.send_input(body.get('text',''),tab_id,shell_name=req_shell,raw=bool(body.get('raw')))
+                        elif action=='cwd':result=console.set_cwd(_resolve_cwd(),tab_id)
+                        else:
+                            cwd=_resolve_cwd()
+                            shell=body.get('shell') or None
+                            mode=body.get('mode') or ('pty' if body.get('pty') else None)
+                            is_agent=(body.get('source')=='agent')
+                            if action=='warm':result=console.warm(shell,cwd,tab_id,mode=mode)
+                            elif action=='restart':result=console.restart(shell,cwd,tab_id,mode=mode)
+                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None))
                     else:raise ValueError('Unknown console action.')
+                    if isinstance(result,dict) and 'tabs' in result:
+                        result['access_mode']='full_pc' if is_full else 'sandbox'
+                        if not is_full:
+                            result['available_shells']=['cmd','powershell']
+                            result['pty_available']=False
                     self._json(200,result)
                 except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
                 return

@@ -305,7 +305,7 @@ function setupLoadSettings(){
   }
   const draft=document.createElement('div');draft.id='modelDraftSettings';draft.className='draft-speculative';
   draft.innerHTML='<h5>Modelo borrador (especulativo)</h5><label class="chk"><input id="llamaDraftEnabled" type="checkbox"> Usar modelo borrador</label>'+
-    '<div class="draft-path"><input id="llamaDraftPath" type="text" readonly placeholder="Ningún GGUF borrador" aria-label="Archivo del borrador"><button id="llamaDraftBrowse" type="button">Elegir…</button><button id="llamaDraftClear" type="button" hidden>Quitar</button></div>'+
+    '<div class="draft-path"><input id="llamaDraftPath" type="text" readonly placeholder="Ningún borrador (GGUF o carpeta DFlash)" aria-label="Archivo o carpeta del borrador"><button id="llamaDraftBrowse" type="button">Elegir…</button><button id="llamaDraftBrowseFolder" type="button">Elegir carpeta…</button><button id="llamaDraftClear" type="button" hidden>Quitar</button></div>'+
     '<div class="setting-row"><label for="llamaDraftType">Tipo de borrador</label><input id="llamaDraftType" type="text" list="llamaDraftTypes" spellcheck="false" autocomplete="off"><datalist id="llamaDraftTypes"><option value="auto"></option><option value="draft-simple"></option><option value="draft-eagle3"></option><option value="draft-mtp"></option><option value="draft-dflash"></option><option value="draft-dflash2"></option><option value="draft-dspark"></option><option value="draft-lilicorr"></option></datalist></div>'+
     '<div class="setting-row"><label for="llamaDraftMax">Tokens propuestos (máx.)</label><input id="llamaDraftMax" type="number" inputmode="numeric"></div>'+
     '<div class="setting-row"><label for="llamaDraftMin">Tokens propuestos (mín.)</label><input id="llamaDraftMin" type="number" inputmode="numeric"></div>'+
@@ -356,10 +356,10 @@ function setupLoadSettings(){
     document.getElementById('llamaDraftType').value=draftCurrent.type;
     saveDraftPreference();
   };
-  document.getElementById('llamaDraftBrowse').onclick=async()=>{
+  const pickLlamaDraft=async(kind)=>{
     if(refuseWhileBusy())return;
     try{
-      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:activeEngine==='rust'?'strata-draft':'draft'}),signal:AbortSignal.timeout(310000)});
+      const picked=await requestJSON('/api/models/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind}),signal:AbortSignal.timeout(310000)});
       const id=document.getElementById('model')?.value;
       const mainPath=modelCatalog.find(item=>item.id===id)?.path;
       if(picked.path){
@@ -378,6 +378,8 @@ function setupLoadSettings(){
       }
     }catch(error){document.getElementById('llamaDraftStatus').textContent=error.message;}
   };
+  document.getElementById('llamaDraftBrowse').onclick=()=>pickLlamaDraft(activeEngine==='rust'?'strata-draft':'draft');
+  document.getElementById('llamaDraftBrowseFolder').onclick=()=>pickLlamaDraft('draft-folder');
   document.getElementById('composerControls').addEventListener('fw:open',()=>requestMemoryEstimate(true));
   document.getElementById('composerControls').addEventListener('fw:close',()=>{if(!window.VALWindows?.isOpen('engineOptions')){clearTimeout(memoryTimer);memoryController?.abort();memoryController=null;memoryKey='';}});
   syncLoadSettings();
@@ -424,15 +426,16 @@ function syncLoadSettings(estimate=true){
     // Strata Rust drafts with its MTP head, an MTP head file (--mtp-model) or a DFlash / DFlash2 / DSpark draft file
     // (--draft-model); it reads the kind from the file itself, so only llama.cpp shows the kind and the minimum.
     draftBox.hidden=activeEngine!=='llama'&&!isRust;
-    const enabled=document.getElementById('llamaDraftEnabled'),path=document.getElementById('llamaDraftPath'),clearBtn=document.getElementById('llamaDraftClear'),type=document.getElementById('llamaDraftType'),max=document.getElementById('llamaDraftMax'),min=document.getElementById('llamaDraftMin');
+    const enabled=document.getElementById('llamaDraftEnabled'),path=document.getElementById('llamaDraftPath'),browseFolder=document.getElementById('llamaDraftBrowseFolder'),clearBtn=document.getElementById('llamaDraftClear'),type=document.getElementById('llamaDraftType'),max=document.getElementById('llamaDraftMax'),min=document.getElementById('llamaDraftMin');
     const pathRow=draftBox.querySelector('.draft-path'),typeRow=type.closest('.setting-row'),minRow=min.closest('.setting-row');
     // Off, only the switch and its one-line status show: the file, the kind and the token counts appear when it is
     // turned on (they were greyed out but always there, a wall of settings for someone who does not use a draft).
     const off=!draftCurrent.enabled,maxRow=max.closest('.setting-row');
     if(pathRow)pathRow.hidden=off;if(typeRow)typeRow.hidden=isRust||off;if(minRow)minRow.hidden=isRust||off;if(maxRow)maxRow.hidden=off;
+    if(browseFolder){browseFolder.hidden=!isRust;browseFolder.disabled=busy||engineBusy;}
     enabled.checked=!!draftCurrent.enabled;
     path.value=draftCurrent.path||'';
-    path.placeholder=hasIntegratedMtp&&!draftCurrent.path?uiText('MTP integrado en el modelo'):uiText('Ningún GGUF borrador');
+    path.placeholder=hasIntegratedMtp&&!draftCurrent.path?uiText('MTP integrado en el modelo'):isRust?uiText('Ningún borrador (GGUF o carpeta DFlash)'):uiText('Ningún GGUF borrador');
     if(clearBtn){clearBtn.hidden=!draftCurrent.path;clearBtn.disabled=busy||engineBusy;}
     type.value=draftCurrent.type||'auto';max.value=draftCurrent.max??3;min.value=draftCurrent.min??0;
     enabled.disabled=busy||engineBusy;

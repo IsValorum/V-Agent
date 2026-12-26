@@ -4,6 +4,15 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.34
+
+- **Unified terminal tool and native Windows ConPTY engine:** unified `pc__shell_run` and `pc__console` into `pc__terminal` and added a native Windows ConPTY pseudo-console with a colored VT100 virtual screen buffer (`OSC 9;9` live working-directory tracking, `OSC 133;D` command completion and exit codes, scrollback, alternate screen, interactive stdin, control signals, and `wait`/`until` matching).
+- **Strict Sandbox and Full-PC isolation:** isolated Sandbox console runs execute statelessly inside the verified Microsoft MXC container with no network and 2 MB output capture; switching down from Full-PC to Sandbox immediately terminates live shells and ConPTY tabs and resets state; Sandbox Tab completion stays confined to the workspace without host environment or PATH leakage; agent tabs reset automatically when switching conversations or workspaces so nothing carries over between chats.
+- **Upgraded multi-tab Console interface:** added a live Sandbox/Full-PC access badge, Direct Keyboard Mode on live ConPTY tabs, incremental ANSI/256/TrueColor/OSC-8/clickable-path rendering, `PTY+` and `STD`/`ConPTY` mode toggle, `Ctrl+C`/`EOF` controls, live working-directory bar with folder picker, elapsed timer, exit-code pill, `Ctrl+R` searchable history, `Ctrl+F` regex and case-sensitive search, visual Tab completion chips, `.log` export, and delta SSE streaming.
+- **Reliable shell input and background job notifications:** fixed multi-line `cmd` `set /p` pre-fed stdin handling, switched structured console completion scanning to O(1) tail windows, and added automatic completion notices for tracked background jobs.
+- **DFlash/DFlash2 draft folders and persistent planning state:** added folder-based safetensors draft selection across Strata, Strata Rust, and Project Maya, expanded speculative draft token choices up to 7 tokens, and persisted per-conversation task plans and goals atomically across restarts with automatic cleanup when conversations are deleted.
+- **Typography, light-mode readability, and translations:** kept intermediate updates and reasoning blocks compact, scaled headings and tool overviews cleanly with text size, improved day-theme tool error ink contrast, deduplicated runtime `PATH` bootstrapping, and translated all new interface text across all 14 interface languages.
+
 ## 1.3.32
 
 - **Computer Use overlay and cancellation:** a native desktop frame marks Computer Use on every monitor and stays above other applications. A user-only Cancel button is excluded from screen captures and ignored by model input; clicking it returns a normal, non-error cancellation to the model instead of an error. `computer__release` ends the session early and the overlay hides automatically when the reply finishes.

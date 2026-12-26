@@ -617,10 +617,14 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 /* A reply as it happened: short updates between the groups of tools they introduce (renderToolTimeline).
    Styled as a calm, compact step block with a subtle downward flow arrow and a gentle divider before the final answer. */
 :root[data-solid-responses] #chat .msg.assistant>.bubble.tool-update,
-#chat .msg.assistant>.bubble.tool-update{position:relative;margin:4px 0;padding:6px 12px 6px 28px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--border) 68%,transparent);border-inline-start:2px solid color-mix(in srgb,var(--accent) 44%,var(--border));background:color-mix(in srgb,var(--text) 2.8%,transparent);font-size:calc(var(--chat-font,14px) * .88);line-height:1.5;color:color-mix(in srgb,var(--text) 80%,var(--muted));}
-#chat .msg.assistant>.bubble.tool-update::before{content:"↓";position:absolute;inset-inline-start:10px;top:6px;font-size:11.5px;line-height:1.5;font-weight:600;color:color-mix(in srgb,var(--accent) 82%,var(--muted));pointer-events:none;}
-#chat .msg.assistant>.bubble.tool-update>:first-child{margin-top:0;}
-#chat .msg.assistant>.bubble.tool-update>:last-child{margin-bottom:0;}
+#chat .msg.assistant>.bubble.tool-update{position:relative;margin:4px 0;padding:5px 11px 5px 25px;border-radius:min(var(--control-radius,8px),9px);border:1px solid color-mix(in srgb,var(--border) 68%,transparent);border-inline-start:2px solid color-mix(in srgb,var(--accent) 44%,var(--border));background:color-mix(in srgb,var(--text) 2.8%,transparent);font-size:calc(var(--chat-font,14px) * .88);line-height:1.45;color:color-mix(in srgb,var(--text) 80%,var(--muted));}
+#chat .msg.assistant>.bubble.tool-update::before{content:"↓";position:absolute;inset-inline-start:9px;top:5px;font-size:calc(var(--chat-font,14px) * .82);line-height:1.45;font-weight:600;color:color-mix(in srgb,var(--accent) 82%,var(--muted));pointer-events:none;}
+#chat .msg.assistant>.bubble.tool-update>:first-child,
+#chat .msg.assistant>.bubble.tool-update>:first-child>:first-child,
+#chat .msg.assistant>.bubble.tool-update>:first-child>:first-child>:first-child{margin-top:0;}
+#chat .msg.assistant>.bubble.tool-update>:last-child,
+#chat .msg.assistant>.bubble.tool-update>:last-child>:last-child,
+#chat .msg.assistant>.bubble.tool-update>:last-child>:last-child>:last-child{margin-bottom:0;}
 #chat .msg.assistant .tool-trace+.tool-trace{margin-top:2px;}
 :root[data-solid-responses] #chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]),
 #chat .msg.assistant>:is(.tool-trace,.bubble.tool-update)~.bubble:not(.tool-update):not(.stream-status):not([hidden]){margin-top:8px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--border) 72%,transparent);}
@@ -996,7 +1000,8 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
   #chatwrap:not([data-empty="false"][data-strip-docked="left"]) #chat{padding-inline:max(24px,calc((100% - var(--chat-width)) / 2));}
 }
 /* Let Tamaño de texto (--chat-font / --font-scale) scale all generated markdown, code, thinking & UI text cleanly. */
-#chat .msg .bubble:not(.tool-update),#chat .msg.assistant>.bubble:not(.tool-update),#chat .msg.user>.bubble{font-size:var(--chat-font);}
+#chat .msg .bubble:not(.tool-update):not(.stream-status),#chat .msg.assistant>.bubble:not(.tool-update):not(.stream-status),#chat .msg.user>.bubble{font-size:var(--chat-font);}
+#chat .md h1{font-size:calc(var(--chat-font) * 1.6);line-height:1.35;margin:20px 0 8px;font-weight:600;}
 #chat .md h2{font-size:calc(var(--chat-font) * 1.45);}
 #chat .md h3{font-size:calc(var(--chat-font) * 1.25);}
 #chat .md h4{font-size:calc(var(--chat-font) * 1.1);}
@@ -1005,6 +1010,14 @@ body[data-theme-mode=day]{--muted:color-mix(in srgb,var(--text) 70%,var(--bg));}
 #chat .md :not(pre)>code{font-size:calc(var(--chat-font) * .88);}
 #chat .codeblock code{font-size:calc(var(--chat-font) * .9);}
 #chat details.think,#chat .think summary,#chat .think-body{font-size:calc(var(--chat-font) * .88);}
+#chat summary.tool-overview,#chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview .tool-overview-detail{font-size:calc(var(--chat-font) * .8);}
+#chat .msg.assistant>.bubble.stream-status{font-size:calc(var(--chat-font) * .86);}
+/* Keep intermediate step updates (.tool-update) and reasoning (.think-body) compact even when the model emits markdown headings or lists inside them. */
+#chat .msg.assistant>.bubble.tool-update.md{font-size:calc(var(--chat-font,14px) * .88);line-height:1.45;}
+#chat .msg.assistant>.bubble.tool-update.md :is(h1,h2,h3,h4,h5,h6){font-size:1em;line-height:1.45;font-weight:600;margin:2px 0;}
+#chat .msg.assistant>.bubble.tool-update.md :is(p,ul,ol,blockquote,.codeblock,.table-wrap,table,hr){margin-block:3px;}
+#chat .msg.assistant>.bubble.tool-update.md :is(:not(pre)>code,.codeblock code,table){font-size:.93em;}
+#chat .think-body.md :is(h1,h2,h3,h4,h5,h6){font-size:1.04em;line-height:1.4;margin:6px 0 3px;}
 body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-font);}
 #sidebar #newchat,#chatwrap .topbar .breadcrumb{font-size:calc(13px * var(--ui-text-factor));}
 #sidebar .conv,#sidebar .sidebar-extra strong{font-size:calc(12.5px * var(--ui-text-factor));}
@@ -1074,7 +1087,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
   .settings-page:not([hidden]),.add-pane:not([hidden]),.controls-pane:not([hidden]){animation:none!important;}
 }
 /* Day themes: the semantic inks above are tuned for dark panels; use readable inks on light surfaces. */
-body[data-theme-mode=day] :is(.err,.saverow .saveout[data-badge="1"],.saverow .saveout[data-bad="1"],.tool[data-status=error] .tool-status,.tool[data-status=blocked] .tool-status,#templateTxt[data-bad="1"],#mcpTokens[data-bad="1"],#vstatus[data-error=true],#agentModeBtn[data-mode=advanced],.ext-status[data-error="1"],.ext-meta[data-error="1"],.ext-card-actions .ext-danger,#pluginStatus[data-error="1"],#chat .tool-overview-detail[data-error=true],#chat .tool-exit-pill[data-ok=false],.model-fit[data-level="no"],.conv-menu button[data-action=delete],.project-remove:hover,.combine-action.remove,.combine-action.remove:hover){color:#8f2c24;}
+body[data-theme-mode=day] :is(.err,.saverow .saveout[data-badge="1"],.saverow .saveout[data-bad="1"],.tool[data-status=error] .tool-status,.tool[data-status=blocked] .tool-status,#templateTxt[data-bad="1"],#mcpTokens[data-bad="1"],#vstatus[data-error=true],#agentModeBtn[data-mode=advanced],.ext-status[data-error="1"],.ext-meta[data-error="1"],.ext-card-actions .ext-danger,#pluginStatus[data-error="1"],#chat .tool-overview-detail .tool-overview-error,#chat .tool-exit-pill[data-ok=false],.model-fit[data-level="no"],.conv-menu button[data-action=delete],.project-remove:hover,.combine-action.remove,.combine-action.remove:hover){color:#8f2c24;}
 body[data-theme-mode=day] :is(#chat details.tool[data-status=error],#chat details.tool[data-status=blocked],#chat details.tool[data-status=interrupted])>summary::before{color:#8f2c24;}
 body[data-theme-mode=day] :is(#creatorNotice[data-custom="true"],#composerControls .context-memory-warning,.combine-missing,.combined-parts li.missing .combined-part-size,.model-fit[data-level="mixed"],.tool-approval-card .tool-approval-icon[data-kind=shell]){color:#76510f;}
 body[data-theme-mode=day] :is(.model-fit[data-level="gpu"],#chat .tool-exit-pill[data-ok=true]){color:#1e6438;}

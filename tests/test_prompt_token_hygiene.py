@@ -80,7 +80,7 @@ class PromptHygieneTests(unittest.TestCase):
         first = offered()
         second = offered()
         self.assertEqual(json.dumps(first, ensure_ascii=False), json.dumps(second, ensure_ascii=False))
-        self.assertEqual(len(first), 36)
+        self.assertEqual(len(first), 35)
 
     def test_active_tool_prose_keeps_exact_technical_examples(self):
         # Punctuation is allowed when it carries meaning: the old ban made descriptions lose
@@ -144,7 +144,7 @@ class PromptHygieneTests(unittest.TestCase):
             'pc__fs_read': ('line and end_line', 'saved outputs/', 'fs_list'),
             'pc__web_render': ('log output', 'In Sandbox', 'In Full-PC', 'Timeouts are inconclusive',
                                'does not prove correct visuals, interactions or requirements'),
-            'pc__shell_run': ('shell="powershell"', 'Not bash', 'double quotes', '%VAR%', '& or &&',
+            'pc__terminal': ('shell="powershell"', 'Not bash', 'double quotes', '%VAR%', '& or &&',
                               'Background jobs need Full-PC', 'background=true', 'cd/set are not kept'),
             'web__http_request': ('not a search engine', 'does not execute page JavaScript', 'max_bytes',
                                   'readability', 'web__download'),
@@ -170,10 +170,10 @@ class PromptHygieneTests(unittest.TestCase):
             for phrase in phrases:
                 with self.subTest(tool=name, phrase=phrase):
                     self.assertIn(phrase.lower(), text.lower())
-        self.assertIn('PowerShell', by_name['pc__shell_run']['description'])
-        self.assertNotIn('child stdout lost', by_name['pc__shell_run']['description'].lower())
-        self.assertNotIn('child stdout lost', by_name['pc__shell_run']['parameters']['properties']['shell']['description'].lower())
-        sb_shell = mcp_prompt._dynamic_description('pc__shell_run', {'pc__fs_list', 'pc__fs_read'}, False, full_pc=False)
+        self.assertIn('PowerShell', by_name['pc__terminal']['description'])
+        self.assertNotIn('child stdout lost', by_name['pc__terminal']['description'].lower())
+        self.assertNotIn('child stdout lost', by_name['pc__terminal']['parameters']['properties']['shell']['description'].lower())
+        sb_shell = mcp_prompt._dynamic_description('pc__terminal', {'pc__fs_list', 'pc__fs_read'}, False, full_pc=False)
         self.assertIn('child stdout lost', sb_shell.lower())
         self.assertIn('offline', sb_shell.lower())
         browser_props = by_name['pc__browser']['parameters']['properties']

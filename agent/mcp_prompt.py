@@ -34,8 +34,9 @@ DESCRIPTIONS = {
     'computer__keyboard_type': 'Type Unicode text.',
     'computer__keyboard_key': 'Press a key or combo (Ctrl+L, Alt+F4, Enter, ...).',
     'pc__web_render': 'Execute HTML: reports runtime errors, log output, visible text and scene diagnostics. Path may include ?query and #fragment. In Sandbox: offline Windows container, workspace files only. In Full-PC: normal. Timeouts are inconclusive. No errors does not prove correct visuals, interactions or requirements.',
+    'pc__terminal': 'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, %VAR%, & or &&, no interactive input, flags like -y. Multiline OK. In Sandbox (this tool only): cmd built-ins/python offline; PowerShell cmdlets only (child stdout lost); Full-PC returns all stdout. Background jobs need Full-PC. cd/set not kept.',
     'pc__shell_run': 'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, %VAR%, & or &&, no interactive input, flags like -y. Multiline OK. In Sandbox (this tool only): cmd built-ins/python offline; PowerShell cmdlets only (child stdout lost); Full-PC returns all stdout. Background jobs need Full-PC. cd/set not kept.',
-    'pc__job': "Manage shell_run(background=true) jobs: wait (until finish or 'until'), status (new output), list, stop.",
+    'pc__job': "Manage terminal(background=true) jobs: wait (until finish or 'until'), status (new output), list, stop.",
     'admin__admin': "V-Agent elevated Administrator helper (not Windows services). Prefer non-elevated commands. UAC once/session if prompted; never loop if declined. status reports active and admin token.",
     'computer__window': 'Desktop windows: list or focus (title_contains).',
     'computer__mouse': 'Desktop mouse in physical pixels from OCR [x,y]. move places agent overlay cursor only; click (x,y, button and clicks) and scroll (move first to aim) use it then return user pointer. scroll: amount (positive up, negative down, e.g. 120/-120) or direction (up/down; top/bottom aliases).',
@@ -220,11 +221,29 @@ PARAMETER_DESCRIPTIONS = {
         'every_minutes': '5-1440 (create: every_minutes OR daily_at).',
         'enabled': 'Enabled flag on create (use enable/disable later).',
     },
-    'pc__shell_run': {
-        'command': 'Shell command to run (several lines run as one script).',
+    'pc__terminal': {
+        'command': 'Shell command to run (several lines run as one script). Required for action="run" or "start".',
         'shell': 'Shell: "cmd" or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). In Sandbox (this tool only) use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout lost); Full-PC returns all stdout.',
         'timeout': 'Seconds (5-300, default from settings).',
         'background': 'Start without waiting; requires Full-PC access and a mode with job tools.',
+        'interactive': 'With background=true, keep stdin open for pc__job(action="input"); with persistent=true/pty=true, launch without waiting.',
+        'persistent': 'true runs in the shared visible terminal (keeps cwd/env; Full-PC only). Omit/false for an independent command.',
+        'pty': 'true runs in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C.',
+        'tab_id': 'Optional console tab ID (e.g. "t2"), or "new" to open a dedicated tab.',
+        'action': 'run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true.',
+        'input': 'Stdin text to send (with action="input", or pre-fed on action="run"/"start").',
+        'until': 'With action="wait" or "input", return as soon as new output contains this text.',
+        'signal': 'Control signal for action="signal": ctrl_c (keeps session), ctrl_d, ctrl_z, esc, or kill.',
+    },
+    'pc__shell_run': {
+        'command': 'Shell command to run (several lines run as one script). Required for action="run" or "start".',
+        'shell': 'Shell: "cmd" or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). In Sandbox (this tool only) use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout lost); Full-PC returns all stdout.',
+        'timeout': 'Seconds (5-300, default from settings).',
+        'background': 'Start without waiting; requires Full-PC access and a mode with job tools.',
+        'interactive': 'With background=true, keep stdin open for pc__job(action="input"); with persistent=true it starts the command without waiting.',
+        'persistent': 'true runs in the shared visible terminal (keeps cwd/env across calls; Full-PC only). Default false = independent command.',
+        'action': 'run (default, waits until finish), start (launch in shared terminal without waiting so action="input" can interact), or status/stop/clear/input on the shared visible terminal (implies persistent=true; omit command for status/stop/clear/input).',
+        'input': 'Stdin text to send: with action="input" to a running shared-terminal command, or with action="run"/"start" to pre-feed stdin (one line; the command must read stdin: Read-Host, set /p, input()).',
     },
     'pc__console': {
         'action': 'run executes command (default), status, stop or clear.',
@@ -242,8 +261,9 @@ PARAMETER_DESCRIPTIONS = {
         'cut': 'Move the lines from source instead of copying them.',
     },
     'pc__job': {
-        'action': 'wait (default), status, list or stop.',
-        'job_id': 'Job ID from shell_run. Required for wait, status and stop.',
+        'action': 'wait (default), status, list, input or stop.',
+        'job_id': 'Job ID from terminal. Required for wait, status, input and stop.',
+        'input': 'Line to send to stdin (required for action="input" on interactive=true jobs).',
         'timeout': 'For wait, seconds. Default 60.',
         'until': "For wait, stop when new output contains this text, e.g. 'ready'.",
     },
@@ -305,13 +325,13 @@ PARAMETER_DESCRIPTIONS = {
         'name': "Exact skill name from skills__skill(action='list').",
     },
     'pc__job_wait': {
-        'job_id': 'Job ID returned by shell_run(background=true).',
+        'job_id': 'Job ID returned by terminal(background=true).',
     },
     'pc__job_status': {
-        'job_id': 'Job ID returned by shell_run(background=true).',
+        'job_id': 'Job ID returned by terminal(background=true).',
     },
     'pc__job_stop': {
-        'job_id': 'Job ID returned by shell_run(background=true).',
+        'job_id': 'Job ID returned by terminal(background=true).',
     },
     'agent__ask_user': {
         'question': 'Single question (or use questions, never both).',
@@ -425,14 +445,14 @@ def _dynamic_description(name, enabled_names, learning=False, full_pc=None):
                 lead += 'Do not use web__http_request as a search engine. '
         return lead + DESCRIPTIONS['pc__browser']
     if name == 'pc__console':
-        bg = (' For background jobs use pc__shell_run when the mode exposes job tools.'
-              if 'pc__shell_run' in enabled_names else '')
+        bg = (' For background jobs use pc__terminal when the mode exposes job tools.'
+              if ('pc__terminal' in enabled_names or 'pc__shell_run' in enabled_names) else '')
         return DESCRIPTIONS['pc__console'] + bg
     if name == 'web__download':
         readers = [n for n in ('pc__fs_read', 'pc__doc_read') if n in enabled_names]
         hint = (' Read the returned path with ' + ' or '.join(readers) + '.') if readers else ''
         return DESCRIPTIONS['web__download'] + hint
-    if name == 'pc__shell_run':
+    if name in ('pc__terminal', 'pc__shell_run'):
         try:
             from mcp_options import options
             limit = int(options('pc').get('command_timeout') or 60)
@@ -443,23 +463,36 @@ def _dynamic_description(name, enabled_names, learning=False, full_pc=None):
         has_jobs = 'pc__job' in enabled_names or 'pc__job_wait' in enabled_names
         background_note = ('Background jobs need Full-PC access.' if has_jobs
                            else 'Background jobs are not available in this mode.')
+        has_pwsh = False
+        if full_pc is True:
+            try:
+                import shell_hygiene
+                has_pwsh = bool(shell_hygiene.pwsh_executable())
+            except Exception:
+                has_pwsh = False
         access_note = (
-            'Full-PC: cmd and PowerShell return full stdout. '
+            ('Full-PC: cmd and PowerShell 7 (supports && and ||) return full stdout. '
+             if has_pwsh else
+             'Full-PC: cmd and PowerShell 5.1 (no &&/||; use ";") return full stdout. ')
             if full_pc is True else
             'With limited access (this tool only): cmd built-ins/python offline; PowerShell cmdlets only (child stdout lost); Full-PC returns all stdout. '
         )
+        save_note = ('Long output is saved to outputs/shell-*.txt (read with fs_read). '
+                     if 'pc__fs_read' in enabled_names else
+                     'Long output is saved to outputs/shell-*.txt. ')
         parts = [
             'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, '
-            '%VAR%, & or &&, no interactive input, flags like -y. Multiline OK. Timeout '
-            + str(limit) + 's default, max 300. ' + access_note + background_note + fs_hint
+            '%VAR%, & or &&, no interactive input (Read-Host/set /p ignore pipes; pass flags like -y). Multiline OK. Timeout '
+            + str(limit) + 's default, max 300. ' + save_note
+            + access_note + background_note + fs_hint
         ]
         if 'pc__job' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true, then '
                          'pc__job(action="wait", job_id=..., until="ready text").')
         elif 'pc__job_wait' in enabled_names:
             parts.append('For servers, watchers and long builds use background=true then job_wait(until="ready text").')
-        if 'pc__console' in enabled_names:
-            parts.append('Each call starts in the working folder. cd/set are not kept. Use pc__console for a persistent session.')
+        if 'pc__console' in enabled_names and full_pc is not False:
+            parts.append('Each call starts in the working folder and runs independently (safe in parallel; cd/set are not kept). Use persistent=true for the shared visible console (keeps cwd/env) or pty=true for a native ConPTY TTY (REPLs, ReadKey, timeout /t, real Ctrl+C); tab_id="new" opens a separate tab.')
         else:
             parts.append('Each call starts in the working folder. cd/set are not kept, so chain commands with &&.')
         return ' '.join(parts)
@@ -529,15 +562,44 @@ def compact_tools(tools, learning=False, full_pc=None):
                 }, 'required': ['query']}
                 schema = fn['parameters']
                 props = schema.get('properties') or {}
-        if name == 'pc__shell_run':
+        if name in ('pc__terminal', 'pc__shell_run'):
+            has_console = 'pc__console' in enabled_names and full_pc is not False
+            has_jobs = 'pc__job' in enabled_names or 'pc__job_wait' in enabled_names
+            try:
+                import shell_hygiene
+                has_pwsh = full_pc is True and bool(shell_hygiene.pwsh_executable())
+            except Exception:
+                has_pwsh = False
+            shell_prop = props.get('shell')
+            if isinstance(shell_prop, dict):
+                shell_prop['enum'] = ['cmd', 'powershell']
+            if full_pc is False or (full_pc is not None and not has_jobs):
+                props.pop('background', None)
+                props.pop('interactive', None)
+            if not has_console:
+                for _cprop in ('persistent', 'pty', 'tab_id', 'action', 'input', 'raw', 'until', 'signal', 'tab_action', 'title'):
+                    props.pop(_cprop, None)
+                if isinstance(schema, dict):
+                    req = list(schema.get('required') or [])
+                    if 'command' not in req:
+                        req.append('command')
+                    schema['required'] = req
+            else:
+                if isinstance(schema, dict) and isinstance(schema.get('required'), list):
+                    schema['required'] = [k for k in schema['required'] if k != 'command']
             background = props.get('background')
             if isinstance(background, dict):
                 background['description'] = 'Start without waiting; requires Full-PC access and a mode with job tools.'
         for prop, text in PARAMETER_DESCRIPTIONS.get(name, {}).items():
             field = props.get(prop)
             if isinstance(field, dict):
-                if name == 'pc__shell_run' and prop == 'shell' and full_pc is True:
-                    field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). Full-PC returns full stdout'
+                if name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is True:
+                    if has_pwsh:
+                        field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 7; supports &&, ||, and ";"). Full-PC returns full stdout'
+                    else:
+                        field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). Full-PC returns full stdout'
+                elif name in ('pc__terminal', 'pc__shell_run') and prop == 'command' and not ('pc__console' in enabled_names and full_pc is not False):
+                    field['description'] = 'Shell command to run (several lines run as one script)'
                 else:
                     field['description'] = text
         _mark_required_descriptions(schema)

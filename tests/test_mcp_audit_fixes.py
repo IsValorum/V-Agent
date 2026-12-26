@@ -518,9 +518,9 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
             viewed = skills_store.view('demo', data_dir=tmp)
             self.assertNotIn('open the file', viewed['content'])
 
-        # 2. console timeout points to pc__shell_run rather than console(background=true)
+        # 2. console timeout points to pc__terminal rather than console(background=true)
         hint_console = shell_hygiene.failure_hint('npm test', '', timed_out=True, allow_background=False)
-        self.assertIn('pc__shell_run', hint_console)
+        self.assertIn('pc__terminal', hint_console)
         self.assertIn('background=true', hint_console)
 
         # 3. code_check exposes English keys ('errors', 'warnings') and subfolder linked script paths
@@ -668,7 +668,8 @@ class MenuOptionsAndSynergyTests(unittest.TestCase):
         self.assertEqual(kept, ['pc__job', 'admin__admin', 'skills__skill', 'computer__window', 'computer__mouse', 'computer__keyboard'])
 
         # Execution & validation on unified action tools
-        self.assertEqual(json.loads(pc_mcp.call('job', {'action': 'list'}, full_access=True, policy=AccessPolicy(Path.cwd()))), [])
+        with patch.dict(pc_mcp.JOBS, {}, clear=True):
+            self.assertEqual(json.loads(pc_mcp.call('job', {'action': 'list'}, full_access=True, policy=AccessPolicy(Path.cwd()))), [])
         with self.assertRaisesRegex(ValueError, 'job_id is required'):
             pc_mcp.call('job', {'action': 'wait'}, full_access=True, policy=AccessPolicy(Path.cwd()))
         self.assertTrue(json.loads(admin_mcp.admin(action='status'))['ok'])

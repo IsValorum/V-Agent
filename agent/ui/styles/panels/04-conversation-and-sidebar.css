@@ -156,7 +156,7 @@
 #chat summary.tool-overview[data-running=true]::before{width:9px;height:9px;flex-basis:9px;border:1.5px solid var(--accent);border-top-color:transparent;background:transparent;animation:tool-run 1s linear infinite;}
 #chat .tool-overview-label{white-space:nowrap;font-weight:500;}
 #chat .tool-overview-detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10.5px/1.4 Consolas,monospace;opacity:.8;}
-#chat .tool-overview-detail .tool-overview-error{color:#d78f86!important;opacity:1;font-weight:600;}
+#chat .tool-overview-detail .tool-overview-error{color:#d78f86;opacity:1;font-weight:600;}
 #chat :is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview{padding:4px 10px 4px 8px;border-radius:var(--control-radius,9px);border:1px solid color-mix(in srgb,var(--accent) 20%,var(--border));background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--text);}
 #chat .msg.assistant>.bubble+:is(.tool-trace-browser,.tool-trace-computer){margin-top:8px;}
 #chat .msg.assistant>:is(.tool-trace-browser,.tool-trace-computer)+.response-metrics{margin-top:10px;}

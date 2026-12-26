@@ -7,14 +7,14 @@ PROFILES={
 }
 LIGHT_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
- 'web_render','draft_resume','file_history','code_check','project_map','console','shell_run',
+ 'web_render','draft_resume','file_history','code_check','project_map','console','terminal',
  'save','skill','list','view','plan','ask_user',
 }
 # Text only: a conversation that may look things up on the web and read attached text (no folder, tools or extras).
 TEXT_TOOLS={'web_search','web_visit'}
 ALL_TOOLS={
  'web_search','web_visit','fs_list','fs_read','doc_read','fs_write','fs_edit','fs_copy','fs_search','fs_manage',
- 'web_render','draft_resume','file_history','code_check','project_map','browser','console','shell_run',
+ 'web_render','draft_resume','file_history','code_check','project_map','browser','console','terminal',
  'http_request','download','job','job_wait','job_status','job_list','job_stop','admin','start','status','run','stop','screen_capture','ocr_image','window','window_list','window_focus','mouse','mouse_move','mouse_click','mouse_scroll','keyboard','keyboard_type','keyboard_key',
  'save','sessions','search_sessions','read_session','skill','list','view',
  'plan','goal','subagent','schedule','ask_user',
@@ -51,7 +51,7 @@ def filter_enabled(enabled,profile,full_access):
         return result
     result=set(enabled)
     # A profile permits capabilities, but never enables an MCP by itself.
-    if full_access and 'shell_run' in enabled:result.update({'job','job_wait','job_status','job_list','job_stop'})
+    if full_access and ('terminal' in enabled or 'shell_run' in enabled):result.update({'job','job_wait','job_status','job_list','job_stop'})
     if not full_access:result.difference_update({'console','job','job_wait','job_status','job_list','job_stop'}|ADMIN_TOOLS|COMPUTER_TOOLS)
     return result
 def external_allowed(profile,full_access):
@@ -65,6 +65,8 @@ def distinct_tools(tools):
     names={item['function']['name'] for item in tools}
     redundant=set()
     if 'pc__job' in names:redundant.update({'pc__job_wait','pc__job_status','pc__job_list','pc__job_stop'})
+    if 'pc__terminal' in names or 'pc__shell_run' in names:redundant.add('pc__console')
+    if 'pc__terminal' in names:redundant.add('pc__shell_run')
     if 'admin__admin' in names:redundant.update({'admin__start','admin__status','admin__run','admin__stop'})
     if 'skills__skill' in names:redundant.update({'skills__list','skills__view','skills__save'})
     if 'computer__window' in names:redundant.update({'computer__window_list','computer__window_focus'})

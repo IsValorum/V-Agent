@@ -16,7 +16,7 @@ except Exception:                                    # imported from a test with
     DATA_ROOT = SETTINGS_ROOT
 
 STATE_FILE = SETTINGS_ROOT / 'picker-folders.json'
-DIRECTORY_KINDS = {'plugin', 'project', 'maya', 'models'}
+DIRECTORY_KINDS = {'plugin', 'project', 'maya', 'models', 'draft-folder'}
 
 
 def _vagent_models_folder():
@@ -127,6 +127,8 @@ def _ask(kind, folder):
             return filedialog.askdirectory(parent=root, title='Elegir proyecto', mustexist=True, initialdir=str(folder))
         if kind == 'maya':
             return filedialog.askdirectory(parent=root, title='Elegir carpeta de Project Maya', mustexist=True, initialdir=str(folder))
+        if kind == 'draft-folder':
+            return filedialog.askdirectory(parent=root, title='Elegir carpeta de borrador (DFlash)', mustexist=True, initialdir=str(folder))
         if kind == 'models':
             return filedialog.askdirectory(parent=root, title='Elegir carpeta de modelos', mustexist=True, initialdir=str(folder))
         return filedialog.askopenfilename(parent=root, title=_title(kind), initialdir=str(folder), filetypes=_filetypes(kind))

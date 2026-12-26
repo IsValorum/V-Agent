@@ -19,8 +19,8 @@ class ProfileUpdateTests(unittest.TestCase):
             self.assertEqual([t['function']['parameters'] for t in result],[t['function']['parameters'] for t in tools])
             self.assertEqual(PROFILES[profile]['rounds'],50)
     def test_light_mode_keeps_only_basic_tools_and_never_external_mcp(self):
-        enabled={'web_search','fs_read','browser','shell_run','console'}
-        self.assertEqual(filter_enabled(enabled,'light',True),{'web_search','fs_read','console','shell_run'})
+        enabled={'web_search','fs_read','browser','terminal','console'}
+        self.assertEqual(filter_enabled(enabled,'light',True),{'web_search','fs_read','console','terminal'})
         self.assertFalse(external_allowed('light',True))
         self.assertNotIn('http_request',filter_enabled({'http_request','download','open','navigate'},'light',True))
         self.assertIn('http_request',filter_enabled({'http_request','download'},'balanced',True))
@@ -30,11 +30,11 @@ class ProfileUpdateTests(unittest.TestCase):
         self.assertTrue(external_allowed('balanced',True))
         self.assertFalse(external_allowed('balanced',False))
     def test_advanced_mode_preserves_optional_selection_and_gates_admin(self):
-        selected={'browser','http_request','shell_run','console'}
+        selected={'browser','http_request','terminal','console'}
         sandbox=filter_enabled(selected,'advanced',False)
-        self.assertIn('browser',sandbox);self.assertIn('http_request',sandbox);self.assertIn('shell_run',sandbox);self.assertNotIn('console',sandbox)
+        self.assertIn('browser',sandbox);self.assertIn('http_request',sandbox);self.assertIn('terminal',sandbox);self.assertNotIn('console',sandbox)
         full=filter_enabled(selected,'advanced',True)
-        self.assertIn('shell_run',full);self.assertIn('console',full);self.assertIn('browser',full)
+        self.assertIn('terminal',full);self.assertIn('console',full);self.assertIn('browser',full)
         self.assertNotIn('start',full);self.assertNotIn('screen_capture',full);self.assertIn('job_wait',full)
         enabled=filter_enabled(selected|{'start','screen_capture'},'advanced',True)
         self.assertIn('start',enabled);self.assertIn('screen_capture',enabled)

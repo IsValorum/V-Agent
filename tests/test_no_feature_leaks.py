@@ -139,7 +139,7 @@ class NoFeatureLeakTests(unittest.TestCase):
             ({'visit': False}, [r'\bweb_visit\b'], 'visit'),
             ({'files': False}, [r'fs_list|fs_read|fs_write|fs_edit|fs_copy|fs_manage|fs_search|doc_read|project_map|'
                                 r'file_history|code_check|draft_resume|web_render'], 'files'),
-            ({'shell': False}, [r'shell_run|pc__job|job_wait|job_status|job_list|job_stop'], 'shell'),
+            ({'shell': False}, [r'pc__terminal|shell_run|pc__job|job_wait|job_status|job_list|job_stop'], 'shell'),
             ({'console': False, 'autobrowser': False}, [r'\bconsole\b'], 'console'),
             ({'browser': False, 'autobrowser': False}, [r'\bbrowser\b|autobrowser|pc__browser'], 'browser+autobrowser'),
             ({'browser': False}, [r'pc__browser|visible browser'], 'visible browser'),
@@ -161,7 +161,7 @@ class NoFeatureLeakTests(unittest.TestCase):
     def test_sandbox_shell_does_not_mention_unavailable_jobs(self):
         tools, text = self._request_text(dict(BASE, shell=True, files=True), full=False)
         names = [t['function']['name'] for t in tools]
-        self.assertIn('pc__shell_run', names)
+        self.assertIn('pc__terminal', names)
         self.assertNotIn('pc__job', names)
         self.assertNotRegex(text, r'pc__job|\bjob\(')
 
@@ -182,7 +182,7 @@ class NoFeatureLeakTests(unittest.TestCase):
         self.assertNotIn('console', by_name['pc__web_render']['description'].lower())
         self.assertNotIn('browser', by_name['web__http_request']['description'].lower())
         self.assertNotIn('browser', by_name['web__download']['description'].lower())
-        self.assertNotIn('console', by_name['pc__shell_run']['description'].lower())
+        self.assertNotIn('console', by_name['pc__terminal']['description'].lower())
 
     def test_each_native_switch_only_injects_its_own_schema_and_guidance(self):
         all_off, off_text = self._request_text(ALL_NATIVE_OFF)

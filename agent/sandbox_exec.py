@@ -180,10 +180,12 @@ def _powershell_script(command):
     """The same UTF-8/exit-code wrapper as Full-PC PowerShell, suitable for a temporary .ps1."""
     newline='\n'
     return ("$ProgressPreference = 'SilentlyContinue'; "
+            "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
             "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-            "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+            "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Continue'; "
+            "$global:LASTEXITCODE = $null;" + newline +
             "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + newline +
-            "try { & {" + newline + command + newline + "}" + newline +
+            "try {" + newline + command + newline +
             "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + newline +
             "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
 
@@ -223,8 +225,9 @@ def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_re
                 raise TimeoutError('Isolated command timed out.')
             def read(stream):
                 import shell_hygiene
-                stream.seek(0);data=stream.read(64001)
-                return shell_hygiene.decode(data[:64000])+('\n[Output truncated.]' if len(data)>64000 else '')
+                limit = 2 * 1024 * 1024
+                stream.seek(0); data = stream.read(limit + 1)
+                return shell_hygiene.decode(data[:limit]) + ('\n[Output truncated.]' if len(data) > limit else '')
             out,err=read(stdout_file),read(stderr_file)
             # The isolation runtime reports its own time limit as JSON ("script timed out after 5000ms"): said as the
             # same plain timeout Full PC gives, so the model knows to raise timeout or split the work.
