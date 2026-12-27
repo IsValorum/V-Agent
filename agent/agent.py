@@ -1766,7 +1766,8 @@ def tool_rule(tools, full_access=False):
                          + ("; not memory notes)." if memory_on else ")."))
         if "agent__plan" in pool:
             parts.append("Chat plan via tools__call: agent__plan todos=[{content,status}]"
-                         + (" (not memory notes)." if memory_on else "."))
+                         + (" (not memory notes)." if memory_on else ".")
+                         + " Keep it current: after each step mark it completed and the next in_progress; do not wait until the end.")
         if "agent__schedule" in pool:
             parts.append("Reminders via tools__call: agent__schedule action create (never cron/schtasks/scripts).")
         if "agent__ask_user" in pool:
@@ -1795,7 +1796,8 @@ def tool_rule(tools, full_access=False):
                      + (', not memory notes.' if memory_on else '.'))
     if "agent__plan" in full_names:
         extra.append('Chat checklist: agent__plan todos=[{content,status}]'
-                     + (' (not memory/table).' if memory_on else ' (not only a table).'))
+                     + (' (not memory/table).' if memory_on else ' (not only a table).')
+                     + ' Keep it current: mark each finished step completed and the next in_progress; do not wait until the end.')
     if "agent__goal" in full_names:
         extra.append('Chat goal: agent__goal set/get/pause/resume/complete/clear'
                      + (' (not memory)' if memory_on else '')
@@ -3695,6 +3697,7 @@ def _run_chat_stream(body, control=None, runtime=None):
         round_had_failure = False
         round_used_computer = False
         turn_trace_ids = set()
+        round_plan_updated = False
         for i, c in enumerate(ordered):
             if control.cancelled.is_set():
                 return
@@ -3899,6 +3902,7 @@ def _run_chat_stream(body, control=None, runtime=None):
                         text = write_plan(chat_id, args)
                         ok = executed = True
                         status = 'completed'
+                        round_plan_updated = True
                     elif name == 'agent__goal':
                         from planning_tools import goal as write_goal
                         text = write_goal(chat_id, args)
@@ -4216,6 +4220,20 @@ def _run_chat_stream(body, control=None, runtime=None):
                 except (ValueError, TypeError):
                     pass
             add({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": tool_content})
+        if (not round_plan_updated and chat_id and messages and messages[-1].get("role") == "tool"
+                and isinstance(messages[-1].get("content"), str)
+                and ("agent__plan" in allowed or "agent__plan" in DIFERIDAS)):
+            try:
+                from planning_tools import plan_reminder
+                _plan_note = plan_reminder(chat_id)
+            except Exception:
+                _plan_note = ''
+            if _plan_note:
+                # Not added to turn_log: the persisted model_turn keeps the clean tool result, while
+                # the live context of the next round carries the nudge to advance the checklist.
+                _last_tool = dict(messages[-1])
+                _last_tool["content"] = str(_last_tool.get("content") or "") + "\n" + _plan_note
+                messages[-1] = _last_tool
         if approval_chat_id and not control.cancelled.is_set():
             _bg_notice = poll_finished_bg_jobs(
                 approval_chat_id, HUB, ticket=ticket,

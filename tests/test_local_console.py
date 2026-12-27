@@ -48,9 +48,11 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn('después de detener',final['run_text'])
     def test_clear_requires_finished_command(self):
         self.run_command("Write-Output 'lista'")
+        self.console.run_output_truncated = True
         state=self.console.clear()
         self.assertEqual(state['text'],'')
         self.assertEqual(state['run_text'],'')
+        self.assertFalse(state['run_text_truncated'])
         self.assertIsNone(state['id'])
         self.console.start('Start-Sleep -Seconds 20','powershell',self.tmp.name)
         with self.assertRaises(ValueError):self.console.clear()
@@ -157,6 +159,29 @@ class ConsoleTests(unittest.TestCase):
         res2 = self.console.interrupt()
         self.assertEqual(res2['interrupted'], 'stopped')
         self.assertFalse(res2['running'])
+
+    def test_structured_interrupt_keeps_conhost_and_external_commands_work(self):
+        self.console.start(f'"{sys.executable}" -c "import time; time.sleep(30)"', 'cmd', self.tmp.name,
+                           quiet=True)
+        time.sleep(0.5)
+        res = self.console.interrupt()
+        self.assertEqual(res['interrupted'], 'kept')
+        self.assertFalse(res['running'])
+        # Before the fix, conhost.exe was in the recursive children list and got killed: builtins
+        # still worked, but every later external command failed with 0xC0000142.
+        self.console.start('where ping', 'cmd', self.tmp.name)
+        done = self.wait(lambda state: not state['running'], 10)
+        self.assertEqual(done['exit_code'], 0, done)
+        self.assertIn('ping.exe', done['run_text'].lower(), done)
+        self.console.start(f'& "{sys.executable}" -c "import time; time.sleep(30)"', 'powershell',
+                           self.tmp.name, quiet=True)
+        time.sleep(0.5)
+        res = self.console.interrupt()
+        self.assertEqual(res['interrupted'], 'kept')
+        self.console.start('where.exe ping', 'powershell', self.tmp.name)
+        done = self.wait(lambda state: not state['running'], 10)
+        self.assertEqual(done['exit_code'], 0, done)
+        self.assertIn('ping.exe', done['run_text'].lower(), done)
 
     def test_agent_gets_dedicated_tab_when_user_tab_has_output(self):
         from local_console import ConsoleHub
@@ -411,5 +436,511 @@ class ConsoleTests(unittest.TestCase):
             self.console.start('echo hi\x00bad', 'cmd', self.tmp.name)
         with self.assertRaises(ValueError):
             self.console.set_cwd(str(inside) + '" & echo pwn')
+
+    def test_wait_until_does_not_settle_on_silence_or_blank_output(self):
+        # Reproduces the console audit: a quiet `ping ... & echo TARGET` returned after 2.5 s
+        # with until_found=false just because the start prompt left a newline in run_output.
+        self.console.start('ping -n 5 127.0.0.1 >nul & echo WAIT-TARGET', 'cmd', self.tmp.name, quiet=True)
+        started = time.monotonic()
+        matched, quiet = self.console.wait_until(until='WAIT-TARGET', timeout=20, quiet_seconds=0.3)
+        elapsed = time.monotonic() - started
+        self.assertTrue(matched, 'wait until must block for the requested text, not for quiet')
+        self.assertFalse(quiet)
+        self.assertGreater(elapsed, 1.0, 'a quiet command is not a match')
+        self.wait(lambda state: not state['running'])
+
+    def test_pty_wait_until_does_not_match_the_echoed_command_line(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('techo', 'EchoUntil', mode='pty')
+        try:
+            c.start('ping -n 4 127.0.0.1 >nul & echo WAIT-ECHO-TARGET', 'cmd', self.tmp.name, pty=True)
+            started = time.monotonic()
+            matched, quiet = c.wait_until(until='WAIT-ECHO-TARGET', timeout=20, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 1.0,
+                               'the command echo must not satisfy until before its actual output')
+            c.start('prompt $G', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            self.assertFalse(c.snapshot()['running'])
+            c.start('ping -n 4 127.0.0.1 >nul & echo WAIT-ECHO-CUSTOM', 'cmd', self.tmp.name, pty=True)
+            started = time.monotonic()
+            matched, quiet = c.wait_until(until='WAIT-ECHO-CUSTOM', timeout=20, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 1.0,
+                               'a custom prompt must not make the echoed command satisfy until')
+        finally:
+            c.close()
+
+    def test_unknown_tab_id_error_mentions_new_and_tabs(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            with self.assertRaises(ValueError) as caught:
+                hub.start('echo x', 'cmd', self.tmp.name, tab_id='missing', agent=True)
+            message = str(caught.exception)
+            self.assertIn("Console tab 'missing' does not exist", message)
+            self.assertIn('tab_id="new"', message)
+            self.assertIn('action="tabs"', message)
+        finally:
+            hub.close()
+
+    def test_kill_signal_reports_reset_and_tab_stays_open(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, agent=True,
+                      workspace_root=self.tmp.name)
+            self.assertTrue(hub.snapshot()['running'])
+            tab = hub.snapshot()['tab_id']
+            killed = hub.send_signal('kill', tab_id=tab)
+            self.assertTrue(killed.get('signaled'))
+            self.assertTrue(killed.get('stopped'))
+            self.assertEqual(killed.get('signal'), 'kill')
+            self.assertIn('tab stays open', killed.get('note', ''))
+            self.assertIn(tab, [item['id'] for item in hub.list_tabs()])
+            # The killed session is reset but the tab can be used again.
+            hub.start('echo AFTER-KILL', 'cmd', self.tmp.name, tab_id=tab, agent=True,
+                      workspace_root=self.tmp.name)
+            while hub.snapshot(tab_id=tab)['running']:
+                time.sleep(0.05)
+            self.assertIn('AFTER-KILL', hub.snapshot(tab_id=tab)['run_text'])
+        finally:
+            hub.close()
+
+    def test_unknown_explicit_tab_never_falls_back_to_active_tab(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            hub.start('echo ACTIVE-TAB', 'cmd', self.tmp.name, agent=True)
+            while hub.snapshot()['running']:
+                time.sleep(0.05)
+            before = hub.snapshot()
+            for call in (lambda: hub.snapshot(tab_id='typo'),
+                         lambda: hub.wait_output(tab_id='typo', until='x', timeout=1),
+                         lambda: hub.stop(tab_id='typo')):
+                with self.assertRaisesRegex(ValueError, "Console tab 'typo' does not exist"):
+                    call()
+            after = hub.snapshot()
+            self.assertEqual(after['tab_id'], before['tab_id'])
+            self.assertEqual(after['run_text'], before['run_text'])
+        finally:
+            hub.close()
+
+    def test_second_pty_start_is_rejected_while_busy(self):
+        from local_console import ConsoleHub, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        hub = ConsoleHub()
+        try:
+            created = hub.new_tab('cmd', self.tmp.name, 'PtyBusy', mode='pty')
+            tid = created['tab_id']
+            first = hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, tab_id=tid,
+                              agent=True, pty=True)
+            self.assertTrue(first['running'])
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                hub.start('echo SHOULD-NOT-RUN', 'cmd', self.tmp.name, tab_id=tid, agent=True, pty=True)
+            snap = hub.snapshot(tab_id=tid)
+            self.assertTrue(snap['running'], 'the first command must keep running after the rejected start')
+            self.assertEqual(snap['id'], first['id'], 'the rejected start must not replace the running id')
+            self.assertNotIn('SHOULD-NOT-RUN', snap.get('run_text') or '')
+        finally:
+            hub.close()
+
+    def test_second_start_in_pty_does_not_append_to_running_stdin(self):
+        # Same bug through Console.start(): a second command used to be written into the stdin of
+        # the process still running (ping) instead of being rejected.
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tpty', 'PtyBusyConsole', mode='pty')
+        try:
+            first = c.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, pty=True)
+            self.assertTrue(first['running'])
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                c.start('echo SHOULD-NOT-RUN', 'cmd', self.tmp.name, pty=True)
+            snap = c.snapshot()
+            self.assertTrue(snap['running'])
+            self.assertEqual(snap['id'], first['id'])
+            self.assertNotIn('SHOULD-NOT-RUN', snap.get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_pty_command_completion_clears_running_and_agent_running(self):
+        from local_console import ConsoleHub, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        hub = ConsoleHub()
+        try:
+            created = hub.new_tab('cmd', self.tmp.name, 'PtyState', mode='pty', agent=True)
+            tid = created['tab_id']
+            hub.start('echo PTY-DONE-CHECK', 'cmd', self.tmp.name, tab_id=tid, agent=True, pty=True)
+            end = time.monotonic() + 15
+            while time.monotonic() < end and hub.snapshot(tab_id=tid)['running']:
+                time.sleep(0.05)
+            done = hub.snapshot(tab_id=tid)
+            self.assertFalse(done['running'], 'the PTY command has finished')
+            self.assertTrue(done['pty_alive'], 'the PTY shell must stay alive after the command')
+            self.assertFalse(done['agent_running'], 'the Agent indicator must not stay lit after the PTY command')
+            self.assertFalse(hub.tabs[tid].running)
+        finally:
+            hub.close()
+
+    def test_custom_prompt_without_osc_does_not_block_the_next_pty_start(self):
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        cases = [('cmd', 'prompt $P$G', 'AFTER-CUSTOM-CMD'),
+                 ('powershell', "function prompt { 'PS> ' }", 'AFTER-CUSTOM-PS'),
+                 ('cmd', 'prompt $G', 'AFTER-BARE-PROMPT'),
+                 ('powershell', "function prompt { 'my> ' }", 'AFTER-MY-PROMPT'),
+                 ('cmd', 'set PROMPT=$G', 'AFTER-PROMPT-ENV'),
+                 ('cmd', "echo it's & prompt $G", 'AFTER-CMD-APOSTROPHE')]
+        for shell, prompt_command, marker in cases:
+            with self.subTest(shell=shell):
+                c = Console('tprompt', 'CustomPrompt', mode='pty')
+                try:
+                    c.start(prompt_command, shell, self.tmp.name, pty=True)
+                    c.wait_until(timeout=8, wait_for_finish=True)
+                    self.assertTrue(c._looks_like_lost_pty_prompt())
+                    self.assertFalse(c.snapshot()['running'],
+                                     'a visible new prompt is enough to settle when OSC was lost')
+                    # The marker is gone, but the visible prompt proves the first command ended.
+                    c.start('echo ' + marker, shell, self.tmp.name, pty=True)
+                    end = time.monotonic() + 8
+                    while time.monotonic() < end and not c._looks_like_lost_pty_prompt():
+                        time.sleep(0.05)
+                    self.assertTrue(c._looks_like_lost_pty_prompt())
+                    done = c.snapshot()
+                    self.assertFalse(done['running'])
+                    self.assertIn(marker, done.get('screen_text') or '')
+                finally:
+                    c.close()
+
+    def test_prompt_shaped_output_from_a_running_command_does_not_settle_the_pty(self):
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tfakeprompt', 'FakePrompt', mode='pty')
+        try:
+            c.start('echo C:\\fake\\^> & ping -n 8 127.0.0.1 >nul', 'cmd', self.tmp.name, pty=True)
+            time.sleep(1.2)
+            snap = c.snapshot()
+            self.assertTrue(snap['running'], 'echoed prompt-shaped text must not settle a live command')
+            self.assertFalse(c._looks_like_lost_pty_prompt(),
+                             'the cursor is on the next (empty) line, so this is output, not a prompt')
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                c.start('echo SHOULD-NOT-RUN', 'cmd', self.tmp.name, pty=True)
+        finally:
+            c.close()
+
+    def test_quoted_prompt_words_do_not_settle_a_running_powershell_pty(self):
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tquotedprompt', 'QuotedPrompt', mode='pty')
+        try:
+            c.start("Write-Host -NoNewline 'function prompt {x}'; Start-Sleep -Seconds 5",
+                    'powershell', self.tmp.name, pty=True)
+            time.sleep(1.0)
+            self.assertTrue(c.snapshot()['running'],
+                            'the words function prompt inside a string do not change the prompt')
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                c.start('echo SHOULD-NOT-RUN', 'powershell', self.tmp.name, pty=True)
+        finally:
+            c.close()
+
+    def test_progress_text_or_ampersand_scriptblock_does_not_settle_a_running_pty(self):
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        commands = [
+            "Write-Host -NoNewline 'Download 10%'; Start-Sleep -Seconds 4",
+            "& { Write-Host -NoNewline 'working'; Start-Sleep -Seconds 4 }",
+            "Write-Host -NoNewline 'working>'; Start-Sleep -Seconds 4",
+        ]
+        for command in commands:
+            with self.subTest(command=command[:30]):
+                c = Console('tprogress', 'ProgressPrompt', mode='pty')
+                try:
+                    c.start(command, 'powershell', self.tmp.name, pty=True)
+                    time.sleep(0.8)
+                    self.assertTrue(c.snapshot()['running'],
+                                    'progress text and script blocks are not shell prompts')
+                    with self.assertRaisesRegex(ValueError, 'already running'):
+                        c.start('echo SHOULD-NOT-RUN', 'powershell', self.tmp.name, pty=True)
+                finally:
+                    c.close()
+
+    def test_dot_sourced_arbitrary_prompt_still_settles_and_accepts_next_start(self):
+        from local_console import pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        pscript = Path(self.tmp.name) / 'theme.ps1'
+        pscript.write_text("function prompt { 'CUSTOM_PS' }", encoding='utf-8')
+        bscript = Path(self.tmp.name) / 'theme.cmd'
+        bscript.write_text('@echo off\r\nprompt CUSTOM_CMD\r\n', encoding='ascii')
+        cases = [('powershell', '. "' + str(pscript) + '"', 'AFTER-DOT-PS'),
+                 ('cmd', 'call "' + str(bscript) + '"', 'AFTER-DOT-CMD'),
+                 ('cmd', 'call theme', 'AFTER-CALL-THEME')]
+        for shell, invocation, marker in cases:
+            with self.subTest(shell=shell):
+                c = Console('tdotprompt', 'DotPrompt', mode='pty')
+                try:
+                    c.start(invocation, shell, self.tmp.name, pty=True)
+                    c.wait_until(timeout=8, wait_for_finish=True)
+                    self.assertTrue(c._looks_like_lost_pty_prompt())
+                    self.assertFalse(c.snapshot()['running'])
+                    c.start('echo ' + marker, shell, self.tmp.name, pty=True)
+                    c.wait_until(timeout=8, wait_for_finish=True)
+                    done = c.snapshot()
+                    self.assertFalse(done['running'])
+                    self.assertIn(marker, done.get('screen_text') or '')
+                finally:
+                    c.close()
+
+    def test_sandbox_run_resets_agent_read_pointer(self):
+        from unittest.mock import patch
+        with patch('sandbox_exec.run', return_value='exit=0\n[stdout]\nFIRST-OUTPUT'):
+            self.console.run_sandboxed('echo first', 'cmd', self.tmp.name, timeout=5)
+            self.wait(lambda state: not state['running'], 5)
+            self.assertIn('FIRST-OUTPUT', self.console.read_new_output(advance=True))
+        with patch('sandbox_exec.run', return_value='exit=0\n[stdout]\nTARGET-AT-START ' + 'x' * 200):
+            self.console.run_sandboxed('echo second', 'cmd', self.tmp.name, timeout=5)
+            matched, quiet = self.console.wait_until(until='TARGET-AT-START', timeout=2)
+            self.assertTrue(matched, 'new Sandbox output must be visible from its first character')
+            self.assertIn('TARGET-AT-START', self.console.read_new_output(advance=True))
+
+    def test_sandbox_interrupt_cancels_worker_before_reporting_stopped(self):
+        import threading
+        from unittest.mock import patch
+        entered = threading.Event()
+
+        def fake_run(*args, **kwargs):
+            cancel_event = kwargs.get('cancel_event')
+            entered.set()
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError('Command cancelled by user.')
+                time.sleep(0.02)
+            return 'exit=0\n[stdout]\nNEVER-FINISHED'
+
+        with patch('sandbox_exec.run', side_effect=fake_run):
+            self.console.run_sandboxed('echo long', 'cmd', self.tmp.name, timeout=30)
+            self.assertTrue(entered.wait(1), 'the simulated MXC worker never started')
+            worker = self.console._sandbox_thread
+            self.assertTrue(worker.is_alive())
+            snap = self.console.interrupt()
+            self.assertEqual(snap.get('interrupted'), 'stopped')
+            self.assertTrue(snap.get('stopped'))
+            self.assertFalse(snap.get('running'))
+            self.assertFalse(worker.is_alive(), 'stop must confirm the Sandbox worker has ended')
+
+    def test_unconfirmed_sandbox_interrupt_is_not_labelled_idle(self):
+        from unittest.mock import patch
+
+        class AliveThread:
+            def is_alive(self):
+                return True
+
+        self.console.mode = 'structured'
+        self.console.running = True
+        self.console.proc = None
+        self.console._sandbox_thread = AliveThread()
+        with patch.object(self.console, 'stop',
+                          return_value={'stopped': False, 'running': False, 'interrupted': None}):
+            snap = self.console.interrupt()
+        self.assertEqual(snap['interrupted'], 'stop_pending')
+        self.assertIn('still stopping', snap.get('note', ''))
+
+    def test_owner_id_isolates_two_chats_that_share_the_workspace_folder(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            def run(command, owner):
+                started = hub.start(command, 'cmd', self.tmp.name, agent=True,
+                                    workspace_root=self.tmp.name, owner_id=owner)
+                tid = started['tab_id']
+                while hub.snapshot(tab_id=tid)['running']:
+                    time.sleep(0.05)
+                return hub.snapshot(tab_id=tid)['run_text']
+
+            run('set CHAT_OWNER_VAR=from-chat-a', 'chat-a')
+            other = run('if defined CHAT_OWNER_VAR (echo LEAKED) else (echo CLEAN)', 'chat-b')
+            self.assertIn('CLEAN', other)
+            self.assertNotIn('LEAKED', other)
+            run('set CHAT_B_VAR=kept-in-b', 'chat-b')
+            same = run('echo OWN=%CHAT_B_VAR%', 'chat-b')
+            self.assertIn('OWN=kept-in-b', same, 'the same conversation must keep its own session')
+            back = run('echo BACK=%CHAT_OWNER_VAR%', 'chat-a')
+            self.assertIn('BACK=from-chat-a', back,
+                          'each conversation keeps its own persistent tab instead of resetting on switch')
+        finally:
+            hub.close()
+
+    def test_busy_tab_of_another_conversation_is_not_reset_or_stolen(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, agent=True,
+                      workspace_root=self.tmp.name, owner_id='chat-a')
+            first = hub.snapshot(tab_id=hub.snapshot()['tab_id'])
+            self.assertTrue(first['running'])
+            second = hub.start('echo B-IN-OWN-TAB', 'cmd', self.tmp.name, agent=True,
+                               workspace_root=self.tmp.name, owner_id='chat-b')
+            self.assertNotEqual(second['tab_id'], first['tab_id'],
+                                'another conversation must get its own tab, not steal the busy one')
+            end = time.monotonic() + 15
+            while time.monotonic() < end and hub.snapshot(tab_id=second['tab_id'])['running']:
+                time.sleep(0.05)
+            self.assertIn('B-IN-OWN-TAB', hub.snapshot(tab_id=second['tab_id'])['run_text'])
+            self.assertTrue(hub.snapshot(tab_id=first['tab_id'])['running'])
+            # Explicitly naming the busy tab of another conversation is still refused.
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.start('echo SHOULD-NOT-KILL-A', 'cmd', self.tmp.name, tab_id=first['tab_id'],
+                          agent=True, workspace_root=self.tmp.name, owner_id='chat-b')
+            after = hub.snapshot(tab_id=first['tab_id'])
+            self.assertTrue(after['running'], 'the other chat command must survive the rejected start')
+            self.assertEqual(after['id'], first['id'])
+        finally:
+            hub.close()
+
+    def test_owner_scoped_console_defaults_do_not_leak_to_ownerless_calls(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            hub.start('echo USER-TAB', 'cmd', self.tmp.name)
+            end = time.monotonic() + 15
+            while time.monotonic() < end and hub.snapshot(ui=True)['running']:
+                time.sleep(0.05)
+            a = hub.start('set FROM_A=alpha', 'cmd', self.tmp.name, agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-a')
+            self._wait_tab(hub, a['tab_id'])
+            b = hub.start('set FROM_B=beta', 'cmd', self.tmp.name, agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-b')
+            self._wait_tab(hub, b['tab_id'])
+            self.assertNotEqual(a['tab_id'], b['tab_id'])
+            self.assertEqual(
+                hub.snapshot(ui=False, shell_name='cmd', owner_id='chat-a')['tab_id'], a['tab_id'])
+            self.assertEqual(
+                hub.snapshot(ui=False, shell_name='cmd', owner_id='chat-b')['tab_id'], b['tab_id'])
+            self.assertEqual(
+                hub.wait_output(shell_name='cmd', owner_id='chat-a', timeout=1)['tab_id'], a['tab_id'])
+            self.assertEqual(hub.snapshot(ui=False, shell_name='cmd')['tab_id'], 't1',
+                             'owner-scoped tabs must not become the default for legacy/ownerless calls')
+            hub.select_tab(a['tab_id'])
+            with self.assertRaisesRegex(ValueError, 'no console tab'):
+                hub.snapshot(ui=False, owner_id='chat-without-tab')
+            self.assertEqual(hub.snapshot(ui=False, owner_id='chat-b')['tab_id'], b['tab_id'])
+            hub.select_tab('t1')
+            legacy = hub.start('echo LEGACY-OWNERLESS', 'cmd', self.tmp.name, agent=True)
+            self.assertNotIn(legacy['tab_id'], (a['tab_id'], b['tab_id'], 't1'))
+            self._wait_tab(hub, legacy['tab_id'])
+            self.assertEqual(hub.snapshot(tab_id=a['tab_id'])['tab_id'], a['tab_id'])
+            self.assertEqual(hub.snapshot(ui=False, shell_name='cmd', owner_id='chat-a')['tab_id'], a['tab_id'])
+            back = hub.start('echo BACK-A=%FROM_A%', 'cmd', self.tmp.name, agent=True,
+                             workspace_root=self.tmp.name, owner_id='chat-a')
+            self.assertEqual(back['tab_id'], a['tab_id'])
+            back = self._wait_tab(hub, a['tab_id'])
+            self.assertIn('BACK-A=alpha', back['run_text'])
+        finally:
+            hub.close()
+
+    def test_rejected_explicit_tab_start_does_not_claim_other_owner_tab(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            a = hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-a')
+            b = hub.start('echo OWN-B', 'cmd', self.tmp.name, agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-b')
+            self._wait_tab(hub, b['tab_id'])
+            with self.assertRaises(ValueError) as caught:
+                hub.start('echo HIJACK', 'cmd', self.tmp.name, tab_id=a['tab_id'], agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-b')
+            msg = str(caught.exception)
+            self.assertIn('tab_id="new"', msg)
+            self.assertNotIn('tab_action', msg)
+            # chat-b's default tab must still be its own tab, not chat-a's busy tab.
+            self.assertEqual(hub.snapshot(ui=False, shell_name='cmd', owner_id='chat-b')['tab_id'], b['tab_id'])
+            self.assertEqual(hub.snapshot(ui=False, owner_id='chat-b')['tab_id'], b['tab_id'])
+            self.assertTrue(hub.snapshot(tab_id=a['tab_id'])['running'])
+        finally:
+            hub.close()
+
+    def test_explicit_takeover_of_idle_tab_detaches_previous_owner(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            a = hub.start('echo OWNER-A', 'cmd', self.tmp.name, agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-a')
+            self._wait_tab(hub, a['tab_id'])
+            hub.select_tab(a['tab_id'])
+            b = hub.start('echo OWNER-B', 'cmd', self.tmp.name, tab_id=a['tab_id'], agent=True,
+                          workspace_root=self.tmp.name, owner_id='chat-b')
+            self._wait_tab(hub, b['tab_id'])
+            self.assertEqual(hub.snapshot(ui=False, owner_id='chat-b')['tab_id'], a['tab_id'])
+            with self.assertRaisesRegex(ValueError, 'no console tab'):
+                hub.snapshot(ui=False, owner_id='chat-a')
+        finally:
+            hub.close()
+
+    def test_sandbox_stop_pending_blocks_overlap_and_second_interrupt_stays_pending(self):
+        from unittest.mock import patch
+
+        class AliveThread:
+            def is_alive(self):
+                return True
+
+        self.console.mode = 'structured'
+        self.console.running = False
+        self.console.proc = None
+        self.console._sandbox_thread = AliveThread()
+        with self.assertRaisesRegex(ValueError, 'still stopping'):
+            self.console.run_sandboxed('echo OVERLAP', 'cmd', self.tmp.name, timeout=5)
+        with patch.object(self.console, 'stop',
+                          return_value={'stopped': False, 'running': False, 'interrupted': None}):
+            snap = self.console.interrupt()
+        self.assertEqual(snap['interrupted'], 'stop_pending')
+
+    def test_structured_signals_report_signaled_and_signal_name(self):
+        # Idle ctrl_c reports signaled=False and signal='ctrl_c' (never None).
+        idle = self.console.send_signal('ctrl_c')
+        self.assertFalse(idle['signaled'])
+        self.assertEqual(idle['signal'], 'ctrl_c')
+        self.assertEqual(idle['interrupted'], 'idle')
+        # Running ctrl_c reports signaled=True and signal='ctrl_c'.
+        self.console.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, quiet=True)
+        time.sleep(0.3)
+        res = self.console.send_signal('ctrl_c')
+        self.assertTrue(res['signaled'])
+        self.assertEqual(res['signal'], 'ctrl_c')
+        self.assertIn(res['interrupted'], ('kept', 'stopped'))
+        # Null byte in non-raw input is rejected.
+        with self.assertRaises(ValueError):
+            self.console.send_input('abc\x00def')
+
+    def test_pty_set_cwd_is_rejected_while_command_is_running(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tcwdbusy', 'CwdBusy', mode='pty')
+        try:
+            c.start('ping -n 20 127.0.0.1 >nul', 'cmd', self.tmp.name, pty=True)
+            with self.assertRaisesRegex(ValueError, 'Stop the running command'):
+                c.set_cwd(self.tmp.name)
+        finally:
+            c.close()
+
+    @staticmethod
+    def _wait_tab(hub, tid, timeout=15):
+        end = time.monotonic() + timeout
+        snap = hub.snapshot(tab_id=tid)
+        while time.monotonic() < end and snap['running']:
+            time.sleep(0.05)
+            snap = hub.snapshot(tab_id=tid)
+        return snap
 
 if __name__=='__main__':unittest.main()

@@ -31,6 +31,19 @@ class TerminalScreenTests(unittest.TestCase):
         self.assertIn('main line 1', scr.render())
         self.assertIn('main line 2', scr.render())
 
+    def test_resize_inside_alternate_screen_restores_consistent_main_grid(self):
+        scr = wc.TerminalScreen(40, 6)
+        scr.feed('main line 1\r\nmain line 2')
+        scr.feed('\x1b[?1049hALT SCREEN MENU')
+        scr.resize(30, 8)
+        self.assertEqual((scr.cols, scr.rows), (30, 8))
+        scr.feed('\x1b[?1049l')
+        self.assertEqual((scr.cols, scr.rows), (30, 8))
+        self.assertEqual(len(scr.grid), 8)
+        self.assertTrue(all(len(row) == 30 for row in scr.grid))
+        self.assertTrue(all(len(row) == 30 for row in scr.styles))
+        self.assertIn('main line 1', scr.render())
+
     def test_scrollback_and_resize(self):
         scr = wc.TerminalScreen(30, 4)
         for i in range(8):

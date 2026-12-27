@@ -190,6 +190,8 @@
         toggle.onclick = () => change({action: 'status', index, status: STATUS_NEXT[status]});
 
         const text = element('span', 'plan-item-text', item?.content || '');
+        // The window is i18n-observed (for its static head); never translate user/model-authored steps.
+        text.dataset.userContent = '1';
         const remove = element('button', 'plan-item-remove', '×');
         remove.type = 'button';
         remove.title = uiText('Quitar');

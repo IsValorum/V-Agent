@@ -362,12 +362,14 @@ class TerminalScreen:
         self.grid, self.styles, self.row, self.col, self._scroll_top, self._scroll_bottom, self._pending_wrap = self._alt_state
         self._alt_state = None
         if len(self.grid) != self.rows or (self.grid and len(self.grid[0]) != self.cols):
-            self.resize(self.cols, self.rows)
+            # The saved main grid still has the old dimensions while self.cols/self.rows already
+            # hold the new ones: the plain equality check in resize() would return without fixing it.
+            self.resize(self.cols, self.rows, force=True)
 
-    def resize(self, cols, rows):
+    def resize(self, cols, rows, *, force=False):
         cols = max(20, min(int(cols), 400))
         rows = max(6, min(int(rows), 200))
-        if cols == self.cols and rows == self.rows:
+        if not force and cols == self.cols and rows == self.rows:
             return
         new_grid, new_styles = [], []
         for line, st in zip(self.grid[:rows], self.styles[:rows]):

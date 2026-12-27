@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 
 from runtime_paths import RUNTIME_ROOT
@@ -190,7 +191,8 @@ def _powershell_script(command):
             "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
 
 
-def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_readonly=(), extra_env=None):
+def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_readonly=(), extra_env=None,
+            cancel_event=None):
     root=Path(root).resolve()
     suffix='.ps1' if interpreter=='powershell' else '.cmd'
     fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix=suffix,dir=root)
@@ -216,13 +218,22 @@ def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_re
         with tempfile.TemporaryFile() as stdout_file,tempfile.TemporaryFile() as stderr_file:
             proc=subprocess.Popen([str(_BINARY),'--config-base64',payload],stdin=subprocess.DEVNULL,
                                   stdout=stdout_file,stderr=stderr_file,creationflags=_NO_WINDOW)
-            try:proc.wait(timeout=timeout+5)
-            except subprocess.TimeoutExpired:
+            def abort():
                 try:subprocess.run(['taskkill','/F','/T','/PID',str(proc.pid)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,creationflags=_NO_WINDOW)
                 except (OSError,subprocess.TimeoutExpired):proc.kill()
                 try:proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:proc.kill()
-                raise TimeoutError('Isolated command timed out.')
+            deadline=time.monotonic()+timeout+5
+            while proc.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    abort()
+                    raise RuntimeError('Command cancelled by user.')
+                try:
+                    proc.wait(timeout=max(0.01, min(0.25, deadline-time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    if time.monotonic()>=deadline:
+                        abort()
+                        raise TimeoutError('Isolated command timed out.')
             def read(stream):
                 import shell_hygiene
                 limit = 2 * 1024 * 1024
@@ -267,7 +278,7 @@ def _python_under_powershell(command):
     return bool(_PYTHON_UNDER_PS.search(command))
 
 def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
-        allow_ui=False,extra_readonly=(),extra_env=None):
+        allow_ui=False,extra_readonly=(),extra_env=None,cancel_event=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
     if background:raise ValueError('Background jobs are not supported in isolated mode.')
     if shell not in ('cmd','powershell'):raise ValueError('shell must be cmd or powershell.')
@@ -285,7 +296,8 @@ def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
     effective_timeout=60 if timeout is None else int(timeout)
     try:
         code,out,err=_launch(root,command,max(5,min(effective_timeout,300)),interpreter=shell,
-                             allow_ui=allow_ui,extra_readonly=extra_readonly,extra_env=extra_env)
+                             allow_ui=allow_ui,extra_readonly=extra_readonly,extra_env=extra_env,
+                             cancel_event=cancel_event)
     except TimeoutError as error:
         _cleanup_links(root)
         raise TimeoutError(str(error)+shell_hygiene.failure_hint(command,'',timed_out=True,sandboxed=True)) from None

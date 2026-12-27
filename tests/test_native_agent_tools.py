@@ -272,6 +272,55 @@ class NativePolicyTests(unittest.TestCase):
         self.assertEqual(canonical[1][1]['arguments']['action'], 'set')
         self.assertEqual(events[-1]['content'], 'Listo.')
 
+    def test_plan_reminder_nudges_next_round_without_polluting_the_turn_log(self):
+        planning_tools.reset_state()
+        self.addCleanup(planning_tools.reset_state)
+        seen = []
+
+        def stream(payload, control):
+            seen.append(payload)
+            if len(seen) == 1:
+                yield sse({'tool_calls': [{'index': 0, 'id': 'plan-remind-1', 'type': 'function', 'function': {
+                    'name': 'agent__plan',
+                    'arguments': json.dumps({'todos': [
+                        {'content': 'Paso uno', 'status': 'in_progress'},
+                        {'content': 'Paso dos', 'status': 'pending'}]})}}]}, 'tool_calls')
+            elif len(seen) == 2:
+                yield sse({'tool_calls': [{'index': 0, 'id': 'goal-remind-1', 'type': 'function', 'function': {
+                    'name': 'agent__goal', 'arguments': json.dumps({'action': 'get'})}}]}, 'tool_calls')
+            else:
+                yield sse({'content': 'Listo.'}, 'stop')
+            yield DONE
+
+        hub = MagicMock()
+        hub.openai_tools.return_value = []
+        hub.wait.return_value = None
+        hub.routes.return_value = {}
+        body = {'model': 'test', 'conversation_id': 'native-plan-reminder',
+                'agent_profile': 'balanced', 'permission_mode': 'run',
+                'functions': {'plan': True, 'goal': True},
+                'messages': [{'role': 'user', 'content': 'Trabaja'}], 'rounds': 5}
+        with patch.object(agent, 'HUB', hub), \
+             patch.object(agent, 'VRAM_AUTO', False), \
+             patch.object(agent.ACCESS, 'snapshot', return_value={'mode': 'full_pc'}), \
+             patch('extensions.enabled_configs', return_value={}), \
+             patch.object(agent, 'tokenizer_del_modelo', lambda _: None), \
+             patch.object(agent, 'engine_context', lambda *a: 32768), \
+             patch.object(agent, 'engine_chat_stream', stream):
+            events = list(agent._run_chat_stream(body))
+        self.assertFalse([event for event in events if event.get('type') == 'error'])
+        # The plan-update round itself needs no extra nudge.
+        after_plan = [m for m in seen[1]['messages'] if m.get('role') == 'tool']
+        self.assertNotIn('[Checklist 0/2 completed.', after_plan[-1]['content'])
+        # After another tool round, the live context carries the current plan state.
+        after_goal = [m for m in seen[2]['messages'] if m.get('role') == 'tool']
+        self.assertIn('[Checklist 0/2 completed.', after_goal[-1]['content'])
+        self.assertIn('in_progress: #1 "Paso uno"', after_goal[-1]['content'])
+        # The persisted model_turn (turn_log) must keep the clean tool result.
+        self.assertFalse(any('[Checklist 0/2 completed.' in str(m.get('content') or '')
+                             for m in events[-1]['turn']))
+        self.assertEqual(events[-1]['content'], 'Listo.')
+
 
 class PlanningToolsTests(unittest.TestCase):
     def setUp(self):
@@ -319,6 +368,28 @@ class PlanningToolsTests(unittest.TestCase):
             planning_tools.plan_edit('chat-p', 'remove', index=5)
         self.assertEqual(planning_tools.plan_edit('chat-p', 'clear'), [])
         self.assertEqual(planning_tools.plan_snapshot('chat-p'), [])
+
+    def test_plan_reminder_reports_progress_and_disappears_when_done(self):
+        self.assertEqual(planning_tools.plan_reminder('chat-r'), '')
+        planning_tools.plan('chat-r', {'todos': [
+            {'content': 'Primero', 'status': 'completed'},
+            {'content': 'Segundo ' + 'x' * 100, 'status': 'in_progress'},
+            {'content': 'Tercero', 'status': 'pending'}]})
+        note = planning_tools.plan_reminder('chat-r')
+        self.assertTrue(note.startswith('[Checklist 1/3 completed.'))
+        self.assertIn('in_progress: #2 "', note)
+        self.assertIn('agent__plan', note)
+        self.assertLess(len(note), 500)
+        planning_tools.plan('chat-r', {'todos': [{'content': 'A', 'status': 'completed'}]})
+        self.assertEqual(planning_tools.plan_reminder('chat-r'), '')
+        self.assertEqual(planning_tools.plan_reminder('unknown'), '')
+
+    def test_plan_description_requires_progress_updates(self):
+        description = planning_tools.PLAN_TOOL['function']['description']
+        self.assertIn('Keep it current while you work', description)
+        self.assertIn('do not wait until the end', description)
+        self.assertIn('mark finished steps right away',
+                      planning_tools.PLAN_TOOL['function']['parameters']['properties']['todos']['description'])
 
     def test_goal_roundtrip_and_completion(self):
         self.assertIn('No goal', planning_tools.goal('chat-b', {'action': 'get'}))

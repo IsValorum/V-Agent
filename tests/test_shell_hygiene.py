@@ -298,6 +298,22 @@ class NoteTests(unittest.TestCase):
         self.assertIn('LINE 1\nLINE 2\nLINE 3', out)
         self.assertNotIn('>echo LINE 1', out)
 
+    def test_powershell_nonterminating_catch_and_substring_notes(self):
+        note = h.command_notes('try { Get-Item zzz } catch { "CATCH" }', 'pwsh')
+        self.assertIn('non-terminating', note)
+        self.assertIn('-ErrorAction Stop', note)
+        # Explicit Stop (either form) suppresses the warning.
+        self.assertEqual(h.command_notes('try { Get-Item zzz -ErrorAction Stop } catch { "CATCH" }', 'pwsh'), '')
+        self.assertEqual(h.command_notes("$ErrorActionPreference = 'Stop'\ntry { Get-Item zzz } catch {}", 'pwsh'), '')
+        self.assertEqual(h.command_notes('try { & $exe } catch {}', 'pwsh'), '')
+        # .NET strings reject Python-style negative Substring indices.
+        self.assertIn('non-negative', h.command_notes('$s.Substring(-20)', 'pwsh'))
+        self.assertEqual(h.command_notes('$s.Substring(0, 20)', 'pwsh'), '')
+        hint = h.failure_hint('$line.Substring(-20)',
+                              "Exception calling Substring: startIndex ('-20') must be a non-negative value.")
+        self.assertIn('Substring', hint)
+        self.assertIn('non-negative', hint)
+
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows shell')
 class ShellToolTests(unittest.TestCase):

@@ -111,6 +111,8 @@ class Console:
         self.run_id = None
         self.exit_code = None
         self.running = False
+        self._pty_busy = False
+        self._pty_prompt_line = ''
         self.sentinel = None
         self.session_id = 0
         self.started = None
@@ -125,9 +127,11 @@ class Console:
         self._pty_start_prompt = 0
         self._pty_start_line = 0
         self._pty_last_cmd = ''
+        self._pty_prompt_line = ''
         self._pty_bytes = 0
         self.owner_workspace = None
         self._sandbox_thread = None
+        self._sandbox_cancel = None
         self._last_output_at = 0.0
         self.commands = []
         self.seq = 0
@@ -164,6 +168,11 @@ class Console:
             if self.mode == 'pty':
                 pty_proc = self._pty
                 alive = pty_proc is not None and pty_proc.poll() is None
+                if self._pty_busy and alive and self._looks_like_lost_pty_prompt():
+                    # The prompt was replaced without our OSC marker: the visible prompt is the
+                    # only completion signal, so settle the command here (snapshots are polled).
+                    self._finish_pty_command(None)
+                    self._bump()
                 if not alive:
                     self._pty_busy = False
                     if self.running:
@@ -294,14 +303,27 @@ class Console:
                     alive = self._pty is not None and self._pty.poll() is None
                     fresh = self._screen.render_since(start_pos) if self._screen is not None else ''
                     if needle and needle in fresh.lower():
-                        matched = True
-                        break
+                        # `fresh` starts with the terminal's echo of the command we typed. An
+                        # `until='READY'` must not succeed just because the command was
+                        # `echo READY`; look for it in the actual output (best-effort cleaner).
+                        probe = self._clean_pty_output_for_match(fresh)
+                        if needle in probe.lower():
+                            matched = True
+                            break
                     if not alive or not self._pty_busy:
                         break
+                    if self._looks_like_lost_pty_prompt():
+                        # Same fallback as snapshot(): the prompt was replaced without OSC.
+                        self._finish_pty_command(None)
+                        break
                     cur_total = self._pty_bytes
-                    if not wait_for_finish and cur_total > start_total:
+                    # Quiet-settle exists to hand an interactive prompt back to the model. With an
+                    # explicit `until` the caller asked for that text: a quiet command is not a
+                    # match (a long `ping ... & echo DONE` used to return early with until_found
+                    # false after 2.5 s of silence).
+                    if not wait_for_finish and not needle and cur_total > start_total:
                         idle_for = time.monotonic() - (self._last_output_at or last_change)
-                        target_quiet = quiet_seconds if needle else max(0.45, min(quiet_seconds, 1.4))
+                        target_quiet = max(0.45, min(quiet_seconds, 1.4))
                         if idle_for >= target_quiet:
                             quiet_settled = True
                             break
@@ -312,14 +334,49 @@ class Console:
                         break
                     if not self.running:
                         break
-                    if needle and fresh and (time.monotonic() - (self._last_output_at or last_change)) >= quiet_seconds:
-                        quiet_settled = True
-                        break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 self._cond.wait(timeout=min(0.2, remaining))
             return matched, quiet_settled
+
+    def _clean_pty_output_for_match(self, raw_text):
+        """Strip the echoed command header from fresh PTY text before matching `until`.
+
+        Unlike the stricter display cleaner in pc_mcp, this also understands a custom prompt
+        remembered from the previous command (for example `prompt $G` leaves the line `>`).
+        """
+        lines = str(raw_text or '').splitlines()
+        command = str(self._pty_last_cmd or '').strip()
+        cmd_first = (command.splitlines()[:1] or [''])[0].strip()
+        if not lines or not cmd_first:
+            return str(raw_text or '')
+        prompt = (self._pty_prompt_line or '').strip()
+        first = lines[0].strip()
+        if prompt and first.startswith(prompt):
+            rest = first[len(prompt):].strip()
+        else:
+            found = re.match(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', first)
+            rest = first[found.end():] if found else first
+        target = re.sub(r'\s+', '', cmd_first)
+        acc = re.sub(r'\s+', '', rest)
+        if acc == target or acc.endswith(target):
+            lines = lines[1:]
+        else:
+            for idx in range(1, min(4, len(lines))):
+                acc += re.sub(r'\s+', '', lines[idx])
+                if acc == target or acc.endswith(target):
+                    lines = lines[idx + 1:]
+                    break
+        if lines:
+            last = lines[-1].strip()
+            if (prompt and last == prompt) or re.fullmatch(r'(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', last):
+                lines = lines[:-1]
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        return '\n'.join(lines)
 
     def _append(self, text, to_run=True):
         if not text:
@@ -380,6 +437,8 @@ class Console:
             self.workspace = new_cwd
         self.exit_code = code
         self.running = False
+        self._pty_busy = False
+        self._pty_prompt_line = ''
         self.sentinel = None
         if self.run_started is not None:
             self.duration_ms = int(round((time.monotonic() - self.run_started) * 1000))
@@ -472,12 +531,8 @@ class Console:
             if self._screen is not None and self._screen.cwd:
                 self.workspace = self._screen.cwd
             if self._pty_busy and self._screen is not None and self._screen.prompt_count > self._pty_start_prompt:
-                self._pty_busy = False
                 # PowerShell emits exact exit code via OSC 133;D;<code>; cmd omits it (keep None honestly).
-                self.exit_code = code
-                if self.run_started is not None:
-                    self.duration_ms = int(round((time.monotonic() - self.run_started) * 1000))
-                self._record_command_finish(self.exit_code, self.duration_ms)
+                self._finish_pty_command(code)
         try:
             while True:
                 chunk = pty_proc.read(16384)
@@ -604,10 +659,11 @@ class Console:
         self.workspace = str(cwd) if cwd else os.getcwd()
         self.session_id += 1
         self.started = time.time()
-        self.running = True
+        self.running = False
         self._pty_busy = False
         self._pty_start_prompt = 0
         self._pty_start_line = 0
+        self._pty_prompt_line = ''
         self._pty_read_pos = 0
         self.exit_code = None
         self.reader = threading.Thread(target=self._read_pty, args=(self._pty, self.session_id), daemon=True)
@@ -651,6 +707,9 @@ class Console:
 
     def _drop_session(self, mark=False):
         self._cleanup_temp_cmd()
+        if self._sandbox_cancel is not None:
+            # Stop the MXC worker too: dropping the state alone does not end the isolated process.
+            self._sandbox_cancel.set()
         process = self.proc
         pty_proc = self._pty
         reader = self.reader
@@ -659,6 +718,8 @@ class Console:
         self._pty = None
         self.reader = None
         self.running = False
+        self._pty_busy = False
+        self._pty_prompt_line = ''
         self.sentinel = None
         if mark and self.output:
             self._append('\n\x1b[33m[session stopped; the next command restarts it]\x1b[0m\n', to_run=False)
@@ -736,7 +797,7 @@ class Console:
         if not os.path.isdir(path):
             raise ValueError('Folder does not exist: ' + path)
         with self.lock:
-            if self.mode == 'structured' and self.running:
+            if self.running or self._pty_busy:
                 raise ValueError('Stop the running command before changing folders.')
             self.workspace = path
             if self.mode == 'pty' and self._pty is not None and self._pty.poll() is None:
@@ -768,6 +829,8 @@ class Console:
                     if self._pty is None or self._pty.poll() is not None:
                         snap = self.snapshot()
                         snap['signaled'] = False
+                        snap['signal'] = 'ctrl_c'
+                        snap['interrupted'] = 'idle'
                         return snap
                     try:
                         self._pty.send_ctrl_c()
@@ -779,7 +842,10 @@ class Console:
                     snap['signal'] = 'ctrl_c'
                     snap['interrupted'] = 'kept'
                     return snap
-            return self.interrupt()
+            snap = self.interrupt()
+            snap['signaled'] = snap.get('interrupted') != 'idle'
+            snap['signal'] = 'ctrl_c'
+            return snap
         if sig in ('ctrl_d', 'ctrl+d', 'eof'):
             if self.mode == 'pty':
                 with self.lock:
@@ -792,7 +858,10 @@ class Console:
                     snap['signaled'] = True
                     snap['signal'] = 'eof'
                     return snap
-            return self.send_input('\x1a', raw=True)
+            snap = self.send_input('\x1a', raw=True)
+            snap['signaled'] = True
+            snap['signal'] = 'eof'
+            return snap
         if sig in ('ctrl_z', 'ctrl+z'):
             if self.mode == 'pty':
                 with self.lock:
@@ -804,7 +873,10 @@ class Console:
                     snap['signaled'] = True
                     snap['signal'] = 'ctrl_z'
                     return snap
-            return self.send_input('\x1a', raw=True)
+            snap = self.send_input('\x1a', raw=True)
+            snap['signaled'] = True
+            snap['signal'] = 'ctrl_z'
+            return snap
         if sig in ('esc', 'escape'):
             if self.mode == 'pty':
                 with self.lock:
@@ -818,16 +890,23 @@ class Console:
                     return snap
             raise ValueError('ESC key requires a PTY session (pty=true).')
         if sig in ('kill', 'sigkill', 'stop'):
-            return self.stop()
+            snap = self.stop()
+            snap['signaled'] = bool(snap.get('stopped'))
+            snap['signal'] = 'kill'
+            if snap.get('stopped'):
+                snap['note'] = ('The running shell was killed and its session reset. The tab stays open; '
+                                'its cwd and variables are gone (the next command starts a fresh shell).')
+            return snap
         raise ValueError(f'Unsupported signal {signal_name!r}; valid signals: ctrl_c, ctrl_d, ctrl_z, esc, kill.')
 
     def send_input(self, text, raw=False):
-        if not isinstance(text, str) or len(text) > 16000:
+        if not isinstance(text, str) or len(text) > 16000 or (not raw and '\x00' in text):
             raise ValueError('Invalid input.')
         with self.lock:
             if self.mode == 'pty':
                 if self._pty is None or self._pty.poll() is not None:
                     raise ValueError('No active PTY session is running.')
+                started_here = False
                 if raw:
                     payload = text
                 else:
@@ -837,13 +916,17 @@ class Console:
                         self._pty_read_pos = self._pty_start_line
                         self._pty_last_cmd = text
                         self._pty_busy = True
+                        self.running = True
                         self.run_started = time.monotonic()
                         self.exit_code = None
+                        started_here = True
                     clean_in = text.replace('\r\n', '\r').replace('\n', '\r')
                     payload = clean_in if clean_in.endswith('\r') else clean_in + '\r'
                 try:
                     self._pty.write(payload.encode('utf-8'))
                 except OSError:
+                    if started_here:
+                        self._finish_pty_command(None)
                     raise ValueError('Could not send input to the PTY session.')
                 self._bump()
                 return self.snapshot()
@@ -882,6 +965,8 @@ class Console:
         with self.lock:
             if self.running:
                 raise ValueError('A command is already running. Stop it first.')
+            if self._sandbox_thread is not None and self._sandbox_thread.is_alive():
+                raise ValueError('The previous Sandbox command is still stopping. Wait a moment and try again.')
             stale = self.proc is None or self.proc.poll() is not None or self.reader is None or self.shell != shell
             if stale and (self.proc is not None or self._pty is not None or self.reader is not None):
                 old = self._drop_session()
@@ -890,6 +975,8 @@ class Console:
         with self.lock:
             if self.running:
                 raise ValueError('A command is already running. Stop it first.')
+            if self._sandbox_thread is not None and self._sandbox_thread.is_alive():
+                raise ValueError('The previous Sandbox command is still stopping. Wait a moment and try again.')
             if self.proc is None:
                 start_cwd = self.workspace if (not quiet and self.workspace and os.path.isdir(self.workspace)) else cwd
                 self._start_session(shell, start_cwd, quiet=quiet)
@@ -981,6 +1068,156 @@ class Console:
                 self._cond.wait(timeout=remaining)
             return self.snapshot()
 
+    def _finish_pty_command(self, code):
+        self._pty_busy = False
+        self.running = False
+        self.exit_code = code
+        if self._screen is not None:
+            try:
+                self._pty_prompt_line = ''.join(self._screen.grid[self._screen.row]).strip()
+            except (IndexError, AttributeError):
+                pass
+        if self.run_started is not None:
+            self.duration_ms = int(round((time.monotonic() - self.run_started) * 1000))
+        self._record_command_finish(self.exit_code, self.duration_ms)
+
+    def _looks_like_lost_pty_prompt(self):
+        """A command replaced the prompt and lost our OSC 133;D marker.
+
+        Then prompt_count never advances and _pty_busy would stay true forever after the very
+        next command. Recognise the visible prompt on the brand-new screen line so `start`
+        can still be used; normal prompts keep using the exact OSC signal.
+        """
+        screen = self._screen
+        if (screen is None or getattr(screen, '_alt_state', None) is not None
+                or screen.total_line_count() <= self._pty_start_line):
+            return False
+        # The shell prompt leaves the cursor on the prompt line itself. A command that merely
+        # printed a prompt-shaped line (then went quiet, e.g. ping >nul) has moved the cursor to
+        # a new line and must not be mistaken for an idle prompt.
+        last = ''.join(screen.grid[screen.row]).strip()
+        if not last or len(last) > 300:
+            return False
+        if self._pty_prompt_line and last == self._pty_prompt_line:
+            return True
+        if self._command_may_change_prompt(self._pty_last_cmd):
+            # Require a brief output lull so an echoing/wrapped prompt-setter command (or active
+            # output right after it) is not settled before the shell prints its new prompt.
+            if self._last_output_at and (time.monotonic() - self._last_output_at) < 0.25:
+                return False
+            return True
+        if self.shell == 'cmd':
+            return bool(re.match(r'^(?:[A-Za-z]:\\|\\\\)[^\n]*>$', last))
+        return bool(re.match(r'^PS(?:\s.*)?>$', last))
+
+    @staticmethod
+    def _first_invocation_token(text):
+        m = re.match(r'^(?:"([^"]+)"|\'([^\']+)\'|(\S+))', str(text).lstrip())
+        return next((g for g in m.groups() if g), '') if m else ''
+
+    def _script_may_change_prompt(self, target, depth):
+        if depth > 2:
+            return False
+        path = str(target or '').strip().strip('"\'')
+        if not path or any(ch in path for ch in '\r\n\x00'):
+            return False
+        original = path
+        if not os.path.isabs(path):
+            if not self.workspace:
+                return False
+            path = os.path.normpath(os.path.join(str(self.workspace), path))
+        candidates = [path]
+        if not os.path.splitext(path)[1]:
+            exts = ('.cmd', '.bat') if self.shell == 'cmd' else ('.ps1',)
+            candidates.extend(path + ext for ext in exts)
+        found = shutil.which(original)
+        if found:
+            candidates.append(found)
+        path = next((candidate for candidate in candidates if os.path.isfile(candidate)), '')
+        if not path:
+            return False
+        if self.shell == 'cmd' and path.lower().endswith(('.cmd', '.bat')):
+            pass
+        elif self.shell != 'cmd' and path.lower().endswith('.ps1'):
+            pass
+        else:
+            return False
+        try:
+            if os.path.getsize(path) > 256000:
+                return False
+            with open(path, 'rb') as handle:
+                data = handle.read(256000)
+            if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+                content = data.decode('utf-16', errors='replace')
+            else:
+                content = data.decode('utf-8-sig', errors='replace')
+        except OSError:
+            return False
+        return self._command_may_change_prompt(content, depth + 1)
+
+    def _command_may_change_prompt(self, command, _depth=0):
+        text = str(command or '')
+        for statement in self._top_level_command_statements(text):
+            statement = statement.strip()
+            if self.shell == 'cmd':
+                statement = statement.lstrip('@').strip()
+                if (re.match(r'(?i)^prompt(?:\s|$)', statement)
+                        or re.match(r'(?i)^set\s+(?:/a\s+)?\"?PROMPT=', statement)):
+                    return True
+                call_target = re.sub(r'(?i)^call\s+', '', statement).strip()
+                token = self._first_invocation_token(call_target)
+                if (token and (re.match(r'(?i)^call\s+', statement)
+                               or token.lower().endswith(('.cmd', '.bat')))
+                        and self._script_may_change_prompt(token, _depth)):
+                    return True
+            elif (re.match(r'(?i)^function\s+(?:global:)?prompt\b', statement)
+                  or re.match(r'(?i)^\$function:prompt\s*=', statement)
+                  or re.match(r'(?i)^(?:set|new)-item\b[^\n]*function:[\"]?prompt\b', statement)
+                  or re.match(r'(?i)^set-content\b[^\n]*function:[\"]?prompt\b', statement)):
+                return True
+            elif statement.startswith('&') or re.match(r'^\.\s', statement):
+                token = self._first_invocation_token(statement[1:])
+                if token and self._script_may_change_prompt(token, _depth):
+                    return True
+            else:
+                token = self._first_invocation_token(statement)
+                if (token.lower().endswith('.ps1')
+                        and self._script_may_change_prompt(token, _depth)):
+                    return True
+        return False
+
+    def _top_level_command_statements(self, text):
+        """Split at unquoted command separators so a quoted mention is not a prompt setter."""
+        pieces, buf, quote = [], [], ''
+        i = 0
+        while i < len(text):
+            ch = text[i]
+            if quote:
+                buf.append(ch)
+                if ch == '`' and quote == '"' and i + 1 < len(text):
+                    buf.append(text[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    if i + 1 < len(text) and text[i + 1] == quote:
+                        buf.append(text[i + 1])
+                        i += 2
+                        continue
+                    quote = ''
+                i += 1
+                continue
+            if ch == '"' or (ch == "'" and self.shell != 'cmd'):
+                quote = ch
+                buf.append(ch)
+            elif (self.shell == 'cmd' and ch in '&|()\n') or (self.shell != 'cmd' and ch in ';\n'):
+                pieces.append(''.join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+            i += 1
+        pieces.append(''.join(buf))
+        return pieces
+
     def _start_in_pty(self, command, shell, cwd, quiet=False, stdin_text=None):
         old = None
         need_start = False
@@ -1014,6 +1251,12 @@ class Console:
         with self.lock:
             if self._pty is None or self._pty.poll() is not None:
                 raise ValueError('The ConPTY session closed unexpectedly.')
+            if self._pty_busy:
+                if not self._looks_like_lost_pty_prompt():
+                    raise ValueError('A command is already running. Stop it first.')
+                # The user/agent command replaced the prompt and with it our OSC 133;D marker:
+                # the visible shell prompt means the previous command is really over.
+                self._finish_pty_command(None)
             run_id = uuid.uuid4().hex
             self.run_id = run_id
             self.run_output = ''
@@ -1023,6 +1266,7 @@ class Console:
             self._pty_read_pos = self._pty_start_line
             self._pty_last_cmd = command
             self._pty_busy = True
+            self.running = True
             self.exit_code = None
             self.run_started = time.monotonic()
             self.duration_ms = None
@@ -1040,7 +1284,7 @@ class Console:
             try:
                 self._pty.write(payload.encode('utf-8'))
             except OSError:
-                self._pty_busy = False
+                self._finish_pty_command(None)
                 raise ValueError('Could not write command to ConPTY session.')
             self._bump()
             return self.snapshot()
@@ -1064,6 +1308,18 @@ class Console:
                 snap['interrupted'] = 'kept'
                 return snap
         with self.lock:
+            sandbox_running = (self.proc is None and self._sandbox_thread is not None
+                               and self._sandbox_thread.is_alive())
+        if sandbox_running:
+            snap = self.stop()
+            if snap.get('stopped'):
+                snap['interrupted'] = 'stopped'
+            else:
+                snap['interrupted'] = 'stop_pending'
+                snap['note'] = ('Cancellation was requested, but the Sandbox worker is still stopping. '
+                                'Wait before starting another command.')
+            return snap
+        with self.lock:
             process = self.proc
             run_id = self.run_id
             if not self.running or process is None or process.poll() is not None:
@@ -1076,6 +1332,19 @@ class Console:
             import psutil
             parent = psutil.Process(root_pid)
             children = parent.children(recursive=True)
+            # cmd/PowerShell own a conhost child that keeps their console usable. Killing it as
+            # part of "kill the child command" left builtins working but any later external
+            # command dying with STATUS_DLL_INIT_FAILED (0xC0000142).
+            console_hosts = {'conhost.exe', 'openconsole.exe', 'windowsterminal.exe'}
+            targets = []
+            for child in children:
+                try:
+                    if child.name().lower() in console_hosts:
+                        continue
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                targets.append(child)
+            children = targets
             for child in reversed(children):
                 try:
                     child.terminate()
@@ -1110,6 +1379,7 @@ class Console:
         return snap
 
     def stop(self):
+        sandbox_thread = None
         with self.lock:
             if self.mode == 'pty':
                 if self._pty is None or self._pty.poll() is not None:
@@ -1118,14 +1388,20 @@ class Console:
                     return snap
                 old = self._drop_session(mark=True)
             else:
-                if not self.running:
+                sandbox_alive = (self.proc is None and self._sandbox_thread is not None
+                                 and self._sandbox_thread.is_alive())
+                if not self.running and not sandbox_alive:
                     snap = self.snapshot()
                     snap['stopped'] = False
                     return snap
+                if sandbox_alive:
+                    sandbox_thread = self._sandbox_thread
                 old = self._drop_session(mark=True)
         self._kill(*old)
+        if sandbox_thread is not None and sandbox_thread is not threading.current_thread():
+            sandbox_thread.join(timeout=5)
         snap = self.snapshot()
-        snap['stopped'] = True
+        snap['stopped'] = not (sandbox_thread is not None and sandbox_thread.is_alive())
         return snap
 
     def clear(self):
@@ -1134,6 +1410,7 @@ class Console:
                 raise ValueError('Stop the command before clearing its output.')
             self.output = ''
             self.run_output = ''
+            self.run_output_truncated = False
             self.offset = 0
             self._agent_read_pos = 0
             self._pty_read_pos = 0
@@ -1164,13 +1441,18 @@ class Console:
         with self.lock:
             if self.running:
                 raise ValueError('A command is already running. Stop it first.')
+            if self._sandbox_thread is not None and self._sandbox_thread.is_alive():
+                raise ValueError('The previous Sandbox command is still stopping. Wait a moment and try again.')
             run_id = uuid.uuid4().hex
+            cancel_event = threading.Event()
+            self._sandbox_cancel = cancel_event
             self.mode = 'structured'
             self.shell = sh
             self.workspace = str(cwd)
             self.run_id = run_id
             self.run_output = ''
             self.run_output_truncated = False
+            self._agent_read_pos = 0
             self.exit_code = None
             self.duration_ms = None
             self.run_started = time.monotonic()
@@ -1191,7 +1473,8 @@ class Console:
             code = 0
             text = ''
             try:
-                raw = sandbox_exec.run(cwd, command, sh, timeout=max(5, min(int(timeout or 60), 300)))
+                raw = sandbox_exec.run(cwd, command, sh, timeout=max(5, min(int(timeout or 60), 300)),
+                                       cancel_event=cancel_event)
                 text = raw.split('\n[stdout]\n', 1)[1] if '\n[stdout]\n' in raw else raw
                 if text.strip() == '(empty)':
                     text = ''
@@ -1347,12 +1630,44 @@ class ConsoleHub:
         self.active_id = 't1'
         self._agent_tab_id = None
         self._agent_tab_ids = {}
+        self._agent_tab_ids_by_owner = {}
+        self._agent_tab_id_by_owner = {}
         self._agent_owned = set()
 
     @staticmethod
     def _agent_shell_key(shell, pty=False):
         base = 'cmd' if str(shell or '').strip().lower() == 'cmd' else 'ps'
         return f'{base}_pty' if pty else base
+
+    def _remember_agent_tab(self, owner, tab, key=None):
+        """Record an agent tab as the owner's (or legacy) default; caller holds self.lock."""
+        tid = tab.tab_id
+        self._agent_owned.add(tid)
+        if owner:
+            # If this tab previously belonged to another conversation, detach it from that owner.
+            for other, mapping in list(self._agent_tab_ids_by_owner.items()):
+                if other == owner:
+                    continue
+                cleaned = {k: v for k, v in mapping.items() if v != tid}
+                if len(cleaned) != len(mapping):
+                    if cleaned:
+                        self._agent_tab_ids_by_owner[other] = cleaned
+                    else:
+                        self._agent_tab_ids_by_owner.pop(other, None)
+                    if self._agent_tab_id_by_owner.get(other) == tid:
+                        if cleaned:
+                            self._agent_tab_id_by_owner[other] = next(reversed(cleaned.values()))
+                        else:
+                            self._agent_tab_id_by_owner.pop(other, None)
+                elif self._agent_tab_id_by_owner.get(other) == tid:
+                    self._agent_tab_id_by_owner.pop(other, None)
+            if key:
+                self._agent_tab_ids_by_owner.setdefault(owner, {})[key] = tid
+            self._agent_tab_id_by_owner[owner] = tid
+        else:
+            if key:
+                self._agent_tab_ids[key] = tid
+            self._agent_tab_id = tid
 
     def _notify(self):
         with self.lock:
@@ -1365,19 +1680,41 @@ class ConsoleHub:
                 self._cond.wait(timeout=timeout)
             return self.seq
 
-    def _get(self, tab_id=None, prefer_agent=False, shell_name=None, pty=False):
+    def _get(self, tab_id=None, prefer_agent=False, shell_name=None, pty=False, owner_id=None):
         with self.lock:
             tid = str(tab_id or '').strip()
+            owner = str(owner_id).strip() if owner_id is not None else ''
             if not tid:
                 if prefer_agent:
-                    if shell_name:
-                        sh_tab = self._agent_tab_ids.get(self._agent_shell_key(shell_name, pty=pty))
-                        if sh_tab and sh_tab in self.tabs:
-                            tid = sh_tab
-                    if not tid and self._agent_tab_id and self._agent_tab_id in self.tabs:
-                        tid = self._agent_tab_id
+                    if owner:
+                        if shell_name:
+                            sh_tab = self._agent_tab_ids_by_owner.get(owner, {}).get(
+                                self._agent_shell_key(shell_name, pty=pty))
+                            if sh_tab and sh_tab in self.tabs:
+                                tid = sh_tab
+                        if not tid:
+                            own_tab = self._agent_tab_id_by_owner.get(owner)
+                            if own_tab and own_tab in self.tabs:
+                                tid = own_tab
+                    else:
+                        if shell_name:
+                            sh_tab = self._agent_tab_ids.get(self._agent_shell_key(shell_name, pty=pty))
+                            if sh_tab and sh_tab in self.tabs:
+                                tid = sh_tab
+                        if not tid and self._agent_tab_id and self._agent_tab_id in self.tabs:
+                            tid = self._agent_tab_id
                 if not tid:
+                    active = self.tabs.get(self.active_id)
+                    if owner and active is not None and active.tab_id in self._agent_owned:
+                        raise ValueError('This conversation has no console tab yet; the active tab belongs '
+                                         'to another conversation. Start a command with action="run", or '
+                                         'open a new tab with tab_id="new".')
                     tid = self.active_id
+            if str(tab_id or '').strip() and tid not in self.tabs:
+                # An explicit target must never silently fall back to the active tab: a typo (or a
+                # tab closed in the meantime) would otherwise read or type into a different shell.
+                raise ValueError(f'Console tab {tid!r} does not exist. Use tab_id="new" to open a dedicated '
+                                 'tab, or action="tabs" to list the existing tabs.')
             tab = self.tabs.get(tid) or self.tabs.get(self.active_id) or next(iter(self.tabs.values()))
             return tab
 
@@ -1413,8 +1750,10 @@ class ConsoleHub:
             })
         return out
 
-    def snapshot(self, tab_id=None, ui=False, shell_name=None, full=False, pty=False, access_mode='full_pc'):
-        tab = self._get(tab_id, prefer_agent=not ui and not tab_id, shell_name=shell_name, pty=pty)
+    def snapshot(self, tab_id=None, ui=False, shell_name=None, full=False, pty=False, access_mode='full_pc',
+                 owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not ui and not tab_id, shell_name=shell_name, pty=pty,
+                        owner_id=owner_id)
         data = tab.snapshot(full=full)
         tabs = self.list_tabs()
         is_sb = str(access_mode or 'full_pc') != 'full_pc'
@@ -1428,8 +1767,9 @@ class ConsoleHub:
             data['hub_seq'] = self.seq
         return data
 
-    def snapshot_delta(self, tab_id=None, since_total=None, since_session=None, ui=True, access_mode='full_pc'):
-        tab = self._get(tab_id, prefer_agent=not ui and not tab_id)
+    def snapshot_delta(self, tab_id=None, since_total=None, since_session=None, ui=True, access_mode='full_pc',
+                       owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not ui and not tab_id, owner_id=owner_id)
         data = tab.snapshot_delta(since_total, since_session)
         tabs = self.list_tabs()
         is_sb = str(access_mode or 'full_pc') != 'full_pc'
@@ -1457,6 +1797,8 @@ class ConsoleHub:
             self._counter = 1
             self._agent_tab_id = None
             self._agent_tab_ids = {}
+            self._agent_tab_ids_by_owner = {}
+            self._agent_tab_id_by_owner = {}
             self._agent_owned = set()
             self._notify()
         for t in old_tabs:
@@ -1471,8 +1813,10 @@ class ConsoleHub:
         tab.run_sandboxed(command, shell, cwd, timeout=timeout)
         return self.snapshot(tab.tab_id, ui=True, access_mode='sandbox')
 
-    def new_tab(self, shell=None, cwd=None, title=None, mode='structured', cols=120, rows=32, agent=False):
+    def new_tab(self, shell=None, cwd=None, title=None, mode='structured', cols=120, rows=32, agent=False,
+                owner_id=None):
         shell = shell or default_shell()
+        owner = str(owner_id).strip() if owner_id is not None else ''
         if mode == 'pty' and not pty_available():
             raise ValueError('Native Windows ConPTY is not available on this system.')
         with self.lock:
@@ -1492,8 +1836,15 @@ class ConsoleHub:
             self.tabs[tid] = tab
             self.order.append(tid)
             if agent:
-                self._agent_owned.add(tid)
-                self._agent_tab_id = tid
+                if owner:
+                    self._remember_agent_tab(owner, tab, self._agent_shell_key(shell, pty=(mode == 'pty')))
+                    if cwd:
+                        ws = self._norm_ws(cwd)
+                        if ws:
+                            tab.owner_workspace = ws + '|' + owner
+                else:
+                    self._agent_owned.add(tid)
+                    self._agent_tab_id = tid
             else:
                 self.active_id = tid
             self._notify()
@@ -1535,6 +1886,17 @@ class ConsoleHub:
                 self.active_id = self.order[-1]
             self._agent_owned.discard(tid)
             self._agent_tab_ids = {k: v for k, v in self._agent_tab_ids.items() if v != tid}
+            for owner, mapping in list(self._agent_tab_ids_by_owner.items()):
+                cleaned = {k: v for k, v in mapping.items() if v != tid}
+                if cleaned:
+                    self._agent_tab_ids_by_owner[owner] = cleaned
+                else:
+                    self._agent_tab_ids_by_owner.pop(owner, None)
+                if self._agent_tab_id_by_owner.get(owner) == tid:
+                    if cleaned:
+                        self._agent_tab_id_by_owner[owner] = next(reversed(cleaned.values()))
+                    else:
+                        self._agent_tab_id_by_owner.pop(owner, None)
             if self._agent_tab_id == tid:
                 self._agent_tab_id = next(iter(self._agent_tab_ids.values()), None)
             self._notify()
@@ -1558,6 +1920,9 @@ class ConsoleHub:
     def _reset_tab_for_workspace(self, tab, new_ws, new_cwd):
         """Reset an agent tab cleanly when switching to a different conversation/workspace so
         zero cwd, env vars, local variables, or previous chat output carry over."""
+        if tab.running:
+            raise ValueError('The shared console is running a command for another conversation. '
+                             'Wait for it to finish or stop it, or open a new tab with tab_id="new".')
         with tab.lock:
             old = tab._drop_session(mark=False)
             tab.output = ''
@@ -1577,21 +1942,38 @@ class ConsoleHub:
             tab.owner_workspace = new_ws
         tab._kill(*old)
 
-    def start(self, command, shell, cwd, tab_id=None, agent=False, stdin_text=None, pty=False, workspace_root=None):
+    def start(self, command, shell, cwd, tab_id=None, agent=False, stdin_text=None, pty=False, workspace_root=None,
+              owner_id=None):
+        owner = str(owner_id).strip() if owner_id is not None else ''
         ws_key = self._norm_ws(workspace_root) if workspace_root else None
+        if ws_key and owner:
+            # Two chats can share one project folder; the conversation id keeps their shell state apart.
+            ws_key += '|' + owner
         if agent and str(tab_id or '').strip().lower() == 'new':
             created = self.new_tab(shell, cwd, title=None, mode='pty' if pty else 'structured',
-                                   cols=160 if pty else 120, rows=36 if pty else 32, agent=True)
+                                   cols=160 if pty else 120, rows=36 if pty else 32, agent=True,
+                                   owner_id=owner or None)
             tab_id = created['tab_id']
         if agent and not tab_id:
             target_shell = shell or default_shell()
             key = self._agent_shell_key(target_shell, pty=bool(pty))
             with self.lock:
                 self._agent_tab_ids = {k: v for k, v in self._agent_tab_ids.items() if v in self.tabs}
-                existing_id = self._agent_tab_ids.get(key)
+                if owner:
+                    owned = self._agent_tab_ids_by_owner.get(owner, {})
+                    owned = {k: v for k, v in owned.items() if v in self.tabs}
+                    if owned:
+                        self._agent_tab_ids_by_owner[owner] = owned
+                    else:
+                        self._agent_tab_ids_by_owner.pop(owner, None)
+                    existing_id = owned.get(key)
+                else:
+                    existing_id = self._agent_tab_ids.get(key)
                 if existing_id is None:
                     active = self.tabs.get(self.active_id)
                     claimed = set(self._agent_tab_ids.values()) | set(self._agent_owned)
+                    for mapping in self._agent_tab_ids_by_owner.values():
+                        claimed.update(mapping.values())
                     active_busy = bool(active and (active.running or active.output.strip() or active.tab_id in claimed or (bool(pty) and active.mode != 'pty')))
                     if active_busy and len(self.order) < MAX_TABS:
                         self._counter += 1
@@ -1615,13 +1997,14 @@ class ConsoleHub:
                             tab.mode = 'pty'
                             tab.cols, tab.rows = 160, 36
                         tab.owner_workspace = ws_key
+                    elif owner:
+                        raise ValueError('The shared console reached its %d-tab limit with tabs of other '
+                                         'conversations. Close an unused tab or stop it first.' % MAX_TABS)
                     else:
                         tab = self._get(None, prefer_agent=True)
                 else:
                     tab = self.tabs[existing_id]
-                self._agent_tab_ids[key] = tab.tab_id
-                self._agent_owned.add(tab.tab_id)
-                self._agent_tab_id = tab.tab_id
+                self._remember_agent_tab(owner, tab, key)
             # Zero cross-conversation carryover: if this agent tab belonged to another conversation/workspace,
             # reset its shell process, env, cwd and output cleanly before running.
             if ws_key and tab.owner_workspace and tab.owner_workspace != ws_key:
@@ -1631,21 +2014,27 @@ class ConsoleHub:
             tab.start(command, shell, cwd, quiet=True, stdin_text=stdin_text, pty=bool(pty))
             return self.snapshot(tab.tab_id)
         if tab_id and str(tab_id).strip() not in self.tabs:
-            raise ValueError(f'Console tab {tab_id!r} does not exist.')
-        tab = self._get(tab_id, prefer_agent=bool(agent) and not tab_id)
+            raise ValueError(f'Console tab {tab_id!r} does not exist. Use tab_id="new" to open a dedicated '
+                             'tab, or action="tabs" to list the existing tabs.')
+        tab = self._get(tab_id, prefer_agent=bool(agent) and not tab_id, owner_id=owner)
         if agent:
-            with self.lock:
-                self._agent_owned.add(tab.tab_id)
-                self._agent_tab_id = tab.tab_id
             if ws_key and tab.owner_workspace and tab.owner_workspace != ws_key:
                 self._reset_tab_for_workspace(tab, ws_key, cwd)
             elif ws_key and not tab.owner_workspace:
                 tab.owner_workspace = ws_key
+            with self.lock:
+                if owner:
+                    tkey = self._agent_shell_key(shell or tab.shell or default_shell(),
+                                                 pty=bool(pty) or tab.mode == 'pty')
+                    self._remember_agent_tab(owner, tab, tkey)
+                else:
+                    self._agent_owned.add(tab.tab_id)
+                    self._agent_tab_id = tab.tab_id
         tab.start(command, shell, cwd, quiet=bool(agent), stdin_text=stdin_text, pty=bool(pty) or tab.mode == 'pty')
         return self.snapshot(tab.tab_id)
 
-    def interrupt(self, tab_id=None, shell_name=None):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def interrupt(self, tab_id=None, shell_name=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         snap = tab.interrupt()
         tabs = self.list_tabs()
         with self.lock:
@@ -1657,8 +2046,8 @@ class ConsoleHub:
             snap['hub_seq'] = self.seq
         return snap
 
-    def send_signal(self, signal_name='ctrl_c', tab_id=None, shell_name=None):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def send_signal(self, signal_name='ctrl_c', tab_id=None, shell_name=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         snap = tab.send_signal(signal_name)
         tabs = self.list_tabs()
         with self.lock:
@@ -1670,13 +2059,14 @@ class ConsoleHub:
             snap['hub_seq'] = self.seq
         return snap
 
-    def send_input(self, text, tab_id=None, shell_name=None, raw=False):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def send_input(self, text, tab_id=None, shell_name=None, raw=False, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         tab.send_input(text, raw=raw)
         return self.snapshot(tab.tab_id)
 
-    def wait_output(self, tab_id=None, shell_name=None, until=None, timeout=15.0, quiet_seconds=2.5, cancel_event=None, wait_for_finish=False):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def wait_output(self, tab_id=None, shell_name=None, until=None, timeout=15.0, quiet_seconds=2.5, cancel_event=None,
+                    wait_for_finish=False, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         matched, quiet_settled = tab.wait_until(
             until=until, timeout=timeout, quiet_seconds=quiet_seconds,
             cancel_event=cancel_event, wait_for_finish=wait_for_finish,
@@ -1688,8 +2078,8 @@ class ConsoleHub:
         snap['quiet_settled'] = bool(quiet_settled)
         return snap
 
-    def stop(self, tab_id=None, shell_name=None):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def stop(self, tab_id=None, shell_name=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         stop_snap = tab.stop()
         snap = self.snapshot(tab.tab_id)
         snap['stopped'] = bool(stop_snap.get('stopped', False))
@@ -1700,13 +2090,13 @@ class ConsoleHub:
         tab.restart(shell, cwd, mode=mode)
         return self.snapshot(tab.tab_id)
 
-    def set_cwd(self, cwd, tab_id=None):
-        tab = self._get(tab_id)
+    def set_cwd(self, cwd, tab_id=None, owner_id=None):
+        tab = self._get(tab_id, owner_id=owner_id)
         tab.set_cwd(cwd)
         return self.snapshot(tab.tab_id)
 
-    def clear(self, tab_id=None, shell_name=None):
-        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name)
+    def clear(self, tab_id=None, shell_name=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, owner_id=owner_id)
         tab.clear()
         return self.snapshot(tab.tab_id)
 

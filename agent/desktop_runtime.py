@@ -1004,8 +1004,13 @@ def install(a):
                 ui=(qs.get('ui') or [''])[0]=='1'
                 full=(qs.get('full') or [''])[0]=='1'
                 pty=(qs.get('pty') or [''])[0]=='1'
+                owner_id=(qs.get('owner_id') or [''])[0] or None
                 mode_now=a.ACCESS.snapshot()['mode']
-                self._json(200,console.snapshot(tab,ui=ui,shell_name=shell,full=full,pty=pty,access_mode=mode_now));return
+                try:
+                    self._json(200,console.snapshot(tab,ui=ui,shell_name=shell,full=full,pty=pty,
+                                                    access_mode=mode_now,owner_id=owner_id));return
+                except (ValueError,OSError) as error:
+                    self._json(400,{'error':str(error)});return
             if self.path.split('?',1)[0]=='/api/harness/console/stream':
                 import time
                 from urllib.parse import parse_qs,urlsplit
@@ -1322,6 +1327,7 @@ def install(a):
                     req_shell=body.get('shell') or None
                     mode_now=a.ACCESS.snapshot()['mode']
                     is_full=(mode_now=='full_pc')
+                    req_owner=body.get('owner_id') if body.get('source')=='agent' else None
                     def _sandbox_cwd():
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
@@ -1336,9 +1342,9 @@ def install(a):
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
                         return DATA_ROOT
-                    if action=='stop':result=console.stop(tab_id,shell_name=req_shell)
-                    elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell)
-                    elif action=='clear':result=console.clear(tab_id,shell_name=req_shell)
+                    if action=='stop':result=console.stop(tab_id,shell_name=req_shell,owner_id=req_owner)
+                    elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell,owner_id=req_owner)
+                    elif action=='clear':result=console.clear(tab_id,shell_name=req_shell,owner_id=req_owner)
                     elif action=='tabs':
                         result={'tabs':console.list_tabs(),'active_tab':console.active_id,'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
                     elif action=='select_tab':result=console.select_tab(tab_id)
@@ -1365,7 +1371,8 @@ def install(a):
                         sh=(body.get('shell') or ('cmd' if not is_full else None))
                         if not is_full and sh=='pwsh':sh='powershell'
                         result=console.new_tab(sh,cwd,body.get('title'),mode=('structured' if not is_full else req_mode),
-                                               cols=body.get('cols',120),rows=body.get('rows',32),agent=is_agent)
+                                               cols=body.get('cols',120),rows=body.get('rows',32),agent=is_agent,
+                                               owner_id=req_owner)
                     elif action=='run' and not is_full:
                         if body.get('pty') or body.get('source')=='agent':
                             raise ValueError('La consola compartida persistente requiere «Toda la PC».')
@@ -1374,14 +1381,18 @@ def install(a):
                     elif action in ('signal','resize','wait','input','cwd','run','warm','restart'):
                         if not is_full:
                             raise ValueError('Esta acción de consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
-                        if action=='signal':result=console.send_signal(body.get('signal') or 'ctrl_c',tab_id,shell_name=req_shell)
+                        if action=='signal':result=console.send_signal(body.get('signal') or 'ctrl_c',tab_id,
+                                                                       shell_name=req_shell,owner_id=req_owner)
                         elif action=='resize':result=console.resize(body.get('cols',120),body.get('rows',32),tab_id)
                         elif action=='wait':
                             result=console.wait_output(tab_id,shell_name=req_shell,until=body.get('until'),
                                                        timeout=body.get('timeout',15),quiet_seconds=body.get('quiet_seconds',2.5),
-                                                       wait_for_finish=bool(body.get('wait_for_finish')))
-                        elif action=='input':result=console.send_input(body.get('text',''),tab_id,shell_name=req_shell,raw=bool(body.get('raw')))
-                        elif action=='cwd':result=console.set_cwd(_resolve_cwd(),tab_id)
+                                                       wait_for_finish=bool(body.get('wait_for_finish')),
+                                                       owner_id=req_owner)
+                        elif action=='input':result=console.send_input(body.get('text',''),tab_id,
+                                                                       shell_name=req_shell,raw=bool(body.get('raw')),
+                                                                       owner_id=req_owner)
+                        elif action=='cwd':result=console.set_cwd(_resolve_cwd(),tab_id,owner_id=req_owner)
                         else:
                             cwd=_resolve_cwd()
                             shell=body.get('shell') or None
@@ -1389,7 +1400,7 @@ def install(a):
                             is_agent=(body.get('source')=='agent')
                             if action=='warm':result=console.warm(shell,cwd,tab_id,mode=mode)
                             elif action=='restart':result=console.restart(shell,cwd,tab_id,mode=mode)
-                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None))
+                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None),owner_id=body.get('owner_id') if is_agent else None)
                     else:raise ValueError('Unknown console action.')
                     if isinstance(result,dict) and 'tabs' in result:
                         result['access_mode']='full_pc' if is_full else 'sandbox'

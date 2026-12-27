@@ -97,6 +97,8 @@ async function main() {
   assert.equal(openPlan.classList.contains('plan-active'), true);
   assert.equal(openPlan.dataset.planStatus, 'active');
   assert.equal(planHost.querySelectorAll('.plan-item').length, 2);
+  assert.equal(planHost.querySelectorAll('.plan-item-text')[0].dataset.userContent, '1',
+    'step content must opt out of generic i18n replacement');
 
   // Clicking the first checkbox advances in_progress -> completed.
   planHost.querySelectorAll('.plan-check')[0].onclick();
@@ -115,6 +117,14 @@ async function main() {
   assert.ok(!goalSrc.includes("uiText('Eliminar')"), 'goal-window must not use Eliminar (translated as Uninstall)');
   const loadSrc = fs.readFileSync(path.join(__dirname, '..', 'agent', 'ui', 'app', 'models', 'load-settings.js'), 'utf8');
   assert.ok(!loadSrc.includes("confirm:'Eliminar'"), 'profile delete confirm must not use Eliminar');
+
+  // The plan window title/close labels are static HTML: they are only translated when the
+  // window root is registered with the i18n observer (goalWindow already is).
+  const prefs = fs.readFileSync(path.join(__dirname, '..', 'agent', 'ui', 'app', 'settings', 'client-preferences.js'), 'utf8');
+  assert.ok(prefs.includes("'#planWindow'"), 'planWindow must be included in the i18n-observed selectors');
+  const locales = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'agent', 'ui', 'locales.json'), 'utf8'));
+  assert.equal(locales['Plan de tareas'].en, 'Task plan');
+  assert.equal(Object.keys(locales['Plan de tareas']).length, 13);
 
   console.log(JSON.stringify({plan_window: true}));
 }

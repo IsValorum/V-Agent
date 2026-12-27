@@ -52,7 +52,7 @@ DESCRIPTIONS = {
     'memory__sessions': 'Search/read past chats in original language (not notes) ONLY when user asks about earlier chats. search returns id/title/ts/snippet; read returns messages (~16000 chars).',
     'agent__ask_user': 'Ask user via interactive card and wait (max 3/turn, 15m timeout; never plain text). Only for decisions/preferences/facts only user has. Do not ask tool permission. EITHER question(+options) OR questions(2-4), never both. 2-4 short options (custom text allowed); multi=true allowed. If skipped, use best judgment and state the assumption.',
     'agent__subagent': 'Spawn a real child AI agent (not script/shell) with same model, workspace and permissions; cannot delegate further and has no parent chat memory/plan/goal/schedule. Prefer direct tools for simple work.',
-    'agent__plan': "Visible chat task checklist (not reply table). Send complete ordered list (pending/in_progress/completed; at most one in_progress). Mark done promptly. Skip for trivial replies.",
+    'agent__plan': "Visible chat task checklist (not reply table). Send complete ordered list (pending/in_progress/completed; at most one in_progress). Mark a finished step completed and the next in_progress right away; do not wait until the end. Skip for trivial replies.",
     'agent__goal': "Chat goal panel: set/get/pause/resume/complete/clear. Status ONLY via pause/resume/complete (clean text in goal). Complete only after verifying the result. Clear removes it. Not a per-step checklist.",
 }
 
@@ -206,7 +206,7 @@ PARAMETER_DESCRIPTIONS = {
         'content': 'Markdown steps. Required for save.',
     },
     'agent__plan': {
-        'todos': 'Complete ordered array of objects with content and status (pending, in_progress, completed). At most one in_progress.',
+        'todos': 'Complete ordered array of objects with content and status (pending, in_progress, completed). At most one in_progress. Mark finished steps completed and the next in_progress as you go; do not wait until the end.',
     },
     'agent__goal': {
         'action': 'get reads goal, set writes new goal wording (never status), pause pauses, resume resumes, complete marks done, clear deletes.',
@@ -229,11 +229,11 @@ PARAMETER_DESCRIPTIONS = {
         'interactive': 'With background=true, keep stdin open for pc__job(action="input"); with persistent=true/pty=true, launch without waiting.',
         'persistent': 'true runs in the shared visible terminal (keeps cwd/env; Full-PC only). Omit/false for an independent command.',
         'pty': 'true runs in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C.',
-        'tab_id': 'Optional console tab ID (e.g. "t2"), or "new" to open a dedicated tab.',
+        'tab_id': 'Optional console tab ID (e.g. "t2"), or "new" to open a dedicated tab. An unknown ID errors; action="tabs" lists existing tabs.',
         'action': 'run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true.',
         'input': 'Stdin text to send (with action="input", or pre-fed on action="run"/"start").',
         'until': 'With action="wait" or "input", return as soon as new output contains this text.',
-        'signal': 'Control signal for action="signal": ctrl_c (keeps session), ctrl_d, ctrl_z, esc, or kill.',
+        'signal': 'Control signal for action="signal": ctrl_c (keeps session), ctrl_d, ctrl_z, esc, or kill (resets the session; the tab stays open).',
     },
     'pc__shell_run': {
         'command': 'Shell command to run (several lines run as one script). Required for action="run" or "start".',

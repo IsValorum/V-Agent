@@ -327,6 +327,9 @@ class UnifiedShellRunTests(unittest.TestCase):
             if act == 'wait':
                 return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'until_found': True, 'new_output': 'READY\n', 'screen_text': '>>> READY'}
             if act == 'signal':
+                if (body or {}).get('signal') == 'kill':
+                    return {'tab_id': 't2', 'mode': 'pty', 'running': False, 'signaled': True, 'signal': 'kill',
+                            'stopped': True, 'note': 'The tab stays open; the next command starts a fresh shell.'}
                 return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'signaled': True, 'signal': 'ctrl_c', 'interrupted': 'kept', 'screen_text': '^C\n>>> '}
             if act == 'close_tab':
                 return {'active_tab': 't1', 'tabs': [{'id': 't1'}]}
@@ -343,6 +346,11 @@ class UnifiedShellRunTests(unittest.TestCase):
             sig = json.loads(pc_mcp.call('terminal', {'action': 'signal', 'tab_id': 't2', 'signal': 'ctrl_c'}, full_access=True))
             self.assertTrue(sig['signaled'])
             self.assertEqual(sig['interrupted'], 'kept')
+            killed = json.loads(pc_mcp.call('terminal', {'action': 'signal', 'tab_id': 't2', 'signal': 'kill'}, full_access=True))
+            self.assertTrue(killed['signaled'])
+            self.assertTrue(killed['stopped'])
+            self.assertEqual(killed['signal'], 'kill')
+            self.assertIn('tab stays open', killed['note'])
             closed = json.loads(pc_mcp.call('terminal', {'action': 'tabs', 'tab_action': 'close', 'tab_id': 't2'}, full_access=True))
             self.assertEqual(closed['closed'], 't2')
 
@@ -559,6 +567,151 @@ class ConsoleHarnessUpgradeTests(unittest.TestCase):
             finally:
                 planning_tools.bind_file(None)
                 planning_tools.reset_state()
+
+    def test_pty_run_until_match_is_not_treated_as_timeout(self):
+        calls = []
+
+        def fake_api(path, body=None, timeout=10):
+            calls.append((path, body or {}))
+            act = (body or {}).get('action')
+            if act == 'run':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'exit_code': None,
+                        'shell': 'cmd', 'cwd': 'C:\\w', 'run_text': '', 'screen_text': ''}
+            if act == 'wait':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'exit_code': None,
+                        'shell': 'cmd', 'cwd': 'C:\\w', 'until_found': True,
+                        'new_output': 'READY\n', 'run_text': 'READY\n', 'screen_text': 'READY\n'}
+            raise AssertionError('unexpected console request: %r' % (body,))
+
+        with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+            result = pc_mcp.call('terminal', {
+                'action': 'run', 'command': 'echo READY & ping -n 20 127.0.0.1 >nul',
+                'shell': 'cmd', 'pty': True, 'until': 'READY', 'timeout': 10}, full_access=True)
+        self.assertIn('status=running', result)
+        self.assertIn('READY', result)
+        self.assertNotIn('timed out', result)
+        self.assertFalse([body for _, body in calls if body.get('action') == 'signal'],
+                         'a matched until condition must not send Ctrl+C')
+
+    def test_console_request_carries_owner_id_for_chat_isolation(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as folder:
+            policy = AccessPolicy(Path(folder))
+            policy.chat_id = 'chat-owner-1'
+
+            def fake_api(path, body=None, timeout=10):
+                calls.append(body or {})
+                return {'tab_id': 't1', 'mode': 'structured', 'running': False, 'exit_code': 0,
+                        'shell': 'cmd', 'cwd': str(policy.root), 'run_text': 'ok', 'run_text_truncated': False}
+
+            with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+                pc_mcp.call('terminal', {'action': 'start', 'command': 'echo ok', 'shell': 'cmd'},
+                            full_access=True, policy=policy)
+        self.assertEqual(calls[0].get('owner_id'), 'chat-owner-1')
+
+    def test_console_owner_id_is_forwarded_for_all_agent_console_actions(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as folder:
+            policy = AccessPolicy(Path(folder))
+            policy.chat_id = 'chat-owner-actions'
+
+            def fake_api(path, body=None, timeout=10):
+                calls.append((path, dict(body or {})))
+                return {'tab_id': 't7', 'mode': 'structured', 'running': False, 'exit_code': 0,
+                        'shell': 'cmd', 'cwd': str(policy.root), 'run_text': 'ok', 'new_output': 'ok',
+                        'run_text_truncated': False}
+
+            args_list = [
+                {'action': 'wait', 'shell': 'cmd', 'timeout': 1},
+                {'action': 'signal', 'signal': 'ctrl_c', 'shell': 'cmd'},
+                {'action': 'input', 'input': 'y', 'shell': 'cmd'},
+                {'action': 'status', 'shell': 'cmd'},
+                {'action': 'stop', 'shell': 'cmd'},
+                {'action': 'clear', 'shell': 'cmd'},
+                {'action': 'tabs', 'tab_action': 'new', 'shell': 'cmd'},
+            ]
+            with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+                for args in args_list:
+                    pc_mcp.call('terminal', args, full_access=True, policy=policy)
+        self.assertEqual(len(calls), len(args_list))
+        for path, body in calls:
+            self.assertTrue('chat-owner-actions' in path or body.get('owner_id') == 'chat-owner-actions',
+                            (path, body))
+
+    def test_execute_request_tags_the_policy_with_the_conversation_id(self):
+        import projects
+        from access_policy import workspace_signature
+        with tempfile.TemporaryDirectory() as folder:
+            policy = AccessPolicy(Path(folder))
+            ticket = {'id': 'chat-owner-2',
+                      'signature': workspace_signature('test-key', 'chat-owner-2')}
+            with patch.dict(os.environ, {'STRATA_PC_ACCESS_KEY': 'test-key'}), \
+                 patch.object(projects.PROJECTS, 'workspace', return_value=policy), \
+                 patch.object(pc_mcp, 'call', return_value='{}') as called:
+                pc_mcp._execute_request({'name': 'terminal', 'arguments': {
+                    '_pc_workspace': ticket, '_pc_access_key': 'test-key'}})
+            self.assertEqual(getattr(called.call_args.kwargs['policy'], 'chat_id', None), 'chat-owner-2')
+
+    def test_console_input_until_reports_until_found_and_idle_pty_stop_is_honest(self):
+        def fake_api(path, body=None, timeout=10):
+            act = (body or {}).get('action')
+            if act == 'input':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'shell': 'cmd', 'cwd': 'C:\\w'}
+            if act == 'wait':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'shell': 'cmd', 'cwd': 'C:\\w',
+                        'until_found': True, 'new_output': 'OK-READY\n', 'screen_text': 'OK-READY'}
+            if act == 'stop':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': False, 'pty_alive': False,
+                        'stopped': False, 'shell': 'cmd', 'cwd': 'C:\\w'}
+            raise AssertionError('unexpected call: %r' % (body,))
+
+        with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+            inp = json.loads(pc_mcp.call('terminal', {
+                'action': 'input', 'tab_id': 't2', 'input': 'go', 'until': 'OK-READY'}, full_access=True))
+            self.assertTrue(inp['until_found'])
+            self.assertIn('OK-READY', inp['output'])
+            stopped = json.loads(pc_mcp.call('terminal', {'action': 'stop', 'tab_id': 't2'}, full_access=True))
+            self.assertFalse(stopped['stopped'])
+            self.assertIn('No active PTY session', stopped['note'])
+            self.assertNotIn('idle session kept', stopped['note'])
+
+    def test_pty_run_user_cancellation_interrupts_promptly(self):
+        calls = []
+
+        def fake_api(path, body=None, timeout=10):
+            calls.append(body or {})
+            act = (body or {}).get('action')
+            if act == 'run':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'shell': 'cmd', 'cwd': 'C:\\w'}
+            if act == 'wait':
+                pc_mcp.CANCELLED.set()
+                return {'tab_id': 't2', 'mode': 'pty', 'running': True, 'shell': 'cmd', 'cwd': 'C:\\w',
+                        'until_found': False, 'quiet_settled': False}
+            if act == 'signal':
+                return {'tab_id': 't2', 'mode': 'pty', 'running': False, 'shell': 'cmd', 'cwd': 'C:\\w',
+                        'signaled': True, 'signal': 'ctrl_c', 'run_text': '^C'}
+            raise AssertionError('unexpected call: %r' % (body,))
+
+        pc_mcp.CANCELLED.clear()
+        try:
+            with patch.object(pc_mcp, '_local_json', side_effect=fake_api):
+                with self.assertRaisesRegex(RuntimeError, 'Stopped by the user before it finished'):
+                    pc_mcp.call('terminal', {'action': 'run', 'command': 'ping -n 60 127.0.0.1',
+                                             'shell': 'cmd', 'pty': True, 'timeout': 60}, full_access=True)
+            wait_calls = [c for c in calls if c.get('action') == 'wait']
+            self.assertEqual(len(wait_calls), 1)
+            self.assertLessEqual(wait_calls[0].get('timeout', 99), 2.0)
+            self.assertTrue(any(c.get('action') == 'signal' and c.get('signal') == 'ctrl_c' for c in calls))
+        finally:
+            pc_mcp.CANCELLED.clear()
+
+    def test_already_running_error_suggests_tab_id_new_not_tab_action(self):
+        with patch.object(pc_mcp, '_local_json', side_effect=RuntimeError('A command is already running.')):
+            with self.assertRaises(ValueError) as caught:
+                pc_mcp.call('terminal', {'action': 'run', 'command': 'echo hi', 'persistent': True}, full_access=True)
+        msg = str(caught.exception)
+        self.assertIn("tab_id='new'", msg)
+        self.assertNotIn('tab_action', msg)
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows keyboard layout API')

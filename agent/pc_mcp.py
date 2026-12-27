@@ -170,13 +170,13 @@ TOOLS = [
          "interactive": {"type": "boolean", "description": "With background=true, keep stdin open for job(action='input'); with persistent=true/pty=true, launch without waiting."},
          "persistent": {"type": "boolean", "description": "Run in the shared visible console keeping cwd/env (Full-PC only). Omit/false for an independent command."},
          "pty": {"type": "boolean", "description": "Run in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C."},
-         "tab_id": {"type": "string", "description": "Target console tab ID (e.g. 't2'), or 'new' to open a dedicated tab."},
+         "tab_id": {"type": "string", "description": "Target console tab ID (e.g. 't2'), or 'new' to open a dedicated tab. Using an unknown ID errors; action='tabs' lists existing tabs."},
          "action": {"type": "string", "enum": ["run", "start", "wait", "status", "input", "signal", "stop", "clear", "tabs"], "default": "run",
                     "description": "run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true."},
          "input": {"type": "string", "description": "Stdin text to send (with action='input', or pre-fed on action='run'/'start')."},
          "until": {"type": "string", "description": "With action='wait' or 'input', return as soon as new output contains this text."},
          "signal": {"type": "string", "enum": ["ctrl_c", "ctrl_d", "ctrl_z", "esc", "kill"], "default": "ctrl_c",
-                    "description": "Control signal for action='signal' (ctrl_c keeps session alive)."}}, "required": []}},
+                    "description": "Control signal for action='signal' (ctrl_c keeps session alive; kill resets the session but leaves the tab open)."}}, "required": []}},
     {"name": "job", "description": "Manage background shell jobs started with terminal(background=true). action: wait=wait for finish or until='ready text'; status=read new output without waiting; list=list all jobs; input=send stdin line (interactive jobs); stop=terminate a job.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["wait", "status", "list", "input", "stop"], "default": "wait"},
@@ -1741,7 +1741,7 @@ def _clean_pty_command_output(raw_text, command=''):
     return '\n'.join(lines)
 
 
-def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False):
+def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False, owner_id=None):
     params = []
     if tab_id:
         params.append('tab=' + urllib.parse.quote(str(tab_id)))
@@ -1751,7 +1751,28 @@ def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False):
         params.append('pty=1')
     if full:
         params.append('full=1')
+    if owner_id:
+        params.append('owner_id=' + urllib.parse.quote(str(owner_id)))
     return '/api/harness/console' + (('?' + '&'.join(params)) if params else '')
+
+
+def _wait_console_chunked(payload, total_timeout):
+    """Wait on /api/harness/console in short slices so user cancellation interrupts promptly."""
+    limit = max(0.2, float(total_timeout))
+    deadline = time.monotonic() + limit
+    state = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 and state is not None:
+            return state
+        step = max(0.2, min(2.0, remaining if remaining > 0 else 0.2))
+        req = dict(payload)
+        req['timeout'] = step
+        state = _local_json('/api/harness/console', req, timeout=step + 10)
+        if not state.get('running') or state.get('until_found') or state.get('quiet_settled'):
+            return state
+        if CANCELLED.is_set() or time.monotonic() >= deadline:
+            return state
 
 
 def _console_tool(args, full_access, policy):
@@ -1760,6 +1781,8 @@ def _console_tool(args, full_access, policy):
     action = args.get('action') or 'run'
     tab_id = str(args.get('tab_id') or '').strip() or None
     use_pty = bool(args.get('pty', False))
+    chat_owner = getattr(policy, 'chat_id', None)
+    owner_id = str(chat_owner) if chat_owner else None
     if action == 'tabs':
         if not full_access:
             raise ValueError('Shared console requires Full-PC access.')
@@ -1780,6 +1803,8 @@ def _console_tool(args, full_access, policy):
                 payload['shell'] = req_shell
             if args.get('title'):
                 payload['title'] = str(args['title'])[:40]
+            if owner_id:
+                payload['owner_id'] = owner_id
             state = _local_json('/api/harness/console', payload, timeout=15)
             reply = {key: state.get(key) for key in ('tab_id', 'title', 'mode', 'shell', 'cwd', 'tabs')}
             return json.dumps(reply, ensure_ascii=False)
@@ -1822,6 +1847,8 @@ def _console_tool(args, full_access, policy):
         timeout = max(5, min(int(options('pc')['command_timeout'] if raw_t is None else raw_t), 300))
         req_body = {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root),
                     'workspace_root': str(policy.root), 'source': 'agent'}
+        if owner_id:
+            req_body['owner_id'] = owner_id
         if tab_id:
             req_body['tab_id'] = tab_id
         if use_pty:
@@ -1835,13 +1862,14 @@ def _console_tool(args, full_access, policy):
                 raise ValueError(
                     "The shared visible console is already running a command. "
                     "Check it with action='status' or 'wait', send stdin with action='input', interrupt with action='signal', "
-                    "stop it with action='stop', open another tab with action='tabs' (tab_action='new'), "
+                    "stop it with action='stop', open another tab with tab_id='new', "
                     "or omit persistent=true to run an independent command."
                 ) from None
             raise
         actual_tab = state.get('tab_id') or tab_id
         is_pty_tab = use_pty or state.get('mode') == 'pty'
-        poll_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab, pty=is_pty_tab)
+        poll_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab,
+                                     pty=is_pty_tab, owner_id=owner_id)
         if action == 'start' or is_pty_tab:
             until_text = args.get('until')
             if is_pty_tab:
@@ -1852,14 +1880,22 @@ def _console_tool(args, full_access, policy):
                 }
                 if until_text:
                     wait_body['until'] = str(until_text)
-                state = _local_json('/api/harness/console', wait_body, timeout=wait_sec + 10)
-                if action == 'run' and state.get('running'):
-                    # Command exceeded timeout in PTY: interrupt cleanly with Ctrl+C keeping the session alive.
+                if owner_id:
+                    wait_body['owner_id'] = owner_id
+                state = _wait_console_chunked(wait_body, wait_sec)
+                if action == 'run' and state.get('running') and not state.get('until_found'):
+                    cancelled_by_user = CANCELLED.is_set()
+                    # Command exceeded timeout (or was cancelled) in PTY: interrupt cleanly with Ctrl+C.
                     try:
-                        state = _local_json('/api/harness/console', {'action': 'signal', 'signal': 'ctrl_c', 'tab_id': actual_tab, 'source': 'agent'}, timeout=15)
+                        state = _local_json('/api/harness/console', {'action': 'signal', 'signal': 'ctrl_c',
+                                                                    'tab_id': actual_tab, 'source': 'agent',
+                                                                    'owner_id': owner_id}, timeout=15)
                     except Exception:
                         pass
                     output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '', command)
+                    if cancelled_by_user:
+                        header = f"exit=none (stopped by user; Ctrl+C sent, session kept)\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
+                        raise RuntimeError("Stopped by the user before it finished.\n" + header + '\n[stdout]\n' + (output[-8000:] if output else '(no output)'))
                     header = f"exit=none (timed out; Ctrl+C sent, session kept)\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
                     raise RuntimeError(header + '\n[stdout]\n' + (output[-8000:] if output else '(no output)'))
                 output = _clean_pty_command_output(state.get('run_text') or state.get('new_output') or '', command)
@@ -1901,6 +1937,8 @@ def _console_tool(args, full_access, policy):
             cancelled_by_user = CANCELLED.is_set()
             timed_out = not cancelled_by_user
             int_payload = {'action': 'interrupt', 'shell': shell, 'source': 'agent'}
+            if owner_id:
+                int_payload['owner_id'] = owner_id
             if actual_tab:
                 int_payload['tab_id'] = actual_tab
             try:
@@ -1908,6 +1946,8 @@ def _console_tool(args, full_access, policy):
                 interrupted_state = state.get('interrupted')
             except Exception:
                 stop_payload = {'action': 'stop', 'shell': shell, 'source': 'agent'}
+                if owner_id:
+                    stop_payload['owner_id'] = owner_id
                 if actual_tab:
                     stop_payload['tab_id'] = actual_tab
                 try:
@@ -1917,7 +1957,8 @@ def _console_tool(args, full_access, policy):
                     pass
         if not state.get('running') and state.get('run_text_truncated'):
             try:
-                full_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab, full=True)
+                full_url = _console_poll_url(shell_name=shell if not actual_tab else None, tab_id=actual_tab,
+                                             full=True, owner_id=owner_id)
                 full_state = _local_json(full_url, None, timeout=15)
                 if isinstance(full_state, dict) and full_state.get('run_text') is not None:
                     state = full_state
@@ -1955,13 +1996,15 @@ def _console_tool(args, full_access, policy):
         raw_t = args.get('timeout')
         wait_t = max(1, min(int(15 if raw_t is None else raw_t), 300))
         payload = {'action': 'wait', 'timeout': wait_t, 'source': 'agent'}
+        if owner_id:
+            payload['owner_id'] = owner_id
         if tab_id:
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
         if args.get('until'):
             payload['until'] = str(args['until'])
-        state = _local_json('/api/harness/console', payload, timeout=wait_t + 10)
+        state = _wait_console_chunked(payload, wait_t)
         import shell_hygiene
         reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'until_found', 'quiet_settled')}
         new_raw = state.get('new_output') or ''
@@ -1974,13 +2017,20 @@ def _console_tool(args, full_access, policy):
             raise ValueError('Shared console requires Full-PC access.')
         sig = str(args.get('signal') or 'ctrl_c').strip().lower()
         payload = {'action': 'signal', 'signal': sig, 'source': 'agent'}
+        if owner_id:
+            payload['owner_id'] = owner_id
         if tab_id:
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
         state = _local_json('/api/harness/console', payload, timeout=15)
         import shell_hygiene
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'interrupted', 'signaled', 'signal')}
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd',
+                                                  'interrupted', 'signaled', 'signal')}
+        if 'stopped' in state:
+            reply['stopped'] = state.get('stopped')
+        if state.get('note'):
+            reply['note'] = state['note']
         if state.get('mode') == 'pty' and state.get('screen_text'):
             reply['screen'] = str(state['screen_text'])[-4000:]
         else:
@@ -1993,6 +2043,8 @@ def _console_tool(args, full_access, policy):
         if not isinstance(text, str) or len(text) > 16000:
             raise ValueError('input must be a string (max 16000 chars).')
         payload = {'action': 'input', 'text': text, 'raw': bool(args.get('raw', False)), 'source': 'agent'}
+        if owner_id:
+            payload['owner_id'] = owner_id
         if tab_id:
             payload['tab_id'] = tab_id
         if args.get('shell'):
@@ -2002,23 +2054,28 @@ def _console_tool(args, full_access, policy):
         until_text = args.get('until')
         if until_text:
             wait_t = max(1, min(int(args.get('timeout') or 15), 120))
-            state = _local_json('/api/harness/console', {
-                'action': 'wait', 'tab_id': actual_tab, 'until': str(until_text), 'timeout': wait_t, 'source': 'agent',
-            }, timeout=wait_t + 10)
+            state = _wait_console_chunked({
+                'action': 'wait', 'tab_id': actual_tab, 'until': str(until_text),
+                'source': 'agent', 'owner_id': owner_id,
+            }, wait_t)
         else:
-            poll_url = _console_poll_url(shell_name=args.get('shell') if not actual_tab else None, tab_id=actual_tab, pty=state.get('mode') == 'pty')
+            poll_url = _console_poll_url(shell_name=args.get('shell') if not actual_tab else None,
+                                         tab_id=actual_tab, pty=state.get('mode') == 'pty', owner_id=owner_id)
             settle = time.monotonic() + 0.8
             while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
                 time.sleep(0.1)
                 state = _local_json(poll_url, None, timeout=10)
         import shell_hygiene
         reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd')}
+        if until_text:
+            reply['until_found'] = bool(state.get('until_found'))
         if state.get('mode') == 'pty' and state.get('screen_text'):
             reply['screen'] = str(state['screen_text'])[-4000:]
         reply['output'] = shell_hygiene.clean(state.get('new_output') or state.get('run_text') or '')[-4000:]
         return json.dumps(reply, ensure_ascii=False)
     if action == 'status':
-        url = _console_poll_url(shell_name=args.get('shell') if not tab_id else None, tab_id=tab_id, pty=use_pty)
+        url = _console_poll_url(shell_name=args.get('shell') if not tab_id else None, tab_id=tab_id, pty=use_pty,
+                                owner_id=owner_id)
         state = _local_json(url, None, timeout=10)
         import shell_hygiene
         reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'session')}
@@ -2028,6 +2085,8 @@ def _console_tool(args, full_access, policy):
         return json.dumps(reply, ensure_ascii=False)
     if action in ('stop', 'clear'):
         payload = {'action': action, 'source': 'agent'}
+        if owner_id:
+            payload['owner_id'] = owner_id
         if tab_id:
             payload['tab_id'] = tab_id
         if args.get('shell'):
@@ -2037,8 +2096,13 @@ def _console_tool(args, full_access, policy):
         if action == 'stop':
             stopped = bool(state.get('stopped', True))
             reply['stopped'] = stopped
-            if not stopped:
-                reply['note'] = 'No command was running; idle session kept.'
+            if state.get('note'):
+                reply['note'] = state['note']
+            elif not stopped:
+                if state.get('mode') == 'pty' and not state.get('pty_alive'):
+                    reply['note'] = 'No active PTY session was running.'
+                else:
+                    reply['note'] = 'No command was running; idle session kept.'
         return json.dumps(reply, ensure_ascii=False)
     raise ValueError('Unsupported console action.')
 
@@ -3148,6 +3212,8 @@ def _execute_request(params):
                 raise AccessDenied('Unauthorized conversation workspace.')
             from projects import PROJECTS
             policy = PROJECTS.workspace(POLICY,chat_id)
+            # Console tabs must not leak env/cwd between two chats that share a project folder.
+            policy.chat_id = chat_id
         no_ok_cap = {'fs_read', 'doc_read', 'code_check', 'web_render', 'fs_write', 'fs_edit',
                      'fs_copy', 'fs_search', 'job', 'job_wait', 'job_status', 'browser'}
         return ok(call(params.get('name'), args, full_access=full_access, policy=policy),

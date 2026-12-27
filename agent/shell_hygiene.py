@@ -220,8 +220,20 @@ def command_notes(command, shell, interactive=False):
             notes.append('Non-interactive shell: Read-Host and Get-Credential fail or hang without keyboard input (pipes are ignored); pass values as arguments or env vars.')
         if re.search(r'<<-?\s*[\'"]?[A-Za-z_]\w*[\'"]?\s*$', bare, re.M):
             notes.append('PowerShell has no bash heredoc (<<EOF); use here-strings (@\' ... \'@) instead.')
+        ps_plain = _outside_double_quotes(re.sub(r"'[^'\n]*'", "''", command))
+        try_cmdlet = re.search(
+            r'\btry\s*\{[^{}]*\b(?:Get|Set|New|Remove|Copy|Move|Add|Test|Select|Where|Invoke|Resolve|Join|Start|Stop|Restart)-[A-Za-z]+\b',
+            ps_plain, re.I)
+        if (try_cmdlet and re.search(r'\bcatch\b', ps_plain, re.I)
+                and not re.search(r'(?i)(?:-ErrorAction|-EA)(?:\s*:\s*|\s+)[\'"]?Stop|'
+                                  r'ErrorActionPreference\s*=\s*[\'"]?Stop', command)):
+            notes.append('PowerShell cmdlet errors are non-terminating by default: try/catch only catches them '
+                         'with -ErrorAction Stop (or $ErrorActionPreference = "Stop").')
+        if re.search(r'\.Substring\s*\(\s*-\s*\d', ps_plain):
+            notes.append('PowerShell (.NET) Substring() takes a non-negative start index (no Python-style '
+                         'negative slicing): use $s.Substring($s.Length - 20) instead of $s.Substring(-20).')
         if shell == 'pwsh':
-            ps_bare = _outside_double_quotes(re.sub(r"'[^'\n]*'", "''", command))
+            ps_bare = ps_plain
             if (re.search(r'(?<![&^|>])&[ \t]*$', ps_bare.rstrip())
                     or re.search(r'[\w"\'\)\]}][ \t]+&(?!&)(?=[ \t]*\S)', ps_bare)):
                 notes.append('Unquoted "&" after a command or value in PowerShell 7 runs it as a background job (PSRemotingJob) '
@@ -348,6 +360,9 @@ def failure_hint(command, output, timed_out=False, sandboxed=False, allow_backgr
         return ('\n[hint] The command did not finish within its time limit (partial output above). For servers, '
                 'watchers and long builds, run it with background=true and then call pc__job(action="wait") once; otherwise raise '
                 'timeout (up to 300 s).')
+    if re.search(r'startIndex\b[\s\S]{0,80}?must be a non-negative value', text, re.I):
+        return ('\n[hint] PowerShell .NET strings are 0-based: Substring() needs a non-negative start index '
+                '(Python-style negative indices are not accepted). Use $s.Substring($s.Length - 20) instead.')
     if stripped.startswith('```') or re.match(r'^[$>#]\s', stripped):
         return '\n[hint] Send only the command itself, without a prompt sign ($, >, #) or markdown fences (```).'
     if re.search(r'Invoke-WebRequest|par[aá]metros obligatorios:\s+Uri|mandatory parameters?:\s+Uri', text) and \

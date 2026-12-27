@@ -361,10 +361,10 @@
       if(directBadgeEl)directBadgeEl.hidden=!(isPty&&ptyAlive&&document.activeElement===output);
       state(isPty?(running?'Ejecutando':(ptyAlive?'PTY listo':'Inactiva')):(running?'Ejecutando':'Inactiva'));
       stopBtn.disabled=!(running||ptyAlive);
-      if(ctrlCBtn)ctrlCBtn.hidden=!(running||ptyAlive);
-      if(eofBtn)eofBtn.hidden=!ptyAlive;
-      runBtn.disabled=false;
-      runBtn.textContent=uiText(running?'Enviar':'Ejecutar');
+      if(ctrlCBtn)ctrlCBtn.hidden=!(isFullPc&&(running||ptyAlive));
+      if(eofBtn)eofBtn.hidden=!(isFullPc&&ptyAlive);
+      runBtn.disabled=running&&!isFullPc;
+      runBtn.textContent=uiText(running&&isFullPc?'Enviar':'Ejecutar');
       commandInput.placeholder=uiText(isPty&&ptyAlive?(running?'Enviar entrada al terminal interactivo…':'Escribe un comando o haz clic en la pantalla para teclear directo…'):running?'Enviar entrada (stdin) al proceso…':'Escribe un comando y pulsa Enter');
       if(cwdBtn){
         activeCwd=snapshot.cwd||'';
@@ -472,6 +472,7 @@
       const command=commandInput.value;
       hideCompletions();
       if(running){
+        if(!isFullAccess())return;
         if(command===undefined)return;
         if(command.trim())recordHistory(command);
         commandInput.value='';resizeCmd();
@@ -508,7 +509,11 @@
       try{
         const act=activeMode==='pty'?'stop':'interrupt';
         const response=await fetch('/api/harness/console',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act,tab_id:activeTabId})});
-        if(response.ok&&epoch===reqEpoch){lastKey='';paint(await response.json());}
+        if(response.ok&&epoch===reqEpoch){
+          const data=await response.json();
+          if(!data.stopped&&data.note)hintEl.textContent=data.note;
+          lastKey='';paint(data);
+        }
       }catch{lastKey='';}
       if(!consoleStream){clearTimeout(polling);polling=setTimeout(poll,120);}
     }
@@ -610,7 +615,7 @@
       if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='f'){ev.preventDefault();ev.stopPropagation();openFind();return;}
       if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='r'){ev.preventDefault();ev.stopPropagation();historyBar?.hidden?openHistory():closeHistory();return;}
       if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='l'&&(!running||activeMode==='pty')){ev.preventDefault();document.getElementById('consoleClear').click();return;}
-      if(ev.ctrlKey&&ev.key.toLowerCase()==='c'&&running&&!window.getSelection()?.toString()){ev.preventDefault();sendSignal('ctrl_c');return;}
+      if(ev.ctrlKey&&ev.key.toLowerCase()==='c'&&running&&!window.getSelection()?.toString()){ev.preventDefault();if(isFullAccess())sendSignal('ctrl_c');else stop();return;}
       if(ev.ctrlKey&&ev.key.toLowerCase()==='d'&&running&&activeMode==='pty'&&!commandInput.value){ev.preventDefault();sendSignal('ctrl_d');return;}
     });
 

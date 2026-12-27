@@ -4,6 +4,14 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.35
+
+- **Per-conversation console isolation:** each chat keeps its own persistent console tabs keyed by conversation ID (`owner_id`) across every console action (`run`, `start`, `wait`, `status`, `input`, `signal`, `stop`, `clear`, `cwd`, `new_tab`), preventing chats that share a workspace folder from sharing shell state, stealing busy tabs, or leaking defaults to ownerless calls.
+- **ConPTY reliability and responsive cancellation:** rejected concurrent starts on busy PTY tabs, kept `running`/`agent_running` synchronized on command completion, handled custom prompts without OSC markers (including scripts loaded via dot-source or `call`) without false positives on progress output, prevented `wait`/`until` from matching the echoed command line or settling early on silence, fixed `TerminalScreen.resize` across alternate-screen exits, guarded `set_cwd` while a PTY command is running, and chunked PTY waits so user cancellation interrupts promptly with `Ctrl+C`.
+- **Truthful signals, interrupts, and Sandbox cancellation:** preserved `conhost.exe` during structured `Ctrl+C` interrupts so subsequent external commands continue to work, normalized `signaled`/`signal`/`stopped`/`until_found`/`note` fields across all console actions and modes, propagated `cancel_event` into Microsoft MXC Sandbox runs with `stop_pending` overlap protection, and aligned Sandbox console UI controls so host-only buttons and shortcuts never trigger invalid requests.
+- **Task plan localization and progress tracking:** registered `#planWindow` with the interface i18n observer while protecting user- and model-authored step text from translation, reinforced incremental checklist guidance, and added a transient per-round progress reminder for unfinished plans without polluting stored turn logs.
+- **PowerShell command hints:** added guidance for non-terminating cmdlets inside `try/catch` without `-ErrorAction Stop` and negative `.Substring()` indices.
+
 ## 1.3.34
 
 - **Unified terminal tool and native Windows ConPTY engine:** unified `pc__shell_run` and `pc__console` into `pc__terminal` and added a native Windows ConPTY pseudo-console with a colored VT100 virtual screen buffer (`OSC 9;9` live working-directory tracking, `OSC 133;D` command completion and exit codes, scrollback, alternate screen, interactive stdin, control signals, and `wait`/`until` matching).

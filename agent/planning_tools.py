@@ -21,10 +21,12 @@ PLAN_TOOL = {'type': 'function', 'function': {
     'name': PLAN_NAME,
     'description': (
         "This chat's visible task checklist/plan panel (not a memory note or reply table). "
-        "Send the complete ordered list every update (pending, in_progress or completed; at most one in_progress). Mark done promptly. Skip trivial replies."),
+        "Send the complete ordered list every update (pending, in_progress or completed; at most one in_progress). "
+        "Keep it current while you work: as soon as a step is finished mark it completed and the next one "
+        "in_progress in the same update; do not wait until the end. Skip trivial replies."),
     'parameters': {'type': 'object', 'properties': {
         'todos': {'type': 'array', 'maxItems': MAX_TODOS,
-                  'description': "Steps with content and status. Complete list each time.",
+                  'description': "Steps with content and status. Complete list each time; mark finished steps right away.",
                   'items': {
             'type': 'object', 'properties': {
                 'content': {'type': 'string', 'description': 'Short concrete step'},
@@ -238,6 +240,31 @@ def plan_snapshot(chat_id):
         _ensure_loaded()
         items = _PLANS.get(key)
         return [dict(item) for item in items] if items else []
+
+
+def plan_reminder(chat_id):
+    """One-line, model-facing nudge so an active checklist is advanced as work happens.
+
+    The plan tool is optional for the model and a long run easily forgot it until the final answer.
+    This text is appended to the last tool result of every round while a plan is not yet finished.
+    """
+    items = plan_snapshot(chat_id)
+    if not items:
+        return ''
+    done = sum(item['status'] == 'completed' for item in items)
+    if done == len(items):
+        return ''
+    active = next(((index, item) for index, item in enumerate(items, 1)
+                   if item['status'] == 'in_progress'), None)
+    state = ''
+    if active:
+        label = active[1]['content']
+        if len(label) > 90:
+            label = label[:87].rstrip() + '…'
+        state = ' in_progress: #%d "%s".' % (active[0], label)
+    return ('[Checklist %d/%d completed.%s Keep it current with agent__plan: when a step is finished, '
+            'send the whole list with that step completed and the next one in_progress. Do not wait '
+            'until the task is over.]' % (done, len(items), state))
 
 
 def plan_edit(chat_id, action, index=None, text=None, status=None, todos=None):
