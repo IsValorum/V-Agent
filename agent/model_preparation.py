@@ -47,13 +47,15 @@ def _collect_weight_files(paths):
 def weight_files(config_path):
     config_path = Path(config_path)
     config = json.loads(config_path.read_text(encoding='utf-8-sig'))
-    args = config.get('args') or []
+    args = [str(item) for item in (config.get('args') or [])]
     root = Path(config.get('cwd') or config_path.parent)
+    lazy_on = '--lazy-mode' in args[:-1] and args[args.index('--lazy-mode') + 1] == 'on'
     candidates = []
-    for flag in ('--model', '--draft-model'):
-        if flag not in args[:-1]:
-            continue
-        candidates.append(root / args[args.index(flag) + 1])
+    for idx in range(len(args) - 1):
+        flag = args[idx]
+        if flag in ('--model', '--draft-model', '--mmproj') or (not lazy_on and flag in ('--ple', '--shard')):
+            raw = Path(args[idx + 1])
+            candidates.append(raw if raw.is_absolute() else (root / raw))
     return _collect_weight_files(candidates)
 
 
@@ -150,14 +152,16 @@ class ModelPreparation:
                               revision=self.state.get('revision', 0) + 1,
                               message='Modelo preparado.' if mode == 'preloaded' else 'Modelo cargado; parte de los pesos se leerá bajo demanda.')
 
-    def _settle_processes(self, processes, timeout=120):
+    def _settle_processes(self, processes, timeout=180):
         import psutil
         self.update(stage='settling', message='Terminando la preparación en RAM…')
         def counters():
             values = []
             for p in processes:
                 try:
-                    values.append((p.io_counters().read_bytes, p.memory_info().rss))
+                    mem = p.memory_info()
+                    io = p.io_counters()
+                    values.append((io.read_bytes, mem.rss, getattr(mem, 'num_page_faults', 0)))
                 except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                     values.append(None)
             return values
@@ -170,50 +174,72 @@ class ModelPreparation:
             current = counters()
             if all(item is None for item in current):
                 return
-            if any(old and now and (now[0] - old[0] > 65536 or abs(now[1] - old[1]) > 4 * 1024 ** 2) for old, now in zip(previous, current)):
+            active = any(
+                old and now and (
+                    now[0] - old[0] > 65536
+                    or abs(now[1] - old[1]) > 4 * 1024 ** 2
+                    or now[2] - old[2] > 256
+                )
+                for old, now in zip(previous, current)
+            )
+            if active:
                 quiet = time.monotonic()
-            elif time.monotonic() - quiet >= 1.25:
+            elif time.monotonic() - quiet >= 2.0:
                 return
             previous = current
         self.update(mode='on_demand', message='El motor sigue preparando pesos en segundo plano; lectura bajo demanda.')
 
-    def settle_process(self, pid, timeout=60):
-        """Wait for a direct native engine process (e.g. llama-server) to stop faulting weights after ready."""
-        if self.snapshot().get('mode') != 'preloaded' or not pid:
+    def settle_process(self, pid, timeout=120, include_children=True):
+        """Wait for a native engine process (and its engine children) to stop reading/faulting weights after ready."""
+        if not pid:
             return
         import psutil
         try:
             proc = psutil.Process(pid)
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             return
-        self._settle_processes([proc], timeout=timeout)
+        targets = [proc]
+        if include_children:
+            try:
+                targets.extend(proc.children(recursive=True))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                pass
+        self._settle_processes(targets, timeout=timeout)
 
-    def settle(self, config_path, server_pid, timeout=120):
+    def settle(self, config_path, server_pid, timeout=180):
         """Let the native engine finish its background mapped-page reader too.
 
         Watch only the verified engine child, never other applications' disk IO.
         No requests or token generation are used to warm the model.
         """
-        if self.snapshot().get('mode') != 'preloaded' or not server_pid:
+        if not server_pid:
             return
         import psutil
         config_path = Path(config_path)
         config = json.loads(config_path.read_text(encoding='utf-8-sig'))
         executable = config.get('exe')
-        if not executable:
-            return
-        executable = os.path.normcase(str((Path(config.get('cwd') or config_path.parent) / executable).resolve()))
+        expected = os.path.normcase(str((Path(config.get('cwd') or config_path.parent) / executable).resolve())) if executable else ''
+        expected_name = os.path.normcase(Path(executable).name) if executable else ''
+        known_names = {'strata-poly.exe', 'strata.exe', 'llama-server.exe'}
+        if expected_name:
+            known_names.add(expected_name)
         processes = []
+        fallback = []
         try:
             children = psutil.Process(server_pid).children(recursive=True)
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             children = []
         for process in children:
             try:
-                if os.path.normcase(str(Path(process.exe()).resolve())) == executable:
+                resolved = Path(process.exe()).resolve()
+                if expected and os.path.normcase(str(resolved)) == expected:
                     processes.append(process)
+                elif os.path.normcase(resolved.name) in known_names:
+                    fallback.append(process)
             except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                 continue
+        if not processes:
+            processes = fallback
         if not processes:
             self.update(mode='on_demand', message='No se pudo comprobar la preparación de la memoria del motor.')
             return

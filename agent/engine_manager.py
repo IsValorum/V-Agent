@@ -694,18 +694,33 @@ class EngineManager:
             env={**os.environ,'PATH':str(configured_exe.parent)+os.pathsep+os.environ.get('PATH',''),
                  'MAYA_API_KEY':self.llama_key,'PYTHONUNBUFFERED':'1'}
             try:
+                maya_args=[str(x) for x in (config.get('args') or [])]
+                maya_lazy='--lazy-mode' in maya_args[:-1] and maya_args[maya_args.index('--lazy-mode')+1]=='on'
+                maya_weights=[]
+                for idx in range(len(maya_args)-1):
+                    if maya_args[idx] in ('--model','--draft-model','--mmproj') or (not maya_lazy and maya_args[idx] in ('--ple','--shard')):
+                        p=Path(maya_args[idx+1])
+                        maya_weights.append(str(p if p.is_absolute() else (maya_root/p)))
+                if maya_weights and hasattr(preparation,'read_model_files'):
+                    preparation.read_model_files(maya_weights)
+                    preparation.update(stage='loading',message='Cargando con Project Maya…')
                 from runtime_paths import log_for_append,log_tail
                 log_path=log_for_append(LOG_ROOT/'maya-server.log')
                 start=log_path.stat().st_size if log_path.exists() else 0
+                def _fail_if_maya_exited():
+                    if self.process.poll() is not None:
+                        raise ValueError(load_failure('Project Maya',log_tail(log_path,since=start)))
                 with log_path.open('a',encoding='utf8') as log:
                     self.process=subprocess.Popen(argv,cwd=str(maya_root),stdin=subprocess.PIPE,stdout=log,stderr=log,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
                 deadline=time.monotonic()+1800
                 while time.monotonic()<deadline:
                     preparation.check_cancelled()
-                    if self.process.poll() is not None:
-                        raise ValueError(load_failure('Project Maya',log_tail(log_path,since=start)))
+                    _fail_if_maya_exited()
                     status = self.maya_health()
                     if status.get('status') == 'ok' and status.get('model') == config.get('model_name') and not status.get('unloaded'):
+                        if hasattr(preparation,'settle_process'):
+                            preparation.settle_process(getattr(self.process,'pid',None),timeout=120,include_children=True)
+                        _fail_if_maya_exited()
                         self.loaded=model['id'];self.loaded_context=status.get('max_context') or context;self.online=True;preparation.finish();return
                     time.sleep(.3)
                 raise TimeoutError('Project Maya no terminó de cargar en treinta minutos.')
@@ -822,8 +837,8 @@ class EngineManager:
                 preparation.check_cancelled()
                 _fail_if_exited()
                 if self._ready(log_path,start):
-                    if self.kind=='llama' and preparation.snapshot().get('mode')=='preloaded':
-                        preparation.settle_process(self.process.pid,timeout=60)
+                    if self.kind in ('llama','rust') and hasattr(preparation,'settle_process'):
+                        preparation.settle_process(getattr(self.process,'pid',None),timeout=120)
                         _fail_if_exited()
                     self.loaded=model['id'];self.loaded_context=context;self.online=True;preparation.finish();return
                 time.sleep(.3)

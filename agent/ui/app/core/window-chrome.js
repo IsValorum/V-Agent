@@ -77,29 +77,111 @@ function setupWindowFrame(){
 }
 setupWindowFrame();
 
-// Segmented controls (pick one of a few): a pill slides to the chosen option, iOS style. One helper
-// for every group so they all look and move the same; it follows aria-pressed / aria-selected.
+// Segmented controls (pick one of a few): a pill slides to the chosen option with spring physics.
+// Supports both horizontal and vertical bars (e.g. left-docked Chat/Ligero/Estándar/Completo)
+// with continuous pointer tracking and subtle rubber-band resistance while dragging.
 function setupSegmentedSliders(){
   const groups='#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode,.engine-profile-mode';
+  const buttonsOf=group=>[...group.children].filter(el=>el.tagName==='BUTTON');
+  const isVerticalBar=group=>{
+    const btns=buttonsOf(group);
+    if(btns.length<2)return false;
+    const first=btns[0],last=btns[btns.length-1];
+    return Math.abs(last.offsetTop-first.offsetTop)>Math.abs(last.offsetLeft-first.offsetLeft);
+  };
+  const clearHover=group=>{for(const b of buttonsOf(group))if(b.dataset?.segHover)delete b.dataset.segHover;};
   const place=(group,override)=>{
+    if(!override&&group.classList.contains('seg-dragging'))return;
     const pill=group.querySelector(':scope>.seg-pill');if(!pill)return;
-    const active=override||[...group.children].find(el=>el.tagName==='BUTTON'&&(el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true'));
+    const realActive=buttonsOf(group).find(el=>el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true');
+    if(group._segPending&&realActive===group._segPending)group._segPending=null;
+    const active=override||group._segPending||realActive;
     if(!active||!active.offsetWidth){pill.style.opacity='0';return;}
     pill.style.opacity='1';pill.style.width=active.offsetWidth+'px';pill.style.height=active.offsetHeight+'px';
     pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';
   };
-  // Drag the selection: press anywhere on the bar, slide over an option and release to choose it.
-  // The pill follows the pointer; the real click only happens after release, so a mode that asks
-  // for confirmation does not open it halfway through the gesture.
+  // Continuous GPU-composited elastic pill physics while dragging in a real browser.
+  // Strictly clamped inside the capsule; velocity drives vivid jelly stretch/squash, and edge
+  // overscroll produces inward elastic compression without ever leaving the track.
+  const renderLivePill=(group,drag,now)=>{
+    const pill=group.querySelector(':scope>.seg-pill');if(!pill)return;
+    const btns=buttonsOf(group).filter(b=>b.offsetWidth>0&&b.offsetHeight>0);
+    if(!btns.length)return;
+    const first=btns[0],last=btns[btns.length-1];
+    const dt=Math.max(4,Math.min(34,now-(drag.lastFrame||now)));
+    drag.lastFrame=now;
+    const alpha=1-Math.exp(-0.036*dt); // snappy elastic chase (60-240 Hz frame-rate independent)
+    const prevX=drag.curX,prevY=drag.curY;
+    drag.curX+=(drag.targetX-drag.curX)*alpha;
+    drag.curY+=(drag.targetY-drag.curY)*alpha;
+    const vx=(drag.curX-prevX)/(dt/16.67),vy=(drag.curY-prevY)/(dt/16.67);
+    const speed=drag.vertical?Math.abs(vy):Math.abs(vx);
+    const stretch=Math.min(0.16,speed*0.015);
+    const edgeSquash=Math.min(0.10,Math.tanh(Math.abs(drag.overshoot)/70)*0.10);
+    let sx=1,sy=1;
+    if(drag.vertical){
+      sy=1.03+stretch-edgeSquash;
+      sx=1.02-stretch*0.42+edgeSquash*0.5;
+      const y=Math.max(first.offsetTop,Math.min(last.offsetTop,drag.curY));
+      let ref=first;
+      for(const b of btns){if(Math.abs((b.offsetTop+b.offsetHeight*0.5)-(y+b.offsetHeight*0.5))<Math.abs((ref.offsetTop+ref.offsetHeight*0.5)-(y+ref.offsetHeight*0.5)))ref=b;}
+      pill.style.opacity='1';pill.style.width=ref.offsetWidth+'px';pill.style.height=ref.offsetHeight+'px';
+      pill.style.transform='translate('+ref.offsetLeft+'px,'+y.toFixed(1)+'px) scale('+sx.toFixed(3)+','+sy.toFixed(3)+')';
+    }else{
+      sx=1.03+stretch-edgeSquash;
+      sy=1.02-stretch*0.42+edgeSquash*0.5;
+      const x=Math.max(first.offsetLeft,Math.min(last.offsetLeft,drag.curX));
+      let leftBtn=first,rightBtn=last;
+      for(let i=0;i<btns.length-1;i++){
+        if(x>=btns[i].offsetLeft&&x<=btns[i+1].offsetLeft){leftBtn=btns[i];rightBtn=btns[i+1];break;}
+      }
+      if(x<=first.offsetLeft){leftBtn=rightBtn=first;}
+      else if(x>=last.offsetLeft){leftBtn=rightBtn=last;}
+      const span=Math.max(1,rightBtn.offsetLeft-leftBtn.offsetLeft);
+      const t=Math.max(0,Math.min(1,(x-leftBtn.offsetLeft)/span));
+      const w=leftBtn.offsetWidth+(rightBtn.offsetWidth-leftBtn.offsetWidth)*t;
+      pill.style.opacity='1';pill.style.width=w.toFixed(1)+'px';pill.style.height=leftBtn.offsetHeight+'px';
+      pill.style.transform='translate('+x.toFixed(1)+'px,'+leftBtn.offsetTop+'px) scale('+sx.toFixed(3)+','+sy.toFixed(3)+')';
+    }
+    const stillMoving=Math.abs(drag.targetX-drag.curX)>0.3||Math.abs(drag.targetY-drag.curY)>0.3||stretch>0.004;
+    if(drag.active&&stillMoving&&typeof requestAnimationFrame==='function'){
+      drag.raf=requestAnimationFrame(ts=>renderLivePill(group,drag,ts||performance.now()));
+    }else{
+      drag.raf=0;
+    }
+  };
+  const updateLiveTarget=(group,clientX,clientY,drag)=>{
+    const btns=buttonsOf(group).filter(b=>b.offsetWidth>0&&b.offsetHeight>0);
+    if(!btns.length||typeof group.getBoundingClientRect!=='function')return;
+    const gRect=group.getBoundingClientRect();
+    const first=btns[0],last=btns[btns.length-1];
+    if(drag.vertical){
+      const minY=first.offsetTop,maxY=last.offsetTop;
+      const rawY=(clientY-gRect.top)-drag.grabY;
+      drag.targetY=Math.max(minY,Math.min(maxY,rawY));
+      drag.overshoot=rawY<minY?(rawY-minY):(rawY>maxY?(rawY-maxY):0);
+    }else{
+      const minX=first.offsetLeft,maxX=last.offsetLeft;
+      const rawX=(clientX-gRect.left)-drag.grabX;
+      drag.targetX=Math.max(minX,Math.min(maxX,rawX));
+      drag.overshoot=rawX<minX?(rawX-minX):(rawX>maxX?(rawX-maxX):0);
+    }
+    if(!drag.raf&&typeof requestAnimationFrame==='function'){
+      drag.lastFrame=typeof performance!=='undefined'&&performance.now?performance.now():Date.now();
+      drag.raf=requestAnimationFrame(ts=>renderLivePill(group,drag,ts||drag.lastFrame));
+    }
+  };
+  // Drag the selection: press anywhere on the bar, glide smoothly over an option and release to choose it.
+  // The real click only happens after release, so a mode that asks for confirmation does not open mid-drag.
   const enableDrag=(group,place)=>{
     let drag=null;
     // Capturing blur on window also receives blur events from focused descendants when the focus
     // moves to another option; only the window itself losing focus must cancel the gesture.
     const lostFocus=event=>{if(event.target===window)cancel();};
-    const done=()=>{drag=null;document.removeEventListener('pointermove',move,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',lostFocus,true);group.classList.remove('seg-dragging');};
+    const done=()=>{if(drag?.raf&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(drag.raf);drag=null;document.removeEventListener('pointermove',move,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',lostFocus,true);group.classList.remove('seg-dragging');clearHover(group);};
     // A pointerup can be lost (another handler swallowed it, the window lost focus mid-gesture).
     // Without this the next press would find `drag` still set and ignore the whole gesture.
-    const stale=gesture=>setTimeout(()=>{if(drag===gesture){done();place(group);}},4000);
+    const stale=gesture=>setTimeout(()=>{if(drag===gesture){group._segPending=null;done();place(group);}},4000);
     // The browser fires a click right after pointerup; that one must not trigger the action,
     // because the gesture chose its target itself. Only the trusted click is discarded, so the
     // selection below can still run.
@@ -111,61 +193,97 @@ function setupSegmentedSliders(){
       group.addEventListener('click',swallow,true);
       setTimeout(()=>group.removeEventListener('click',swallow,true),120);
     };
-    const targetAt=(x,y)=>{
+    const targetAt=(x,y,magnetic=false)=>{
       const element=document.elementFromPoint(x,y);
       const button=element&&element.closest('button');
-      return button&&button.parentElement===group&&!button.disabled?button:null;
+      if(button&&button.parentElement===group&&!button.disabled)return button;
+      // In a real browser, forgive slight vertical/edge drift (±28px) around the slim capsule so
+      // releasing a drag slightly above/below or just past Chat/Completo still activates that option.
+      if(magnetic&&typeof group.getBoundingClientRect==='function'){
+        const gRect=group.getBoundingClientRect();
+        const pad=28;
+        if(x>=gRect.left-pad&&x<=gRect.right+pad&&y>=gRect.top-pad&&y<=gRect.bottom+pad){
+          const btns=buttonsOf(group).filter(b=>!b.disabled&&b.offsetWidth>0&&b.offsetHeight>0);
+          if(!btns.length)return null;
+          const vert=drag?drag.vertical:isVerticalBar(group);
+          const rel=vert?(y-gRect.top):(x-gRect.left);
+          let best=btns[0],bestDist=Infinity;
+          for(const b of btns){
+            const center=vert?(b.offsetTop+b.offsetHeight*0.5):(b.offsetLeft+b.offsetWidth*0.5);
+            const dist=Math.abs(rel-center);
+            if(dist<bestDist){bestDist=dist;best=b;}
+          }
+          return best;
+        }
+      }
+      return null;
     };
     function move(event){
       if(!drag||event.pointerId!==drag.pointerId)return;
       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
       if(!drag.active){
-        if(Math.abs(dx)<6&&Math.abs(dy)<6)return;
-        // Vertical drift is not a bar drag: leave the gesture to the browser so an intended click
-        // on the same option is not swallowed.
-        if(Math.abs(dy)>Math.abs(dx)*1.25){done();return;}
+        if(Math.abs(dx)<5&&Math.abs(dy)<5)return;
+        // Drift perpendicular to the bar orientation is not a drag: leave it to the browser.
+        if(drag.vertical?Math.abs(dx)>Math.abs(dy)*1.25:Math.abs(dy)>Math.abs(dx)*1.25){done();return;}
         drag.active=true;group.classList.add('seg-dragging');
         try{group.setPointerCapture(event.pointerId);}catch{}
       }
       event.preventDefault();
-      const target=targetAt(event.clientX,event.clientY);
-      if(target&&target!==drag.target){drag.target=target;place(group,target);}
+      const target=targetAt(event.clientX,event.clientY,true);
+      if(target&&target!==drag.target){
+        clearHover(group);
+        drag.target=target;
+        if(target.dataset)target.dataset.segHover='true';
+        if(typeof group.getBoundingClientRect!=='function')place(group,target);
+      }
+      if(typeof group.getBoundingClientRect==='function')updateLiveTarget(group,event.clientX,event.clientY,drag);
     }
     function up(event){
       if(!drag||event.pointerId!==drag.pointerId)return;
       const chosen=drag.target,active=drag.active;
       // Pointer capture retargets the native click to the group, so the gesture activates the
-      // option actually under the pointer when released (including the option where it started
-      // after a small horizontal movement).
-      const released=active&&typeof document.elementFromPoint==='function'?targetAt(event.clientX,event.clientY):chosen;
+      // option actually under the pointer when released (with gentle magnetic tolerance around the bar).
+      const released=active&&typeof document.elementFromPoint==='function'?targetAt(event.clientX,event.clientY,true):chosen;
       if(active)suppressNextClick();
       done();
+      // Snap smoothly with spring transition onto the released option (or back if outside).
+      if(active&&released&&!released.disabled){group._segPending=released;place(group,released);}
       // Applied after the native click that follows this pointerup, so it is not swallowed.
       if(active&&released)setTimeout(()=>{
-        if(!released.isConnected)return;
-        if(released.disabled){place(group);return;}
+        if(!released.isConnected){group._segPending=null;return;}
+        if(released.disabled){group._segPending=null;place(group);return;}
         released.click();
         // If the option refused or failed the change, snap the preview pill back to the real selection
         // instead of leaving it animated onto an option that never became active.
         setTimeout(()=>{
+          if(group._segPending===released)group._segPending=null;
           if(!released.isConnected)return;
           if(released.getAttribute('aria-pressed')==='true'||released.getAttribute('aria-selected')==='true')return;
           if(group.classList.contains('seg-dragging'))return;
           place(group);
         },400);
       },0);
-      // Released outside the bar or over a disabled option: no click is coming, so restore the pill now.
-      if(active&&!released)place(group);
+      // Released far outside the bar or over a disabled option: no click is coming, so restore the pill now.
+      if(active&&!released){group._segPending=null;place(group);}
     }
-    function cancel(){if(drag){suppressNextClick();done();place(group);}}
+    function cancel(){if(drag){group._segPending=null;suppressNextClick();done();place(group);}}
     group.addEventListener('pointerdown',event=>{
       if(event.button!==0||event.buttons===0)return;
+      group._segPending=null;
       // A lost pointerup leaves the previous gesture open; a new press on the same pointer starts over
       // instead of being ignored until the fallback timer fires.
       if(drag){if(event.pointerId!==drag.pointerId)return;done();}
       const button=event.target.closest('button');
       if(!button||button.parentElement!==group||button.disabled||event.target.closest('.engine-profile-chip-more'))return;
-      drag={pointerId:event.pointerId,x:event.clientX,y:event.clientY,start:button,target:button,active:false};
+      const vertical=isVerticalBar(group);
+      const activeBtn=buttonsOf(group).find(el=>el.getAttribute('aria-pressed')==='true'||el.getAttribute('aria-selected')==='true')||button;
+      let grabX=button.offsetWidth*0.5,grabY=button.offsetHeight*0.5;
+      if(button===activeBtn&&typeof group.getBoundingClientRect==='function'){
+        const gRect=group.getBoundingClientRect();
+        grabX=Math.max(8,Math.min(activeBtn.offsetWidth-8,(event.clientX-gRect.left)-activeBtn.offsetLeft));
+        grabY=Math.max(6,Math.min(activeBtn.offsetHeight-6,(event.clientY-gRect.top)-activeBtn.offsetTop));
+      }
+      drag={pointerId:event.pointerId,x:event.clientX,y:event.clientY,start:button,target:button,active:false,vertical,grabX,grabY,curX:activeBtn.offsetLeft,curY:activeBtn.offsetTop,targetX:activeBtn.offsetLeft,targetY:activeBtn.offsetTop,overshoot:0,raf:0,lastFrame:0};
       stale(drag);
       document.addEventListener('pointermove',move,true);
       document.addEventListener('pointerup',up,true);

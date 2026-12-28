@@ -280,8 +280,15 @@ def _python_under_powershell(command):
 def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
         allow_ui=False,extra_readonly=(),extra_env=None,cancel_event=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
+    try:
+        command.encode('utf-8')
+    except UnicodeEncodeError:
+        raise ValueError('Command contains invalid Unicode surrogate characters.') from None
     if background:raise ValueError('Background jobs are not supported in isolated mode.')
     if shell not in ('cmd','powershell'):raise ValueError('shell must be cmd or powershell.')
+    import shell_hygiene
+    if shell=='cmd' and shell_hygiene.oversized_cmd_line(command):
+        raise ValueError(shell_hygiene.CMD_LINE_TOO_LONG)
     # Verified live: inside this process container a child interpreter launched from PowerShell exits 0
     # with its stdout lost, which makes a script look like it ran and printed nothing.
     if shell=='powershell' and _python_under_powershell(command):

@@ -27704,6 +27704,21 @@
     "vi": "Hiển thị lời chào",
     "zh": "显示问候语"
   },
+  "Mostrar viñetas de ayuda": {
+    "ar": "إظهار تلميحات المساعدة",
+    "de": "Hilfe-Tooltips anzeigen",
+    "en": "Show help tooltips",
+    "fr": "Afficher les info-bulles d’aide",
+    "hi": "सहायता टूलटिप दिखाएँ",
+    "id": "Tampilkan tooltip bantuan",
+    "ja": "ヘルプのツールチップを表示",
+    "ko": "도움말 툴팁 표시",
+    "pt": "Mostrar dicas de ajuda",
+    "th": "แสดงคำแนะนำช่วยเหลือ",
+    "tr": "Yardım ipuçlarını göster",
+    "vi": "Hiển thị chú giải trợ giúp",
+    "zh": "显示帮助提示"
+  },
   "Motivo": {
     "ar": "نقش",
     "de": "Motiv",

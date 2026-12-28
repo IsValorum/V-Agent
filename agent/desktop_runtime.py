@@ -985,7 +985,7 @@ def install(a):
                     import planning_tools
                     chat=(parse_qs(urlsplit(self.path).query).get('conversation_id') or [''])[0]
                     self._json(200,{'goal':planning_tools.goal_snapshot(chat) if chat else None})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.split('?',1)[0]=='/api/harness/plan':
                 # The plan window reads the conversation's checklist here.
@@ -994,7 +994,7 @@ def install(a):
                     import planning_tools
                     chat=(parse_qs(urlsplit(self.path).query).get('conversation_id') or [''])[0]
                     self._json(200,{'todos':planning_tools.plan_snapshot(chat) if chat else []})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.split('?',1)[0]=='/api/harness/console':
                 from urllib.parse import parse_qs,urlsplit
@@ -1170,7 +1170,7 @@ def install(a):
                 try:
                     eng=(parse_qs(urlsplit(self.path).query).get('engine') or [''])[0].strip()
                     self._json(200,{'profiles':engine_profiles.list_profiles(eng or None)})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.split('?',1)[0]=='/api/harness/engine-options':
                 # The active engine's own options, as its installed executable lists them.
@@ -1321,13 +1321,26 @@ def install(a):
                 return
             if self.path=='/api/harness/console':
                 try:
-                    body=self._read_json_dict(20000,'Invalid console request.')
+                    body=self._read_json_dict(262144,'Invalid console request.')
+                    for _flag in ('pty','raw','wait_for_finish'):
+                        if _flag in body and not isinstance(body[_flag], bool):
+                            raise ValueError(f'{_flag} must be a boolean.')
                     action=body.get('action')
+                    if action=='tabs':
+                        tab_action=str(body.get('tab_action') or 'list').strip().lower()
+                        if tab_action not in ('list','new','close'):
+                            raise ValueError('Invalid tab_action; valid values are list, new, close.')
+                        if tab_action=='new':
+                            action='new_tab'
+                            body['mode']=body.get('mode') or ('pty' if body.get('pty') else 'structured')
+                        elif tab_action=='close':
+                            action='close_tab'
                     tab_id=body.get('tab_id')
                     req_shell=body.get('shell') or None
                     mode_now=a.ACCESS.snapshot()['mode']
                     is_full=(mode_now=='full_pc')
                     req_owner=body.get('owner_id') if body.get('source')=='agent' else None
+                    req_pty=bool(body.get('pty'))
                     def _sandbox_cwd():
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
@@ -1342,17 +1355,17 @@ def install(a):
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
                         return DATA_ROOT
-                    if action=='stop':result=console.stop(tab_id,shell_name=req_shell,owner_id=req_owner)
-                    elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell,owner_id=req_owner)
-                    elif action=='clear':result=console.clear(tab_id,shell_name=req_shell,owner_id=req_owner)
+                    if action=='stop':result=console.stop(tab_id,shell_name=req_shell,owner_id=req_owner,pty=req_pty)
+                    elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell,owner_id=req_owner,pty=req_pty)
+                    elif action=='clear':result=console.clear(tab_id,shell_name=req_shell,owner_id=req_owner,pty=req_pty)
                     elif action=='tabs':
-                        result={'tabs':console.list_tabs(),'active_tab':console.active_id,'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
+                        result={'tabs':console.list_tabs(owner_id=req_owner),'active_tab':console.active_id,'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
                     elif action=='select_tab':result=console.select_tab(tab_id)
                     elif action=='rename_tab':result=console.rename_tab(tab_id,body.get('title'))
                     elif action=='close_tab':
                         if not is_full and body.get('source')=='agent':
                             raise ValueError('La consola compartida persistente requiere «Toda la PC».')
-                        result=console.close_tab(tab_id)
+                        result=console.close_tab(tab_id,owner_id=req_owner)
                     elif action=='complete':
                         if is_full:
                             cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else DATA_ROOT
@@ -1382,16 +1395,16 @@ def install(a):
                         if not is_full:
                             raise ValueError('Esta acción de consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
                         if action=='signal':result=console.send_signal(body.get('signal') or 'ctrl_c',tab_id,
-                                                                       shell_name=req_shell,owner_id=req_owner)
+                                                                       shell_name=req_shell,owner_id=req_owner,pty=req_pty)
                         elif action=='resize':result=console.resize(body.get('cols',120),body.get('rows',32),tab_id)
                         elif action=='wait':
                             result=console.wait_output(tab_id,shell_name=req_shell,until=body.get('until'),
                                                        timeout=body.get('timeout',15),quiet_seconds=body.get('quiet_seconds',2.5),
                                                        wait_for_finish=bool(body.get('wait_for_finish')),
-                                                       owner_id=req_owner)
+                                                       owner_id=req_owner,pty=req_pty)
                         elif action=='input':result=console.send_input(body.get('text',''),tab_id,
                                                                        shell_name=req_shell,raw=bool(body.get('raw')),
-                                                                       owner_id=req_owner)
+                                                                       owner_id=req_owner,pty=req_pty)
                         elif action=='cwd':result=console.set_cwd(_resolve_cwd(),tab_id,owner_id=req_owner)
                         else:
                             cwd=_resolve_cwd()
@@ -1408,7 +1421,7 @@ def install(a):
                             result['available_shells']=['cmd','powershell']
                             result['pty_available']=False
                     self._json(200,result)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path in ('/api/harness/browser','/api/harness/browser/result','/api/harness/browser/stop'):
                 try:
@@ -1432,7 +1445,7 @@ def install(a):
                         self._json(504,{'error':str(error)})
                         return
                     self._json(200,{'result':result})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.startswith('/api/harness/admin/'):
                 try:
@@ -1444,7 +1457,7 @@ def install(a):
                     try:parsed=json.loads(text)
                     except (TypeError,ValueError):parsed={'ok':False,'error':str(text)[:300]}
                     self._json(200,parsed)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/plugins':
                 try:
@@ -1459,7 +1472,7 @@ def install(a):
                     elif action=='remove':result=plugins.remove(body.get('id'))
                     else:raise ValueError('Acción de plugin desconocida.')
                     self._json(200,{'plugins':result,'root':str(plugins.ROOT)})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/market':
                 try:
@@ -1493,7 +1506,7 @@ def install(a):
                         finally:a.ENGINE_LOCK.release()
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/engine-profiles':
                 import engine_profiles
@@ -1512,7 +1525,7 @@ def install(a):
                         self._json(200,{'deleted':body.get('id'),'profiles':items})
                     else:
                         raise ValueError('Acción desconocida.')
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path in ('/api/harness/preferences','/api/harness/mcp-options'):
                 try:
@@ -1524,14 +1537,14 @@ def install(a):
                         # on-demand switch. Drop frozen snapshots now, not one turn later.
                         a.invalidate_prompt_cache()
                     self._json(200,saved)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/instructions':
                 import instructions
                 try:
                     body=self._read_json_dict(65536)
                     self._json(200,instructions.save_global(body.get('content','')))
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/memory':
                 import memory_store
@@ -1545,7 +1558,7 @@ def install(a):
                     else:raise ValueError('Unknown memory action.')
                     a.invalidate_prompt_cache()
                     self._json(200,memory_store.snapshot())
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/skills':
                 import skills_store
@@ -1559,7 +1572,7 @@ def install(a):
                         os.startfile(str(folder));self._json(200,{'folder':str(folder)});return
                     else:raise ValueError('Unknown skills action.')
                     self._json(200,{'skills':skills_store.list_skills(),'folder':str(skills_store.folder())})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/scheduled':
                 import scheduled
@@ -1572,7 +1585,7 @@ def install(a):
                     elif action=='run':scheduled.SCHEDULED.run_now(body.get('id'))
                     else:raise ValueError('Unknown scheduled-task action.')
                     self._json(200,scheduled.SCHEDULED.snapshot())
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/notices':
                 # Ask for the notice file again now (the UI's "check now").
@@ -1584,7 +1597,7 @@ def install(a):
                     elif action=='open':result=NOTICES.open_link(body.get('id'))
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/components':
                 # Signed minor updates (MCP servers, tool descriptions); see components.py.
@@ -1596,7 +1609,7 @@ def install(a):
                     elif action=='reset':result=COMPONENTS.reset()
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/app-update':
                 # V-Agent's own signed updates (see app_updates.py): check, download+verify, launch.
@@ -1619,7 +1632,7 @@ def install(a):
                         result={**app_update.snapshot(),**app_update.launch(language=lang,theme=theme,amoled=amoled)}
                     else:raise ValueError('Unknown action.')
                     self._json(200,result)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.startswith('/api/harness/updates/'):
                 try:
@@ -1650,7 +1663,7 @@ def install(a):
                         finally:a.ENGINE_LOCK.release()
                     else:raise ValueError('Unknown action.')
                     self._json(200,update_payload(result))
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.startswith('/api/harness/hub/') or self.path.startswith('/api/harness/external/'):
                 try:
@@ -1744,7 +1757,7 @@ def install(a):
                 try:
                     from ask_user import QUESTIONS
                     body=self._read_json_dict(16384,'Invalid request.');QUESTIONS.resolve(body.get('id'),body.get('answer'),bool(body.get('skip',False)));self._json(200,{'ok':True})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             # Reading the goal is a GET, so it lives in do_GET; writing it stays here.
             # self.path carries the query string, so the route is matched on the path alone.
@@ -1753,7 +1766,7 @@ def install(a):
                     import planning_tools
                     body=self._read_json_dict(4096,'Invalid request.')
                     self._json(200,{'goal':planning_tools.goal_edit(body.get('conversation_id'),body.get('action'),body.get('text'))})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path.split('?',1)[0]=='/api/harness/plan':
                 try:
@@ -1767,12 +1780,12 @@ def install(a):
                         status=body.get('status'),
                         todos=body.get('todos'),
                     )})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/approval':
                 try:
                     body=self._read_json_dict(4096,'Invalid request.');APPROVALS.resolve(body.get('id'),body.get('allowed'),bool(body.get('remember',False)));self._json(200,{'ok':True})
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if self.path=='/api/harness/permission-mode':
                 try:
@@ -1802,7 +1815,7 @@ def install(a):
                     if bins:
                         prereqs={**prereqs,'binaries':bins,'has_binaries':True}
                     self._json(200,prereqs)
-                except (ValueError,OSError) as error:self._json(400,{'error':str(error)})
+                except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return
             if not a.ENGINE_LOCK.acquire(blocking=False):self._json(409,{'error':'Detén la generación antes de cambiar el motor.'});return
             try:

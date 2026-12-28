@@ -173,6 +173,7 @@
   border:1px solid color-mix(in srgb,var(--accent) 32%,var(--glass-edge,var(--border)))!important;
   border-radius:var(--panel-radius,12px)!important;
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  box-shadow:none!important;
 }
 :root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer){
   background:var(--liquid-window)!important;
@@ -243,7 +244,6 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
   backdrop-filter:none!important;
   border:1px solid var(--glass-edge)!important;
   border-radius:999px!important;
-  will-change:transform,width;
 }
 :root[data-ui-style=liquid] #agentModeSegments button[aria-pressed=true]{
   background:transparent!important;
@@ -407,7 +407,7 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     font-size:12px;
     line-height:1;
     margin-inline-start:auto;
-    transition:transform var(--picker-motion) ease,color var(--picker-motion) ease;
+    transition:transform var(--picker-motion) cubic-bezier(.34,1.48,.56,1),color var(--picker-motion) ease;
   }
   select:not(.model-native-hidden):open::picker-icon{
     transform:rotate(180deg);
@@ -426,12 +426,12 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     box-shadow:none;
     opacity:1;
     transform:translateY(0) scale(1);
-    transition:opacity var(--picker-motion) ease,transform var(--picker-motion) cubic-bezier(.2,.8,.2,1),overlay var(--picker-motion) allow-discrete,display var(--picker-motion) allow-discrete;
+    transition:opacity var(--picker-motion) ease,transform var(--picker-motion) cubic-bezier(.24,1.32,.46,1),overlay var(--picker-motion) allow-discrete,display var(--picker-motion) allow-discrete;
   }
   @starting-style{
     select:not(.model-native-hidden):open::picker(select){
       opacity:0;
-      transform:translateY(-4px) scale(.98);
+      transform:translateY(-7px) scale(.94);
     }
   }
   @media(prefers-reduced-motion:reduce){

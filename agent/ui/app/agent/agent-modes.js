@@ -95,6 +95,7 @@ function setupAgentModeSeat(){
   syncAgentModeSeat();window.VALSegmented?.scan();   // drawn with its chosen mode and pill from the first frame
   const tip=document.createElement('div');tip.id='agentModeTooltip';tip.setAttribute('role','tooltip');tip.setAttribute('popover','manual');document.body.append(tip);
   let tipAnchor=null,activeTitleEl=null,activeTitleText='',activeLeaveEl=null,activeBlurEl=null;
+  const tooltipsEnabled=()=>{try{return localStorage.getItem('valShowTooltips')!=='0';}catch{return true;}};
   const restoreNativeTitle=()=>{if(activeTitleEl){if(activeTitleText&&!activeTitleEl.hasAttribute('title'))activeTitleEl.setAttribute('title',activeTitleText);activeTitleEl=null;activeTitleText='';}};
   const dismissTip=()=>{
     restoreNativeTitle();
@@ -104,18 +105,22 @@ function setupAgentModeSeat(){
     if(tip.matches(':popover-open')){if(window.VALMotion)window.VALMotion.hidePopover(tip,()=>{},true);else tip.hidePopover();}
   };
   const showTip=(anchor,text,{compact=false,center=false}={})=>{
-    if(!text)return;
+    if(!text||!tooltipsEnabled())return;
+    if(segments.classList.contains('seg-dragging'))return;
     if(activeTitleEl&&activeTitleEl!==anchor)restoreNativeTitle();
     tipAnchor=anchor;tip.dataset.compact=compact?'true':'false';tip.textContent=text;
-    anchor.setAttribute('aria-describedby',tip.id);if(window.VALMotion)window.VALMotion.showPopover(tip);else tip.showPopover();
-    const z=window.__valCssZoom||1,r=anchor.getBoundingClientRect(),vw=innerWidth/z,vh=innerHeight/z,rLeft=r.left/z,rWidth=r.width/z,rTop=r.top/z,rBottom=r.bottom/z;
-    const desiredLeft=(center&&rWidth<=220)?(rLeft+rWidth/2-tip.offsetWidth/2):rLeft;
-    tip.style.left=Math.max(10,Math.min(vw-tip.offsetWidth-10,desiredLeft))+'px';
-    const aboveTop=rTop-tip.offsetHeight-(compact?8:10);
-    const top=aboveTop>=10?aboveTop:Math.min(vh-tip.offsetHeight-10,rBottom+(compact?8:10));
-    tip.style.top=Math.max(10,top)+'px';
+    anchor.setAttribute('aria-describedby',tip.id);
+    const placeTip=()=>{
+      const z=window.__valCssZoom||1,r=anchor.getBoundingClientRect(),vw=innerWidth/z,vh=innerHeight/z,rLeft=r.left/z,rWidth=r.width/z,rTop=r.top/z,rBottom=r.bottom/z;
+      const desiredLeft=(center&&rWidth<=220)?(rLeft+rWidth/2-tip.offsetWidth/2):rLeft;
+      tip.style.left=Math.max(10,Math.min(vw-tip.offsetWidth-10,desiredLeft))+'px';
+      const aboveTop=rTop-tip.offsetHeight-(compact?8:10);
+      const top=aboveTop>=10?aboveTop:Math.min(vh-tip.offsetHeight-10,rBottom+(compact?8:10));
+      tip.style.top=Math.max(10,top)+'px';
+    };
+    if(window.VALMotion)window.VALMotion.showPopover(tip,placeTip);else{tip.showPopover();placeTip();}
   };
-  for(const option of segments.children){option.addEventListener('pointerenter',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('focus',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('pointerleave',dismissTip);option.addEventListener('blur',dismissTip);option.addEventListener('click',dismissTip);}
+  for(const option of segments.children){option.addEventListener('pointerenter',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('focus',()=>showTip(option,uiText(option.dataset.modeDescription)));option.addEventListener('pointerleave',dismissTip);option.addEventListener('blur',dismissTip);option.addEventListener('pointerdown',dismissTip);option.addEventListener('click',dismissTip);}
   const searchBtn=document.getElementById('searchToggle');
   if(searchBtn&&!searchBtn.dataset.tipBound){
     searchBtn.dataset.tipBound='1';
@@ -148,8 +153,20 @@ function setupAgentModeSeat(){
       showTip(el,uiText(el.getAttribute('aria-label')),{compact:true,center:true});
     }
   };
-  document.addEventListener('pointerover',event=>{const found=tipTarget(event.target);if(!found)return;showTargetTip(found);if(activeLeaveEl&&activeLeaveEl!==found.el)activeLeaveEl.removeEventListener('pointerleave',dismissTip);activeLeaveEl=found.el;activeLeaveEl.addEventListener('pointerleave',dismissTip,{once:true});});
-  document.addEventListener('focusin',event=>{const found=tipTarget(event.target);if(found&&found.el.matches(':focus-visible')){showTargetTip(found);if(activeBlurEl&&activeBlurEl!==found.el)activeBlurEl.removeEventListener('blur',dismissTip);activeBlurEl=found.el;activeBlurEl.addEventListener('blur',dismissTip,{once:true});}});
+  document.addEventListener('pointerover',event=>{
+    if(!tooltipsEnabled()){
+      const titled=event.target?.closest?.('[title]');
+      if(titled&&titled.getAttribute('title')){
+        if(activeTitleEl!==titled){restoreNativeTitle();activeTitleEl=titled;activeTitleText=titled.getAttribute('title');titled.removeAttribute('title');}
+        if(activeLeaveEl&&activeLeaveEl!==titled)activeLeaveEl.removeEventListener('pointerleave',dismissTip);
+        activeLeaveEl=titled;activeLeaveEl.addEventListener('pointerleave',dismissTip,{once:true});
+      }
+      return;
+    }
+    const found=tipTarget(event.target);if(!found)return;showTargetTip(found);if(activeLeaveEl&&activeLeaveEl!==found.el)activeLeaveEl.removeEventListener('pointerleave',dismissTip);activeLeaveEl=found.el;activeLeaveEl.addEventListener('pointerleave',dismissTip,{once:true});
+  });
+  document.addEventListener('focusin',event=>{if(!tooltipsEnabled())return;const found=tipTarget(event.target);if(found&&found.el.matches(':focus-visible')){showTargetTip(found);if(activeBlurEl&&activeBlurEl!==found.el)activeBlurEl.removeEventListener('blur',dismissTip);activeBlurEl=found.el;activeBlurEl.addEventListener('blur',dismissTip,{once:true});}});
+  window.addEventListener('val:tooltips-change',()=>{if(!tooltipsEnabled())dismissTip();});
   addEventListener('resize',dismissTip);document.addEventListener('scroll',dismissTip,{capture:true,passive:true});document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#searchToggle,#agentModeSegments button'))dismissTip();});document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissTip();});
 
   const menu=document.createElement('div');menu.id='agentModeMenu';menu.className='agent-small-menu agent-mode-menu';menu.setAttribute('popover','manual');menu.setAttribute('role','menu');menu.setAttribute('aria-label',uiText('Modo del agente'));

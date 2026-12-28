@@ -23,6 +23,9 @@ _WAIT_OBJECT_0 = 0x00000000
 _ERROR_BROKEN_PIPE = 109
 _ERROR_PIPE_ENDED = 109
 _ERROR_NO_DATA = 232
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JobObjectExtendedLimitInformation = 9
+_JobObjectBasicAccountingInformation = 1
 
 
 class _COORD(ctypes.Structure):
@@ -73,6 +76,55 @@ class _SECURITY_ATTRIBUTES(ctypes.Structure):
         ('nLength', wintypes.DWORD),
         ('lpSecurityDescriptor', ctypes.c_void_p),
         ('bInheritHandle', wintypes.BOOL),
+    ]
+
+
+class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('PerProcessUserTimeLimit', ctypes.c_longlong),
+        ('PerJobUserTimeLimit', ctypes.c_longlong),
+        ('LimitFlags', wintypes.DWORD),
+        ('MinimumWorkingSetSize', ctypes.c_size_t),
+        ('MaximumWorkingSetSize', ctypes.c_size_t),
+        ('ActiveProcessLimit', wintypes.DWORD),
+        ('Affinity', ctypes.c_size_t),
+        ('PriorityClass', wintypes.DWORD),
+        ('SchedulingClass', wintypes.DWORD),
+    ]
+
+
+class _IO_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ('ReadOperationCount', ctypes.c_ulonglong),
+        ('WriteOperationCount', ctypes.c_ulonglong),
+        ('OtherOperationCount', ctypes.c_ulonglong),
+        ('ReadTransferCount', ctypes.c_ulonglong),
+        ('WriteTransferCount', ctypes.c_ulonglong),
+        ('OtherTransferCount', ctypes.c_ulonglong),
+    ]
+
+
+class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('BasicLimitInformation', _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ('IoInfo', _IO_COUNTERS),
+        ('ProcessMemoryLimit', ctypes.c_size_t),
+        ('JobMemoryLimit', ctypes.c_size_t),
+        ('PeakProcessMemoryUsed', ctypes.c_size_t),
+        ('PeakJobMemoryUsed', ctypes.c_size_t),
+    ]
+
+
+class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('TotalUserTime', ctypes.c_longlong),
+        ('TotalKernelTime', ctypes.c_longlong),
+        ('ThisPeriodTotalUserTime', ctypes.c_longlong),
+        ('ThisPeriodTotalKernelTime', ctypes.c_longlong),
+        ('TotalPageFaultCount', wintypes.DWORD),
+        ('TotalProcesses', wintypes.DWORD),
+        ('ActiveProcesses', wintypes.DWORD),
+        ('TotalTerminatedProcesses', wintypes.DWORD),
     ]
 
 
@@ -154,6 +206,21 @@ def _kernel32():
         k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k32.TerminateProcess.restype = wintypes.BOOL
 
+        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k32.AssignProcessToJobObject.restype = wintypes.BOOL
+        k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateJobObject.restype = wintypes.BOOL
+        k32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+        ]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
+
         if hasattr(k32, 'CancelIoEx'):
             k32.CancelIoEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
             k32.CancelIoEx.restype = wintypes.BOOL
@@ -207,6 +274,12 @@ class TerminalScreen:
         self.cwd = ''
         self.prompt_count = 0
         self.last_exit_code = None
+        # When set, only OSC 133;D;<nonce>;<code> from our own prompt completes a command.
+        self.prompt_nonce = None
+        self.on_scrollback = None
+        self._pending_hide_cursor = False
+        self._clear_backup = None
+        self._clear_erase_count = 0
 
     def _blank_line(self):
         return [' '] * self.cols
@@ -226,7 +299,12 @@ class TerminalScreen:
         for idx in range(end):
             st = styles[idx]
             if st != cur:
-                out.append(st if st else '\x1b[0m')
+                if st:
+                    if cur:
+                        out.append('\x1b[0m')
+                    out.append(st)
+                else:
+                    out.append('\x1b[0m')
                 cur = st
             out.append(chars[idx])
         if cur:
@@ -256,7 +334,7 @@ class TerminalScreen:
 
     def _apply_sgr(self, params):
         raw = params.split(';') if params else ['0']
-        codes = [int(x) if x.isdigit() else 0 for x in raw]
+        codes = [int(x) if (x.isascii() and x.isdigit() and len(x) <= 9) else 0 for x in raw]
         p = self._sgr_parts
         i = 0
         while i < len(codes):
@@ -305,13 +383,23 @@ class TerminalScreen:
             i += 1
         self._rebuild_sgr()
 
+    def _promote_row_to_scrollback(self, idx):
+        """Move one off-screen row into the scrollback/capture history, preserving order."""
+        plain = ''.join(self.grid[idx]).rstrip()
+        self.scrollback.append(plain)
+        self.scrollback_ansi.append(self._format_ansi_row(self.grid[idx], self.styles[idx]))
+        if self.on_scrollback is not None:
+            try:
+                self.on_scrollback(self._scrolled_total, plain)
+            except Exception:
+                pass
+        self._scrolled_total += 1
+
     def _scroll_up(self, count=1, record_scrollback=True):
         top, bot = self._scroll_top, self._scroll_bottom
         for _ in range(max(1, count)):
             if top == 0 and bot == self.rows - 1 and record_scrollback and self._alt_state is None:
-                self.scrollback.append(''.join(self.grid[0]).rstrip())
-                self.scrollback_ansi.append(self._format_ansi_row(self.grid[0], self.styles[0]))
-                self._scrolled_total += 1
+                self._promote_row_to_scrollback(0)
             del self.grid[top]
             del self.styles[top]
             self.grid.insert(bot, self._blank_line())
@@ -333,6 +421,9 @@ class TerminalScreen:
             self.row += 1
 
     def _put_char(self, ch):
+        if self._clear_backup is not None:
+            self._clear_backup = None
+            self._clear_erase_count = 0
         if self._pending_wrap:
             self.col = 0
             self._newline()
@@ -372,13 +463,29 @@ class TerminalScreen:
         if not force and cols == self.cols and rows == self.rows:
             return
         new_grid, new_styles = [], []
-        for line, st in zip(self.grid[:rows], self.styles[:rows]):
+        for line, st in zip(self.grid, self.styles):
             if len(line) < cols:
                 new_grid.append(line + [' '] * (cols - len(line)))
                 new_styles.append(st + [''] * (cols - len(st)))
             else:
                 new_grid.append(line[:cols])
                 new_styles.append(st[:cols])
+        if len(new_grid) > rows:
+            # Keep the bottom rows (where the cursor/output usually is) and promote the top
+            # rows to history, so shrinking the terminal never silently deletes visible output.
+            # Skip empty bottom-screen padding below the last non-empty row so resize storms do
+            # not flood scrollback with blank lines and evict real history.
+            drop = len(new_grid) - rows
+            if self._alt_state is None:
+                last_non_empty = -1
+                for idx, row in enumerate(self.grid):
+                    if any(ch != ' ' for ch in row):
+                        last_non_empty = idx
+                for idx in range(min(drop, last_non_empty + 1)):
+                    self._promote_row_to_scrollback(idx)
+            new_grid = new_grid[drop:]
+            new_styles = new_styles[drop:]
+            self.row = max(0, self.row - drop)
         while len(new_grid) < rows:
             new_grid.append([' '] * cols)
             new_styles.append([''] * cols)
@@ -411,9 +518,14 @@ class TerminalScreen:
                     j = i + 2
                     while j < n and not (0x40 <= ord(data[j]) <= 0x7E):
                         j += 1
+                    inner_esc = data.find('\x1b', i + 2, j)
+                    if inner_esc >= 0:
+                        # Interrupted/incomplete CSI (often an unterminated colour sequence
+                        # followed by the shell's OSC prompt): reinterpret from the new ESC.
+                        i = inner_esc
+                        continue
                     if j >= n:
-                        if n - i < 64:
-                            self._esc_buf = data[i:]
+                        self._esc_buf = data[i:]
                         break
                     params = data[i + 2:j]
                     final = data[j]
@@ -429,9 +541,21 @@ class TerminalScreen:
                         end, step = bel, 1
                     elif st >= 0:
                         end, step = st, 2
-                    if end < 0:
-                        if n - i < 512:
+                    # An OSC interrupted by another ESC (for example an unterminated title
+                    # followed by the shell prompt's OSC 9;9) must not swallow that next prompt.
+                    # However, a trailing ESC at the very end of the chunk may be the first byte
+                    # of an ST terminator (\x1b\\) split across reads: buffer it instead of dropping.
+                    inner_esc = data.find('\x1b', i + 2)
+                    if inner_esc >= 0 and (end < 0 or inner_esc < end):
+                        if end < 0 and inner_esc == n - 1:
                             self._esc_buf = data[i:]
+                            break
+                        i = inner_esc
+                        continue
+                    if end < 0:
+                        # Keep an incomplete OSC (even a very long title/hyperlink) until its
+                        # terminator arrives; dropping it would also discard everything after it.
+                        self._esc_buf = data[i:]
                         break
                     osc = data[i + 2:end]
                     if osc.startswith(('0;', '2;')):
@@ -443,8 +567,17 @@ class TerminalScreen:
                     elif osc.startswith('133;D'):
                         parts = osc.split(';')
                         code = None
-                        if len(parts) >= 3 and re.fullmatch(r'-?\d+', parts[2].strip()):
-                            code = int(parts[2].strip())
+                        if self.prompt_nonce is not None:
+                            if len(parts) < 4 or parts[2] != self.prompt_nonce:
+                                # Untrusted command output can print escape sequences too; a
+                                # forged OSC 133;D must never end the running command.
+                                i = end + step
+                                continue
+                            code_text = parts[3]
+                        else:
+                            code_text = parts[2] if len(parts) >= 3 else ''
+                        if re.fullmatch(r'-?\d+', code_text.strip()):
+                            code = int(code_text.strip())
                         self.prompt_count += 1
                         self.last_exit_code = code
                         if on_prompt:
@@ -453,6 +586,23 @@ class TerminalScreen:
                             except Exception:
                                 pass
                     i = end + step
+                    continue
+                if nxt in ('P', 'X', '^', '_'):
+                    # DCS / SOS / PM / APC string sequences: consume until ST (\x1b\\).
+                    # An inner non-ST ESC aborts the string and is reprocessed (just like OSC),
+                    # while a trailing ESC at the end of the chunk is buffered in case '\\' arrives next.
+                    st = data.find('\x1b\\', i + 2)
+                    inner_esc = data.find('\x1b', i + 2)
+                    if inner_esc >= 0 and (st < 0 or inner_esc < st):
+                        if st < 0 and inner_esc == n - 1:
+                            self._esc_buf = data[i:]
+                            break
+                        i = inner_esc
+                        continue
+                    if st < 0:
+                        self._esc_buf = data[i:]
+                        break
+                    i = st + 2
                     continue
                 if nxt in ('(', ')', '*', '+'):
                     if i + 2 >= n:
@@ -479,6 +629,10 @@ class TerminalScreen:
                     i += 2
                     continue
                 if nxt == 'c':
+                    self._alt_state = None
+                    self._scroll_top = 0
+                    self._scroll_bottom = self.rows - 1
+                    self._saved = (0, 0)
                     self.grid = [self._blank_line() for _ in range(self.rows)]
                     self.styles = [self._blank_style() for _ in range(self.rows)]
                     self._apply_sgr('0')
@@ -513,7 +667,7 @@ class TerminalScreen:
             return [default]
         out = []
         for part in clean.split(';'):
-            if part.isdigit():
+            if part.isascii() and part.isdigit() and len(part) <= 9:
                 out.append(int(part))
             else:
                 out.append(default)
@@ -527,6 +681,8 @@ class TerminalScreen:
             return
         if final in ('h', 'l') and private:
             modes = set(self._nums(params, 0))
+            if 25 in modes:
+                self._pending_hide_cursor = (final == 'l')
             if 1049 in modes or 47 in modes or 1047 in modes:
                 if final == 'h':
                     self._enter_alt()
@@ -571,10 +727,25 @@ class TerminalScreen:
             nums = self._nums(params, 1)
             r = nums[0] if len(nums) >= 1 else 1
             c = nums[1] if len(nums) >= 2 else 1
+            if (self._pending_hide_cursor and self._alt_state is None
+                    and self._clear_backup is None
+                    and r == 1 and c == 1):
+                # `cls` / Clear-Host on Windows hides the cursor, homes, erases each row
+                # with CSI K and finally clears scrollback (CSI 3J). Keep the pre-clear
+                # screen so those erased rows can be added to the per-command history.
+                self._clear_backup = [
+                    (''.join(row).rstrip(), self._format_ansi_row(row, st))
+                    for row, st in zip(self.grid, self.styles)
+                ]
+                self._clear_erase_count = 0
+            self._pending_hide_cursor = False
             self.row = max(0, min(self.rows - 1, r - 1))
             self.col = max(0, min(self.cols - 1, c - 1))
         elif final == 'J':
             mode = self._nums(params, 0)[0]
+            backup = (self._clear_backup
+                      if self._clear_backup is not None and self._clear_erase_count > 0
+                      else None)
             if mode == 0:
                 self.grid[self.row][self.col:] = [' '] * (self.cols - self.col)
                 self.styles[self.row][self.col:] = [''] * (self.cols - self.col)
@@ -588,21 +759,47 @@ class TerminalScreen:
                 self.grid[self.row][:self.col + 1] = [' '] * (self.col + 1)
                 self.styles[self.row][:self.col + 1] = [''] * (self.col + 1)
             elif mode in (2, 3):
-                if mode == 2 and self._alt_state is None:
-                    last_non_empty = -1
-                    for idx, line in enumerate(self.grid):
-                        if any(ch != ' ' for ch in line):
-                            last_non_empty = idx
-                    for idx in range(last_non_empty + 1):
-                        self.scrollback.append(''.join(self.grid[idx]).rstrip())
-                        self.scrollback_ansi.append(self._format_ansi_row(self.grid[idx], self.styles[idx]))
-                        self._scrolled_total += 1
+                if mode == 2:
+                    if self._alt_state is None:
+                        if backup is None:
+                            last_non_empty = -1
+                            for idx, line in enumerate(self.grid):
+                                if any(ch != ' ' for ch in line):
+                                    last_non_empty = idx
+                            backup = [
+                                (''.join(self.grid[idx]).rstrip(),
+                                 self._format_ansi_row(self.grid[idx], self.styles[idx]))
+                                for idx in range(last_non_empty + 1)
+                            ]
+                        for plain, styled in backup:
+                            self.scrollback.append(plain)
+                            self.scrollback_ansi.append(styled)
+                            if self.on_scrollback is not None:
+                                try:
+                                    self.on_scrollback(self._scrolled_total, plain)
+                                except Exception:
+                                    pass
+                            self._scrolled_total += 1
+                    self.grid = [self._blank_line() for _ in range(self.rows)]
+                    self.styles = [self._blank_style() for _ in range(self.rows)]
                 if mode == 3:
                     self.scrollback.clear()
                     self.scrollback_ansi.clear()
-                self.grid = [self._blank_line() for _ in range(self.rows)]
-                self.styles = [self._blank_style() for _ in range(self.rows)]
+                    if backup is not None:
+                        for plain, styled in backup:
+                            if self.on_scrollback is not None:
+                                try:
+                                    self.on_scrollback(self._scrolled_total, plain)
+                                except Exception:
+                                    pass
+                            self._scrolled_total += 1
+                    # CSI 3J clears only scrollback history. The visible grid must stay intact;
+                    # a following CSI 2J (if any) will archive and clear it normally.
+                self._clear_backup = None
+                self._clear_erase_count = 0
         elif final == 'K':
+            if self._clear_backup is not None:
+                self._clear_erase_count += 1
             mode = self._nums(params, 0)[0]
             if mode == 0:
                 self.grid[self.row][self.col:] = [' '] * (self.cols - self.col)
@@ -625,12 +822,12 @@ class TerminalScreen:
             self.grid[self.row] = (row[:self.col] + row[self.col + cnt:] + [' '] * pad)[:self.cols]
             self.styles[self.row] = (st[:self.col] + st[self.col + cnt:] + [''] * pad)[:self.cols]
         elif final == '@':
-            cnt = max(1, self._nums(params, 1)[0])
+            cnt = max(1, min(self._nums(params, 1)[0], self.cols))
             row, st = self.grid[self.row], self.styles[self.row]
             self.grid[self.row] = (row[:self.col] + [' '] * cnt + row[self.col:])[:self.cols]
             self.styles[self.row] = (st[:self.col] + [''] * cnt + st[self.col:])[:self.cols]
         elif final == 'L':
-            cnt = max(1, self._nums(params, 1)[0])
+            cnt = max(1, min(self._nums(params, 1)[0], self.rows))
             for _ in range(cnt):
                 if self._scroll_top <= self.row <= self._scroll_bottom:
                     del self.grid[self._scroll_bottom]
@@ -638,7 +835,7 @@ class TerminalScreen:
                     self.grid.insert(self.row, self._blank_line())
                     self.styles.insert(self.row, self._blank_style())
         elif final == 'M':
-            cnt = max(1, self._nums(params, 1)[0])
+            cnt = max(1, min(self._nums(params, 1)[0], self.rows))
             for _ in range(cnt):
                 if self._scroll_top <= self.row <= self._scroll_bottom:
                     del self.grid[self.row]
@@ -646,9 +843,9 @@ class TerminalScreen:
                     self.grid.insert(self._scroll_bottom, self._blank_line())
                     self.styles.insert(self._scroll_bottom, self._blank_style())
         elif final == 'S':
-            self._scroll_up(max(1, self._nums(params, 1)[0]))
+            self._scroll_up(max(1, min(self._nums(params, 1)[0], self.rows)))
         elif final == 'T':
-            self._scroll_down(max(1, self._nums(params, 1)[0]))
+            self._scroll_down(max(1, min(self._nums(params, 1)[0], self.rows)))
         elif final == 'r':
             nums = self._nums(params, 1)
             top = max(1, nums[0]) - 1
@@ -719,11 +916,105 @@ class TerminalScreen:
     def clear(self):
         self.scrollback.clear()
         self.scrollback_ansi.clear()
+        if self._alt_state is not None:
+            # Keep alternate-screen mode active while an alt-screen app is still running so its
+            # scrolling does not leak into scrollback, but wipe the saved main screen so leaving
+            # alt screen never resurrects pre-clear content.
+            self._alt_state = (
+                [self._blank_line() for _ in range(self.rows)],
+                [self._blank_style() for _ in range(self.rows)],
+                0, 0, 0, self.rows - 1, False,
+            )
+        self._scroll_top = 0
+        self._scroll_bottom = self.rows - 1
+        self._pending_hide_cursor = False
+        self._clear_backup = None
+        self._clear_erase_count = 0
+        self._esc_buf = ''
+        self._saved = (0, 0)
+        self._sgr = ''
+        self._sgr_parts = {
+            'fg': '', 'bg': '', 'bold': False, 'dim': False,
+            'italic': False, 'under': False, 'inv': False, 'strike': False,
+        }
         self.grid = [self._blank_line() for _ in range(self.rows)]
         self.styles = [self._blank_style() for _ in range(self.rows)]
         self.row = 0
         self.col = 0
         self._pending_wrap = False
+
+
+class JobObject:
+    """Windows Job Object with KILL_ON_JOB_CLOSE for the whole shell process tree.
+
+    Assigning the shell process makes every descendant part of the job, including detached
+    grandchildren whose intermediate parent already exited. Closing the job then terminates
+    them, so no PID-reuse tree walk is needed for cleanup.
+    """
+
+    def __init__(self):
+        self.handle = None
+        k32 = _kernel32()
+        if k32 is None:
+            return
+        try:
+            handle = k32.CreateJobObjectW(None, None)
+            if not handle:
+                return
+            info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(
+                    handle, _JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)):
+                k32.CloseHandle(handle)
+                return
+            self.handle = handle
+            self._k32 = k32
+        except Exception:
+            self.handle = None
+
+    @property
+    def active(self):
+        return bool(self.handle)
+
+    def assign(self, process_handle):
+        """Put a process handle into the job; False if the OS refused (caller keeps old cleanup)."""
+        if not self.handle or not process_handle:
+            return False
+        try:
+            return bool(self._k32.AssignProcessToJobObject(self.handle, int(process_handle)))
+        except Exception:
+            return False
+
+    def terminate(self, code=1):
+        if not self.handle:
+            return False
+        try:
+            return bool(self._k32.TerminateJobObject(self.handle, int(code)))
+        except Exception:
+            return False
+
+    def wait_empty(self, timeout=3.0):
+        """Wait briefly until no process remains in the job (termination is asynchronous)."""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while self.handle and time.monotonic() < deadline:
+            info = _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+            try:
+                ok = self._k32.QueryInformationJobObject(
+                    self.handle, _JobObjectBasicAccountingInformation,
+                    ctypes.byref(info), ctypes.sizeof(info), None)
+            except Exception:
+                return
+            if not ok or not info.ActiveProcesses:
+                return
+            time.sleep(0.05)
+
+    def close(self):
+        handle, self.handle = self.handle, None
+        if handle:
+            try:
+                self._k32.CloseHandle(handle)
+            except Exception:
+                pass
 
 
 class ConPTYProcess:
@@ -742,6 +1033,7 @@ class ConPTYProcess:
         self._h_proc = None
         self._h_thread = None
         self._attr_buf = None
+        self._job = None
         self.pid = None
         self.returncode = None
         self.cols = max(20, min(int(cols), 400))
@@ -824,6 +1116,14 @@ class ConPTYProcess:
         self._h_proc = pi.hProcess
         self._h_thread = pi.hThread
         self.pid = int(pi.dwProcessId)
+        try:
+            job = JobObject()
+            if job.assign(pi.hProcess):
+                self._job = job
+            else:
+                job.close()
+        except Exception:
+            pass
 
     def read(self, size=16384):
         """Blocking read of raw UTF-8/ANSI bytes from the ConPTY output pipe; returns b'' on EOF."""
@@ -915,7 +1215,17 @@ class ConPTYProcess:
     def kill(self):
         """Terminate the process tree cleanly and close the pseudo-console."""
         pid = self.pid
-        if pid and self.poll() is None:
+        terminated = False
+        job = getattr(self, '_job', None)
+        if job is not None:
+            terminated = job.terminate(1)
+            if terminated:
+                job.wait_empty(3)
+                try:
+                    self.wait(timeout=5)
+                except Exception:
+                    pass
+        if not terminated and pid and self.poll() is None:
             try:
                 subprocess.run(
                     ['taskkill', '/F', '/T', '/PID', str(pid)],
@@ -930,6 +1240,9 @@ class ConPTYProcess:
                     except Exception:
                         pass
         self.close()
+        # ClosePseudoConsole releases conhost's handles asynchronously; give the OS a moment
+        # so a caller can remove the session folder right after stop/close without a race.
+        time.sleep(0.1)
 
     def close(self):
         with self._lock:
@@ -948,6 +1261,8 @@ class ConPTYProcess:
             self._h_thread = None
             attr_buf = self._attr_buf
             self._attr_buf = None
+            job = getattr(self, '_job', None)
+            self._job = None
         # Close input pipe first, then pseudo-console, and cancel any pending ReadFile on h_out
         # so the reader thread unblocks cleanly without race conditions.
         if h_in:
@@ -985,6 +1300,8 @@ class ConPTYProcess:
                 self._k32.DeleteProcThreadAttributeList(attr_buf)
             except Exception:
                 pass
+        if job is not None:
+            job.close()
 
 
 def build_command_line(argv):

@@ -4,6 +4,21 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.36
+
+- **Hardened unified ConPTY console & multi-round stress-test fixes:** completed a full audit and five adversarial stress-test rounds across `local_console.py`, `win_conpty.py`, `pc_mcp.py`, `sandbox_exec.py`, `shell_hygiene.py`, `desktop_runtime.py`, and `mcp_prompt.py`:
+  - Isolated per-conversation default tabs, history, and working directories with strict `owner_id` scoping so concurrent chats never share or steal active tabs.
+  - Hardened ConPTY command lifecycle: atomic prompt-marker/OSC completion detection, accurate exit codes, non-blocking `wait`/`until` matching without echoed-command false positives, responsive `Ctrl+C` / `EOF` / `stop` / cancellation handling, safe `set_cwd` guards while busy, and clean alternate-screen resize behavior.
+  - Hardened Sandbox vs. Full-PC boundaries: stateless Microsoft MXC Sandbox execution with cancellation support, strict host-only action guards, and cleaner, noise-free model-facing outputs and shell hygiene hints.
+- **Vivid, low-overhead UI animations & elastic segmented controls:**
+  - Upgraded `VALMotion` and CSS transitions across switches (iOS/macOS tactile press stretch + spring bounce + RTL support), disclosure chevrons, dropdown menus/popovers (3-keyframe spring bloom with staggered item entrance), dialogs, and tactile button presses while keeping **0 idle repaints**.
+  - Rebuilt segmented pill dragging (horizontal and vertical bars such as `Chat / Light / Standard / Full`) with frame-rate-independent elastic chase, velocity-driven jelly stretch/squash, inward edge compression strictly clamped inside the capsule, `±28 px` magnetic release tolerance, and pending-selection hold to eliminate backwards whiplash on release.
+  - Eliminated Chromium `backdrop-filter` tile seam lines and clipped glow boxes on hover tooltips (`#agentModeTooltip`, `#helpCard`, `.metrics-detail`) and composer controls across all visual styles (Glass, Liquid Glass, Soft, Art Deco, AMOLED).
+  - Added a global **Show help tooltips** switch in **Settings → General** (translated across all 14 interface languages) to hide all help tooltips, `?` cards, metrics popups, and native browser tooltips on demand.
+- **Accurate local engine readiness & zero-lag smooth text:**
+  - Fixed premature "model loaded" reporting in **Strata**, **Strata Rust**, **llama.cpp**, and **Project Maya**: V-Agent now pre-reads model weights (`--model`, `--draft-model`, `--mmproj`, `--ple`/`--shard` when not lazy) and waits for engine child processes to finish disk reads, RAM growth, and Windows `mmap` page faults (`num_page_faults`) before reporting ready—even in `on_demand` mode or with custom/updated binaries—preventing cold 600 MB/s disk reads and slow first-prompt prefill after a model is already marked loaded.
+  - Tightened **Smooth text while generating** pacing in `composer.js` so normal tokens and bursts (up to ~400 chars/frame) render on the very next display frame at the model's exact generation speed with zero artificial lag, reserving a brief ~28 ms glide only for massive sudden chunks.
+
 ## 1.3.35
 
 - **Per-conversation console isolation:** each chat keeps its own persistent console tabs keyed by conversation ID (`owner_id`) across every console action (`run`, `start`, `wait`, `status`, `input`, `signal`, `stop`, `clear`, `cwd`, `new_tab`), preventing chats that share a workspace folder from sharing shell state, stealing busy tabs, or leaking defaults to ownerless calls.

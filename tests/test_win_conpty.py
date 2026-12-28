@@ -70,6 +70,72 @@ class TerminalScreenTests(unittest.TestCase):
         self.assertIn('new_output_line', sliced)
         self.assertNotIn('GREEN', sliced)
 
+    def test_osc_st_terminator_split_across_chunks_is_preserved(self):
+        scr = wc.TerminalScreen(60, 10)
+        scr.prompt_nonce = 'abc123'
+        prompts = []
+        # Split ST (\x1b\\) right between ESC and backslash across two feed() calls.
+        scr.feed('\x1b]9;9;C:\\Temp\x1b', on_prompt=prompts.append)
+        scr.feed('\\\x1b]133;D;abc123;0\x1b', on_prompt=prompts.append)
+        scr.feed('\\PROMPT> ', on_prompt=prompts.append)
+        self.assertEqual(scr.cwd, r'C:\Temp')
+        self.assertEqual(scr.prompt_count, 1)
+        self.assertEqual(scr.last_exit_code, 0)
+        self.assertEqual(prompts, [0])
+        self.assertIn('PROMPT>', scr.render())
+
+    def test_csi_2j_clears_alternate_screen_grid(self):
+        scr = wc.TerminalScreen(40, 6)
+        scr.feed('main line 1\r\n')
+        scr.feed('\x1b[?1049hOLD ALT CONTENT')
+        self.assertIn('OLD ALT CONTENT', scr.render())
+        scr.feed('\x1b[2J\x1b[HNEW ALT CONTENT')
+        rendered = scr.render()
+        self.assertIn('NEW ALT CONTENT', rendered)
+        self.assertNotIn('OLD ALT CONTENT', rendered)
+        scr.feed('\x1b[?1049l')
+        self.assertIn('main line 1', scr.render())
+
+    def test_clear_in_alt_screen_preserves_alt_mode_resets_sgr_and_clamps_csi_repeat(self):
+        scr = wc.TerminalScreen(40, 6)
+        scr.feed('\x1b[31mMAIN\r\n\x1b[?1049hALT')
+        scr.clear()
+        self.assertIsNotNone(scr._alt_state)
+        for i in range(10):
+            scr.feed(f'ALTLINE{i}\r\n')
+        self.assertEqual(len(scr.scrollback), 0)
+        scr.feed('\x1b[?1049l')
+        self.assertEqual(scr.render(), '')
+        scr.feed('PLAIN')
+        self.assertEqual(scr.render_ansi().splitlines()[0], 'PLAIN')
+        t0 = time.monotonic()
+        scr.feed('\x1b[100000000S\x1b[100000000L')
+        self.assertLess(time.monotonic() - t0, 0.5)
+
+    def test_clear_sgr_malformed_csi_resize_storm_dcs_and_ris_reset(self):
+        scr = wc.TerminalScreen(40, 10)
+        scr.feed('\x1b[1;31mHI')
+        scr.clear()
+        scr.feed('\x1b[31mX')
+        self.assertIn('X', scr.render())
+        scr.feed('\x1b[\u00b2m\x1b[\u00b2A\x1b[' + '9' * 5000 + 'm\x1b[' + '9' * 5000 + 'D')
+        s2 = wc.TerminalScreen(120, 32, max_scrollback=3000)
+        s2.feed('UNIQUE_MARKER\r\n')
+        for _ in range(20):
+            s2.resize(20, 6)
+            s2.resize(400, 200)
+        self.assertIn('UNIQUE_MARKER', s2.render())
+        s3 = wc.TerminalScreen(40, 6)
+        s3.feed('\x1bPabc\x07LEAK\x1b\\after')
+        self.assertEqual(s3.render(), 'after')
+        s4 = wc.TerminalScreen(40, 6)
+        s4.feed('\x1bPjunk\x1b[32mgreen')
+        self.assertEqual(s4.render(), 'green')
+        s5 = wc.TerminalScreen(20, 6)
+        s5.feed('OLD\x1b[?1049hALT\x1bcNEW\x1b[?1049l')
+        self.assertNotIn('OLD', s5.render())
+        self.assertIsNone(s5._alt_state)
+
 
 @unittest.skipUnless(sys.platform == 'win32' and wc.is_available(), 'Native Windows ConPTY required')
 class LiveConPTYTests(unittest.TestCase):

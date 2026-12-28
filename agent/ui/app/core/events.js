@@ -63,6 +63,7 @@ function hideHelp(){
   if(helpAnchor){helpAnchor.setAttribute('aria-expanded','false');helpAnchor.removeAttribute('aria-describedby');}helpAnchor=null;helpPinned=false;
 }
 function showHelp(button,pin=false){
+  try{if(localStorage.getItem('valShowTooltips')==='0'){hideHelp();return;}}catch{}
   clearTimeout(helpTimer);if(helpPinned&&helpAnchor!==button&&!pin)return;
   if(helpAnchor&&helpAnchor!==button){helpAnchor.setAttribute('aria-expanded','false');helpAnchor.removeAttribute('aria-describedby');}
   helpAnchor=button;helpPinned=pin;const [title,text]=HELP[button.dataset.help];$('#helpTitle').textContent=uiText(title);$('#helpText').textContent=uiText(text);
@@ -87,7 +88,7 @@ document.querySelectorAll('.help-trigger').forEach(button=>{
 $('#helpCard').addEventListener('pointerenter',()=>clearTimeout(helpTimer));$('#helpCard').addEventListener('pointerleave',()=>{if(!helpPinned)hideHelp();});
 document.addEventListener('pointerdown',event=>{if(helpAnchor&&!event.target.closest('.help-trigger')&&!$('#helpCard').contains(event.target))hideHelp();});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&helpAnchor){event.preventDefault();event.stopImmediatePropagation();hideHelp();}},true);
-window.addEventListener('resize',hideHelp);document.addEventListener('scroll',event=>{if(helpAnchor&&!$('#helpCard').contains(event.target))hideHelp();},{capture:true,passive:true});
+window.addEventListener('resize',hideHelp);window.addEventListener('val:tooltips-change',()=>{try{if(localStorage.getItem('valShowTooltips')==='0')hideHelp();}catch{}});document.addEventListener('scroll',event=>{if(helpAnchor&&!$('#helpCard').contains(event.target))hideHelp();},{capture:true,passive:true});
 
 
 let importBusy=false,importInfo=null,importVersion=0;

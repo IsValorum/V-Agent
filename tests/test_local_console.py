@@ -1,4 +1,4 @@
-import sys,tempfile,time,unittest
+import re,sys,tempfile,time,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'agent'))
 from local_console import Console
@@ -7,7 +7,17 @@ class ConsoleTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.console=Console()
     def tearDown(self):
-        self.console.close();self.tmp.cleanup()
+        self.console.close()
+        # ConPTY child handles can outlive taskkill by a few milliseconds on Windows; retry the
+        # temporary-folder cleanup instead of reporting a transient WinError 32 as a test failure.
+        for attempt in range(50):
+            try:
+                self.tmp.cleanup()
+                return
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.2)
     def wait(self,predicate,timeout=25):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -275,6 +285,46 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn('L0-xxxx', full['run_text'])
         self.assertIn('L8500-xxxx', full['run_text'])
 
+    def test_pty_output_survives_scrollback_overflow(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tcapture', 'CaptureOverflow', mode='pty')
+        try:
+            c.start('echo START_MARK & for /L %i in (1,1,3500) do @echo L%i', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=20, wait_for_finish=True)
+            snap = c.snapshot()
+            self.assertFalse(snap['running'])
+            self.assertFalse(snap['run_text_truncated'])
+            self.assertIn('START_MARK', snap['run_text'])
+            self.assertIn('\nL1\n', '\n' + snap['run_text'] + '\n')
+            self.assertIn('L3500', snap['run_text'])
+            full = c.snapshot(full=True)
+            self.assertIn('START_MARK', full['run_text'])
+            self.assertIn('L3500', full['run_text'])
+        finally:
+            c.close()
+
+    def test_pty_large_preview_has_full_output_available(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        shell = 'pwsh' if shutil.which('pwsh') else 'powershell'
+        c = Console('tfullpty', 'FullPTY', mode='pty')
+        try:
+            c.start('0..4500 | ForEach-Object { "L" + $_ + ("x" * 90) }', shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=30, wait_for_finish=True)
+            preview = c.snapshot()
+            self.assertTrue(preview['run_text_truncated'])
+            self.assertLessEqual(len(preview['run_text']), 200000)
+            full = c.snapshot(full=True)
+            self.assertFalse(full['run_text_truncated'])
+            self.assertIn('L0' + 'x' * 90, full['run_text'])
+            self.assertIn('L4500' + 'x' * 90, full['run_text'])
+        finally:
+            c.close()
+
     def test_powershell_exit_code_semantics_and_session_survives_exit(self):
         sub = Path(self.tmp.name) / 'ps_keep'
         sub.mkdir()
@@ -312,7 +362,8 @@ class ConsoleTests(unittest.TestCase):
         idle_stop = self.console.stop()
         self.assertFalse(idle_stop['stopped'])
         after = self.run_command('echo STILL=%KEEP_CMD%', 'cmd')
-        self.assertEqual(after['exit_code'], 0)
+        # cmd's ERRORLEVEL survives a built-in echo; the wrapper preserves the previous code.
+        self.assertEqual(after['exit_code'], 9)
         self.assertIn('STILL=777', after['run_text'])
 
     def test_prefed_stdin_answers_read_host_and_cmd_set_p(self):
@@ -320,7 +371,8 @@ class ConsoleTests(unittest.TestCase):
         done_ps = self.wait(lambda s: not s['running'], 15)
         self.assertEqual(done_ps['exit_code'], 0)
         self.assertIn('PS_GOT: Valorum ', done_ps['run_text'])
-        self.console.start('set /p ANS=Ask: & echo CMD_GOT:!ANS!', 'cmd', self.tmp.name, quiet=True, stdin_text='HolaCmd')
+        self.console.start('setlocal enabledelayedexpansion\nset /p ANS=Ask: & echo CMD_GOT:!ANS!',
+                           'cmd', self.tmp.name, quiet=True, stdin_text='HolaCmd')
         done_cmd = self.wait(lambda s: not s['running'], 15)
         self.assertEqual(done_cmd['exit_code'], 0)
         self.assertIn('CMD_GOT:HolaCmd', done_cmd['run_text'])
@@ -367,8 +419,18 @@ class ConsoleTests(unittest.TestCase):
             self.assertIn('PTY_HELLO_88', waited.get('screen_text') or '')
             resized = hub.resize(110, 28, tab_id=tid)
             self.assertEqual((resized['cols'], resized['rows']), (110, 28))
+            finished = hub.wait_output(tab_id=tid, timeout=8, wait_for_finish=True)
+            self.assertFalse(finished['running'])
+            hub.start('timeout /t 30 /nobreak', 'cmd', self.tmp.name, tab_id=tid, agent=True, pty=True)
+            time.sleep(0.4)
             sig = hub.send_signal('ctrl_c', tab_id=tid)
             self.assertTrue(sig.get('signaled'))
+            self.assertEqual(sig.get('interrupted'), 'kept')
+            self.assertFalse(sig.get('running'))
+            idle = hub.send_signal('ctrl_c', tab_id=tid)
+            self.assertFalse(idle.get('signaled'))
+            self.assertEqual(idle.get('interrupted'), 'idle')
+            self.assertFalse(idle.get('running'))
             # PowerShell PTY tracks live cwd via OSC 9;9 and exact exit code via OSC 133;D.
             sub = Path(self.tmp.name) / 'pty_sub'
             sub.mkdir()
@@ -470,6 +532,631 @@ class ConsoleTests(unittest.TestCase):
             self.assertTrue(matched)
             self.assertGreater(time.monotonic() - started, 1.0,
                                'a custom prompt must not make the echoed command satisfy until')
+        finally:
+            c.close()
+
+    def test_pty_input_until_ignores_the_typed_echo_in_a_repl(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tinputecho', 'InputEcho', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" -u', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and '>>>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('>>>', c.snapshot().get('screen_text') or '')
+            c.send_input("import time; time.sleep(1.2); print('IN-ECHO-TARGET')")
+            started = time.monotonic()
+            matched, quiet = c.wait_until(until='IN-ECHO-TARGET', timeout=15, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.8,
+                               'the echoed input line must not satisfy until before the REPL prints it')
+            fresh = c.read_new_output()
+            self.assertIn('IN-ECHO-TARGET', fresh)
+            c.send_input('exit()')
+            c.wait_until(timeout=8, wait_for_finish=True)
+            self.assertFalse(c.snapshot()['running'])
+        finally:
+            c.close()
+
+    def test_pty_input_until_ignores_the_readkey_command_echo(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('treadkey', 'ReadKeyEcho', mode='pty')
+        try:
+            c.start('pwsh -NoProfile', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and 'PS ' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('PS ', c.snapshot().get('screen_text') or '')
+            c.send_input('$k=[Console]::ReadKey(); Write-Host "KEY=" $k.Key')
+            matched, quiet = c.wait_until(until='KEY=', timeout=0.8, quiet_seconds=0.3)
+            self.assertFalse(matched, 'the echoed ReadKey command must not satisfy until')
+            self.assertTrue(c.snapshot()['running'])
+            c.send_input('a')
+            matched, quiet = c.wait_until(until='KEY= a', timeout=8, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertIn('KEY= A', c.snapshot().get('screen_text') or '')
+        finally:
+            c.close()
+
+    def test_structured_stop_records_duration_and_closes_the_command_log(self):
+        self.console.start('ping -n 30 127.0.0.1 >nul', 'cmd', self.tmp.name)
+        time.sleep(0.6)
+        stopped = self.console.stop()
+        self.assertTrue(stopped['stopped'])
+        self.assertFalse(stopped['running'])
+        self.assertIsNone(stopped['exit_code'])
+        self.assertIsInstance(stopped['duration_ms'], int)
+        self.assertGreaterEqual(stopped['duration_ms'], 300)
+        last = self.console.commands[-1]
+        self.assertFalse(last['running'])
+        self.assertIsNone(last['exit_code'])
+        self.assertEqual(last['duration_ms'], stopped['duration_ms'])
+        final = self.run_command('echo AFTER-STOP', 'cmd')
+        self.assertIn('AFTER-STOP', final['run_text'])
+        self.assertEqual(final['exit_code'], 0)
+
+    def test_pty_ctrl_c_waits_for_the_real_outcome(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tctrlc', 'CtrlCWait', mode='pty')
+        try:
+            c.start('timeout /t 30 /nobreak', 'cmd', self.tmp.name, pty=True)
+            time.sleep(0.5)
+            started = time.monotonic()
+            res = c.send_signal('ctrl_c')
+            self.assertTrue(res.get('signaled'))
+            self.assertEqual(res.get('signal'), 'ctrl_c')
+            self.assertEqual(res.get('interrupted'), 'kept')
+            self.assertFalse(res.get('running'))
+            self.assertIsInstance(res.get('duration_ms'), int)
+            self.assertLess(time.monotonic() - started, 5)
+            c.start('echo AFTER-CTRL-C', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            done = c.snapshot()
+            self.assertFalse(done['running'])
+            self.assertIn('AFTER-CTRL-C', done.get('run_text') or '')
+            c.start('timeout /t 30 /nobreak', 'cmd', self.tmp.name, pty=True)
+            time.sleep(0.4)
+            stopped = c.stop()
+            self.assertTrue(stopped['stopped'])
+            self.assertFalse(stopped['running'])
+            self.assertIsInstance(stopped['duration_ms'], int)
+            last = c.commands[-1]
+            self.assertFalse(last['running'])
+            self.assertIsNone(last['exit_code'])
+            self.assertEqual(last['duration_ms'], stopped['duration_ms'])
+        finally:
+            c.close()
+
+    def test_pty_ctrl_c_reports_sent_while_the_command_is_still_running(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tctrlcignored', 'CtrlCIgnored', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" -u', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and '>>>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('>>>', c.snapshot().get('screen_text') or '')
+            c.send_input('import signal; signal.signal(signal.SIGINT, signal.SIG_IGN)')
+            c.wait_until(timeout=8)
+            c.send_input('import time; print("SLEEPING-IGNORING-INT"); time.sleep(4)')
+            time.sleep(0.4)
+            started = time.monotonic()
+            res = c.send_signal('ctrl_c')
+            self.assertTrue(res.get('signaled'))
+            self.assertTrue(res.get('running'), res.get('screen_text', '')[-300:])
+            self.assertEqual(res.get('interrupted'), 'sent')
+            self.assertIn('still running', res.get('note', ''))
+            self.assertGreaterEqual(time.monotonic() - started, 1.3)
+            c.send_input('exit()')
+            end = time.monotonic() + 10
+            while time.monotonic() < end and c.snapshot()['running']:
+                time.sleep(0.05)
+            self.assertFalse(c.snapshot()['running'])
+        finally:
+            c.close()
+
+    def test_structured_input_until_ignores_input_and_output_from_before_it(self):
+        script = Path(self.tmp.name) / 'ask_struct.py'
+        script.write_text("import time\nprint('OLD-READY', flush=True)\nx = input('P> ')\ntime.sleep(1.0)\nprint('NEW-OUT')\n", encoding='utf-8')
+        self.console.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name)
+        time.sleep(0.4)
+        self.console.send_input('Carlos')
+        matched, _ = self.console.wait_until(until='OLD-READY', timeout=0.4)
+        self.assertFalse(matched, 'output printed before the input must not satisfy until')
+        matched, _ = self.console.wait_until(until='Carlos', timeout=0.4)
+        self.assertFalse(matched, 'the input line appended by the console must not satisfy until')
+        matched, _ = self.console.wait_until(until='NEW-OUT', timeout=5)
+        self.assertTrue(matched)
+        self.wait(lambda state: not state['running'])
+
+    def test_structured_wait_floor_survives_run_output_truncation(self):
+        from unittest import mock
+        import local_console
+        script = Path(self.tmp.name) / 'huge_after_input.py'
+        script.write_text(
+            "print('PAD' * 3000, flush=True)\nprint('READY-BIG', flush=True)\n"
+            "x = input('P> ')\nprint('PAD' * 3000, flush=True)\nprint('END-TARGET', flush=True)\n",
+            encoding='utf-8')
+        with mock.patch.object(local_console, 'MAX_OUTPUT', 400):
+            self.console.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name)
+            end = time.monotonic() + 6
+            while time.monotonic() < end and 'P>' not in (self.console.snapshot().get('run_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('P>', self.console.snapshot().get('run_text') or '')
+            self.console.send_input('x')
+            matched, _ = self.console.wait_until(until='END-TARGET', timeout=8)
+            self.assertTrue(matched, self.console.snapshot().get('run_text', '')[-250:])
+            self.wait(lambda state: not state['running'])
+            full = self.console.snapshot(full=True)
+            self.assertFalse(full['run_text_truncated'])
+            self.assertIn('READY-BIG', full['run_text'])
+            self.assertIn('END-TARGET', full['run_text'])
+
+    def test_pty_input_until_ignores_output_from_before_the_input(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'ask_old.py'
+        script.write_text("import time\nprint('READY-OLD', flush=True)\nx = input('P> ')\ntime.sleep(0.8)\nprint('NEW-OUT')\n", encoding='utf-8')
+        c = Console('toldpty', 'OldOutputPty', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and 'P>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('P>', c.snapshot().get('screen_text') or '')
+            c.send_input('x')
+            matched, _ = c.wait_until(until='READY-OLD', timeout=0.4)
+            self.assertFalse(matched, 'pre-input PTY output must not satisfy until after input')
+            matched, _ = c.wait_until(until='NEW-OUT', timeout=5)
+            self.assertTrue(matched)
+            c.wait_until(timeout=4, wait_for_finish=True)
+        finally:
+            c.close()
+
+    def test_pty_input_before_prompt_does_not_let_echo_satisfy_until(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'late_prompt.py'
+        script.write_text("import time\ntime.sleep(1.2)\nx = input('P> ')\ntime.sleep(1.2)\nprint('ANSWER:' + x)\n", encoding='utf-8')
+        c = Console('tlateprompt', 'LatePromptEcho', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 3
+            while time.monotonic() < end:
+                if c.snapshot().get('running'):
+                    try:
+                        if not ''.join(c._screen.grid[c._screen.row]).strip():
+                            break
+                    except (IndexError, AttributeError):
+                        pass
+                time.sleep(0.05)
+            c.send_input('READY')
+            self.assertEqual(c._pty_input_echo_prefix, '',
+                             'the program prompt must not have appeared when input is sent')
+            matched, _ = c.wait_until(until='READY', timeout=1.5, quiet_seconds=0.3)
+            self.assertFalse(matched, 'the echo of input sent before the prompt must not satisfy until')
+            matched, _ = c.wait_until(until='ANSWER:READY', timeout=6)
+            self.assertTrue(matched)
+            c.wait_until(timeout=5, wait_for_finish=True)
+        finally:
+            c.close()
+
+    def test_pty_input_until_ignores_old_text_on_the_same_row(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'same_row.py'
+        script.write_text(
+            "import time\nprint('OLD-READY', end=' ', flush=True)\ntime.sleep(0.2)\n"
+            "x = input('P> ')\ntime.sleep(0.6)\nprint('GOT:' + x)\n", encoding='utf-8')
+        c = Console('tsamerow', 'SameRowOld', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and 'P>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('P>', c.snapshot().get('screen_text') or '')
+            c.send_input('x')
+            matched, _ = c.wait_until(until='OLD-READY', timeout=0.4, quiet_seconds=0.3)
+            self.assertFalse(matched, 'text written on the same row before the input must not satisfy until')
+            matched, _ = c.wait_until(until='GOT:x', timeout=5)
+            self.assertTrue(matched)
+            c.wait_until(timeout=4, wait_for_finish=True)
+        finally:
+            c.close()
+
+    def test_pty_prefed_input_is_rejected_and_never_runs_as_a_command(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tprefed', 'PrefedRejected', mode='pty')
+        try:
+            c.start('echo READY', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            with self.assertRaisesRegex(ValueError, 'Pre-fed input is not supported in PTY mode'):
+                c.start('echo starting\n"' + sys.executable + '" -c "import time; time.sleep(1); '
+                        'print(\'SHOULD-NOT-START\')"', 'cmd', self.tmp.name,
+                        pty=True, stdin_text='echo LEAKED-COMMAND>leftover.txt')
+            c.start('echo AFTER-REJECT', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            screen = c.snapshot().get('screen_text') or ''
+            self.assertIn('AFTER-REJECT', screen)
+            self.assertNotIn('LEAKED-COMMAND', screen)
+            self.assertFalse((Path(self.tmp.name) / 'leftover.txt').exists())
+            # Shell survives the rejected start and no leftover keystrokes hit the next command.
+            c.start('echo CLEAN-NEXT', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            snap = c.snapshot()
+            self.assertIn('CLEAN-NEXT', snap.get('run_text') or '')
+            self.assertNotIn('LEAKED', snap.get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_ps_pty_interactive_input_is_delivered_at_real_prompts(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        shells = ['powershell'] + (['pwsh'] if shutil.which('pwsh') else [])
+        for shell in shells:
+            c = Console('psprefed', 'PrefedPS', mode='pty')
+            try:
+                c.start("$n = Read-Host 'Name'; Write-Output ('GOT:' + $n)", shell, self.tmp.name,
+                        pty=True)
+                end = time.monotonic() + 8
+                while time.monotonic() < end and 'Name:' not in (c.snapshot().get('screen_text') or ''):
+                    time.sleep(0.05)
+                c.send_input('OK')
+                c.wait_until(timeout=6, wait_for_finish=True)
+                snap = c.snapshot()
+                self.assertIn('GOT:OK', snap.get('run_text') or '', (shell, snap.get('run_text')))
+                self.assertEqual(snap['exit_code'], 0)
+                c.start("$a = Read-Host 'A'; $b = Read-Host 'B'; Write-Output ('GOT:' + $a + ',' + $b)",
+                        shell, self.tmp.name, pty=True)
+                end = time.monotonic() + 8
+                while time.monotonic() < end and 'A:' not in (c.snapshot().get('screen_text') or ''):
+                    time.sleep(0.05)
+                c.send_input('one')
+                end = time.monotonic() + 8
+                while time.monotonic() < end and 'B:' not in (c.snapshot().get('screen_text') or ''):
+                    time.sleep(0.05)
+                c.send_input('two')
+                c.wait_until(timeout=6, wait_for_finish=True)
+                snap = c.snapshot()
+                self.assertIn('GOT:one,two', snap.get('run_text') or '', (shell, snap.get('run_text')))
+                self.assertEqual(snap['exit_code'], 0)
+                with self.assertRaisesRegex(ValueError, 'Pre-fed input is not supported in PTY mode'):
+                    c.start("$x = Read-Host 'X'; Write-Output ('GOT:' + $x)", shell, self.tmp.name,
+                            pty=True, stdin_text='OK')
+            finally:
+                c.close()
+        c = Console('psprefednative', 'PrefedPSNative', mode='pty')
+        try:
+            script = Path(self.tmp.name) / 'ps_child.py'
+            script.write_text("x = input('P> ')\nprint('GOT:' + x)\n", encoding='utf-8')
+            c.start(f"& '{sys.executable}' '{script}'", shells[0], self.tmp.name, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and 'P>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            c.send_input('OK')
+            c.wait_until(timeout=6, wait_for_finish=True)
+            self.assertIn('GOT:OK', c.snapshot().get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_pty_long_wrapped_command_echo_does_not_satisfy_until(self):
+        from local_console import Console, pty_available
+        import pc_mcp
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tlongcmd', 'LongCommandEcho', mode='pty')
+        try:
+            pad = 'A' * 650
+            cmd = 'ping -n 3 127.0.0.1 >nul & echo ' + pad + ' LONG-ECHO-MARK'
+            c.start(cmd, 'cmd', self.tmp.name, pty=True)
+            started = time.monotonic()
+            matched, _ = c.wait_until(until='LONG-ECHO-MARK', timeout=10, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 1.0,
+                               'a long wrapped command echo must not satisfy until before its output')
+            c.wait_until(timeout=4, wait_for_finish=True)
+            snap = c.snapshot()
+            cleaned = pc_mcp._clean_pty_command_output(snap.get('run_text') or '', snap.get('echo_command') or cmd)
+            self.assertIn('LONG-ECHO-MARK', cleaned)
+            self.assertNotIn('echo ' + pad[:20], cleaned)
+        finally:
+            c.close()
+
+    def test_pty_long_wrapped_input_echo_does_not_satisfy_until(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tlonginput', 'LongInputEcho', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" -u', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and '>>>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('>>>', c.snapshot().get('screen_text') or '')
+            text = "import time; time.sleep(1.0); print('WRAP-INPUT-TARGET'); _pad = '" + ('B' * 180) + "'"
+            c.send_input(text)
+            started = time.monotonic()
+            matched, _ = c.wait_until(until='WRAP-INPUT-TARGET', timeout=10, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.7,
+                               'a wrapped REPL input echo must not satisfy until before the real print')
+            c.send_input('exit()')
+            c.wait_until(timeout=6, wait_for_finish=True)
+        finally:
+            c.close()
+
+    def test_pty_multiline_input_echo_does_not_satisfy_until(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tmultiecho1', 'MultiEchoPython', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" -u', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and '>>>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('>>>', c.snapshot().get('screen_text') or '')
+            c.send_input("a = 1\nimport time; time.sleep(0.8); print('MULTI-ECHO-TARGET')")
+            started = time.monotonic()
+            matched, _ = c.wait_until(until='MULTI-ECHO-TARGET', timeout=6, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.5,
+                               'multi-line REPL echoes must not satisfy until before the real print')
+        finally:
+            c.close()
+        script = Path(self.tmp.name) / 'two_inputs.py'
+        script.write_text(
+            "import time\na = input('A> ')\nb = input('B> ')\ntime.sleep(0.8)\nprint('GOT:' + a + ',' + b)\n",
+            encoding='utf-8')
+        c = Console('tmultiecho2', 'MultiEchoInputs', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and 'A>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            self.assertIn('A>', c.snapshot().get('screen_text') or '')
+            c.send_input('one\nSECOND-MARK')
+            started = time.monotonic()
+            matched, _ = c.wait_until(until='SECOND-MARK', timeout=6, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.5,
+                               'the second input echo must not satisfy until before the real output')
+            self.assertIn('GOT:one,SECOND-MARK', c.snapshot().get('screen_text') or '')
+        finally:
+            c.close()
+        if shutil.which('pwsh'):
+            c = Console('tmultiecho3', 'MultiEchoPs', mode='pty')
+            try:
+                c.start('pwsh -NoProfile', 'cmd', self.tmp.name, pty=True)
+                end = time.monotonic() + 8
+                while time.monotonic() < end and 'PS ' not in (c.snapshot().get('screen_text') or ''):
+                    time.sleep(0.05)
+                self.assertIn('PS ', c.snapshot().get('screen_text') or '')
+                c.send_input("$a = 1\nStart-Sleep -Milliseconds 700; Write-Output 'PS-MULTI-ECHO-TARGET'")
+                started = time.monotonic()
+                matched, _ = c.wait_until(until='PS-MULTI-ECHO-TARGET', timeout=6, quiet_seconds=0.3)
+                self.assertTrue(matched)
+                self.assertGreater(time.monotonic() - started, 0.4,
+                                   'multi-line pwsh echoes must not satisfy until before the real output')
+            finally:
+                c.close()
+
+    def test_pty_custom_prompt_stdout_is_cleaned_and_prompt_like_output_survives(self):
+        import shutil
+        from local_console import Console, pty_available
+        import pc_mcp
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tcustomprompt', 'CustomPromptOut', mode='pty')
+        try:
+            c.start('prompt $G', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            c.start('echo CUSTOM-CMD-OUT', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            snap = c.snapshot()
+            cleaned = pc_mcp._clean_pty_command_output(
+                snap.get('run_text') or '', snap.get('echo_command') or '',
+                snap.get('echo_prompt'), snap.get('prompt_line'))
+            self.assertEqual(cleaned.strip(), 'CUSTOM-CMD-OUT')
+            running_cleaned = pc_mcp._clean_pty_command_output(
+                '>echo CUSTOM-RUNNING\n>\n', 'echo CUSTOM-RUNNING', '>', '>', strip_prompt=False)
+            self.assertEqual(running_cleaned.strip(), '>')
+            c.start('echo ^>', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            snap = c.snapshot()
+            cleaned = pc_mcp._clean_pty_command_output(
+                snap.get('run_text') or '', snap.get('echo_command') or '',
+                snap.get('echo_prompt'), snap.get('prompt_line'))
+            self.assertEqual(cleaned.strip(), '>')
+            c.start('prompt $P$G', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            snap = c.snapshot()
+            cleaned = pc_mcp._clean_pty_command_output(
+                snap.get('run_text') or '', snap.get('echo_command') or '',
+                snap.get('echo_prompt'), snap.get('prompt_line'))
+            self.assertEqual(cleaned.strip(), '')
+            shell = 'pwsh' if shutil.which('pwsh') else 'powershell'
+            c.start("function prompt { 'PSX> ' }", shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            c.start("Write-Output 'CUSTOM-PS-OUT'", shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            snap = c.snapshot()
+            cleaned = pc_mcp._clean_pty_command_output(
+                snap.get('run_text') or '', snap.get('echo_command') or '',
+                snap.get('echo_prompt'), snap.get('prompt_line'))
+            self.assertEqual(cleaned.strip(), 'CUSTOM-PS-OUT')
+        finally:
+            c.close()
+
+    def test_hub_stop_on_idle_pty_tab_reports_closed_session_note(self):
+        from local_console import ConsoleHub, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        hub = ConsoleHub()
+        try:
+            created = hub.new_tab('cmd', self.tmp.name, 'IdlePTY', mode='pty')
+            tid = created['tab_id']
+            hub.start('echo IDLE-DONE', 'cmd', self.tmp.name, tab_id=tid, agent=True, pty=True)
+            hub.wait_output(tab_id=tid, timeout=8, wait_for_finish=True)
+            res = hub.stop(tab_id=tid)
+            self.assertTrue(res['stopped'])
+            self.assertFalse(res['running'])
+            self.assertIn('No command was running', res.get('note') or '')
+            self.assertIn('PTY session was closed', res.get('note') or '')
+        finally:
+            hub.close()
+
+    def test_orphan_sweep_kills_children_left_after_parent_death(self):
+        import subprocess
+        import psutil
+        spawner = Path(self.tmp.name) / 'spawner.py'
+        spawner.write_text(
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+            "time.sleep(30)\n", encoding='utf-8')
+        proc = subprocess.Popen([sys.executable, str(spawner)], cwd=self.tmp.name)
+        child_pids = set()
+        try:
+            end = time.monotonic() + 5
+            while time.monotonic() < end and not child_pids:
+                try:
+                    child_pids = {child.pid for child in psutil.Process(proc.pid).children(recursive=True)}
+                except psutil.NoSuchProcess:
+                    child_pids = set()
+                if not child_pids:
+                    time.sleep(0.05)
+            self.assertTrue(child_pids, 'the test parent did not spawn its child')
+            proc.kill()
+            proc.wait(timeout=5)
+            self.assertTrue(any(psutil.pid_exists(pid) for pid in child_pids),
+                            'the child should still be alive as an orphan before the sweep')
+            # _kill always captures the live descendants before terminating the root; after an
+            # externally killed root, a venv Python launcher may already have died leaving its
+            # grandchildren under a dead intermediate PID. Pass the captured tree like _kill does.
+            Console._sweep_orphaned_children(proc.pid, child_pids, min_created=time.time() - 10)
+            end = time.monotonic() + 2
+            while time.monotonic() < end and any(psutil.pid_exists(pid) for pid in child_pids):
+                time.sleep(0.05)
+            self.assertFalse(any(psutil.pid_exists(pid) for pid in child_pids),
+                             'the sweep must kill children orphaned during tree termination')
+        finally:
+            for pid in child_pids:
+                try:
+                    psutil.Process(pid).kill()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+            if proc.poll() is None:
+                proc.kill()
+
+    def test_pty_multiline_cmd_runs_as_one_command_and_keeps_state(self):
+        from local_console import Console, pty_available
+        import pc_mcp
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tmulticmd', 'MultiCmd', mode='pty')
+        sub = Path(self.tmp.name) / 'multi_sub'
+        sub.mkdir()
+        try:
+            cmd = ('set PTEST=from-multi\n'
+                   'echo FIRST-LINE\n'
+                   'for /L %i in (1,1,2) do echo LOOP-%i\n'
+                   'ping -n 2 127.0.0.1 >nul & echo SECOND-LINE\n'
+                   'cd /d "' + str(sub) + '"')
+            started = time.monotonic()
+            c.start(cmd, 'cmd', self.tmp.name, pty=True)
+            time.sleep(0.25)
+            self.assertTrue(c.snapshot()['running'],
+                            'a multi-line PTY script must stay running after its first line')
+            matched, _ = c.wait_until(until='SECOND-LINE', timeout=8, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.8)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            done = c.snapshot()
+            self.assertFalse(done['running'])
+            self.assertIsNone(done['exit_code'])
+            self.assertIsInstance(done['duration_ms'], int)
+            self.assertGreaterEqual(done['duration_ms'], 800)
+            self.assertIsNone(c._temp_cmd)
+            cleaned = pc_mcp._clean_pty_command_output(done.get('run_text') or '', done.get('echo_command') or cmd)
+            self.assertIn('FIRST-LINE', cleaned)
+            self.assertIn('LOOP-1', cleaned)
+            self.assertIn('LOOP-2', cleaned)
+            self.assertIn('SECOND-LINE', cleaned)
+            self.assertNotIn('val-con-', cleaned)
+            c.start('echo NEXT=%PTEST% & cd', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            after = c.snapshot()
+            self.assertIn('NEXT=from-multi', after.get('run_text') or '')
+            self.assertIn(str(sub).lower(), (after.get('run_text') or '').lower())
+        finally:
+            c.close()
+
+    def test_pty_multiline_powershell_propagates_failure_and_keeps_state(self):
+        import shutil
+        from local_console import Console, pty_available
+        import pc_mcp
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        shell = 'pwsh' if shutil.which('pwsh') else 'powershell'
+        c = Console('tmultips', 'MultiPS', mode='pty')
+        try:
+            cmd = ("$x = 'PS-PERSIST'\n"
+                   "Write-Output 'FIRST-PS'\n"
+                   "Start-Sleep -Milliseconds 700; Write-Output 'SECOND-PS-MARK'")
+            started = time.monotonic()
+            c.start(cmd, shell, self.tmp.name, pty=True)
+            matched, _ = c.wait_until(until='SECOND-PS-MARK', timeout=8, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.5)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            done = c.snapshot()
+            self.assertFalse(done['running'])
+            self.assertEqual(done['exit_code'], 0)
+            self.assertIsNone(c._temp_cmd)
+            cleaned = pc_mcp._clean_pty_command_output(done.get('run_text') or '', done.get('echo_command') or cmd)
+            self.assertIn('FIRST-PS', cleaned)
+            self.assertIn('SECOND-PS-MARK', cleaned)
+            self.assertNotIn('val-con-', cleaned)
+            c.start("Write-Output ('NEXT=' + $x)", shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            after = c.snapshot()
+            self.assertEqual(after['exit_code'], 0)
+            self.assertIn('NEXT=PS-PERSIST', after.get('run_text') or '')
+            session_before = after['session']
+            c.start("Write-Output 'before-fail'\ncmd /c exit 7", shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            failed = c.snapshot()
+            self.assertEqual(failed['exit_code'], 7)
+            self.assertEqual(failed['session'], session_before)
+            self.assertIn('before-fail', failed.get('run_text') or '')
+            c.start("Write-Output 'before-cmdlet-fail'\nGet-Item 'C:\\definitely-missing-xyz'",
+                    shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            cmdlet_failed = c.snapshot()
+            self.assertEqual(cmdlet_failed['exit_code'], 1)
+            self.assertEqual(cmdlet_failed['session'], session_before)
+            c.start("Write-Output ('STILL-ALIVE:' + $x)", shell, self.tmp.name, pty=True)
+            c.wait_until(timeout=6, wait_for_finish=True)
+            alive = c.snapshot()
+            self.assertEqual(alive['exit_code'], 0)
+            self.assertEqual(alive['session'], session_before)
+            self.assertIn('STILL-ALIVE:PS-PERSIST', alive.get('run_text') or '')
         finally:
             c.close()
 
@@ -933,6 +1620,497 @@ class ConsoleTests(unittest.TestCase):
                 c.set_cwd(self.tmp.name)
         finally:
             c.close()
+
+    def test_pty_multiline_long_input_echo_does_not_satisfy_until(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tlongmlecho', 'LongMultilineEcho', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" -u', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and '>>>' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            line2 = ("import time; time.sleep(1.0); print('WRAP-ML-ECHO-MARK'); _pad = '"
+                     + 'B' * 300 + "'")
+            c.send_input('x = 1\n' + line2)
+            started = time.monotonic()
+            matched, _ = c.wait_until(until='WRAP-ML-ECHO-MARK', timeout=6, quiet_seconds=0.3)
+            self.assertTrue(matched)
+            self.assertGreater(time.monotonic() - started, 0.7,
+                               'a wrapped echo of a long second line must not satisfy until early')
+        finally:
+            c.close()
+
+    def test_pty_read_cursor_and_until_do_not_repeat_consumed_partial(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'partial_read.py'
+        script.write_text(
+            "import sys, time\nsys.stdout.write('ALREADY-READY'); sys.stdout.flush()\n"
+            "time.sleep(1.2)\nsys.stdout.write('TAIL\\n'); sys.stdout.flush()\n", encoding='utf-8')
+        c = Console('tpartialread', 'PartialRead', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and 'ALREADY-READY' not in (c.snapshot().get('screen_text') or ''):
+                time.sleep(0.05)
+            matched, _ = c.wait_until(until='NOT-PRESENT', timeout=0.2)
+            self.assertFalse(matched)
+            first = c.read_new_output(advance=True)
+            self.assertIn('ALREADY-READY', first)
+            matched, _ = c.wait_until(until='ALREADY-READY', timeout=0.5)
+            self.assertFalse(matched, 'already consumed partial-line text must not match again')
+            matched, _ = c.wait_until(until='TAIL', timeout=6)
+            self.assertTrue(matched)
+            c.wait_until(timeout=4, wait_for_finish=True)
+            later = c.read_new_output(advance=True)
+            self.assertIn('TAIL', later)
+            self.assertNotIn('ALREADY-READY', later)
+        finally:
+            c.close()
+
+    def test_ps_pty_lastexitcode_persists_and_cmdlet_error_is_distinct(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        for shell in ['powershell'] + (['pwsh'] if shutil.which('pwsh') else []):
+            c = Console('tlastexit', 'LastExit', mode='pty')
+            try:
+                def run(command):
+                    c.start(command, shell, self.tmp.name, pty=True)
+                    c.wait_until(timeout=10, wait_for_finish=True)
+                    return c.snapshot()
+                self.assertEqual(run('cmd /c exit 5')['exit_code'], 5)
+                snap = run("Write-Output ('LEC=[' + $LASTEXITCODE + ']')")
+                self.assertEqual(snap['exit_code'], 0)
+                self.assertIn('LEC=[5]', snap.get('run_text') or '')
+                self.assertEqual(run("Get-Item 'C:\\missing-val-last-exit'")['exit_code'], 1)
+                snap = run("Write-Output ('LEC2=[' + $LASTEXITCODE + ']')")
+                self.assertIn('LEC2=[5]', snap.get('run_text') or '')
+                self.assertEqual(run('cmd /c exit 5')['exit_code'], 5,
+                                 'the same native exit code repeated must still be reported')
+                snap = run("cmd /c exit 5\nWrite-Output 'pre-wrap'\nGet-Item 'C:\\missing-val-wrap'")
+                self.assertEqual(snap['exit_code'], 1,
+                                 'a trailing cmdlet error in a script must not reuse an earlier native code')
+                self.assertIn('pre-wrap', snap.get('run_text') or '')
+                self.assertEqual(run('cmd /c exit 7\ncmd /c exit 7')['exit_code'], 7)
+            finally:
+                c.close()
+
+    def test_ps_pty_multiline_hides_internal_automatic_variables(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        for shell in ['powershell'] + (['pwsh'] if shutil.which('pwsh') else []):
+            c = Console('tautovars', 'AutoVars', mode='pty')
+            try:
+                c.start("param([string]$Name='x', [int]$N=3)\n"
+                        "Write-Output \"PARAM=$Name/$N ROOT=[$PSScriptRoot] PATH=[$PSCommandPath] "
+                        "MY=[$($MyInvocation.MyCommand.Path)]\"\n"
+                        "$persistVar='still-here'\nfunction Get-Persist { 'fn-ok' }",
+                        shell, self.tmp.name, pty=True)
+                c.wait_until(timeout=10, wait_for_finish=True)
+                snap = c.snapshot()
+                self.assertEqual(snap['exit_code'], 0, snap.get('run_text'))
+                self.assertIn('PARAM=x/3 ROOT=[] PATH=[] MY=[]', snap.get('run_text') or '')
+                c.start("Write-Output ('VAR=' + $persistVar + ' FN=' + (Get-Persist))",
+                        shell, self.tmp.name, pty=True)
+                c.wait_until(timeout=10, wait_for_finish=True)
+                self.assertIn('VAR=still-here FN=fn-ok', c.snapshot().get('run_text') or '')
+            finally:
+                c.close()
+
+    def test_pty_wrapped_cmd_ctrl_c_stops_and_next_command_runs(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tctrlbatch', 'CtrlCBatch', mode='pty')
+        try:
+            c.start('ping -n 30 127.0.0.1 >nul\necho AFTER-CTRLC', 'cmd', self.tmp.name, pty=True)
+            time.sleep(1.0)
+            snap = c.send_signal('ctrl_c')
+            self.assertTrue(snap['signaled'])
+            self.assertTrue(snap['stopped'])
+            self.assertEqual(snap['interrupted'], 'stopped')
+            self.assertFalse(snap['running'])
+            self.assertNotIn('AFTER-CTRLC', snap.get('screen_text') or '')
+            c.start('echo NEXT-AFTER-CTRLC', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            self.assertIn('NEXT-AFTER-CTRLC', c.snapshot().get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_pty_rejects_oversized_cmd_line_before_writing(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tlongcmd', 'LongCmd', mode='pty')
+        try:
+            c.start('echo READY', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            long_line = 'echo ' + 'A' * 8100
+            started = time.monotonic()
+            with self.assertRaisesRegex(ValueError, '8000 bytes or more'):
+                c.start(long_line, 'cmd', self.tmp.name, pty=True)
+            self.assertLess(time.monotonic() - started, 3.0)
+            with self.assertRaisesRegex(ValueError, '8000 bytes or more'):
+                c.send_input(long_line)
+            c.start('echo STILL-HEALTHY', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            self.assertIn('STILL-HEALTHY', c.snapshot().get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_pty_nested_shell_stays_running_until_its_exit(self):
+        import shutil
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        cases = [('cmd', 'cmd'), ('powershell', 'cmd')]
+        if shutil.which('pwsh'):
+            cases.append(('pwsh', 'pwsh -NoLogo'))
+        for outer, child in cases:
+            with self.subTest(outer=outer, child=child):
+                c = Console('tnestedlive', 'NestedLive', mode='pty')
+                try:
+                    c.start(child, outer, self.tmp.name, pty=True)
+                    time.sleep(0.8)
+                    self.assertTrue(c.snapshot()['running'], 'the outer command ends only when the child shell exits')
+                    c.send_input('exit')
+                    end = time.monotonic() + 8
+                    while time.monotonic() < end and c.snapshot()['running']:
+                        time.sleep(0.05)
+                    self.assertFalse(c.snapshot()['running'])
+                    c.start('echo AFTER-NESTED', outer, self.tmp.name, pty=True)
+                    c.wait_until(timeout=8, wait_for_finish=True)
+                    self.assertIn('AFTER-NESTED', c.snapshot().get('run_text') or '')
+                finally:
+                    c.close()
+
+    def test_pty_shell_switch_cannot_kill_running_command(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tswitchlive', 'SwitchLive', mode='pty')
+        try:
+            c.start('Start-Sleep -Seconds 3', 'powershell', self.tmp.name, pty=True)
+            time.sleep(0.5)
+            with self.assertRaisesRegex(ValueError, 'switching shells'):
+                c.start('echo SWITCHED', 'cmd', self.tmp.name, pty=True)
+            warmed = c.warm('cmd', self.tmp.name, mode='pty')
+            self.assertEqual(warmed['shell'], 'powershell')
+            self.assertTrue(warmed['running'])
+        finally:
+            c.close()
+
+    def test_pty_followups_route_to_running_pty_tab_and_owner_tabs_stay_private(self):
+        from local_console import ConsoleHub, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        hub = ConsoleHub()
+        try:
+            owner, ws = 'chat-routing', self.tmp.name
+            a = hub.start('echo STRUCT-READY', 'cmd', ws, agent=True, workspace_root=ws, owner_id=owner)
+            self._wait_tab(hub, a['tab_id'])
+            b = hub.start('echo PTY-READY', 'cmd', ws, agent=True,
+                          workspace_root=ws, owner_id=owner, pty=True)
+            self._wait_tab(hub, b['tab_id'])
+            self.assertNotEqual(a['tab_id'], b['tab_id'])
+            hub.start('cmd /v:on /c "set /p X=Ask: & echo GOT:!X!"', 'cmd', ws, tab_id=b['tab_id'], agent=True,
+                      workspace_root=ws, owner_id=owner, pty=True)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and 'Ask:' not in (hub.snapshot(tab_id=b['tab_id']).get('run_text') or ''):
+                time.sleep(0.05)
+            sent = hub.send_input('VALUE', shell_name='cmd', owner_id=owner, pty=True)
+            self.assertEqual(sent['tab_id'], b['tab_id'])
+            self.assertEqual(sent['mode'], 'pty')
+            self._wait_tab(hub, b['tab_id'])
+            self.assertIn('GOT:VALUE', hub.snapshot(tab_id=b['tab_id']).get('run_text') or '')
+            hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', ws, tab_id=b['tab_id'], agent=True,
+                      workspace_root=ws, owner_id=owner, pty=True)
+            # No pty flag here: the only running cmd tab of this conversation is the PTY one.
+            waited = hub.wait_output(shell_name='cmd', owner_id=owner, timeout=1)
+            self.assertEqual(waited['tab_id'], b['tab_id'])
+            self.assertEqual(waited['mode'], 'pty')
+            signaled = hub.send_signal('ctrl_c', shell_name='cmd', owner_id=owner)
+            self.assertEqual(signaled['tab_id'], b['tab_id'])
+            self.assertFalse(signaled['running'])
+            hub.start('ping -n 20 127.0.0.1 >nul', 'cmd', ws, tab_id=b['tab_id'], agent=True,
+                      workspace_root=ws, owner_id=owner, pty=True)
+            stopped = hub.stop(shell_name='cmd', owner_id=owner)
+            self.assertEqual(stopped['tab_id'], b['tab_id'])
+            self.assertTrue(stopped['stopped'])
+            self.assertEqual(hub.snapshot(tab_id=a['tab_id'])['tab_id'], a['tab_id'])
+            # Explicit IDs do not bypass conversation ownership.
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.snapshot(tab_id=a['tab_id'], owner_id='chat-other')
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.send_input('HIJACK', tab_id=a['tab_id'], owner_id='chat-other')
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.stop(tab_id=a['tab_id'], owner_id='chat-other')
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.close_tab(a['tab_id'], owner_id='chat-other')
+            self.assertIn('STRUCT-READY', hub.snapshot(tab_id=a['tab_id']).get('run_text') or '')
+        finally:
+            hub.close()
+
+    def test_lockdown_for_sandbox_never_reuses_old_tab_id(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            old = hub.start('echo OLD-TAB', 'cmd', self.tmp.name)
+            old_id = old['tab_id']
+            locked = hub.lockdown_for_sandbox()
+            self.assertNotEqual(locked['tab_id'], old_id,
+                                'an in-flight poll of the old tab must not see a fresh empty replacement')
+            with self.assertRaisesRegex(ValueError, 'does not exist'):
+                hub.snapshot(tab_id=old_id)
+        finally:
+            hub.close()
+
+    def test_pty_job_object_kills_detached_grandchild_on_close(self):
+        from local_console import Console, pty_available
+        try:
+            import psutil
+        except Exception:
+            self.skipTest('psutil not available')
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        helper = Path(self.tmp.name) / 'detach_helper.py'
+        helper.write_text(
+            "import subprocess, sys\n"
+            "flags = 0x00000008 | 0x00000200\n"
+            "p = subprocess.Popen(['ping', '-n', '60', '127.0.0.91'], stdin=subprocess.DEVNULL,\n"
+            "    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)\n"
+            "print('DETACHED-PID', p.pid, flush=True)\n", encoding='utf-8')
+        c = Console('tjoborphan', 'JobOrphan', mode='pty')
+        child_pid = None
+        try:
+            c.start(f'"{sys.executable}" "{helper}"', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=10, wait_for_finish=True)
+            text = c.snapshot().get('run_text') or ''
+            marker = re.search(r'DETACHED-PID (\d+)', text)
+            self.assertIsNotNone(marker, text)
+            child_pid = int(marker.group(1))
+            self.assertTrue(psutil.pid_exists(child_pid))
+            c.close()
+            end = time.monotonic() + 3
+            while time.monotonic() < end and psutil.pid_exists(child_pid):
+                time.sleep(0.05)
+            self.assertFalse(psutil.pid_exists(child_pid),
+                             'a detached grandchild of the session must die when the job closes')
+        finally:
+            c.close()
+            if child_pid and psutil.pid_exists(child_pid):
+                try:
+                    psutil.Process(child_pid).kill()
+                except Exception:
+                    pass
+
+    def test_pty_forged_osc_does_not_end_a_running_command(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'forge_osc.py'
+        script.write_text(
+            "import sys, time\nprint('BEFORE-FORGED', flush=True)\n"
+            "sys.stdout.write('\\x1b]133;D;0\\x07'); sys.stdout.flush()\n"
+            "time.sleep(1.2)\nprint('REAL-END-AFTER-SLEEP', flush=True)\n", encoding='utf-8')
+        c = Console('tforgeosc', 'ForgeOsc', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            time.sleep(0.35)
+            self.assertTrue(c.snapshot()['running'],
+                            'an OSC 133;D printed by the command must not authenticate as our prompt')
+            c.wait_until(timeout=8, wait_for_finish=True)
+            snap = c.snapshot()
+            self.assertFalse(snap['running'])
+            self.assertIn('REAL-END-AFTER-SLEEP', snap.get('run_text') or '')
+            c.start('echo AFTER-FORGED', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=8, wait_for_finish=True)
+            self.assertIn('AFTER-FORGED', c.snapshot().get('run_text') or '')
+        finally:
+            c.close()
+
+    def test_pty_capture_survives_mid_command_clear(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        script = Path(self.tmp.name) / 'clear_mid.py'
+        script.write_text(
+            "import sys\nfor i in range(60): print('PRE-%04d' % i)\nsys.stdout.flush()\n"
+            "sys.stdout.write('\\x1b[2J\\x1b[H'); sys.stdout.flush()\n"
+            "for i in range(10): print('POST-%04d' % i)\nsys.stdout.flush()\n", encoding='utf-8')
+        c = Console('tclearmidcap', 'ClearMidCapture', mode='pty')
+        try:
+            c.start(f'"{sys.executable}" "{script}"', 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=10, wait_for_finish=True)
+            snap = c.snapshot(full=True)
+            text = snap.get('run_text') or ''
+            self.assertFalse(snap['run_text_truncated'])
+            for prefix, count in (('PRE', 60), ('POST', 10)):
+                missing = [i for i in range(count) if ('%s-%04d' % (prefix, i)) not in text]
+                self.assertEqual(missing, [], 'clear inside a command lost %s lines' % prefix)
+        finally:
+            c.close()
+
+    def test_pty_cls_mid_command_preserves_all_rows(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('tclsreal', 'ClsReal', mode='pty')
+        try:
+            cmd = ('for /L %i in (1,1,60) do @echo PRE-%i\ncls\n'
+                   'for /L %i in (1,1,10) do @echo POST-%i')
+            c.start(cmd, 'cmd', self.tmp.name, pty=True)
+            c.wait_until(timeout=15, wait_for_finish=True)
+            snap = c.snapshot(full=True)
+            text = snap.get('run_text') or ''
+            self.assertFalse(snap['run_text_truncated'])
+            for i in range(1, 61):
+                self.assertIn('PRE-%d' % i, text)
+            for i in range(1, 11):
+                self.assertIn('POST-%d' % i, text)
+        finally:
+            c.close()
+
+    def test_terminal_resize_and_long_osc_do_not_drop_output(self):
+        import win_conpty
+        screen = win_conpty.TerminalScreen(cols=100, rows=30)
+        captured = []
+        screen.on_scrollback = lambda idx, line: captured.append((idx, line))
+        screen.feed(''.join('ROW-%02d\r\n' % i for i in range(35)))
+        screen.resize(40, 8)
+        visible = [''.join(row).rstrip() for row in screen.grid]
+        all_rows = [line for _, line in captured] + visible
+        for i in range(35):
+            self.assertTrue(any(('ROW-%02d' % i) == row.strip() for row in all_rows),
+                            'resize lost ROW-%02d' % i)
+        long_title = 'T' * 20000
+        screen.feed('\x1b]0;' + long_title + '\x07VISIBLE-AFTER-LONG-OSC')
+        self.assertIn('VISIBLE-AFTER-LONG-OSC', screen.render())
+        self.assertEqual(screen.title, long_title)
+        screen.feed('\x1b]0;unterminated')
+        screen.feed('\x1b]9;9;C:\\Windows\x07AFTER-INCOMPLETE-OSC')
+        self.assertEqual(screen.cwd, 'C:\\Windows')
+        self.assertIn('AFTER-INCOMPLETE-OSC', screen.render().replace('\n', ''))
+
+    def test_structured_cmd_literal_bang_and_errorlevel_survive(self):
+        self.console.mode = 'structured'
+        self.console.start('cmd /c exit 7', 'cmd', self.tmp.name, quiet=True)
+        done = self.wait(lambda s: not s['running'], 10)
+        self.assertEqual(done['exit_code'], 7)
+        self.console.start('echo Hello!World! & echo EL=%errorlevel%', 'cmd', self.tmp.name, quiet=True)
+        done = self.wait(lambda s: not s['running'], 10)
+        self.assertEqual(done['exit_code'], 7)
+        self.assertIn('Hello!World!', done['run_text'])
+        self.assertIn('EL=7', done['run_text'])
+
+    def test_hub_powershell_routing_respects_pty_and_filters_owner_on_stop_clear(self):
+        from local_console import ConsoleHub, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        hub = ConsoleHub()
+        try:
+            ws = self.tmp.name
+            ps_struct = hub.start('Write-Output "PS-STRUCT"', 'powershell', ws,
+                                  agent=True, workspace_root=ws, owner_id='chat-a', pty=False)
+            self._wait_tab(hub, ps_struct['tab_id'])
+            ps_pty = hub.start('Write-Output "PS-PTY"', 'powershell', ws,
+                               agent=True, workspace_root=ws, owner_id='chat-a', pty=True)
+            self._wait_tab(hub, ps_pty['tab_id'])
+            other = hub.start('echo OTHER-CHAT', 'cmd', ws,
+                              agent=True, workspace_root=ws, owner_id='chat-b', pty=False)
+            self._wait_tab(hub, other['tab_id'])
+            self.assertNotEqual(ps_struct['tab_id'], ps_pty['tab_id'])
+            # Explicitly requesting pty=True vs pty=False for powershell must route to the right tab.
+            got_pty = hub.snapshot(shell_name='powershell', pty=True, owner_id='chat-a')
+            got_struct = hub.snapshot(shell_name='powershell', pty=False, owner_id='chat-a')
+            self.assertEqual(got_pty['tab_id'], ps_pty['tab_id'])
+            self.assertEqual(got_struct['tab_id'], ps_struct['tab_id'])
+            # stop() and clear() must also filter tabs by owner_id (never leak chat-b's tab).
+            cleared = hub.clear(tab_id=ps_struct['tab_id'], owner_id='chat-a')
+            self.assertNotIn(other['tab_id'], [t['id'] for t in cleared['tabs']])
+            stopped = hub.stop(tab_id=ps_pty['tab_id'], owner_id='chat-a')
+            self.assertNotIn(other['tab_id'], [t['id'] for t in stopped['tabs']])
+        finally:
+            hub.close()
+
+    def test_user_busy_tab_start_gives_user_error_not_agent_message(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            first = hub.start('ping -n 10 127.0.0.1 >nul', 'cmd', self.tmp.name, agent=False)
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                hub.start('echo SECOND', 'cmd', self.tmp.name, tab_id=first['tab_id'], agent=False)
+            hub.stop(tab_id=first['tab_id'])
+        finally:
+            hub.close()
+
+    def test_pty_wrapped_cmd_ctrl_c_does_not_deadlock_holding_lock(self):
+        from local_console import Console, pty_available
+        if not pty_available():
+            self.skipTest('ConPTY not available')
+        c = Console('twrapctrlc', 'WrapCtrlC', mode='pty')
+        try:
+            c.start('echo START\nping -n 30 127.0.0.1 >nul\necho END', 'cmd', self.tmp.name, pty=True)
+            time.sleep(0.7)
+            t0 = time.monotonic()
+            res = c.send_signal('ctrl_c')
+            elapsed = time.monotonic() - t0
+            self.assertTrue(res.get('signaled'))
+            # Wait is 1.5s; if stop() deadlocked on reader.join(3) while holding self.lock,
+            # elapsed would be >= 4.5s.
+            self.assertLess(elapsed, 4.0, 'wrapped cmd Ctrl+C escalation deadlocked on self.lock')
+        finally:
+            c.close()
+
+    def test_owner_takeover_detaches_legacy_and_other_owner_and_resets_state(self):
+        from local_console import ConsoleHub
+        hub = ConsoleHub()
+        try:
+            ws = self.tmp.name
+            n1 = hub.new_tab('cmd', None, agent=True, owner_id='chat-a')
+            n2 = hub.new_tab('cmd', None, agent=True, owner_id='chat-a')
+            self.assertIn(n1['tab_id'], [t['id'] for t in hub.list_tabs(owner_id='chat-a')])
+            self.assertEqual(hub.snapshot(tab_id=n1['tab_id'], owner_id='chat-a')['tab_id'], n1['tab_id'])
+            self.assertNotEqual(n1['tab_id'], n2['tab_id'])
+            # Cross-owner reassignment without workspace_root must reset state and detach old owner.
+            hub.start('echo SECRET_A', 'cmd', ws, tab_id=n1['tab_id'], agent=True,
+                      workspace_root=ws, owner_id='chat-a')
+            self._wait_tab(hub, n1['tab_id'])
+            hub.start('echo HELLO_B', 'cmd', ws, tab_id=n1['tab_id'], agent=True, owner_id='chat-b')
+            self._wait_tab(hub, n1['tab_id'])
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.close_tab(n1['tab_id'], owner_id='chat-a')
+        finally:
+            hub.close()
+
+    def test_ps_named_blocks_and_last_statement_classifier_edge_cases(self):
+        import local_console as lc
+        self.assertFalse(lc._ps_has_named_blocks('function f {\n  begin { 1 }\n}\nf'))
+        self.assertFalse(lc._ps_has_named_blocks('Write-Output `\nbegin'))
+        self.assertFalse(lc._ps_has_named_blocks('$a = @(\n  begin\n)'))
+        self.assertTrue(lc._ps_has_named_blocks('clean { Write-Output x }'))
+        self.assertEqual(lc._ps_last_statement_kind('cmd /c "exit 5";'), 'native')
+        self.assertEqual(lc._ps_last_statement_kind('cmd /c "exit 5 & rem a|b"'), 'native')
+        self.assertEqual(lc._ps_last_statement_kind('cmd /c "exit 5" # a|b'), 'native')
+        self.assertEqual(lc._ps_last_statement_kind('sls -Pattern x missing.txt'), 'cmdlet')
+
+    def test_sandbox_rejects_oversized_cmd_and_surrogates(self):
+        import sandbox_exec
+        with self.assertRaisesRegex(ValueError, '8000 bytes or more'):
+            sandbox_exec.run(self.tmp.name, 'echo ' + 'A' * 8500, 'cmd')
+        with self.assertRaisesRegex(ValueError, 'surrogate'):
+            sandbox_exec.run(self.tmp.name, 'echo \ud800', 'cmd')
+        with self.assertRaisesRegex(ValueError, '8000 bytes or more'):
+            self.console.run_sandboxed('echo ' + 'A' * 8500, 'cmd', self.tmp.name)
+        with self.assertRaisesRegex(ValueError, 'surrogate'):
+            self.console.run_sandboxed('echo \ud800', 'cmd', self.tmp.name)
 
     @staticmethod
     def _wait_tab(hub, tid, timeout=15):

@@ -339,7 +339,11 @@
           if(!renderRaf)renderRaf=requestAnimationFrame(flushDelta);
         }
       }else{
-        const textVal=typeof snapshot.text==='string'?snapshot.text:'';
+        let textVal=typeof snapshot.display_text==='string'?snapshot.display_text:(typeof snapshot.text==='string'?snapshot.text:'');
+        if(snapshot.display_command&&snapshot.echo_command&&snapshot.display_command!==snapshot.echo_command){
+          const shownAt=textVal.indexOf(snapshot.echo_command);
+          if(shownAt>=0)textVal=textVal.slice(0,shownAt)+snapshot.display_command+textVal.slice(shownAt+snapshot.echo_command.length);
+        }
         const key=(snapshot.tab_id||'')+'|'+(snapshot.mode||'')+'|'+(snapshot.id||'')+'|'+(snapshot.session||'')+'|'+snapshot.offset+'|'+textVal.length+'|'+snapshot.running+'|'+snapshot.exit_code+'|'+(snapshot.cwd||'')+'|'+(snapshot.duration_ms??'');
         if(key!==lastKey){
           lastKey=key;

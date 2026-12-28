@@ -12,9 +12,14 @@
 /* The live blur is for small layers only. Windows used to be in this same :is() list, and
    "#updateStack .update-card" raised the whole list's specificity above the no-blur rule for
    windows below, so windows kept a 26 px live blur and flickered again. They are kept apart now. */
-:root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu,#helpCard,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
+:root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu,#updateStack .update-card,.update-more-row,.val-confirm,.tool-approval,#toast){
   background:var(--glass-fill)!important;-webkit-backdrop-filter:var(--glass-filter)!important;backdrop-filter:var(--glass-filter)!important;
   border:1px solid var(--glass-edge)!important;}
+/* Hover tooltips use a clean frosted fill with no live backdrop-filter or drop-shadow
+   so they never paint GPU tile seam lines over surfaces underneath. */
+:is(#helpCard,#agentModeTooltip,.metrics-detail){
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important;}
+:root[data-tooltips=off] :is(#agentModeTooltip,#helpCard,.metrics-detail,.help-trigger){display:none!important;}
 :root[data-ui-style=glass] :is(.fw,#drawer,#composerControls){
   border:1px solid var(--glass-edge)!important;}
 :root[data-ui-style=glass] :is(.fw,#drawer,#composerControls) :is(.drawer-head,.controls-head,.fw-head,.dlg-head,.settings-navigation,.drawer-body,.controls-body){background:transparent!important;}
@@ -36,47 +41,86 @@
 :root[data-ui-style=glass] :is(.val-confirm,.tool-approval)::backdrop{background:rgb(0 0 0 / .22);backdrop-filter:blur(6px)!important;}
 
 /* ===================== Switches =====================
-   Checkboxes become sliding switches in every style (including Modern Art Deco). Indeterminate = halfway. */
+   Checkboxes become sliding spring switches in every style (including Modern Art Deco).
+   Tactile pill-stretch on press + lively spring overshoot; zero idle GPU cost. */
 body input[type=checkbox]:not(#browserAgentUse){
   width:34px;height:20px;min-width:34px;border:0;border-radius:999px;padding:0;position:relative;display:inline-block;flex:0 0 34px;
-  background:color-mix(in srgb,var(--text) 20%,transparent);transition:background .22s ease;cursor:pointer;}
+  background:color-mix(in srgb,var(--text) 20%,transparent);
+  transition:background-color .22s ease,transform .18s cubic-bezier(.34,1.45,.56,1),box-shadow .2s ease;cursor:pointer;}
+body input[type=checkbox]:not(#browserAgentUse):hover:not(:disabled){
+  background:color-mix(in srgb,var(--text) 28%,transparent);}
+body input[type=checkbox]:not(#browserAgentUse):active:not(:disabled){
+  transform:scale(.95);}
 body input[type=checkbox]:not(#browserAgentUse)::after{
-  content:"";position:absolute;top:2px;inset-inline-start:2px;width:16px;height:16px;border:0;border-radius:50%;background:#fff;
-  box-shadow:0 1px 3px rgb(0 0 0 / .35);transform:none;transition:transform .24s cubic-bezier(.3,.7,.2,1.15);}
+  content:"";position:absolute;top:2px;inset-inline-start:2px;width:16px;height:16px;border:0;border-radius:999px;background:#fff;
+  box-shadow:0 1px 3px rgb(0 0 0 / .35);transform:translateX(0) scale(1);
+  transition:transform min(calc(var(--motion-duration,620ms) * .45),280ms) cubic-bezier(.34,1.46,.54,1),width .16s cubic-bezier(.22,1,.36,1),box-shadow .18s ease;}
+body input[type=checkbox]:not(#browserAgentUse):hover:not(:disabled)::after{
+  transform:translateX(0) scale(1.06);box-shadow:0 2px 5px rgb(0 0 0 / .4);}
+body input[type=checkbox]:not(#browserAgentUse):active:not(:disabled)::after{
+  width:20px;transform:translateX(0) scale(.98);}
 body input[type=checkbox]:not(#browserAgentUse):checked{background:var(--accent);}
-body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(14px);width:16px;height:16px;border:0;}
+body input[type=checkbox]:not(#browserAgentUse):checked:hover:not(:disabled){
+  background:color-mix(in srgb,var(--accent) 88%,#fff);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent);}
+body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(14px) scale(1);width:16px;height:16px;border:0;}
+body input[type=checkbox]:not(#browserAgentUse):checked:hover:not(:disabled)::after{transform:translateX(14px) scale(1.06);}
+body input[type=checkbox]:not(#browserAgentUse):checked:active:not(:disabled)::after{width:20px;transform:translateX(10px) scale(.98);}
 body input[type=checkbox]:not(#browserAgentUse):indeterminate{background:color-mix(in srgb,var(--accent) 55%,transparent);}
-body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(7px);width:16px;height:16px;border:0;}
+body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(7px) scale(1);width:16px;height:16px;border:0;}
 body input[type=checkbox]:not(#browserAgentUse):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 @media(prefers-reduced-motion:reduce){body input[type=checkbox]::after,body input[type=checkbox]{transition:none!important;}}
 
 /* ===================== One disclosure style =====================
-   Every collapsible group uses the same chevron that turns when it opens (was a mix of +/− and ⌄). */
+   Every collapsible group uses the same chevron that springs open when toggled. */
 .settings-group>summary::after,#modelLibrary>summary::after{
   content:""!important;width:14px;height:14px;flex:0 0 14px;margin-inline-start:auto;background:var(--muted);
   -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;
-  transition:transform min(var(--motion-duration,300ms),220ms) cubic-bezier(.22,1,.36,1);font-size:0;}
-.settings-group[open]>summary::after,#modelLibrary[open]>summary::after{transform:rotate(180deg);}
+  transition:transform min(var(--motion-duration,300ms),260ms) cubic-bezier(.34,1.48,.56,1),background-color .18s ease;font-size:0;}
+.settings-group[open]>summary::after,#modelLibrary[open]>summary::after{transform:rotate(180deg);background:var(--accent);}
 
-/* ===================== Segmented controls with a sliding pill ===================== */
-:is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode)[data-segmented]{
-  position:relative;display:flex;gap:2px;padding:3px;isolation:isolate;border-radius:var(--control-radius);background:var(--soft-fill,color-mix(in srgb,var(--text) 6%,transparent));}
+/* ===================== Segmented controls with a spring-sliding pill ===================== */
+:is(#agentModeSegments,.model-source-tabs,.section-tabs,.load-mode,.mode-toggle,.add-mode,.engine-profile-mode)[data-segmented]{
+  position:relative;display:flex;gap:2px;padding:3px;isolation:isolate;overflow:hidden;border-radius:var(--control-radius);background:var(--soft-fill,color-mix(in srgb,var(--text) 6%,transparent));user-select:none;-webkit-user-select:none;}
 [data-segmented]>button{position:relative;z-index:1;flex:1 1 0;border:0!important;box-shadow:none!important;
-  background:transparent!important;color:var(--muted);border-radius:calc(var(--control-radius) - 3px)!important;transition:color .25s ease;}
-[data-segmented]>button:is([aria-pressed=true],[aria-selected=true]){color:var(--text);}
+  background:transparent!important;color:var(--muted);border-radius:calc(var(--control-radius) - 3px)!important;
+  transition:color .2s ease,transform .16s cubic-bezier(.34,1.38,.56,1);}
+[data-segmented]>button:is([aria-pressed=true],[aria-selected=true],[data-seg-hover=true]){color:var(--text);}
 [data-segmented]>button:hover:not(:disabled):not([aria-pressed=true]):not([aria-selected=true]){color:var(--text);}
+[data-segmented]:not(.seg-dragging)>button:active:not(:disabled){transform:scale(.95);}
 .seg-pill{position:absolute;top:0;left:0;/* offsetLeft is measured from the left, also in RTL */
-  z-index:0;pointer-events:none;border-radius:calc(var(--control-radius) - 3px);
+  z-index:0;pointer-events:none;border-radius:calc(var(--control-radius) - 3px);transform-origin:center;
   background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:none;
-  transition:transform min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),width min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),height min(calc(var(--motion-duration,620ms) * .42),240ms) cubic-bezier(.22,1,.36,1),opacity .16s ease;}
+  transition:transform min(calc(var(--motion-duration,620ms) * .54),340ms) cubic-bezier(.34,1.42,.48,1),width min(calc(var(--motion-duration,620ms) * .48),300ms) cubic-bezier(.34,1.32,.52,1),height min(calc(var(--motion-duration,620ms) * .48),300ms) cubic-bezier(.34,1.32,.52,1),opacity .16s ease;}
 .seg-pill.seg-instant{transition:none;}
-/* While dragging the selection the pill follows the pointer with no easing, and the whole bar
-   shows it is being dragged rather than clicked. */
-[data-segmented].seg-dragging .seg-pill{transition:none;}
+/* While dragging, JS drives elastic spring-chase + jelly stretch/squash strictly inside the capsule
+   with zero outer box-shadow (avoids Chromium backdrop-filter tile seam lines). */
+[data-segmented].seg-dragging .seg-pill{
+  transition:opacity .12s ease;
+  box-shadow:none;}
 [data-segmented].seg-dragging{cursor:grabbing;}
 [data-segmented].seg-dragging>button{cursor:grabbing;}
-@media(prefers-reduced-motion:reduce){.seg-pill{transition:none;}}
+@media(prefers-reduced-motion:reduce){.seg-pill,[data-segmented]>button{transition:none!important;}}
+
+/* ===================== Lively GPU-composited micro-interactions =====================
+   Pure transform/opacity/color micro-responses on hover/press; zero idle repaints. */
+:is(button,.btn,.chip,.conv,.project-item,.agent-small-menu button,#composerAddMenu button,[popover] button):not(:disabled):not([data-segmented]>button){
+  transition:transform .16s cubic-bezier(.34,1.42,.56,1),background-color .16s ease,border-color .16s ease,color .16s ease;}
+:is(button,.btn,.chip,.project-item):not(:disabled):not([data-segmented]>button):active{
+  transform:scale(.965);}
+:is(.agent-small-menu,#composerAddMenu,[popover]) button:not(:disabled):hover{
+  transform:translateX(2px);}
+:root[dir=rtl] :is(.agent-small-menu,#composerAddMenu,[popover]) button:not(:disabled):hover{
+  transform:translateX(-2px);}
+:is(.agent-small-menu,#composerAddMenu,[popover]) button:not(:disabled):active{
+  transform:translateX(1px) scale(.975);}
+@keyframes valDialogPop{from{opacity:0;transform:translate3d(0,10px,0) scale(.95)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+dialog[open]{animation:valDialogPop min(calc(var(--motion-duration,620ms) * .4),240ms) cubic-bezier(.24,1.32,.46,1);}
+@media(prefers-reduced-motion:reduce){
+  :is(button,.btn,.chip,.conv,.project-item,.agent-small-menu button,#composerAddMenu button,[popover] button){transition:none!important;transform:none!important;}
+  dialog[open]{animation:none!important;}
+}
 
 /* ===================== Fields ===================== */
 :root:not([data-ui-style=deco]) :is(#drawer,#composerControls,#toolsWindow,.fw) :is(input:not([type]),input[type=number],input[type=text],input[type=search],input[type=url],select){
@@ -90,5 +134,7 @@ body input[type=checkbox]:not(#browserAgentUse):focus-visible{outline:2px solid 
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu)[data-motion]{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:color-mix(in srgb,var(--panel) 94%,transparent)!important;}
 :root[data-ui-style=glass] :is(.agent-small-menu,#composerAddMenu){transition:background-color .28s ease;}
-:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(-14px);}
-:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(-7px);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):checked::after{transform:translateX(-14px) scale(1);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):checked:hover:not(:disabled)::after{transform:translateX(-14px) scale(1.06);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):checked:active:not(:disabled)::after{width:20px;transform:translateX(-10px) scale(.98);}
+:root[dir=rtl] body input[type=checkbox]:not(#browserAgentUse):indeterminate::after{transform:translateX(-7px) scale(1);}

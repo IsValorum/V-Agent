@@ -731,11 +731,11 @@ async function generateResponse(replaceIndex=null) {
     r.source = text;
     const hidden = text.length - r.shown;
     if (hidden > 0) {
-      // Zero artificial lag: normal tokens/bursts (hidden <= 200 chars) drain in one frame (lag = stepMs);
-      // only giant dumps glide over ~2-3 frames so nothing flashes harshly. Never clamp active dt.
+      // Zero artificial lag: normal tokens and bursts (up to ~400 chars/frame) appear on the very next
+      // display frame at the exact generation speed; only giant sudden dumps glide over ~2 frames (~28 ms).
       const stepMs = typeof frameMs === 'number' && frameMs > 0 ? frameMs : REVEAL_LAG;
       const dt = wasIdle ? stepMs : Math.max(1, now - r.at);
-      const lag = Math.max(stepMs, Math.min(48, hidden * 0.08));
+      const lag = Math.max(stepMs, Math.min(28, hidden * 0.04));
       let end = r.shown + Math.ceil(r.rate * dt + hidden * Math.min(1, dt / lag));
       if (end < text.length) { const code = text.charCodeAt(end - 1); if (code >= 0xD800 && code <= 0xDBFF) end++; }
       r.shown = Math.min(text.length, end);

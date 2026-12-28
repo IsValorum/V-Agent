@@ -223,17 +223,20 @@ PARAMETER_DESCRIPTIONS = {
     },
     'pc__terminal': {
         'command': 'Shell command to run (several lines run as one script). Required for action="run" or "start".',
-        'shell': 'Shell: "cmd" or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). In Sandbox (this tool only) use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout lost); Full-PC returns all stdout.',
+        'shell': 'Shell: "cmd", "powershell" or "pwsh" (PowerShell 5.1 rejects && and ||; use ";"; omit to use the default). In Sandbox (this tool only) use shell="cmd" for Python; PowerShell there handles cmdlets only (child stdout lost); Full-PC returns all stdout.',
         'timeout': 'Seconds (5-300, default from settings).',
         'background': 'Start without waiting; requires Full-PC access and a mode with job tools.',
         'interactive': 'With background=true, keep stdin open for pc__job(action="input"); with persistent=true/pty=true, launch without waiting.',
         'persistent': 'true runs in the shared visible terminal (keeps cwd/env; Full-PC only). Omit/false for an independent command.',
-        'pty': 'true runs in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C.',
+        'pty': 'true runs in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C. ConPTY is a screen renderer and can coalesce very fast high-volume output; use a structured persistent console when exact full stdout is required. cmd PTY cannot report exit codes; PowerShell PTY reports the per-command exit code and preserves $LASTEXITCODE across prompts.',
         'tab_id': 'Optional console tab ID (e.g. "t2"), or "new" to open a dedicated tab. An unknown ID errors; action="tabs" lists existing tabs.',
-        'action': 'run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true.',
-        'input': 'Stdin text to send (with action="input", or pre-fed on action="run"/"start").',
+        'tab_action': 'With action="tabs": list (default), new (optional title) or close (requires tab_id).',
+        'title': 'Title for a new console tab with action="tabs", tab_action="new".',
+        'raw': 'With action="input", send text as raw keystrokes without adding Enter.',
+        'action': 'run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list/new/close with tab_action). Non-run actions imply persistent=true.',
+        'input': 'Stdin text to send (with action="input", or pre-fed on action="run"/"start" for a structured console). In PTY mode pre-fed input is rejected because unread input would run as the next shell command: start without input, wait for the prompt and send each answer with action="input". Send PTY answers only while an interactive prompt is waiting; unread lines can still become shell commands later.',
         'until': 'With action="wait" or "input", return as soon as new output contains this text.',
-        'signal': 'Control signal for action="signal": ctrl_c (keeps session), ctrl_d, ctrl_z, esc, or kill (resets the session; the tab stays open).',
+        'signal': 'Control signal for action="signal": ctrl_c (waits briefly and reports if the command is still running; PTY keeps the session, structured may reset the shell and note it), ctrl_d/ctrl_z (running PTY programs only), esc (PTY-only), or kill (resets the session; the tab stays open).',
     },
     'pc__shell_run': {
         'command': 'Shell command to run (several lines run as one script). Required for action="run" or "start".',
@@ -242,7 +245,12 @@ PARAMETER_DESCRIPTIONS = {
         'background': 'Start without waiting; requires Full-PC access and a mode with job tools.',
         'interactive': 'With background=true, keep stdin open for pc__job(action="input"); with persistent=true it starts the command without waiting.',
         'persistent': 'true runs in the shared visible terminal (keeps cwd/env across calls; Full-PC only). Default false = independent command.',
-        'action': 'run (default, waits until finish), start (launch in shared terminal without waiting so action="input" can interact), or status/stop/clear/input on the shared visible terminal (implies persistent=true; omit command for status/stop/clear/input).',
+        'pty': 'true runs in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for interactive TTY apps and real Ctrl+C; pre-fed input is rejected in PTY.',
+        'tab_id': 'Optional console tab ID (e.g. "t2"), or "new" to open a dedicated tab.',
+        'tab_action': 'With action="tabs": list (default), new (optional title) or close (requires tab_id).',
+        'title': 'Title for a new console tab with action="tabs", tab_action="new".',
+        'raw': 'With action="input", send text as raw keystrokes without adding Enter.',
+        'action': 'run (default, waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list/new/close with tab_action) on the shared visible terminal (non-run actions imply persistent=true; omit command for non-run actions).',
         'input': 'Stdin text to send: with action="input" to a running shared-terminal command, or with action="run"/"start" to pre-feed stdin (one line; the command must read stdin: Read-Host, set /p, input()).',
     },
     'pc__console': {
@@ -572,7 +580,7 @@ def compact_tools(tools, learning=False, full_pc=None):
                 has_pwsh = False
             shell_prop = props.get('shell')
             if isinstance(shell_prop, dict):
-                shell_prop['enum'] = ['cmd', 'powershell']
+                shell_prop['enum'] = ['cmd', 'powershell'] + (['pwsh'] if has_pwsh else [])
             if full_pc is False or (full_pc is not None and not has_jobs):
                 props.pop('background', None)
                 props.pop('interactive', None)
@@ -595,9 +603,11 @@ def compact_tools(tools, learning=False, full_pc=None):
             if isinstance(field, dict):
                 if name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is True:
                     if has_pwsh:
-                        field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 7; supports &&, ||, and ";"). Full-PC returns full stdout'
+                        field['description'] = 'Shell: "cmd" (default), "powershell" (Windows PowerShell 5.1) or "pwsh" (PowerShell 7; supports &&, ||, and ";"). Full-PC returns full stdout'
                     else:
                         field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). Full-PC returns full stdout'
+                elif name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is False:
+                    field['description'] = 'Shell in Sandbox: "cmd" (default) or "powershell"; pwsh is not available in Sandbox.'
                 elif name in ('pc__terminal', 'pc__shell_run') and prop == 'command' and not ('pc__console' in enabled_names and full_pc is not False):
                     field['description'] = 'Shell command to run (several lines run as one script)'
                 else:
@@ -620,7 +630,7 @@ def check_search_arguments(name, args, allowed=None):
 def _matches_kind(value, kind):
     if kind == 'string': return isinstance(value, str)
     if kind == 'integer': return type(value) is int
-    if kind == 'number': return type(value) in (int, float)
+    if kind == 'number': return type(value) in (int, float) and value == value and abs(value) != float('inf')
     if kind == 'boolean': return type(value) is bool
     if kind == 'object': return isinstance(value, dict)
     if kind == 'array': return isinstance(value, list)
@@ -631,7 +641,7 @@ def _matches_kind(value, kind):
 def _parse_int_text(value):
     text = value.strip()
     digits = text[1:] if text[:1] in '+-' else text
-    return int(text) if digits.isascii() and digits.isdigit() else None
+    return int(text) if (digits.isascii() and digits.isdigit() and len(digits) <= 20) else None
 
 
 def _parse_number_text(value):
@@ -701,9 +711,11 @@ def modern_tool_arguments(name, args):
             if isinstance(raw_tab, int) and not isinstance(raw_tab, bool):
                 args.setdefault('tab_index', raw_tab)
                 args.pop('tab', None)
-            elif isinstance(raw_tab, str) and raw_tab.strip().isdigit():
-                args.setdefault('tab_index', int(raw_tab.strip()))
-                args.pop('tab', None)
+            elif isinstance(raw_tab, str):
+                parsed_tab = _parse_int_text(raw_tab)
+                if parsed_tab is not None and parsed_tab >= 0:
+                    args.setdefault('tab_index', parsed_tab)
+                    args.pop('tab', None)
         if act == 'tabs' and not args.get('tab_action'):
             if args.get('tab_index') is not None:
                 args['tab_action'] = 'switch'

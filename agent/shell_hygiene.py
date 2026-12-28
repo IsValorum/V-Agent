@@ -152,6 +152,21 @@ def reads_stdin(command):
     return bool(_STDIN_READER.search(command or ''))
 
 
+CMD_MAX_LINE_BYTES = 8000
+CMD_LINE_TOO_LONG = (
+    "cmd cannot reliably accept a single command line this long (8000 bytes or more): "
+    "longer input lines can hang the console or never return to the prompt. "
+    "Split it into several lines (each under 8000 bytes), for example one command per line; "
+    "multi-line cmd input runs as one script with a proper exit code."
+)
+
+
+def oversized_cmd_line(command, limit=CMD_MAX_LINE_BYTES):
+    """Whether any line of a cmd command is too long for the console input buffer."""
+    normalized = str(command or '').replace('\r\n', '\n').replace('\r', '\n')
+    return any(len(line.encode('utf-8')) >= limit for line in normalized.split('\n'))
+
+
 def command_notes(command, shell, interactive=False):
     """Notes added to every result (success too) when the command uses bash syntax the chosen shell reads
     differently. A success can hide it: `python -c 'print(42)'` prints nothing and exits 0 in cmd."""
@@ -278,14 +293,11 @@ def pwsh_executable(refresh=False):
 
 def resolve_windows_shell(mode, full_access=False):
     """Resolve requested shell name to the concrete executable label ('cmd', 'powershell', or 'pwsh').
-    In Full-PC mode, 'powershell' automatically upgrades to PowerShell 7 ('pwsh') when installed so
-    '&&'/'||' work natively without needing an extra model choice."""
+    'powershell' is Windows PowerShell 5.1 and 'pwsh' is PowerShell 7; callers choose explicitly."""
     shell = str(mode or 'cmd').strip().lower()
     if shell == 'cmd':
         return 'cmd'
     if shell == 'powershell':
-        if full_access and pwsh_executable():
-            return 'pwsh'
         return 'powershell'
     if shell == 'pwsh':
         if not full_access:
@@ -372,6 +384,11 @@ def failure_hint(command, output, timed_out=False, sandboxed=False, allow_backgr
         return '\n[hint] Windows PowerShell 5.1 has no && or ||: use ; or if ($?) { next-command }.'
     if re.search(r'ampersand \(&\) character is not allowed|no se permite usar el car[aá]cter de y comercial', text, re.I):
         return '\n[hint] In Windows PowerShell 5.1, "&" cannot separate commands: use ";" (always) or "if ($?) { ... }" instead.'
+    unexpected_loop = re.search(r'(?i)(%+[A-Za-z])\s+(?:en este momento|was unexpected at this time)', text)
+    if unexpected_loop and unexpected_loop.group(1).startswith('%%'):
+        return ('\n[hint] In a one-line cmd call, cmd parses like an interactive prompt: a for-loop variable uses one % '
+                '(for /L %i in (1,1,10) do ...). Write %%i only inside a .cmd/batch file; V-Agent doubles single-% loop '
+                'variables automatically in multiline cmd commands and in the persistent cmd console.')
     if re.search(r'La l[ií]nea (?:escrita|de comandos) es demasiado larga|The (?:input|command) line is too long', text, re.I):
         return ('\n[hint] Windows cmd rejects expanded lines longer than 8191 characters (and silently blanks >=8192). '
                 'Use shell="powershell", a Python script, or read the value from a file instead.')
@@ -453,7 +470,9 @@ def fit_output(result, limit, save, saved_label='full output saved'):
         return result
     path = save(result)
     head, tail = int(limit * 0.35), int(limit * 0.55)
-    where = ('%s at %s: read it with fs_read (whole, or line/end_line) or search it with fs_search' % (saved_label, path)
+    where = ('%s at %s: read it with fs_read (whole, or line/end_line) or search it with fs_search; '
+             'for files beyond those tools\' size limits, read the saved file in ranges with the terminal'
+             % (saved_label, path)
              if path else 'redirect the output to a file (command > out.txt) and read it with fs_read')
     return (result[:head] + '\n[... %d characters omitted; %s ...]\n' % (len(result) - head - tail, where)
             + result[-tail:])

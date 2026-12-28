@@ -2,7 +2,8 @@
 (()=>{
   const reduce=matchMedia('(prefers-reduced-motion: reduce)'),running=new WeakMap(),original=new WeakMap(),targets=new WeakMap();
   const timing={duration:620,easing:'cubic-bezier(.22,1,.36,1)'};
-  const snappy=(cap=240)=>({duration:Math.min(timing.duration,cap),easing:'cubic-bezier(.22,1,.36,1)'});
+  const snappy=(cap=240,easing='cubic-bezier(.22,1,.36,1)')=>({duration:Math.min(timing.duration,cap),easing});
+  const popSpring=(cap=200)=>({duration:Math.min(timing.duration,cap),easing:'cubic-bezier(.24,1.34,.46,1)'});
   function setDuration(value){const duration=Number(value);if(!Number.isInteger(duration)||duration<100||duration>1600)return;timing.duration=duration;document.documentElement.style.setProperty('--motion-duration',duration+'ms');}
   const visibility=new WeakMap();
   function cancelVisibility(el){
@@ -21,11 +22,17 @@
     if(!visible)el.showPopover();
     if(typeof position==='function')position();
     if(reduce.matches||!el.animate)return;
-    const offset=el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)';
+    const below=el.dataset.side==='below';
+    const offset=below?'translate3d(0,-7px,0) scale(.93)':'translate3d(0,8px,0) scale(.93)';
+    const over=below?'translate3d(0,1px,0) scale(1.012)':'translate3d(0,-1px,0) scale(1.012)';
     const from=visible?{opacity:current.opacity,transform:current.transform}:{opacity:0,transform:offset};
-    const motion=el.animate([from,{opacity:1,transform:'translate3d(0,0,0) scale(1)'}],{...snappy(200),fill:'backwards'});visibility.set(el,motion);
+    const motion=el.animate([from,{opacity:1,transform:over,offset:.72},{opacity:1,transform:'translate3d(0,0,0) scale(1)'}],{...popSpring(200),fill:'backwards'});visibility.set(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)===motion)visibility.delete(el);};
     settle(el,motion);
+    if(!visible&&typeof el.querySelectorAll==='function'&&window.VALMotion?.staggerIn){
+      const items=el.querySelectorAll('button:not([hidden]),[role="menuitem"]:not([hidden]),[role="menuitemradio"]:not([hidden]),[role="option"]:not([hidden])');
+      if(items.length>1)window.VALMotion.staggerIn(items,{y:below?-4:5,scale:.97,base:210,bounce:.26,each:.015,limit:10});
+    }
   }
   function hidePopover(el,finished=()=>{},immediate=false){
     if(!el.matches(':popover-open')){cancelVisibility(el);delete el.dataset.motionClosing;if(el.inert)el.inert=false;finished();return;}
@@ -36,7 +43,7 @@
     if(immediate||reduce.matches||!el.animate){finish();return;}
     el.dataset.motionClosing='true';
     el.inert=true;
-    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-5px,0) scale(.97)':'translate3d(0,6px,0) scale(.97)'}],{...snappy(180),fill:'forwards'});visibility.set(el,motion);settle(el,motion);
+    const motion=el.animate([from,{opacity:0,transform:el.dataset.side==='below'?'translate3d(0,-6px,0) scale(.95)':'translate3d(0,7px,0) scale(.95)'}],{...snappy(165,'cubic-bezier(.4,0,.85,.45)'),fill:'forwards'});visibility.set(el,motion);settle(el,motion);
     motion.onfinish=()=>{if(visibility.get(el)!==motion)return;visibility.delete(el);finish();try{motion.cancel();}catch{}};
   }
   window.VALMotion={showPopover,hidePopover,setDuration};
@@ -48,7 +55,7 @@
     stop(el);
     if(reduce.matches||!el.animate||Math.abs(end-start)<1){finish?.();return;}
     const previous=el.style.overflow;original.set(el,previous);el.style.overflow='hidden';el.style.willChange='height';
-    const motion=el.animate([{height:start+'px'},{height:end+'px'}],snappy(220));running.set(el,motion);
+    const motion=el.animate([{height:start+'px'},{height:end+'px'}],snappy(240,'cubic-bezier(.22,1.12,.36,1)'));running.set(el,motion);
     motion.onfinish=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;el.style.willChange='';running.delete(el);original.delete(el);finish?.();};
     motion.oncancel=()=>{if(running.get(el)!==motion)return;el.style.overflow=previous;el.style.willChange='';running.delete(el);original.delete(el);};
   }
@@ -206,7 +213,7 @@
 
 /* Crafted icon click motion for top-bar and composer controls; scales directly with --motion-duration. */
 (()=>{
-  const SELECTOR='.top-actions .icon-btn,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button';
+  const SELECTOR='.top-actions .icon-btn,#newchat,#gear,#openCommandPalette,#openPromptLibrary,#projectBtn,#attach,#responseBtn,#ctxBtn,#mcpBtn,#scopeBtn,#searchToggle,#send,#browserNewTab,#browserDockFullscreen,#browserDockClose,#browserBack,#browserForward,#browserReload,#browserBookmark,#browserListClose,.browser-start-tools button,.fw-close';
   const reduce=matchMedia('(prefers-reduced-motion: reduce)'),timers=new WeakMap();
   function durationMs(){
     const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));

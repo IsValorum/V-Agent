@@ -103,6 +103,14 @@ class HintTests(unittest.TestCase):
         for (command, error), expected in cases.items():
             self.assertIn(expected, h.failure_hint(command, error), command)
 
+    def test_single_line_cmd_for_loop_variable_hint(self):
+        for error in ('No se esperaba %%i en este momento.', '%%i was unexpected at this time.'):
+            hint = h.failure_hint('for /L %%i in (1,1,3) do echo %%i', error)
+            self.assertIn('for /L %i', hint)
+            self.assertIn('%%i only inside', hint)
+        # A single-% loop variable is the interactive form: do not suggest changing it.
+        self.assertEqual(h.failure_hint('for /L %i in (1,1,3) do echo %i', 'i was unexpected at this time.'), '')
+
     def test_bash_backgrounding_is_refused_before_it_blocks_the_call(self):
         # A real model sent `python -m http.server 8765 &` twelve times: each call waited the whole time limit.
         for command in ('python -m http.server 8765 &', 'nohup npm run dev', 'npm run dev &  '):
@@ -354,6 +362,21 @@ class ShellToolTests(unittest.TestCase):
         self.assertIn('first\nsecond\nthird', out)
         out = self.run_shell({'command': 'echo ok\nexit /b 3'})
         self.assertIn('exit=3', out)
+
+    def test_single_line_cmd_double_percent_loop_variable_gets_a_hint(self):
+        if sys.platform != 'win32':
+            return
+        out = self.run_shell({'command': 'for /L %%i in (1,1,3) do echo LINE %%i'})
+        self.assertIn('exit=1', out)
+        self.assertIn('for /L %i', out)
+        self.assertIn('%%i only inside', out)
+
+    def test_nested_cmd_too_long_line_gets_a_hint_when_the_outer_shell_succeeds(self):
+        if sys.platform != 'win32':
+            return
+        out = self.run_shell({'command': "$line = 'A' * 9000; cmd /c \"echo $line\"; 'despues'", 'shell': 'powershell'})
+        self.assertIn('exit=0', out)
+        self.assertIn('Windows cmd rejects expanded lines longer than 8191', out)
 
     def test_huge_output_is_saved_and_its_end_is_shown(self):
         (self.root / 'big.py').write_text('for i in range(20000):\n    print("line", i)\nraise SystemExit("FAILED AT THE END")\n', encoding='utf-8')

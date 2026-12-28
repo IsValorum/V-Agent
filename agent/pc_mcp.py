@@ -164,19 +164,22 @@ TOOLS = [
         "(cmd built-ins + python; PowerShell cmdlets only). Background jobs and persistent/PTY console need Full-PC access. Use fs_list/fs_read for files.",
      "inputSchema": {"type": "object", "properties": {
          "command": {"type": "string", "description": "Command to run (required for action='run' or 'start')."},
-         "shell": {"type": "string", "enum": ["cmd", "powershell"], "default": "cmd"},
+         "shell": {"type": "string", "enum": ["cmd", "powershell", "pwsh"], "default": "cmd"},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Seconds; omit for user settings."},
          "background": {"type": "boolean", "description": "Start without waiting (Full-PC only); manage with job(action='wait'|'status'|'list'|'stop'|'input')."},
          "interactive": {"type": "boolean", "description": "With background=true, keep stdin open for job(action='input'); with persistent=true/pty=true, launch without waiting."},
          "persistent": {"type": "boolean", "description": "Run in the shared visible console keeping cwd/env (Full-PC only). Omit/false for an independent command."},
-         "pty": {"type": "boolean", "description": "Run in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C."},
+         "pty": {"type": "boolean", "description": "Run in a native Windows ConPTY terminal (Full-PC; implies persistent=true) for TTY apps (timeout /t, ReadKey, REPLs, wizards) and real Ctrl+C. ConPTY is a screen renderer and can coalesce very fast high-volume output; use a structured persistent console when exact full stdout is required. cmd PTY cannot report exit codes; PowerShell PTY reports the per-command exit code and preserves $LASTEXITCODE across prompts."},
          "tab_id": {"type": "string", "description": "Target console tab ID (e.g. 't2'), or 'new' to open a dedicated tab. Using an unknown ID errors; action='tabs' lists existing tabs."},
+         "tab_action": {"type": "string", "enum": ["list", "new", "close"], "description": "With action='tabs': list (default), new (optional title), or close (requires tab_id)."},
+         "title": {"type": "string", "description": "Title for a new console tab with action='tabs', tab_action='new'."},
+         "raw": {"type": "boolean", "description": "With action='input', send text as raw keystrokes without adding Enter."},
          "action": {"type": "string", "enum": ["run", "start", "wait", "status", "input", "signal", "stop", "clear", "tabs"], "default": "run",
-                    "description": "run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list). Non-run actions imply persistent=true."},
-         "input": {"type": "string", "description": "Stdin text to send (with action='input', or pre-fed on action='run'/'start')."},
+                    "description": "run (waits), start (no wait), wait, status, input, signal, stop, clear, or tabs (list/new/close with tab_action). Non-run actions imply persistent=true."},
+          "input": {"type": "string", "description": "Stdin text to send (with action='input', or pre-fed on action='run'/'start' for a structured console). In PTY mode pre-fed input is rejected because unread input would run as the next shell command: start without input, wait for the prompt and send each answer with action='input'. Send PTY answers only when an interactive prompt is waiting; unread lines can still become later shell commands."},
          "until": {"type": "string", "description": "With action='wait' or 'input', return as soon as new output contains this text."},
          "signal": {"type": "string", "enum": ["ctrl_c", "ctrl_d", "ctrl_z", "esc", "kill"], "default": "ctrl_c",
-                    "description": "Control signal for action='signal' (ctrl_c keeps session alive; kill resets the session but leaves the tab open)."}}, "required": []}},
+                    "description": "Control signal for action='signal' (ctrl_c waits briefly and reports if the command is still running; PTY keeps the session, structured may reset the shell if it cannot interrupt and says so in note; ctrl_d/ctrl_z require a running PTY program; esc is PTY-only; kill resets the session but leaves the tab open)."}}, "required": []}},
     {"name": "job", "description": "Manage background shell jobs started with terminal(background=true). action: wait=wait for finish or until='ready text'; status=read new output without waiting; list=list all jobs; input=send stdin line (interactive jobs); stop=terminate a job.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["wait", "status", "list", "input", "stop"], "default": "wait"},
@@ -598,12 +601,7 @@ def _save_output(policy, text):
         folder = pathlib.Path(policy.root) / "outputs"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ("shell-%s-%s.txt" % (time.strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:6]))
-        limit = 4 * 2**20
-        if len(text) > limit:
-            # A command that ran away (94 MB seen) must not fill the disk: its beginning and its end are kept.
-            text = (text[:limit // 2] + "\n[... %d characters not saved ...]\n" % (len(text) - limit)
-                    + text[-limit // 2:])
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="replace")
         return "outputs/" + path.name
     except OSError:
         return None
@@ -617,7 +615,7 @@ def shell_run(args, policy=None):
     raw_mode = args.get("shell") or "cmd"
     cwd = str(policy.root)
     raw_t = args.get("timeout")
-    timeout = max(5, min(int(options("pc")["command_timeout"] if raw_t is None else raw_t), 300))
+    timeout = _parse_timeout(raw_t, options("pc")["command_timeout"], 5, 300)
     windows = os.environ.get("SystemRoot", r"C:\Windows")
     import shell_hygiene
     mode = shell_hygiene.resolve_windows_shell(raw_mode, full_access=True)
@@ -682,6 +680,12 @@ def shell_run(args, policy=None):
     result = shell_hygiene.fit_output(result, options("pc")["max_result_chars"], lambda text: _save_output(policy, text))
     result += shell_hygiene.command_notes(command, mode, interactive=stdin_text is not None)
     _foreground(None)
+    if (not timed_out and p.returncode == 0 and err
+            and re.search(r'La l[ií]nea (?:escrita|de comandos) es demasiado larga|The (?:input|command) line is too long', err, re.I)):
+        # A nested cmd.exe can reject its own too-long command line while the outer PowerShell
+        # exits 0. The error is visible in [stderr], but the usual failure hint would not be shown.
+        result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(
+            command, err, interactive=stdin_text is not None))
     if CANCELLED.is_set():
         raise RuntimeError("Stopped by the user before it finished.\n" + result)
     if timed_out:
@@ -1714,31 +1718,94 @@ def _browser_tool(args, full_access=False, policy=None):
     return json.dumps(result, ensure_ascii=False)
 
 
-def _clean_pty_command_output(raw_text, command=''):
+def _replace_console_wrapper_path(text, wrapper_path):
+    if not wrapper_path:
+        return text
+    text_path = str(wrapper_path)
+    cleaned = str(text or '')
+    if not cleaned:
+        return cleaned
+    compact = None
+    for variant in dict.fromkeys((text_path, text_path.replace('\\', '/'),
+                                  os.path.basename(text_path))):
+        if variant and variant in cleaned:
+            cleaned = cleaned.replace(variant, '<console script>')
+            compact = None
+        if len(variant) >= 8:
+            if compact is None:
+                compact = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]|[\s\\]', '', cleaned)
+            compact_variant = re.sub(r'[\s\\]+', '', variant)
+            if not compact_variant or compact_variant not in compact:
+                continue
+            # The same path may be wrapped across terminal rows with SGR codes/backslashes
+            # inserted by the line editor. Match it tolerating those separators.
+            flexible = r'(?:\x1b\[[0-9;?]*[A-Za-z]|[\s\\])*'.join(
+                re.escape(char) for char in variant)
+            new_cleaned, count = re.subn(flexible, '<console script>', cleaned)
+            if count:
+                cleaned = new_cleaned
+                compact = None
+    return cleaned
+
+
+_PTY_ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+
+
+def _clean_pty_command_output(raw_text, command='', prompt_before=None, prompt_after=None, strip_prompt=True,
+                              wrapper_path=''):
     """Strip the echoed prompt+command header (even if wrapped across multiple terminal rows)
-    and trailing idle prompt line from PTY output so the model receives pure command stdout."""
+    and trailing idle prompt line from PTY output so the model receives pure command stdout.
+
+    `prompt_before` is the prompt active when the command was typed and `prompt_after` the prompt
+    remembered when it finished. Passing them also handles custom prompts (`prompt $G`, a custom
+    PowerShell `prompt` function) and commands that change the prompt themselves.
+    """
     lines = str(raw_text or '').splitlines()
-    cmd_first = (str(command or '').strip().splitlines()[:1] or [''])[0].strip()
+    cmd_lines = [ln.strip() for ln in str(command or '').strip().splitlines() if ln.strip()]
+    cmd_first = cmd_lines[0] if cmd_lines else ''
+    prompt_before_text = _PTY_ANSI_RE.sub('', str(prompt_before or '')).rstrip()
+    prompt_after_text = _PTY_ANSI_RE.sub('', str(prompt_after or '')).strip()
+    prompt_re = re.compile(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*')
     if lines and cmd_first:
-        first_stripped = lines[0].strip()
-        if re.match(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>', first_stripped) or first_stripped.startswith(cmd_first[:12]):
-            # Match across up to 4 wrapped terminal rows by collapsing line-wrap breaks.
-            target_compact = re.sub(r'\s+', '', cmd_first)
+        first_plain = _PTY_ANSI_RE.sub('', lines[0])
+        first_stripped = first_plain.strip()
+        known_prompt = bool(prompt_before_text and first_plain.startswith(prompt_before_text))
+        default_prompt = bool(prompt_re.match(first_plain))
+        if known_prompt or default_prompt or first_stripped.startswith(cmd_first[:12]):
+            # Match across every wrapped row (and any extra command lines if a multi-line
+            # command was echoed directly) by collapsing whitespace and continuation backslashes.
+            target_compact = re.sub(r'[\s\\]+', '', ''.join(cmd_lines))
             acc = ''
-            prompt_re = re.compile(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*')
-            for idx in range(min(4, len(lines))):
-                piece = prompt_re.sub('', lines[idx], count=1) if idx == 0 else lines[idx]
-                acc += re.sub(r'\s+', '', piece)
+            for idx in range(min(len(lines), 1000)):
+                piece = _PTY_ANSI_RE.sub('', lines[idx])
+                if idx == 0:
+                    if known_prompt:
+                        piece = piece[len(prompt_before_text):]
+                    elif default_prompt:
+                        piece = prompt_re.sub('', piece, count=1)
+                elif prompt_before_text and piece.startswith(prompt_before_text):
+                    piece = piece[len(prompt_before_text):]
+                elif piece.startswith('>>'):
+                    piece = piece[2:]
+                elif prompt_re.match(piece):
+                    piece = prompt_re.sub('', piece, count=1)
+                acc += re.sub(r'[\s\\]+', '', piece)
                 if acc == target_compact or acc.endswith(target_compact):
                     lines = lines[idx + 1:]
                     break
-    if lines and re.fullmatch(r'(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', lines[-1].strip()):
-        lines = lines[:-1]
-    while lines and not lines[0].strip():
+    if lines and strip_prompt:
+        last = _PTY_ANSI_RE.sub('', lines[-1]).strip()
+        if prompt_after_text:
+            if last == prompt_after_text:
+                lines = lines[:-1]
+        elif re.fullmatch(r'(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', last):
+            lines = lines[:-1]
+    while lines and not _PTY_ANSI_RE.sub('', lines[0]).strip():
         lines.pop(0)
-    while lines and not lines[-1].strip():
+    while lines and not _PTY_ANSI_RE.sub('', lines[-1]).strip():
         lines.pop()
-    return '\n'.join(lines)
+    cleaned = '\n'.join(lines)
+    return _replace_console_wrapper_path(cleaned, wrapper_path)
 
 
 def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False, owner_id=None):
@@ -1756,28 +1823,115 @@ def _console_poll_url(shell_name=None, tab_id=None, pty=False, full=False, owner
     return '/api/harness/console' + (('?' + '&'.join(params)) if params else '')
 
 
+def _console_reply_text(text, policy, saved_label='full output saved'):
+    """Keep short replies intact; for long ones preserve head+tail and save the WHOLE text."""
+    import shell_hygiene
+    return shell_hygiene.fit_output(
+        str(text or ''), options('pc')['max_result_chars'],
+        lambda whole: _save_output(policy, whole), saved_label=saved_label)
+
+
+def _console_saved_label(state):
+    """ConPTY is a screen renderer that can coalesce fast scrolling output; never call it full.
+
+    Structured sessions capture the pipe, so the only limit there is the explicit snapshot preview
+    and its tail-excerpt label. PTY files contain exactly what ConPTY emitted (still useful for
+    interactive transcripts), but ConPTY may omit lines that scrolled too fast.
+    """
+    if state.get('mode') == 'pty':
+        return 'captured PTY output saved'
+    return 'tail excerpt saved' if state.get('run_text_truncated') else 'full output saved'
+
+
+def _full_console_state_if_truncated(state, tab_id, shell, owner_id, timeout=60):
+    """Fetch the complete structured snapshot before formatting a finished command's reply."""
+    if state.get('running') or not state.get('run_text_truncated'):
+        return state
+    try:
+        full_tab = state.get('tab_id') or tab_id
+        url = _console_poll_url(
+            shell_name=None if full_tab else shell, tab_id=full_tab,
+            pty=state.get('mode') == 'pty', full=True, owner_id=owner_id)
+        full_state = _local_json(url, None, timeout=timeout)
+        if isinstance(full_state, dict) and full_state.get('run_text') is not None:
+            return full_state
+    except Exception:
+        pass
+    return state
+
+
+def _parse_timeout(raw_value, default, low, high):
+    if raw_value is None:
+        return max(low, min(int(default), high))
+    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
+        raise ValueError(f'timeout must be a number between {low} and {high}.')
+    try:
+        value = int(raw_value)
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError(f'timeout must be a number between {low} and {high}.') from None
+    return max(low, min(value, high))
+
+
 def _wait_console_chunked(payload, total_timeout):
     """Wait on /api/harness/console in short slices so user cancellation interrupts promptly."""
     limit = max(0.2, float(total_timeout))
     deadline = time.monotonic() + limit
     state = None
+    collected_output = []
+    until_needle = str(payload.get('until') or '').strip().lower()
+    prev_tail = ''
     while True:
+        if CANCELLED.is_set():
+            break
         remaining = deadline - time.monotonic()
         if remaining <= 0 and state is not None:
-            return state
+            break
         step = max(0.2, min(2.0, remaining if remaining > 0 else 0.2))
         req = dict(payload)
         req['timeout'] = step
         state = _local_json('/api/harness/console', req, timeout=step + 10)
+        # Each server-side wait consumes the unread output (read_new_output advances its
+        # pointer), so new_output in later slices contains only that slice. Aggregate it so
+        # action="wait"/"input" return everything produced since the previous check.
+        chunk = state.get('new_output')
+        if chunk:
+            chunk_str = str(chunk)
+            collected_output.append(chunk_str)
+            if until_needle and not state.get('until_found') and prev_tail:
+                # Check ONLY across the boundary between the previous slice's tail and the new
+                # slice so a marker split across two 2s slices matches, while an ignored input
+                # echo that lived wholly inside slice 1 can never false-positive when slice 2 arrives.
+                curr_clean = chunk_str
+                if state.get('mode') == 'pty':
+                    curr_clean = _clean_pty_command_output(
+                        curr_clean, state.get('echo_command') or '', state.get('echo_prompt'),
+                        state.get('prompt_line'), strip_prompt=not bool(state.get('running')),
+                        wrapper_path=state.get('wrapper_path') or '')
+                curr_flat = curr_clean.lower().replace('\r', '').replace('\n', '')
+                boundary = prev_tail + curr_flat
+                if until_needle in boundary and until_needle not in prev_tail and until_needle not in curr_flat:
+                    state['until_found'] = True
+            keep = max(0, len(until_needle) - 1)
+            if keep:
+                flat_chunk = chunk_str.lower().replace('\r', '').replace('\n', '')
+                prev_tail = (prev_tail + flat_chunk)[-keep:]
+            else:
+                prev_tail = ''
         if not state.get('running') or state.get('until_found') or state.get('quiet_settled'):
-            return state
+            break
         if CANCELLED.is_set() or time.monotonic() >= deadline:
-            return state
+            break
+    if state is not None and collected_output:
+        state['new_output'] = ''.join(collected_output)
+    return state
 
 
 def _console_tool(args, full_access, policy):
     if not full_access:
         raise ValueError('Shared console requires Full-PC access.')
+    for _flag in ('pty', 'raw', 'background', 'persistent', 'interactive'):
+        if _flag in args and not isinstance(args[_flag], bool):
+            raise ValueError(f'{_flag} must be a boolean (true or false).')
     action = args.get('action') or 'run'
     tab_id = str(args.get('tab_id') or '').strip() or None
     use_pty = bool(args.get('pty', False))
@@ -1790,7 +1944,10 @@ def _console_tool(args, full_access, policy):
         if tab_action not in ('list', 'new', 'close'):
             raise ValueError(f"Invalid tab_action {tab_action!r}; valid values: list, new, close.")
         if tab_action == 'list':
-            data = _local_json('/api/harness/console', {'action': 'tabs', 'source': 'agent'}, timeout=10)
+            list_payload = {'action': 'tabs', 'source': 'agent'}
+            if owner_id:
+                list_payload['owner_id'] = owner_id
+            data = _local_json('/api/harness/console', list_payload, timeout=10)
             return json.dumps(data, ensure_ascii=False)
         if tab_action == 'new':
             import shell_hygiene
@@ -1810,7 +1967,10 @@ def _console_tool(args, full_access, policy):
             return json.dumps(reply, ensure_ascii=False)
         if not tab_id:
             raise ValueError("tab_id is required for action='tabs', tab_action='close'.")
-        state = _local_json('/api/harness/console', {'action': 'close_tab', 'tab_id': tab_id, 'source': 'agent'}, timeout=15)
+        close_payload = {'action': 'close_tab', 'tab_id': tab_id, 'source': 'agent'}
+        if owner_id:
+            close_payload['owner_id'] = owner_id
+        state = _local_json('/api/harness/console', close_payload, timeout=15)
         return json.dumps({'closed': tab_id, 'active_tab': state.get('active_tab'), 'tabs': state.get('tabs')}, ensure_ascii=False)
     if action in ('run', 'start'):
         if not full_access:
@@ -1825,10 +1985,17 @@ def _console_tool(args, full_access, policy):
         if shell not in ('powershell', 'cmd', 'pwsh'):
             raise ValueError('shell must be powershell, cmd, or pwsh')
         import shell_hygiene
+        if shell == 'cmd' and shell_hygiene.oversized_cmd_line(command):
+            raise ValueError(shell_hygiene.CMD_LINE_TOO_LONG)
+        if stdin_text is not None and use_pty:
+            raise ValueError("Pre-fed input is not supported in PTY mode: input that a command does not consume "
+                             "becomes the next shell command. Start the command without input, wait for its prompt, "
+                             "then send each answer with action='input'. Omit pty=true to use a structured console "
+                             "(where one pre-fed line is allowed for commands that visibly read stdin).")
         if stdin_text is not None and not use_pty:
             # The shared structured console feeds stdin to the same pipe that carries its own commands. Leftover
             # input would be executed as the next command, so only a single line for a visible stdin
-            # reader is accepted here. action='start' + action='input' (or pty=true) is the general way to interact.
+            # reader is accepted here. action='start' + action='input' is the general way to interact.
             one_line = stdin_text.rstrip('\r\n')
             if '\n' in one_line or '\r' in one_line:
                 raise ValueError("input for the shared console must be one line. Send the first line here "
@@ -1844,7 +2011,7 @@ def _console_tool(args, full_access, policy):
         cmd_set_mismatch = bool(not args.get('shell') and shell == 'powershell'
                                 and re.match(r'^\s*set\s+[A-Za-z_]\w*(=|\s*$)', command, re.I))
         raw_t = args.get('timeout')
-        timeout = max(5, min(int(options('pc')['command_timeout'] if raw_t is None else raw_t), 300))
+        timeout = _parse_timeout(raw_t, options('pc')['command_timeout'], 5, 300)
         req_body = {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root),
                     'workspace_root': str(policy.root), 'source': 'agent'}
         if owner_id:
@@ -1886,29 +2053,78 @@ def _console_tool(args, full_access, policy):
                 if action == 'run' and state.get('running') and not state.get('until_found'):
                     cancelled_by_user = CANCELLED.is_set()
                     # Command exceeded timeout (or was cancelled) in PTY: interrupt cleanly with Ctrl+C.
+                    signal_error = None
                     try:
                         state = _local_json('/api/harness/console', {'action': 'signal', 'signal': 'ctrl_c',
                                                                     'tab_id': actual_tab, 'source': 'agent',
                                                                     'owner_id': owner_id}, timeout=15)
+                    except Exception as error:
+                        signal_error = str(error)
+                    still_running = bool(state.get('running'))
+                    session_reset = bool(state.get('stopped'))
+                    stop_note = ('Ctrl+C stopped the wrapped cmd batch; the session was reset '
+                                 '(cwd and variables are gone)'
+                                 if session_reset else 'Ctrl+C sent, session kept')
+                    output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '',
+                                                       state.get('echo_command') or command,
+                                                       state.get('echo_prompt'), state.get('prompt_line'),
+                                                       strip_prompt=not still_running,
+                                                       wrapper_path=state.get('wrapper_path') or '')
+                    shell_lines = (f"shell={state.get('shell')}\ncwd={state.get('cwd')}\n"
+                                   f"tab={actual_tab}\nmode=pty")
+                    exit_value = state.get('exit_code')
+                    exit_text = f"exit={exit_value}" if exit_value is not None else "exit=none"
+                    why = ('Ctrl+C could not be sent' if signal_error
+                           else 'Ctrl+C sent but the command is still running')
+                    saved_label = _console_saved_label(state)
+                    def _timeout_result(header_text):
+                        return _console_reply_text(
+                            header_text + '\n[stdout]\n' + (output or '(no output)'),
+                            policy, saved_label=saved_label)
+                    if cancelled_by_user:
+                        if still_running:
+                            header = f"{exit_text} (cancelled by the user; {why})\n" + shell_lines
+                            raise RuntimeError("Cancelled by the user before it finished; the command is still running.\n"
+                                               + _timeout_result(header))
+                        header = f"{exit_text} (stopped by user; {stop_note})\n" + shell_lines
+                        raise RuntimeError("Stopped by the user before it finished.\n" + _timeout_result(header))
+                    if still_running:
+                        header = f"{exit_text} (timed out; {why})\n" + shell_lines
+                    else:
+                        header = f"{exit_text} (timed out; {stop_note})\n" + shell_lines
+                    raise RuntimeError(_timeout_result(header))
+                if not state.get('running') and state.get('run_text_truncated'):
+                    try:
+                        full_url = _console_poll_url(shell_name=shell if not actual_tab else None,
+                                                     tab_id=actual_tab, pty=True, full=True, owner_id=owner_id)
+                        full_state = _local_json(full_url, None, timeout=60)
+                        if isinstance(full_state, dict) and full_state.get('run_text') is not None:
+                            state = full_state
                     except Exception:
                         pass
-                    output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '', command)
-                    if cancelled_by_user:
-                        header = f"exit=none (stopped by user; Ctrl+C sent, session kept)\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
-                        raise RuntimeError("Stopped by the user before it finished.\n" + header + '\n[stdout]\n' + (output[-8000:] if output else '(no output)'))
-                    header = f"exit=none (timed out; Ctrl+C sent, session kept)\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
-                    raise RuntimeError(header + '\n[stdout]\n' + (output[-8000:] if output else '(no output)'))
-                output = _clean_pty_command_output(state.get('run_text') or state.get('new_output') or '', command)
+                output = _clean_pty_command_output(state.get('run_text') or state.get('new_output') or '',
+                                                   state.get('echo_command') or command,
+                                                   state.get('echo_prompt'), state.get('prompt_line'),
+                                                   strip_prompt=not bool(state.get('running')),
+                                                   wrapper_path=state.get('wrapper_path') or '')
                 if state.get('running'):
                     header = f"status=running\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
-                    return header + '\n[stdout]\n' + (output[-8000:] if output else '(waiting for output/input)')
+                    return _console_reply_text(
+                        header + '\n[stdout]\n' + (output or '(waiting for output/input)'),
+                        policy, saved_label=_console_saved_label(state))
                 ec = state.get('exit_code')
-                exit_line = f"exit={ec}" if ec is not None else "status=completed"
+                if ec is not None:
+                    exit_line = f"exit={ec}"
+                elif str(state.get('shell') or '').lower() == 'cmd':
+                    exit_line = "status=completed (exit code unavailable in cmd PTY; completion is not proof of success)"
+                else:
+                    exit_line = "status=completed"
                 header = f"{exit_line}\nshell={state.get('shell')}\ncwd={state.get('cwd')}\ntab={actual_tab}\nmode=pty"
                 result = header + '\n[stdout]\n' + (output or '(no output)')
                 result = shell_hygiene.fit_output(
                     result, options('pc')['max_result_chars'],
-                    lambda text: _save_output(policy, text))
+                    lambda text: _save_output(policy, text),
+                    saved_label=_console_saved_label(state))
                 if ec not in (0, None):
                     raise RuntimeError(result)
                 return result
@@ -1916,13 +2132,19 @@ def _console_tool(args, full_access, policy):
             while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
                 time.sleep(0.1)
                 state = _local_json(poll_url, None, timeout=10)
-            output = shell_hygiene.clean(state.get('run_text') or '')
+            state = _full_console_state_if_truncated(state, actual_tab, shell, owner_id)
+            output = _replace_console_wrapper_path(
+                shell_hygiene.clean(state.get('run_text') or ''), state.get('wrapper_path'))
             tab_info = f" tab={actual_tab}" if actual_tab else ''
             if state.get('running'):
                 header = f"shell={state.get('shell')} cwd={state.get('cwd')} status=running{tab_info}"
-                return header + '\n[stdout]\n' + (output[-8000:] if output else '(waiting for output/input)')
+                return _console_reply_text(
+                    header + '\n[stdout]\n' + (output or '(waiting for output/input)'), policy,
+                    saved_label=_console_saved_label(state))
             header = f"shell={state.get('shell')} cwd={state.get('cwd')} exit={state.get('exit_code')}{tab_info}"
-            result = header + '\n[stdout]\n' + (output or '(no output)')
+            result = _console_reply_text(
+                header + '\n[stdout]\n' + (output or '(no output)'), policy,
+                saved_label=_console_saved_label(state))
             if state.get('exit_code') not in (0, None):
                 raise RuntimeError(result)
             return result
@@ -1952,7 +2174,7 @@ def _console_tool(args, full_access, policy):
                     stop_payload['tab_id'] = actual_tab
                 try:
                     state = _local_json('/api/harness/console', stop_payload, timeout=15)
-                    interrupted_state = 'stopped'
+                    interrupted_state = 'stopped' if state.get('stopped', True) else 'stop_pending'
                 except Exception:
                     pass
         if not state.get('running') and state.get('run_text_truncated'):
@@ -1964,18 +2186,31 @@ def _console_tool(args, full_access, policy):
                     state = full_state
             except Exception:
                 pass
-        output = shell_hygiene.clean(state.get('run_text') or '')
+        output = _replace_console_wrapper_path(
+            shell_hygiene.clean(state.get('run_text') or ''), state.get('wrapper_path'))
         tab_info = f" tab={actual_tab}" if actual_tab else ''
         header = 'shell=' + str(state.get('shell')) + ' cwd=' + str(state.get('cwd')) + ' exit=' + str(state.get('exit_code')) + tab_info
+        still_running = bool(state.get('running'))
         if cancelled_by_user:
-            header += ' (stopped by user; session kept)' if interrupted_state == 'kept' else ' (stopped by user)'
+            if still_running:
+                header += ' (cancelled by user; the command is still running)'
+            elif interrupted_state == 'kept':
+                header += ' (stopped by user; session kept)'
+            elif interrupted_state == 'stop_pending':
+                header += ' (stop requested; the previous command is still stopping)'
+            else:
+                header += ' (stopped by user)'
         elif timed_out:
-            if interrupted_state == 'kept':
+            if still_running:
+                header += ' (timed out; the command is still running)'
+            elif interrupted_state == 'kept':
                 header += ' (timed out; command interrupted, session kept with cwd/env)'
+            elif interrupted_state == 'stop_pending':
+                header += ' (timed out; stop requested, the previous command is still stopping)'
             else:
                 header += ' (timed out; session restarted, cwd/env reset)'
         result = header + '\n[shared console]\n' + (output or '(no output)')
-        saved_label = 'tail excerpt saved' if state.get('run_text_truncated') else 'full output saved'
+        saved_label = _console_saved_label(state)
         result = shell_hygiene.fit_output(
             result, options('pc')['max_result_chars'],
             lambda text: _save_output(policy, text), saved_label=saved_label)
@@ -1984,6 +2219,10 @@ def _console_tool(args, full_access, policy):
             result += ("\n[note] This console defaulted to shell='powershell', so CMD set ran as PowerShell Set-Variable "
                        "and printed nothing useful. For CMD set commands pass shell='cmd', or in PowerShell use $env:NAME='value'.")
         if cancelled_by_user:
+            if still_running:
+                raise RuntimeError("Cancelled by the user; the command is still running.\n" + result)
+            if interrupted_state == 'stop_pending':
+                raise RuntimeError("Cancellation requested by the user; the previous command is still stopping.\n" + result)
             raise RuntimeError("Stopped by the user before it finished.\n" + result)
         if timed_out or state.get('exit_code') not in (0, None):
             result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(
@@ -1994,7 +2233,7 @@ def _console_tool(args, full_access, policy):
         if not full_access:
             raise ValueError('Shared console requires Full-PC access.')
         raw_t = args.get('timeout')
-        wait_t = max(1, min(int(15 if raw_t is None else raw_t), 300))
+        wait_t = _parse_timeout(raw_t, 15, 1, 300)
         payload = {'action': 'wait', 'timeout': wait_t, 'source': 'agent'}
         if owner_id:
             payload['owner_id'] = owner_id
@@ -2002,15 +2241,29 @@ def _console_tool(args, full_access, policy):
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
+        if use_pty:
+            payload['pty'] = True
         if args.get('until'):
             payload['until'] = str(args['until'])
         state = _wait_console_chunked(payload, wait_t)
+        if CANCELLED.is_set():
+            raise RuntimeError('Stopped by the user before it finished.')
         import shell_hygiene
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'until_found', 'quiet_settled')}
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'duration_ms', 'shell', 'cwd', 'until_found', 'quiet_settled')}
         new_raw = state.get('new_output') or ''
-        reply['output'] = shell_hygiene.clean(new_raw)[-6000:]
+        if state.get('mode') == 'pty':
+            cleaned = _clean_pty_command_output(
+                new_raw, state.get('echo_command') or '', state.get('echo_prompt'),
+                state.get('prompt_line'), strip_prompt=not bool(state.get('running')),
+                wrapper_path=state.get('wrapper_path') or '')
+        else:
+            cleaned = _replace_console_wrapper_path(
+                shell_hygiene.clean(new_raw), state.get('wrapper_path'))
+        reply['output'] = _console_reply_text(
+            cleaned, policy, saved_label=_console_saved_label(state))
         if state.get('mode') == 'pty' and state.get('screen_text'):
-            reply['screen'] = str(state['screen_text'])[-6000:]
+            reply['screen'] = _console_reply_text(
+                state['screen_text'], policy, saved_label='terminal view saved')
         return json.dumps(reply, ensure_ascii=False)
     if action == 'signal':
         if not full_access:
@@ -2023,18 +2276,24 @@ def _console_tool(args, full_access, policy):
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
+        if use_pty:
+            payload['pty'] = True
         state = _local_json('/api/harness/console', payload, timeout=15)
         import shell_hygiene
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd',
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'duration_ms', 'shell', 'cwd',
                                                   'interrupted', 'signaled', 'signal')}
         if 'stopped' in state:
             reply['stopped'] = state.get('stopped')
         if state.get('note'):
             reply['note'] = state['note']
         if state.get('mode') == 'pty' and state.get('screen_text'):
-            reply['screen'] = str(state['screen_text'])[-4000:]
+            reply['screen'] = _console_reply_text(
+                state['screen_text'], policy, saved_label='terminal view saved')
         else:
-            reply['output'] = shell_hygiene.clean(state.get('run_text') or '')[-4000:]
+            reply['output'] = _console_reply_text(
+                _replace_console_wrapper_path(
+                    shell_hygiene.clean(state.get('run_text') or ''), state.get('wrapper_path')), policy,
+                saved_label=_console_saved_label(state))
         return json.dumps(reply, ensure_ascii=False)
     if action == 'input':
         if not full_access:
@@ -2042,6 +2301,8 @@ def _console_tool(args, full_access, policy):
         text = args.get('input')
         if not isinstance(text, str) or len(text) > 16000:
             raise ValueError('input must be a string (max 16000 chars).')
+        until_text = args.get('until')
+        wait_t = _parse_timeout(args.get('timeout'), 15, 1, 120) if until_text else None
         payload = {'action': 'input', 'text': text, 'raw': bool(args.get('raw', False)), 'source': 'agent'}
         if owner_id:
             payload['owner_id'] = owner_id
@@ -2049,15 +2310,17 @@ def _console_tool(args, full_access, policy):
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
+        if use_pty:
+            payload['pty'] = True
         state = _local_json('/api/harness/console', payload, timeout=10)
         actual_tab = state.get('tab_id') or tab_id
-        until_text = args.get('until')
         if until_text:
-            wait_t = max(1, min(int(args.get('timeout') or 15), 120))
             state = _wait_console_chunked({
                 'action': 'wait', 'tab_id': actual_tab, 'until': str(until_text),
                 'source': 'agent', 'owner_id': owner_id,
             }, wait_t)
+            if CANCELLED.is_set():
+                raise RuntimeError('Stopped by the user before it finished.')
         else:
             poll_url = _console_poll_url(shell_name=args.get('shell') if not actual_tab else None,
                                          tab_id=actual_tab, pty=state.get('mode') == 'pty', owner_id=owner_id)
@@ -2065,23 +2328,55 @@ def _console_tool(args, full_access, policy):
             while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
                 time.sleep(0.1)
                 state = _local_json(poll_url, None, timeout=10)
+            state = _full_console_state_if_truncated(state, actual_tab, args.get('shell'), owner_id)
         import shell_hygiene
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd')}
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'duration_ms', 'shell', 'cwd')}
         if until_text:
             reply['until_found'] = bool(state.get('until_found'))
         if state.get('mode') == 'pty' and state.get('screen_text'):
-            reply['screen'] = str(state['screen_text'])[-4000:]
-        reply['output'] = shell_hygiene.clean(state.get('new_output') or state.get('run_text') or '')[-4000:]
+            reply['screen'] = _console_reply_text(
+                state['screen_text'], policy, saved_label='terminal view saved')
+        raw_text = state.get('new_output') or state.get('run_text') or ''
+        if state.get('mode') == 'pty':
+            raw_text = _clean_pty_command_output(
+                raw_text, state.get('echo_command') or '', state.get('echo_prompt'),
+                state.get('prompt_line'), strip_prompt=not bool(state.get('running')),
+                wrapper_path=state.get('wrapper_path') or '')
+        reply['output'] = _console_reply_text(
+            _replace_console_wrapper_path(
+                shell_hygiene.clean(raw_text), state.get('wrapper_path')), policy,
+            saved_label=_console_saved_label(state))
         return json.dumps(reply, ensure_ascii=False)
     if action == 'status':
         url = _console_poll_url(shell_name=args.get('shell') if not tab_id else None, tab_id=tab_id, pty=use_pty,
                                 owner_id=owner_id)
         state = _local_json(url, None, timeout=10)
+        if not state.get('running') and state.get('run_text_truncated'):
+            try:
+                full_tab = state.get('tab_id') or tab_id
+                full_url = _console_poll_url(
+                    shell_name=None if full_tab else args.get('shell'),
+                    tab_id=full_tab, pty=state.get('mode') == 'pty', full=True, owner_id=owner_id)
+                full_state = _local_json(full_url, None, timeout=60)
+                if isinstance(full_state, dict) and full_state.get('run_text') is not None:
+                    state = full_state
+            except Exception:
+                pass
         import shell_hygiene
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd', 'session')}
-        reply['output'] = shell_hygiene.clean(state.get('run_text') or '')[-4000:]
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'duration_ms', 'shell', 'cwd', 'session')}
+        raw_output = state.get('run_text') or ''
+        if state.get('mode') == 'pty':
+            raw_output = _clean_pty_command_output(raw_output, state.get('echo_command') or '',
+                                                   state.get('echo_prompt'), state.get('prompt_line'),
+                                                   strip_prompt=not bool(state.get('running')),
+                                                   wrapper_path=state.get('wrapper_path') or '')
+        reply['output'] = _console_reply_text(
+            _replace_console_wrapper_path(
+                shell_hygiene.clean(raw_output), state.get('wrapper_path')), policy,
+            saved_label=_console_saved_label(state))
         if state.get('mode') == 'pty' and state.get('screen_text'):
-            reply['screen'] = str(state['screen_text'])[-4000:]
+            reply['screen'] = _console_reply_text(
+                state['screen_text'], policy, saved_label='terminal view saved')
         return json.dumps(reply, ensure_ascii=False)
     if action in ('stop', 'clear'):
         payload = {'action': action, 'source': 'agent'}
@@ -2091,8 +2386,10 @@ def _console_tool(args, full_access, policy):
             payload['tab_id'] = tab_id
         if args.get('shell'):
             payload['shell'] = args['shell']
+        if use_pty:
+            payload['pty'] = True
         state = _local_json('/api/harness/console', payload, timeout=15)
-        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'shell', 'cwd')}
+        reply = {key: state.get(key) for key in ('id', 'tab_id', 'mode', 'running', 'exit_code', 'duration_ms', 'shell', 'cwd')}
         if action == 'stop':
             stopped = bool(state.get('stopped', True))
             reply['stopped'] = stopped
@@ -3165,22 +3462,24 @@ def call(name, args, *, full_access=False, policy=None):
             from sandbox_exec import run
             raw_t = args.get('timeout')
             pc_cfg = options('pc')
-            return run(policy.root, command, shell,
-                       pc_cfg['command_timeout'] if raw_t is None else raw_t,
+            eff_t = _parse_timeout(raw_t, pc_cfg['command_timeout'], 5, 300)
+            return run(policy.root, command, shell, eff_t,
                        background, max_chars=pc_cfg['max_result_chars'])
         run_args = {**args, "shell": shell}
         if background:
             return _start_background(run_args, policy)
         return shell_run(run_args, policy)
-    if name == "job":
-        return job(args)
-    if name == "job_wait":
-        return job_wait(args)
-    if name == "job_status":
-        return job_status(args)
-    if name == "job_list":
-        return job_list(args)
-    if name == "job_stop":
+    if name in ("job", "job_wait", "job_status", "job_list", "job_stop"):
+        if not full_access:
+            raise ValueError("Background jobs require Full-PC access.")
+        if name == "job":
+            return job(args)
+        if name == "job_wait":
+            return job_wait(args)
+        if name == "job_status":
+            return job_status(args)
+        if name == "job_list":
+            return job_list(args)
         return job_stop(args)
     raise ValueError("unknown tool: " + name)
 
