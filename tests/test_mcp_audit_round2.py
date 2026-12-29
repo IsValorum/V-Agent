@@ -473,9 +473,10 @@ class ConsoleHarnessUpgradeTests(unittest.TestCase):
             ps5_desc = no_ps7[0]['function']['parameters']['properties']['shell']['description']
             self.assertEqual(no_ps7[0]['function']['parameters']['properties']['shell']['enum'], ['cmd', 'powershell'])
             self.assertIn('5.1 rejects && and ||', ps5_desc)
-        # With pwsh installed, Full-PC exposes it explicitly while 'powershell' stays Windows PowerShell 5.1.
+        # With pwsh installed, Full-PC exposes only cmd and pwsh (hiding legacy PowerShell 5.1)
+        # while transparently upgrading any 'powershell' call to 'pwsh'.
         with patch.object(shell_hygiene, 'pwsh_executable', return_value='pwsh.exe'):
-            self.assertEqual(shell_hygiene.resolve_windows_shell('powershell', full_access=True), 'powershell')
+            self.assertEqual(shell_hygiene.resolve_windows_shell('powershell', full_access=True), 'pwsh')
             self.assertEqual(shell_hygiene.resolve_windows_shell('pwsh', full_access=True), 'pwsh')
             full = mcp_prompt.compact_tools([{'type': 'function', 'function': {
                 'name': 'pc__terminal', 'description': 'd',
@@ -483,9 +484,9 @@ class ConsoleHarnessUpgradeTests(unittest.TestCase):
             }}], full_pc=True)
             ps7_desc = full[0]['function']['parameters']['properties']['shell']['description']
             self.assertEqual(full[0]['function']['parameters']['properties']['shell']['enum'],
-                             ['cmd', 'powershell', 'pwsh'])
+                             ['cmd', 'pwsh'])
             self.assertIn('PowerShell 7', ps7_desc)
-            self.assertNotIn('rejects && and ||', ps7_desc)
+            self.assertNotIn('5.1', ps7_desc)
             self.assertIn('supports && and ||', full[0]['function']['description'])
             self.assertEqual(shell_hygiene.command_notes('echo a && echo b', 'pwsh'), '')
             self.assertIn('5.1', shell_hygiene.command_notes('echo a && echo b', 'powershell'))

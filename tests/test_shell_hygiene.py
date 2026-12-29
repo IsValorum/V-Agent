@@ -65,7 +65,7 @@ class CleanTests(unittest.TestCase):
 
     def test_batch_script_runs_every_line_and_keeps_the_exit_code(self):
         script = h.batch_script('echo one\necho two\n')
-        self.assertTrue(script.startswith('@echo off\r\nchcp 65001 <nul >nul\r\n'))
+        self.assertIn('chcp.com" 65001 <nul >nul', script)
         self.assertIn('echo one\r\necho two\r\n', script)
         self.assertTrue(script.endswith('exit /b %errorlevel%\r\n'))
 

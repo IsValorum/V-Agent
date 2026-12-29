@@ -77,9 +77,9 @@
     const ESC=String.fromCharCode(27),BEL=String.fromCharCode(7);
     const RE_OSC8=new RegExp(ESC+'\\]8;;([^'+BEL+ESC+']*)(?:'+BEL+'|'+ESC+'\\\\)([^'+ESC+']*)'+ESC+'\\]8;;(?:'+BEL+'|'+ESC+'\\\\)','g');
     const RE_OSC=new RegExp(ESC+'\\][^'+BEL+ESC+']*(?:'+BEL+'|'+ESC+'\\\\)','g');
-    const RE_CSI_NON_SGR=new RegExp(ESC+'\\[[0-9;?><=!]*[A-LN-Za-ln-z]','g');
+    const RE_CSI_NON_SGR=new RegExp(ESC+'\\[[0-9:;?><=!]*[A-LN-Za-ln-z]|'+ESC+'\\[[0-9;]*:[0-9:;]*m','g');
     const RE_SGR_SPLIT=new RegExp('('+ESC+'\\[[0-9;]*m)');
-    const RE_ALL_ANSI=new RegExp(ESC+'\\[[0-9;?><=!]*[A-Za-z]','g');
+    const RE_ALL_ANSI=new RegExp(ESC+'\\[[0-9:;?><=!]*[A-Za-z]','g');
     function normalizeCarriageReturns(text){
       const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');
       return lines.map(line=>{
@@ -91,8 +91,8 @@
       }).join('\n');
     }
     const linkifyText=txt=>escHtml(txt)
-      .replace(/https?:\/\/[^\s<>"'`&]+/g,url=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+url+'</a>')
-      .replace(/\b([A-Za-z]:\\[^\s<>"'`|*?;&]+(?::\d+)?)/g,raw=>{
+      .replace(/https?:\/\/(?:&amp;|[^\s<>"'`&\uE000\uE001])+/g,url=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+url+'</a>')
+      .replace(/\b([A-Za-z]:\\(?:&amp;|[^\s<>"'`|*?;&\uE000\uE001])+(?::\d+)?)/g,raw=>{
         const trimmed=raw.replace(/[.,:)]+$/,'');
         const tail=raw.slice(trimmed.length);
         return '<span class="console-path-link" data-path="'+trimmed+'" title="'+escHtml(uiText('Copiar ruta'))+'">'+trimmed+'</span>'+tail;
@@ -345,7 +345,7 @@
           if(shownAt>=0)textVal=textVal.slice(0,shownAt)+snapshot.display_command+textVal.slice(shownAt+snapshot.echo_command.length);
         }
         const key=(snapshot.tab_id||'')+'|'+(snapshot.mode||'')+'|'+(snapshot.id||'')+'|'+(snapshot.session||'')+'|'+snapshot.offset+'|'+textVal.length+'|'+snapshot.running+'|'+snapshot.exit_code+'|'+(snapshot.cwd||'')+'|'+(snapshot.duration_ms??'');
-        if(key!==lastKey){
+        if(key!==lastKey||(snapshot.full_replace&&textVal!==lastRawText)){
           lastKey=key;
           pendingDelta='';
           const nearBottom=output.scrollHeight-output.scrollTop-output.clientHeight<48;
@@ -1093,87 +1093,104 @@
       tab.skipHistory=false;
       try{await tauri('browser_tab_'+kind,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);syncBounds();}catch(error){setStatus(String(error&&error.message||error));}
     }
-    let dockAnim=null,dockRaf=0;
-    function dockMotionMs(base){
+    let dockSettleTimer=0,dockTransitionHandler=null;
+    function dockMotionMs(){
       const raw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration'));
-      const factor=Number.isFinite(raw)&&raw>0?raw/620:1;
-      return Math.max(110,Math.min(760,Math.round(base*factor)));
+      const ms=Number.isFinite(raw)&&raw>0?Math.round(raw*0.56):347;
+      return Math.max(240,Math.min(440,ms));
     }
     function cancelDockAnim(){
-      if(dockRaf){cancelAnimationFrame(dockRaf);dockRaf=0;}
-      if(dockAnim){try{dockAnim.cancel();}catch{}dockAnim=null;}
+      if(dockSettleTimer){clearTimeout(dockSettleTimer);dockSettleTimer=0;}
+      if(dockTransitionHandler){dock.removeEventListener('transitionend',dockTransitionHandler);dockTransitionHandler=null;}
       dock.style.opacity='';dock.style.transform='';
       delete dock.dataset.motion;
+      document.body.classList.remove('browser-animating');
+    }
+    function watchDockTransition(onSettled){
+      const dur=dockMotionMs();
+      let settled=false;
+      const finish=()=>{
+        if(settled)return;
+        settled=true;
+        if(dockSettleTimer){clearTimeout(dockSettleTimer);dockSettleTimer=0;}
+        if(dockTransitionHandler){dock.removeEventListener('transitionend',dockTransitionHandler);dockTransitionHandler=null;}
+        delete dock.dataset.motion;
+        document.body.classList.remove('browser-animating');
+        window.dispatchEvent(new CustomEvent('val:browser-dock-settled'));
+        onSettled();
+      };
+      dockTransitionHandler=event=>{
+        if(event.target!==dock||event.propertyName!=='transform')return;
+        finish();
+      };
+      dock.addEventListener('transitionend',dockTransitionHandler);
+      dockSettleTimer=setTimeout(finish,dur+60);
     }
     function openDock(){
       if(open)return;
       const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const willAnimate=!reduce&&Boolean(dock.animate);
+      const wasHidden=dock.hidden;
       cancelDockAnim();
       open=true;
-      const rtl=document.documentElement.dir==='rtl';
-      const offX=rtl?'-100%':'100%';
-      if(willAnimate){
-        dock.dataset.motion='1';
-        dock.style.opacity='0.15';
-        dock.style.transform=`translate3d(${offX},0,0)`;
-      }
-      dock.hidden=false;
-      if(willAnimate)void dock.offsetWidth;
-      document.body.classList.add('browser-open');document.body.classList.toggle('browser-fullscreen',fullscreen);applyWidth();syncFullscreenButton();setState(uiText(agentControlLocked?'Agente':'Visible'));
+      dock.dataset.motion='1';
+      applyWidth();
+      syncFullscreenButton();
+      setState(uiText(agentControlLocked?'Agente':'Visible'));
       if(!tabs.length)newTab();else activateTab(activeId||tabs[0].id);
       if(agentControlLocked)applyAgentControlUi();
-      if(willAnimate){
-        dockRaf=requestAnimationFrame(()=>{
-          dockRaf=0;
-          if(!open)return;
-          const dur=dockMotionMs(280);
-          dock.style.opacity='';dock.style.transform='';
-          const anim=dock.animate(
-            [{opacity:0.15,transform:`translate3d(${offX},0,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],
-            {duration:dur,easing:'cubic-bezier(.22,1,.36,1)'}
-          );
-          dockAnim=anim;
-          const done=()=>{
-            if(dockAnim!==anim)return;
-            dockAnim=null;delete dock.dataset.motion;
-            const tab=active();
-            if(open&&tab&&tab.view&&listView.hidden){
-              tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
-            }else{
-              syncBounds();
-            }
-            window.VALWindows?.arrange();
-          };
-          anim.onfinish=done;anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
-        });
+      if(wasHidden){
+        dock.hidden=false;
+        // Commit the off-screen translate3d(100%,0,0) start state in one flush so #browserDock,
+        // #chatwrap, .topbar, #windowControls::before, and #notificationDock begin moving on the
+        // exact same compositor frame with identical duration and easing.
+        if(!reduce)void dock.offsetWidth;
+      }
+      if(!reduce)document.body.classList.add('browser-animating');
+      document.body.classList.add('browser-open');
+      document.body.classList.toggle('browser-fullscreen',fullscreen);
+      const afterOpen=()=>{
+        if(!open)return;
+        const tab=active();
+        if(tab&&tab.view&&listView.hidden){
+          tauri('browser_tab_show',{label:tab.label}).then(syncBounds).catch(()=>{});
+        }else{
+          syncBounds();
+        }
+        window.VALWindows?.arrange();
+      };
+      if(!reduce){
+        watchDockTransition(afterOpen);
       }else{
-        setTimeout(()=>{syncBounds();window.VALWindows?.arrange();},30);
+        delete dock.dataset.motion;
+        setTimeout(afterOpen,30);
       }
       clearInterval(pollTimer);pollTimer=setInterval(()=>{if(document.hidden)return;const tab=active();if(tab&&tab.view&&listView.hidden&&!bridgeActive)refreshTab(tab);},1400);
     }
     function closeDock(){
       if(!open)return;
       const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const wasFullscreen=fullscreen;
       cancelDockAnim();
-      open=false;fullscreen=false;document.body.classList.remove('browser-open','browser-fullscreen');syncFullscreenButton();setState(uiText('Oculto'));
+      open=false;fullscreen=false;
+      syncFullscreenButton();setState(uiText('Oculto'));
       for(const tab of tabs)if(tab.view)tauri('browser_tab_hide',{label:tab.label}).catch(()=>{});
       clearInterval(pollTimer);pollTimer=0;
-      window.VALWindows?.arrange();
-      if(!reduce&&dock.animate){
-        const dur=dockMotionMs(230);
+      if(!reduce){
         dock.dataset.motion='1';
-        const rtl=document.documentElement.dir==='rtl';
-        const offX=rtl?'-100%':'100%';
-        const anim=dock.animate(
-          [{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0.15,transform:`translate3d(${offX},0,0)`}],
-          {duration:dur,easing:'cubic-bezier(.32,0,.67,0)',fill:'forwards'}
-        );
-        dockAnim=anim;
-        anim.onfinish=()=>{if(dockAnim!==anim)return;dockAnim=null;delete dock.dataset.motion;if(!open)dock.hidden=true;try{anim.cancel();}catch{}};
-        anim.oncancel=()=>{if(dockAnim===anim)dockAnim=null;delete dock.dataset.motion;};
+        document.body.classList.add('browser-animating');
+        // Keep browser-fullscreen until the slide-out finishes so fullscreen close glides smoothly
+        // off-screen instead of snapping width to 520px on frame 0.
+        document.body.classList.remove('browser-open');
+        watchDockTransition(()=>{
+          if(open)return;
+          if(wasFullscreen)document.body.classList.remove('browser-fullscreen');
+          dock.hidden=true;
+          window.VALWindows?.arrange();
+        });
       }else{
+        document.body.classList.remove('browser-open','browser-fullscreen');
         dock.hidden=true;
+        window.VALWindows?.arrange();
       }
     }
     function toggleDock(){

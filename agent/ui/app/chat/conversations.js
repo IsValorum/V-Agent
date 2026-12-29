@@ -382,14 +382,40 @@ function setupSidebarChrome(){
   syncChatTrail();
   const resizer=document.getElementById('sidebarResizer'),sidebar=document.getElementById('sidebar');
   if(resizer&&sidebar){
-    let startX=0,startWidth=0,dragging=false,lastWidth=0;
+    let startX=0,startWidth=0,dragging=false,lastWidth=0,resizeRaf=0;
     const widthAt=(event)=>Math.max(200,Math.min(340,Math.round(startWidth+event.clientX-startX)));
-    const stop=()=>{if(!dragging)return;dragging=false;resizer.classList.remove('dragging');document.body.style.cursor='';document.body.style.userSelect='';TH[TH.mode].sidebarWidth=lastWidth;const range=document.getElementById('t_sidebarWidth');if(range)range.value=lastWidth;applyTheme();};
-    resizer.addEventListener('pointerdown',event=>{if(bodyClassCollapsed())return;event.preventDefault();startX=event.clientX;startWidth=sidebar.getBoundingClientRect().width;lastWidth=startWidth;dragging=true;resizer.classList.add('dragging');resizer.setPointerCapture(event.pointerId);document.body.style.cursor='col-resize';document.body.style.userSelect='none';});
-    resizer.addEventListener('pointermove',event=>{if(!dragging)return;lastWidth=widthAt(event);document.documentElement.style.setProperty('--sidebar-width',lastWidth+'px');});
+    const flushWidth=()=>{resizeRaf=0;document.documentElement.style.setProperty('--sidebar-width',lastWidth+'px');};
+    const stop=()=>{
+      if(!dragging)return;
+      dragging=false;
+      if(resizeRaf){cancelAnimationFrame(resizeRaf);resizeRaf=0;flushWidth();}
+      resizer.classList.remove('dragging');
+      document.body.classList.remove('sidebar-resizing');
+      document.body.style.cursor='';document.body.style.userSelect='';
+      TH[TH.mode].sidebarWidth=lastWidth;
+      const range=document.getElementById('t_sidebarWidth');if(range)range.value=lastWidth;
+      applyTheme();
+      window.dispatchEvent(new CustomEvent('val:sidebar-resize-settled'));
+    };
+    resizer.addEventListener('pointerdown',event=>{
+      if(bodyClassCollapsed())return;
+      event.preventDefault();
+      startX=event.clientX;startWidth=sidebar.getBoundingClientRect().width;lastWidth=startWidth;dragging=true;
+      resizer.classList.add('dragging');
+      document.body.classList.add('sidebar-resizing');
+      resizer.setPointerCapture(event.pointerId);
+      document.body.style.cursor='col-resize';document.body.style.userSelect='none';
+    });
+    resizer.addEventListener('pointermove',event=>{
+      if(!dragging)return;
+      const next=widthAt(event);
+      if(next===lastWidth)return;
+      lastWidth=next;
+      if(!resizeRaf)resizeRaf=requestAnimationFrame(flushWidth);
+    });
     resizer.addEventListener('pointerup',stop);resizer.addEventListener('pointercancel',stop);
-    resizer.addEventListener('dblclick',()=>{lastWidth=246;document.documentElement.style.setProperty('--sidebar-width','246px');TH[TH.mode].sidebarWidth=246;applyTheme();});
-    resizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();let width=TH[TH.mode].sidebarWidth||246;if(event.key==='ArrowLeft')width-=8;else if(event.key==='ArrowRight')width+=8;else if(event.key==='Home')width=200;else width=340;width=Math.max(200,Math.min(340,width));document.documentElement.style.setProperty('--sidebar-width',width+'px');TH[TH.mode].sidebarWidth=width;applyTheme();});
+    resizer.addEventListener('dblclick',()=>{lastWidth=246;document.documentElement.style.setProperty('--sidebar-width','246px');TH[TH.mode].sidebarWidth=246;applyTheme();window.dispatchEvent(new CustomEvent('val:sidebar-resize-settled'));});
+    resizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();let width=TH[TH.mode].sidebarWidth||246;if(event.key==='ArrowLeft')width-=8;else if(event.key==='ArrowRight')width+=8;else if(event.key==='Home')width=200;else width=340;width=Math.max(200,Math.min(340,width));document.documentElement.style.setProperty('--sidebar-width',width+'px');TH[TH.mode].sidebarWidth=width;applyTheme();window.dispatchEvent(new CustomEvent('val:sidebar-resize-settled'));});
   }
   const widthRow=document.getElementById('t_sidebarWidth');if(widthRow)widthRow.closest('.row')?.setAttribute('hidden','hidden');
 }

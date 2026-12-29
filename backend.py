@@ -32,7 +32,8 @@ def main():
         module=importlib.import_module({'pc':'pc_mcp','memory':'memory_mcp','skills':'skills_mcp'}[args.role])
         if '--mcp-worker' in rest:
             from stdio_worker import serve_worker
-            serve_worker(module.execute_request)
+            serve_worker(module.execute_request, cancel=getattr(module, 'cancel_current', None),
+                         on_exit=getattr(module, 'shutdown_jobs', None))
         else:module.main()
     elif args.role=='web':
         from buscador_mcp import mcp

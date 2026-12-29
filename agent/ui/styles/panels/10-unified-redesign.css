@@ -40,7 +40,14 @@ body[data-theme-mode=day]:not([data-ui-style=deco]){
   position:absolute!important;z-index:6;top:0;inset-inline-start:0;inset-inline-end:0;
   height:var(--frame-height,48px)!important;min-height:0!important;
   display:flex!important;align-items:center;gap:8px;padding:0 16px!important;
-  pointer-events:auto;transition:background .2s ease,border-color .2s ease;
+  pointer-events:auto;
+  transition:background .2s ease,border-color .2s ease,padding-inline-end var(--browser-dock-dur,340ms) var(--browser-dock-ease,cubic-bezier(.32,.72,0,1));
+}
+body.browser-animating #chatwrap .topbar,
+body.browser-animating #chatwrap .compose-surface,
+body.sidebar-resizing #chatwrap .topbar,
+body.sidebar-resizing #chatwrap .compose-surface{
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
 #chatwrap .topbar .breadcrumb{
   display:flex!important;align-items:center;min-width:0;max-width:60%;

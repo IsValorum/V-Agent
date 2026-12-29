@@ -831,7 +831,19 @@ def install(a):
     console=ConsoleHub()
     browser=BrowserBridge()
     if hasattr(a,'ACCESS_CHANGE_HOOKS'):
-        a.ACCESS_CHANGE_HOOKS.append(lambda new_mode,prev_mode: console.lockdown_for_sandbox() if new_mode=='sandbox' and prev_mode=='full_pc' else None)
+        def _on_access_change(new_mode, prev_mode):
+            if new_mode == 'sandbox' and prev_mode == 'full_pc':
+                console.lockdown_for_sandbox()
+                mcp_hub = getattr(a, 'HUB', None)
+                pc_srv = getattr(mcp_hub, 'servers', {}).get('pc') if mcp_hub is not None else None
+                if pc_srv is not None:
+                    try:
+                        pc_srv.close()
+                    except Exception:
+                        pass
+            elif new_mode == 'full_pc' and prev_mode == 'sandbox':
+                console.reset_for_full_pc()
+        a.ACCESS_CHANGE_HOOKS.append(_on_access_change)
     import atexit
     atexit.register(console.close)
     atexit.register(browser.close)
@@ -1019,7 +1031,11 @@ def install(a):
                 ui=(qs.get('ui') or [''])[0]=='1'
                 full=(qs.get('full') or [''])[0]=='1'
                 pty=(qs.get('pty') or [''])[0]=='1'
-                owner_id=(qs.get('owner_id') or [''])[0] or None
+                raw_owner_param=(qs.get('owner_id') or [''])[0]
+                if raw_owner_param and not raw_owner_param.strip():
+                    owner_id='__invalid_owner__'
+                else:
+                    owner_id=raw_owner_param.strip() or (None if ui else '__anonymous_agent__')
                 mode_now=a.ACCESS.snapshot()['mode']
                 try:
                     self._json(200,console.snapshot(tab,ui=ui,shell_name=shell,full=full,pty=pty,
@@ -1032,6 +1048,16 @@ def install(a):
                 qs=parse_qs(urlsplit(self.path).query)
                 tab=(qs.get('tab') or [''])[0] or None
                 use_delta=(qs.get('delta') or [''])[0]=='1'
+                raw_owner_param=(qs.get('owner_id') or [''])[0]
+                if raw_owner_param and not raw_owner_param.strip():
+                    owner_id='__invalid_owner__'
+                else:
+                    owner_id=raw_owner_param.strip() or None
+                mode_now=a.ACCESS.snapshot()['mode']
+                try:
+                    initial_snap=console.snapshot(tab,ui=True,access_mode=mode_now,owner_id=owner_id)
+                except (ValueError,OSError) as error:
+                    self._json(400,{'error':str(error)});return
                 self.send_response(200)
                 self.send_header('Content-Type','text/event-stream; charset=utf-8')
                 self.send_header('Cache-Control','no-cache')
@@ -1044,17 +1070,30 @@ def install(a):
                 last_access=None
                 last_ping=time.monotonic()
                 try:
+                    first_snap=initial_snap
                     while not getattr(self.server,'_BaseServer__shutdown_request',False):
                         mode_now=a.ACCESS.snapshot()['mode']
-                        if use_delta and last_seq>=0 and mode_now==last_access:
-                            cur_tab=tab or console.active_id
-                            if cur_tab==last_tab:
-                                snap=console.snapshot_delta(tab,since_total=last_total,since_session=last_session,ui=True,access_mode=mode_now)
-                            else:
-                                snap=console.snapshot(tab,ui=True,access_mode=mode_now)
-                                snap['full_replace']=True
+                        if first_snap is not None:
+                            snap=first_snap
+                            first_snap=None
                         else:
-                            snap=console.snapshot(tab,ui=True,access_mode=mode_now)
+                            try:
+                                if use_delta and last_seq>=0 and mode_now==last_access:
+                                    cur_tab=tab or console.active_id
+                                    if cur_tab==last_tab:
+                                        snap=console.snapshot_delta(tab,since_total=last_total,since_session=last_session,ui=True,access_mode=mode_now,owner_id=owner_id)
+                                    else:
+                                        snap=console.snapshot(tab,ui=True,access_mode=mode_now,owner_id=owner_id)
+                                        snap['full_replace']=True
+                                else:
+                                    snap=console.snapshot(tab,ui=True,access_mode=mode_now,owner_id=owner_id)
+                            except ValueError:
+                                closed_snap=console._empty_ui_snapshot(access_mode=mode_now)
+                                closed_snap['full_replace']=True
+                                closed_snap['tabs']=console.list_tabs(owner_id=owner_id)
+                                self.wfile.write(('data: '+json.dumps(closed_snap,ensure_ascii=False)+'\n\n').encode('utf-8'))
+                                self.wfile.flush()
+                                break
                         if snap['hub_seq']!=last_seq or mode_now!=last_access:
                             self.wfile.write(('data: '+json.dumps(snap,ensure_ascii=False)+'\n\n').encode('utf-8'))
                             self.wfile.flush()
@@ -1354,7 +1393,12 @@ def install(a):
                     req_shell=body.get('shell') or None
                     mode_now=a.ACCESS.snapshot()['mode']
                     is_full=(mode_now=='full_pc')
-                    req_owner=body.get('owner_id') if body.get('source')=='agent' else None
+                    raw_owner_val=body.get('owner_id')
+                    if isinstance(raw_owner_val,str) and raw_owner_val!='' and not raw_owner_val.strip():
+                        req_owner='__invalid_owner__' if body.get('source')=='agent' else None
+                    else:
+                        raw_owner=str(raw_owner_val or '').strip()
+                        req_owner=(raw_owner or '__anonymous_agent__') if body.get('source')=='agent' else None
                     req_pty=bool(body.get('pty'))
                     def _sandbox_cwd():
                         if body.get('conversation_id'):
@@ -1365,7 +1409,7 @@ def install(a):
                             return _sandbox_cwd()
                         if body.get('cwd'):
                             p=Path(str(body['cwd'])).expanduser().resolve()
-                            if not p.is_dir():raise ValueError('La carpeta de la consola no existe.')
+                            if not p.is_dir():raise ValueError('The console folder does not exist.' if body.get('source')=='agent' else 'La carpeta de la consola no existe.')
                             return p
                         if body.get('conversation_id'):
                             return a.PROJECTS.workspace(a.ACCESS,body['conversation_id']).root
@@ -1374,27 +1418,34 @@ def install(a):
                     elif action=='interrupt':result=console.interrupt(tab_id,shell_name=req_shell,owner_id=req_owner,pty=req_pty)
                     elif action=='clear':result=console.clear(tab_id,shell_name=req_shell,owner_id=req_owner,pty=req_pty)
                     elif action=='tabs':
-                        result={'tabs':console.list_tabs(owner_id=req_owner),'active_tab':console.active_id,'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
-                    elif action=='select_tab':result=console.select_tab(tab_id)
-                    elif action=='rename_tab':result=console.rename_tab(tab_id,body.get('title'))
+                        visible_tabs=console.list_tabs(owner_id=req_owner)
+                        result={'tabs':visible_tabs,'active_tab':console._visible_active_id(req_owner,visible_tabs),'access_mode':mode_now,'pty_available':(pty_available() if is_full else False)}
+                    elif action=='select_tab':
+                        if not is_full and body.get('source')=='agent':
+                            raise ValueError('Shared persistent console requires Full-PC access.')
+                        result=console.select_tab(tab_id,owner_id=req_owner)
+                    elif action=='rename_tab':
+                        if not is_full and body.get('source')=='agent':
+                            raise ValueError('Shared persistent console requires Full-PC access.')
+                        result=console.rename_tab(tab_id,body.get('title'),owner_id=req_owner)
                     elif action=='close_tab':
                         if not is_full and body.get('source')=='agent':
-                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                            raise ValueError('Shared persistent console requires Full-PC access.')
                         result=console.close_tab(tab_id,owner_id=req_owner)
                     elif action=='complete':
                         if is_full:
                             cwd=_resolve_cwd() if body.get('cwd') or body.get('conversation_id') else DATA_ROOT
-                            result=console.complete(body.get('text',''),cwd,tab_id)
+                            result=console.complete(body.get('text',''),cwd,tab_id,owner_id=req_owner)
                         else:
                             scwd=_sandbox_cwd()
-                            result=console.complete(body.get('text',''),scwd,tab_id,confine_root=scwd)
+                            result=console.complete(body.get('text',''),scwd,tab_id,confine_root=scwd,owner_id=req_owner)
                     elif action=='new_tab':
                         is_agent=(body.get('source')=='agent')
                         if not is_full and is_agent:
-                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                            raise ValueError('Shared persistent console requires Full-PC access.')
                         req_mode=body.get('mode') or ('pty' if body.get('pty') else 'structured')
                         if not is_full and req_mode=='pty':
-                            raise ValueError('El modo ConPTY requiere «Toda la PC».')
+                            raise ValueError('ConPTY mode requires Full-PC access.' if is_agent else 'El modo ConPTY requiere «Toda la PC».')
                         cwd=_resolve_cwd() if (body.get('cwd') or body.get('conversation_id') or not is_full) else None
                         sh=(body.get('shell') or ('cmd' if not is_full else None))
                         if not is_full and sh=='pwsh':sh='powershell'
@@ -1403,15 +1454,15 @@ def install(a):
                                                owner_id=req_owner)
                     elif action=='run' and not is_full:
                         if body.get('pty') or body.get('source')=='agent':
-                            raise ValueError('La consola compartida persistente requiere «Toda la PC».')
+                            raise ValueError('Shared persistent console requires Full-PC access.' if body.get('source')=='agent' else 'La consola compartida persistente requiere «Toda la PC».')
                         scwd=_sandbox_cwd()
                         result=console.run_sandboxed(body.get('command'),body.get('shell') or 'cmd',scwd,tab_id=tab_id,timeout=body.get('timeout') or 60)
                     elif action in ('signal','resize','wait','input','cwd','run','warm','restart'):
                         if not is_full:
-                            raise ValueError('Esta acción de consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
+                            raise ValueError('This console action requires Full-PC access.' if body.get('source')=='agent' else 'Esta acción de consola requiere «Toda la PC». Actívala con el botón Acceso del chat.')
                         if action=='signal':result=console.send_signal(body.get('signal') or 'ctrl_c',tab_id,
                                                                        shell_name=req_shell,owner_id=req_owner,pty=req_pty)
-                        elif action=='resize':result=console.resize(body.get('cols',120),body.get('rows',32),tab_id)
+                        elif action=='resize':result=console.resize(body.get('cols',120),body.get('rows',32),tab_id,owner_id=req_owner)
                         elif action=='wait':
                             result=console.wait_output(tab_id,shell_name=req_shell,until=body.get('until'),
                                                        timeout=body.get('timeout',15),quiet_seconds=body.get('quiet_seconds',2.5),
@@ -1426,9 +1477,9 @@ def install(a):
                             shell=body.get('shell') or None
                             mode=body.get('mode') or ('pty' if body.get('pty') else None)
                             is_agent=(body.get('source')=='agent')
-                            if action=='warm':result=console.warm(shell,cwd,tab_id,mode=mode)
-                            elif action=='restart':result=console.restart(shell,cwd,tab_id,mode=mode)
-                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None),owner_id=body.get('owner_id') if is_agent else None,title=body.get('title'))
+                            if action=='warm':result=console.warm(shell,cwd,tab_id,mode=mode,owner_id=req_owner)
+                            elif action=='restart':result=console.restart(shell,cwd,tab_id,mode=mode,owner_id=req_owner)
+                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None),owner_id=req_owner if is_agent else None,title=body.get('title'))
                     else:raise ValueError('Unknown console action.')
                     if isinstance(result,dict) and 'tabs' in result:
                         result['access_mode']='full_pc' if is_full else 'sandbox'

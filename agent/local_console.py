@@ -33,12 +33,18 @@ _PATH_EXES_CACHE = {'at': 0.0, 'names': ()}
 
 
 _PS_PTY_PROMPT = (
+    "if($PSVersionTable.PSVersion.Major -lt 6){chcp 65001 | Out-Null};"
     "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);"
     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
     "$OutputEncoding=[Console]::OutputEncoding;"
+    "if($PSVersionTable.PSVersion.Major -lt 6){$PSDefaultParameterValues['Get-Content:Encoding']='utf8';$PSDefaultParameterValues['Out-File:Encoding']='utf8';$PSDefaultParameterValues['Set-Content:Encoding']='utf8';$PSDefaultParameterValues['Add-Content:Encoding']='utf8';$PSDefaultParameterValues['Select-String:Encoding']='utf8'};"
     "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US';"
-    "function prompt { $__ok=$?; $__lec=Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; "
-    "$__prev=Get-Variable -Name __VA_LAST_EXIT -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
+    "function prompt { $__ok=$?; [System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US'; "
+    "$__ecnt=$Error.Count; $__prev_ecnt=if(Test-Path Variable:global:__VA_ERR_CNT){$global:__VA_ERR_CNT}else{0}; "
+    "$global:__VA_ERR_CNT=$__ecnt; "
+    "if($__ok -and $__ecnt -gt $__prev_ecnt -and $__ecnt -gt 0 -and ($Error[0] -is [System.Management.Automation.ParseException] -or $Error[0].Exception -is [System.Management.Automation.ParseException])){$__ok=$false}; "
+    "$__lec=if(Test-Path Variable:LASTEXITCODE){$LASTEXITCODE}else{$null}; "
+    "$__prev=if(Test-Path Variable:global:__VA_LAST_EXIT){$global:__VA_LAST_EXIT}else{$null}; "
     "$__use_native=$__lec -and (($null -eq $__prev) -or ($__lec -ne $__prev)); "
     "if(-not $__ok -and $__lec -and -not $__use_native){ "
     "try { $__h=Get-History -Count 1; if($__h){ $__t=$null; $__e=$null; "
@@ -134,6 +140,168 @@ def _ps_skip_group(text, pos, opener, closer):
                 return pos + 1
         pos += 1
     return None
+
+
+def _cmd_rewrite_bare_exit(body):
+    """Neutralize bare `exit` commands in cmd scripts/lines without touching quoted text or arguments.
+
+    Returns (rewritten_body, has_exit_verb), where `has_exit_verb` is True whenever `exit` (with or
+    without `/b`) appears as an actual cmd command verb, so single-line `exit N` / `exit /b N` in
+    PTY mode is routed through a temporary .cmd wrapper instead of killing the persistent cmd.exe.
+    """
+    has_exit = False
+
+    def _split_cmd_ops(line):
+        """Split a cmd line on unquoted, unescaped &, &&, |, || while keeping separators."""
+        parts = []
+        buf = []
+        in_dq = False
+        i = 0
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            if ch == '^' and not in_dq and i + 1 < n:
+                buf.append(line[i:i + 2])
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = not in_dq
+                buf.append(ch)
+                i += 1
+                continue
+            if not in_dq and ch in ('&', '|'):
+                parts.append(('seg', ''.join(buf)))
+                buf = []
+                if i + 1 < n and line[i + 1] == ch:
+                    parts.append(('op', line[i:i + 2]))
+                    i += 2
+                else:
+                    parts.append(('op', ch))
+                    i += 1
+                continue
+            buf.append(ch)
+            i += 1
+        parts.append(('seg', ''.join(buf)))
+        return parts
+
+    def _find_matching_paren(text, open_idx, track_single_quotes=False):
+        depth = 0
+        in_dq = False
+        in_sq = False
+        i = open_idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == '^' and not in_dq and not in_sq and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"' and not in_sq:
+                in_dq = not in_dq
+            elif track_single_quotes and ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif not in_dq and not in_sq:
+                if ch == '(':
+                    depth += 1
+                elif ch == ')':
+                    depth -= 1
+                    if depth == 0:
+                        return i
+            i += 1
+        return -1
+
+    def _process_segment(seg):
+        nonlocal has_exit
+        pos = 0
+        n = len(seg)
+        while pos < n:
+            # Skip whitespace and leading `@`
+            while pos < n and seg[pos] in ' \t':
+                pos += 1
+            if pos < n and seg[pos] == '@':
+                pos += 1
+                while pos < n and seg[pos] in ' \t':
+                    pos += 1
+            if pos >= n:
+                return seg
+            # Parenthesized command block at verb position: e.g. `(exit 5)` or `(echo ok) else exit 5`
+            if seg[pos] == '(':
+                close_idx = _find_matching_paren(seg, pos)
+                if close_idx >= 0:
+                    inner = _process_line(seg[pos + 1:close_idx])
+                    after = _process_segment(seg[close_idx + 1:])
+                    return seg[:pos + 1] + inner + ')' + after
+                pos += 1
+                continue
+            rest = seg[pos:]
+            # `else` prefix
+            m_else = re.match(r'(?i)else(?=[ \t(])', rest)
+            if m_else:
+                pos += m_else.end()
+                continue
+            # `for ... do ` prefix (handles /d, /r, /l, /f "..." %i in (...) do)
+            m_for = re.match(r'(?i)for\b', rest)
+            if m_for:
+                # Find `in (` then matching `)` (respecting `'...'` in `for /f`) then `do`
+                m_in = re.search(r'(?i)\bin[ \t]*\(', rest)
+                if m_in:
+                    in_close = _find_matching_paren(rest, m_in.end() - 1, track_single_quotes=True)
+                    if in_close >= 0:
+                        m_do = re.match(r'(?i)[ \t]*do(?=[ \t(])', rest[in_close + 1:])
+                        if m_do:
+                            pos += in_close + 1 + m_do.end()
+                            continue
+            # `if [/i] [not] <condition> ` prefix
+            m_if = re.match(
+                r'(?i)if\b(?:[ \t]+/i\b)?(?:[ \t]+not\b)?[ \t]+'
+                r'(?:errorlevel[ \t]+\S+|exist[ \t]+(?:"[^"]*"|\S+)|defined[ \t]+\S+|cmdextversion[ \t]+\S+|'
+                r'(?:"[^"]*"|[^\s=]+)[ \t]*(?:==|[ \t]+(?:equ|neq|lss|leq|gtr|geq)[ \t]+)[ \t]*(?:"[^"]*"|\S+))'
+                r'(?=[ \t(])',
+                rest,
+            )
+            if m_if:
+                pos += m_if.end()
+                continue
+            # `call exit ...` prefix (in cmd, `call exit N` still terminates cmd.exe)
+            m_call_exit = re.match(r'(?i)call[ \t]+(?=exit(?=(?:[ \t]|$|\(|/|>[&]?)))', rest)
+            if m_call_exit:
+                pos += m_call_exit.end()
+                continue
+            # Check actual command verb at `pos` (including `exit/b` and `exit>nul`)
+            m_exit = re.match(r'(?i)exit(?=(?:[ \t]|$|\(|/|>[&]?))', rest)
+            if m_exit:
+                has_exit = True
+                after_exit = rest[m_exit.end():]
+                if re.match(r'(?i)[ \t]*/b(?=[ \t]|$|>)', after_exit):
+                    return seg
+                m_paren = re.match(r'\(([^)\r\n]*)\)', after_exit)
+                if m_paren:
+                    inner_arg = m_paren.group(1).strip()
+                    rep = f'exit /b {inner_arg}' if inner_arg else 'exit /b'
+                    return seg[:pos] + rep + after_exit[m_paren.end():]
+                return seg[:pos] + 'exit /b' + after_exit
+            # Any other command verb (echo, findstr, rem, ::, python, ...): leave untouched.
+            return seg
+        return seg
+
+    def _process_line(line):
+        out = []
+        for kind, chunk in _split_cmd_ops(line):
+            out.append(_process_segment(chunk) if kind == 'seg' else chunk)
+        return ''.join(out)
+
+    lines = body.splitlines(True)
+    if not lines:
+        return body, False
+    rebuilt = []
+    for raw_line in lines:
+        if raw_line.endswith('\r\n'):
+            core, eol = raw_line[:-2], '\r\n'
+        elif raw_line.endswith('\n'):
+            core, eol = raw_line[:-1], '\n'
+        else:
+            core, eol = raw_line, ''
+        rebuilt.append(_process_line(core) + eol)
+    return ''.join(rebuilt), has_exit
 
 
 def _ps_script_for_console(body_text):
@@ -270,8 +438,10 @@ def _ps_has_named_blocks(script):
             line_continued = False
             pos += 1
             continue
-        if depth == 0 and paren_depth == 0 and line_start:
-            if re.match(r'(?i)(?:begin|process|end|clean|dynamicparam)\b', text[pos:]):
+        if depth == 0 and paren_depth == 0:
+            if line_start and re.match(r'(?i)(?:begin|process|end|clean|dynamicparam)\b', text[pos:]):
+                return True
+            if (pos == 0 or text[pos - 1] in ';}\n\r') and re.match(r'(?i)(?:begin|process|end|clean|dynamicparam)\s*\{', text[pos:]):
                 return True
         line_start = False
         line_continued = False
@@ -405,7 +575,9 @@ def _ps_console_epilogue(body_text):
     if kind == 'native':
         return ('\nif (-not $?) { $__va_lec=(Get-Variable -Name LASTEXITCODE -ValueOnly '
                 '-ErrorAction SilentlyContinue); if ($__va_lec) { exit $__va_lec }; exit 1 }\n')
-    return ('\nif (-not $?) { $__va_lec=(Get-Variable -Name LASTEXITCODE -ValueOnly '
+    return ('\nif (-not $?) { '
+            'if ($Error.Count -gt [int](Get-Variable -Name __VA_ERR0 -Scope Global -ValueOnly -ErrorAction SilentlyContinue)) { exit 1 }; '
+            '$__va_lec=(Get-Variable -Name LASTEXITCODE -ValueOnly '
             '-ErrorAction SilentlyContinue); $__va_base=(Get-Variable -Name __VA_LAST_EXIT '
             '-Scope Global -ValueOnly -ErrorAction SilentlyContinue); if ($__va_lec -and '
             '($null -eq $__va_base -or $__va_lec -ne $__va_base)) { exit $__va_lec }; exit 1 }\n')
@@ -472,6 +644,8 @@ class Console:
         self.lock = threading.RLock()
         self._cond = threading.Condition(self.lock)
         self._lifecycle_lock = threading.RLock()
+        self._stdin_lock = threading.Lock()
+        self._temp_dir = None
         self._disposed = False
         self.proc = None
         self._pty = None
@@ -489,6 +663,7 @@ class Console:
         self._pty_prompt_line = ''
         self.sentinel = None
         self.session_id = 0
+        self._clear_epoch = 0
         self.started = None
         self.run_started = None
         self.duration_ms = None
@@ -680,7 +855,7 @@ class Console:
                 'run_text_truncated': truncated,
                 'shell': self.shell or default_shell(),
                 'cwd': self.workspace,
-                'session': self.session_id,
+                'session': self.session_id * 10000 + self._clear_epoch,
                 'commands': [dict(c) for c in self.commands[-16:]],
                 'seq': self.seq,
             }
@@ -861,14 +1036,20 @@ class Console:
             return str(raw_text or '')
         prompt = (self._pty_command_prompt or self._pty_prompt_line or '').strip()
         first = lines[0].strip()
+        prompt_matched = False
         if prompt and first.startswith(prompt):
             rest = first[len(prompt):].strip()
+            prompt_matched = True
         else:
             found = re.match(r'^(?:PS\s+)?[A-Za-z]:\\[^>]*>\s*', first)
             rest = first[found.end():] if found else first
+            prompt_matched = bool(found)
         target = _compact_echo_text(cmd_first)
         acc = _compact_echo_text(rest)
-        if acc == target or acc.endswith(target):
+        if prompt_matched and not rest:
+            # Bare prompt line before the command echo has arrived: never match `until` against it.
+            lines = lines[1:]
+        elif acc == target or acc.endswith(target):
             lines = lines[1:]
         else:
             # A long command wraps over as many rows as its length needs (cols >= 20, command
@@ -878,7 +1059,7 @@ class Console:
                 if acc == target or acc.endswith(target):
                     lines = lines[idx + 1:]
                     break
-        if lines:
+        if lines and not self._pty_busy:
             last = lines[-1].strip()
             new_prompt = (self._pty_prompt_line or '').strip()
             if ((new_prompt and last == new_prompt) or (prompt and last == prompt)
@@ -963,9 +1144,9 @@ class Console:
         if matched >= 0:
             return None
         start = scan + 1
-        # Never treat a suffix embedded in a word as the echo (protects short inputs like "y").
-        before = bare[:start].rstrip()
-        if before and before[-1].isalnum():
+        # Never treat a suffix embedded in a word or non-prompt punctuation (e.g. "DONE!OK") as echo.
+        before = bare[:start]
+        if before and not before[-1].isspace() and before[-1] not in '>$:?':
             return None
         return start
 
@@ -1196,13 +1377,23 @@ class Console:
         """
         normalized = command.replace('\r\n', '\n').replace('\r', '\n')
         body_text = normalized.rstrip('\n')
-        if '\n' not in body_text:
+        # Windows PowerShell 5.1 PTY input drops symbols like ✓/★/€/emoji; and bare `exit N` /
+        # `exit /b N` typed directly at the prompt kills the persistent shell instead of just
+        # returning an exit code. Route those through the temp .ps1/.cmd wrapper too.
+        needs_ps5_unicode = (shell == 'powershell' and any(ord(ch) > 127 for ch in body_text))
+        is_ps = shell in ('powershell', 'pwsh')
+        if is_ps:
+            has_bare_exit = bool(re.search(r'(?im)(?:^|[;&|({])[ \t]*exit(?:\s|[;(,}]|$)', body_text))
+        else:
+            _, has_bare_exit = _cmd_rewrite_bare_exit(body_text)
+        if not is_ps and re.match(r'(?i)^\s*@?echo\s+off\b', body_text):
+            has_bare_exit = True
+        if '\n' not in body_text and not needs_ps5_unicode and not has_bare_exit:
             self._pty_script_wrapped = False
             self._pty_wrapper_path = None
             return command
         self._cleanup_temp_cmd()
-        is_ps = shell in ('powershell', 'pwsh')
-        fd, tmp_path = tempfile.mkstemp(prefix='val-con-', suffix='.ps1' if is_ps else '.cmd')
+        fd, tmp_path = tempfile.mkstemp(prefix='val-con-', suffix='.ps1' if is_ps else '.cmd', dir=self._temp_dir)
         try:
             if is_ps:
                 with os.fdopen(fd, 'w', encoding='utf-8-sig', newline='\r\n') as tmp_file:
@@ -1214,13 +1405,24 @@ class Console:
                         tmp_file.write(
                             _ps_script_for_console(body_text)
                             + _ps_console_epilogue(body_text))
-                wrapper = '. ' + _ps_quote(tmp_path)
+                if any(ord(ch) > 127 for ch in tmp_path):
+                    import base64
+                    b64_tmp = base64.b64encode(tmp_path.encode('utf-8')).decode('ascii')
+                    dot_cmd = ". ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64_tmp + "')))"
+                else:
+                    dot_cmd = '. ' + _ps_quote(tmp_path)
+                # Always reset __VA_LAST_EXIT and snapshot $Error.Count before dot-sourcing a wrapped .ps1
+                # so consecutive scripts with native exits report N while cmdlet errors inside blocks report 1.
+                wrapper = '$global:__VA_ERR0=$Error.Count; $global:__VA_LAST_EXIT=$null; ' + dot_cmd
             else:
                 from shell_hygiene import _batch_for_variables
                 body = _batch_for_variables(normalized).strip('\n').replace('\n', '\r\n') + '\r\n'
+                # Neutralize bare `@?exit N` / `@?exit(N)` (without /b) ONLY when `exit` is an
+                # actual cmd command verb, never inside quotes or echo/findstr arguments.
+                body, _ = _cmd_rewrite_bare_exit(body)
                 with os.fdopen(fd, 'w', encoding='utf-8', newline='') as tmp_file:
                     tmp_file.write('@echo off\r\n' + body)
-                wrapper = 'call "' + tmp_path + '"'
+                wrapper = 'call "' + self._cmd_temp_ref(tmp_path) + '"'
         except Exception:
             try:
                 os.close(fd)
@@ -1358,13 +1560,18 @@ class Console:
             pass
 
     def _read(self, process, session_id):
-        decoder = codecs.getincrementaldecoder('utf8')(errors='replace')
+        import shell_hygiene
+        decoder = codecs.getincrementaldecoder('utf8')(errors='strict')
         try:
             while True:
                 chunk = os.read(process.stdout.fileno(), 16384)
                 if not chunk:
                     break
-                text = decoder.decode(chunk)
+                try:
+                    text = decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    decoder.reset()
+                    text = shell_hygiene.decode(chunk)
                 with self.lock:
                     if session_id != self.session_id:
                         return
@@ -1375,6 +1582,7 @@ class Console:
                                  os.path.basename(self._pty_wrapper_path))):
                             if _variant:
                                 text = text.replace(_variant, '<console script>')
+                    saw_cmd_prompt = (self.shell == 'cmd' and '__VALP__' in text)
                     if self.shell == 'cmd':
                         text = text.replace('__VALP__', '')
                     if self.running and self.sentinel:
@@ -1402,6 +1610,18 @@ class Console:
                                 self.run_output = self.run_output[:-cut] if cut <= len(self.run_output) else ''
                                 self._agent_read_pos = min(self._agent_read_pos, len(self.run_output))
                             self._finish_run(rest)
+                            continue
+                        if saw_cmd_prompt and (text.strip() or self.run_output.strip()):
+                            # Batch syntax error aborted the compound `@call temp.cmd & ... & @echo sentinel`
+                            # line; cmd.exe is already back at its prompt (`__VALP__`) and still alive.
+                            self._append(text)
+                            self._cleanup_temp_cmd()
+                            self.running = False
+                            self.exit_code = 1
+                            if self.run_started is not None:
+                                self.duration_ms = int(round((time.monotonic() - self.run_started) * 1000))
+                            self._record_command_finish(1, self.duration_ms)
+                            self._bump()
                             continue
                     self._append(text)
                     self._bump()
@@ -1483,9 +1703,14 @@ class Console:
                     self._pty_bytes += len(text)
                     self._last_output_at = time.monotonic()
                     if self._screen is not None:
+                        prev_title = self._screen.title
                         self._screen.feed(text, reply_cb=pty_proc.write, on_prompt=_on_prompt)
                         if self._screen.cwd:
                             self.workspace = self._screen.cwd
+                        if self._screen.title != prev_title:
+                            raw_t = (self._screen.title or '').strip()
+                            if raw_t and not re.search(r'(?i)(?:\\|^)(?:cmd|powershell|pwsh)(?:\.exe)?(?:\s|$)', raw_t):
+                                self.title = raw_t[:40]
                     self._bump()
         except OSError:
             pass
@@ -1645,8 +1870,12 @@ class Console:
             return True
         return shell == 'pwsh' and bool(shutil.which('pwsh'))
 
-    def _build_env(self, quiet=False):
+    def _build_env(self, quiet=False, shell=None):
         environment = {k: v for k, v in os.environ.items() if k != 'STRATA_PC_ACCESS_KEY'}
+        if shell == 'powershell':
+            for _k in list(environment.keys()):
+                if _k.upper() == 'PSMODULEPATH':
+                    environment.pop(_k, None)
         # Keep PYTHONIOENCODING/PYTHONUNBUFFERED without PYTHONUTF8 so Python scripts read files
         # the same way here as in stateless shell_run (see shell_hygiene.QUIET_ENV rationale).
         environment.update({
@@ -1662,15 +1891,39 @@ class Console:
                 'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'POWERSHELL_TELEMETRY_OPTOUT': '1',
             })
         else:
+            environment.pop('NO_COLOR', None)
             environment.update({'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'FORCE_COLOR': '1'})
         return environment
 
+    def _cmd_temp_ref(self, tmp_path):
+        """Return an ASCII-safe cmd.exe path reference for `tmp_path` so piped stdin never mojibakes non-ASCII %TEMP%."""
+        if not any(ord(ch) > 127 for ch in tmp_path):
+            return tmp_path
+        base_dir = self._temp_dir
+        if base_dir and os.path.normcase(os.path.abspath(os.path.dirname(tmp_path))) == os.path.normcase(os.path.abspath(base_dir)):
+            return '%VA_CON_TMP%\\' + os.path.basename(tmp_path)
+        if os.name == 'nt':
+            try:
+                import ctypes
+                buf = ctypes.create_unicode_buffer(1024)
+                n = ctypes.windll.kernel32.GetShortPathNameW(tmp_path, buf, 1024)
+                if n and n < 1024 and not any(ord(ch) > 127 for ch in buf.value):
+                    return buf.value
+            except Exception:
+                pass
+        return tmp_path
+
     def _start_pty_session(self, shell, cwd, quiet=False):
         import win_conpty
-        environment = self._build_env(quiet=False)
+        environment = self._build_env(quiet=False, shell=shell)
+        self._temp_dir = tempfile.gettempdir()
+        environment['VA_CON_TMP'] = self._temp_dir
         if quiet:
-            environment['GIT_TERMINAL_PROMPT'] = '0'
-            environment['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
+            environment.update({
+                'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
+                'PIP_NO_INPUT': '1', 'PIP_DISABLE_PIP_VERSION_CHECK': '1', 'PIP_PROGRESS_BAR': 'off',
+                'npm_config_progress': 'false', 'npm_config_fund': 'false', 'npm_config_update_notifier': 'false',
+            })
         self.quiet = bool(quiet)
         nonce = uuid.uuid4().hex
         if shell == 'pwsh':
@@ -1735,7 +1988,9 @@ class Console:
         if self.mode == 'pty':
             self._start_pty_session(shell, cwd, quiet=quiet)
             return
-        environment = self._build_env(quiet=quiet)
+        environment = self._build_env(quiet=quiet, shell=shell)
+        self._temp_dir = tempfile.gettempdir()
+        environment['VA_CON_TMP'] = self._temp_dir
         self.quiet = bool(quiet)
         if shell == 'pwsh':
             argv = [shutil.which('pwsh') or 'pwsh.exe', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-Command', '-']
@@ -1769,7 +2024,11 @@ class Console:
             init = ("[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "$OutputEncoding=[Console]::OutputEncoding;"
-                    "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US';"
+                    + ("$PSDefaultParameterValues['Get-Content:Encoding']='utf8';"
+                       "$PSDefaultParameterValues['Out-File:Encoding']='utf8';"
+                       "$PSDefaultParameterValues['Set-Content:Encoding']='utf8';"
+                       "$PSDefaultParameterValues['Add-Content:Encoding']='utf8';" if shell == 'powershell' else "")
+                    + "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US';"
                     "$ProgressPreference='SilentlyContinue'")
             try:
                 self.proc.stdin.write((init + '\n').encode('utf8'))
@@ -1832,7 +2091,7 @@ class Console:
         """Pre-start the interactive shell session when the Console window opens so the first command is instant."""
         if self._disposed:
             raise ValueError('The console tab is closed.')
-        shell = shell or default_shell()
+        shell = shell or self.shell or default_shell()
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
         target_mode = self.mode
@@ -1873,7 +2132,7 @@ class Console:
     def restart(self, shell=None, cwd=None, mode=None):
         if self._disposed:
             raise ValueError('The console tab is closed.')
-        shell = shell or default_shell()
+        shell = shell or self.shell or default_shell()
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
         if mode in ('structured', 'pty'):
@@ -1887,6 +2146,14 @@ class Console:
         with self.lock:
             if self._screen is not None:
                 self._screen.clear()
+            self.run_id = None
+            self.exit_code = None
+            self.duration_ms = None
+            self.run_output = ''
+            self.run_output_truncated = False
+            self._display_command = ''
+            self._pty_wrapper_path = ''
+            self._pty_last_cmd = ''
             self._append('\n\x1b[36m[session restarted]\x1b[0m\n', to_run=False)
             self._start_session(shell, cwd)
             if self.mode == 'pty':
@@ -1903,18 +2170,34 @@ class Console:
         with self.lock:
             if self.running or self._pty_busy:
                 raise ValueError('Stop the running command before changing folders.')
-            self.workspace = path
             if self.mode == 'pty' and self._pty is not None and self._pty.poll() is None:
                 before_prompt = self._screen.prompt_count if self._screen is not None else 0
                 wrote = False
+                tmp_cd = None
                 try:
                     if self.shell in ('powershell', 'pwsh'):
-                        self._pty.write('Set-Location -LiteralPath ' + _ps_quote(path) + '\r')
+                        if any(ord(ch) > 127 for ch in path):
+                            import base64
+                            b64 = base64.b64encode(path.encode('utf-8')).decode('ascii')
+                            self._pty.write("Set-Location -LiteralPath ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64 + "')))\r")
+                        else:
+                            self._pty.write('Set-Location -LiteralPath ' + _ps_quote(path) + '\r')
+                    elif any(ord(ch) > 127 for ch in path) or '%' in path:
+                        fd, tmp_cd = tempfile.mkstemp(prefix='va-cd-', suffix='.cmd', dir=self._temp_dir)
+                        with os.fdopen(fd, 'wb') as fh:
+                            fh.write(('@chcp 65001 >nul\r\n@cd /d "' + path.replace('%', '%%') + '"\r\n').encode('utf-8'))
+                        ref_cd = self._cmd_temp_ref(tmp_cd)
+                        self._pty.write('call "' + ref_cd + '" & del /q "' + ref_cd + '" 2>nul\r')
                     else:
                         self._pty.write('cd /d "' + path + '"\r')
                     wrote = True
+                    self.workspace = path
                 except OSError:
-                    pass
+                    if tmp_cd:
+                        try:
+                            os.unlink(tmp_cd)
+                        except OSError:
+                            pass
                 if wrote and self._screen is not None:
                     # Wait for the cd prompt to settle so a subsequent start() never mistakes
                     # set_cwd's prompt for the new command's completion marker.
@@ -1926,15 +2209,39 @@ class Console:
                         if remaining <= 0:
                             break
                         self._cond.wait(timeout=min(0.05, remaining))
+                if tmp_cd and os.path.exists(tmp_cd):
+                    try:
+                        os.unlink(tmp_cd)
+                    except OSError:
+                        pass
             elif self.proc is not None and self.proc.poll() is None:
+                tmp_cd = None
                 try:
                     if self.shell in ('powershell', 'pwsh'):
-                        self.proc.stdin.write(('Set-Location -LiteralPath ' + _ps_quote(path) + '\n').encode('utf8'))
+                        if any(ord(ch) > 127 for ch in path):
+                            import base64
+                            b64 = base64.b64encode(path.encode('utf-8')).decode('ascii')
+                            self.proc.stdin.write(("Set-Location -LiteralPath ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64 + "')))\n").encode('ascii'))
+                        else:
+                            self.proc.stdin.write(('Set-Location -LiteralPath ' + _ps_quote(path) + '\n').encode('utf8'))
+                    elif any(ord(ch) > 127 for ch in path) or '%' in path:
+                        fd, tmp_cd = tempfile.mkstemp(prefix='va-cd-', suffix='.cmd', dir=self._temp_dir)
+                        with os.fdopen(fd, 'wb') as fh:
+                            fh.write(('@chcp 65001 >nul\r\n@cd /d "' + path.replace('%', '%%') + '"\r\n').encode('utf-8'))
+                        ref_cd = self._cmd_temp_ref(tmp_cd)
+                        self.proc.stdin.write(('call "' + ref_cd + '" & del /q "' + ref_cd + '" 2>nul\r\n').encode('utf-8'))
                     else:
                         self.proc.stdin.write(('cd /d "' + path + '"\r\n').encode('utf8'))
                     self.proc.stdin.flush()
+                    self.workspace = path
                 except OSError:
-                    pass
+                    if tmp_cd:
+                        try:
+                            os.unlink(tmp_cd)
+                        except OSError:
+                            pass
+            else:
+                self.workspace = path
             self._bump()
             return self.snapshot()
 
@@ -2009,7 +2316,8 @@ class Console:
                     if not self._pty_busy:
                         raise ValueError('Ctrl+D/EOF is only sent to a running interactive program; '
                                          'use action="stop" to close an idle shell.')
-                    payload = b'\x1a\r' if self.shell == 'cmd' else b'\x04'
+                    # Windows console programs (under both cmd and PowerShell/pwsh) read Ctrl+Z + CR as EOF.
+                    payload = b'\x1a\r'
                     self._pty.write(payload)
                     self._bump()
                     snap = self.snapshot()
@@ -2057,12 +2365,14 @@ class Console:
         raise ValueError(f'Unsupported signal {signal_name!r}; valid signals: ctrl_c, ctrl_d, ctrl_z, esc, kill.')
 
     def send_input(self, text, raw=False):
-        if not isinstance(text, str) or len(text) > 16000 or (not raw and '\x00' in text):
+        if not isinstance(text, str) or (not raw and '\x00' in text):
             raise ValueError('Invalid input.')
         try:
-            text.encode('utf-8')
+            raw_bytes = text.encode('utf-8')
         except UnicodeEncodeError:
             raise ValueError('Input contains invalid Unicode surrogate characters.') from None
+        if len(raw_bytes) > 16000:
+            raise ValueError('Invalid input (exceeds 16000 UTF-8 bytes).')
         if raw and self.mode == 'pty':
             with self.lock:
                 raw_idle = (self._pty is not None and self._pty.poll() is None
@@ -2163,26 +2473,41 @@ class Console:
                                 line for line in single.split('\n') if line.strip()]
                     clean_in = text.replace('\r\n', '\r').replace('\n', '\r')
                     payload = clean_in if clean_in.endswith('\r') else clean_in + '\r'
-                try:
-                    self._pty.write(payload.encode('utf-8'))
-                except OSError:
+                pty_proc = self._pty
+                payload_bytes = payload.encode('utf-8')
+            else:
+                pty_proc = None
+                if not self.running or self.proc is None or self.proc.poll() is not None:
+                    raise ValueError('No running command is waiting for input.')
+                if raw:
+                    payload = text
+                else:
+                    import shell_hygiene
+                    payload = shell_hygiene.format_stdin(text, self.shell or 'powershell')
+                proc = self.proc
+                payload_bytes = payload.encode('utf8')
+        if pty_proc is not None:
+            # Perform blocking ConPTY WriteFile outside self.lock so the PTY reader thread can
+            # keep draining stdout while a large input write is in flight (prevents deadlock).
+            try:
+                pty_proc.write(payload_bytes)
+            except OSError:
+                with self.lock:
                     if started_here:
                         self._finish_pty_command(None)
-                    raise ValueError('Could not send input to the PTY session.')
+                raise ValueError('Could not send input to the PTY session.')
+            with self.lock:
                 self._bump()
                 return self.snapshot()
-            if not self.running or self.proc is None or self.proc.poll() is not None:
-                raise ValueError('No running command is waiting for input.')
-            if raw:
-                payload = text
-            else:
-                import shell_hygiene
-                payload = shell_hygiene.format_stdin(text, self.shell or 'powershell')
+        # Perform the potentially blocking pipe write outside self.lock so the stdout reader
+        # thread and snapshot()/stop()/close() can never deadlock if both pipes fill simultaneously.
+        with self._stdin_lock:
             try:
-                self.proc.stdin.write(payload.encode('utf8'))
-                self.proc.stdin.flush()
-            except OSError:
+                proc.stdin.write(payload_bytes)
+                proc.stdin.flush()
+            except (OSError, ValueError):
                 raise ValueError('Could not send input to the process.')
+        with self.lock:
             self._append(payload.replace('\r\n', '\n'))
             # Output appended above is the input itself, not program output: match `until` only
             # from here on. `read_new_output` still shows the input line to the model.
@@ -2205,7 +2530,7 @@ class Console:
                 stdin_text.encode('utf-8')
         except UnicodeEncodeError:
             raise ValueError('Command or input contains invalid Unicode surrogate characters.') from None
-        shell = shell or default_shell()
+        shell = shell or self.shell or default_shell()
         if not self._valid_shell(shell):
             raise ValueError('Unsupported console shell.')
         if shell == 'cmd':
@@ -2215,6 +2540,14 @@ class Console:
         if command.strip().lower() in ('cls', 'clear') and not pty and self.mode == 'structured':
             return self.clear()
         want_pty = bool(pty) or self.mode == 'pty'
+        if want_pty and shell == 'cmd' and command.strip().lower() == 'clear':
+            command = 'cls'
+        if stdin_text is not None and not want_pty and shell in ('powershell', 'pwsh'):
+            import shell_hygiene
+            if not shell_hygiene.reads_ps_host_stdin(command):
+                raise ValueError("Pre-fed input= in persistent PowerShell cannot reach native child processes "
+                                 "(PowerShell's host consumes the pipe). Omit persistent=true to use stateless "
+                                 "input=, or use action='start' followed by action='input'.")
         if want_pty:
             if not pty_available():
                 raise ValueError('Native Windows ConPTY is not available on this system.')
@@ -2243,7 +2576,7 @@ class Console:
             if self._sandbox_thread is not None and self._sandbox_thread.is_alive():
                 raise ValueError('The previous Sandbox command is still stopping. Wait a moment and try again.')
             if self.proc is None:
-                start_cwd = self.workspace if (not quiet and self.workspace and os.path.isdir(self.workspace)) else cwd
+                start_cwd = self.workspace if (self.workspace and os.path.isdir(self.workspace)) else cwd
                 self._start_session(shell, start_cwd, quiet=quiet)
             elif self.shell != shell:
                 raise ValueError('Switch shells when the session is idle.')
@@ -2301,22 +2634,33 @@ class Console:
                     tail = ('Write-Output (' + _ps_quote(self.sentinel)
                             + " + '|' + [string]$__val_ok + '|' + [string]$__val_code + '|' + (Get-Location).Path)")
                     if last_kind == 'cmdlet':
-                        code_expr = ("$__val_code = if ($__val_caught -or -not $__val_ok) { 1 } else { 0 }; ")
+                        code_expr = ("$__val_code = if ($__val_caught) { 1 } elseif ($__val_ok) { 0 } "
+                                     "elseif ($Error.Count -eq $__val_err0 -and $__val_lec "
+                                     "-and ($null -eq $__val_base_lec -or $__val_lec -ne $__val_base_lec)) { [int]$__val_lec } "
+                                     "else { 1 }; ")
                     elif last_kind == 'native':
                         code_expr = ("$__val_code = if ($__val_caught) { 1 } elseif ($__val_ok) { 0 } "
                                      "elseif ($__val_lec) { [int]$__val_lec } else { 1 }; ")
                     else:
                         code_expr = ("$__val_code = if ($__val_caught) { 1 } elseif ($__val_ok) { 0 } "
+                                     "elseif ($Error.Count -eq $__val_err0 -and $__val_lec) { [int]$__val_lec } "
                                      "elseif ($__val_lec -and ($null -eq $__val_base_lec "
                                      "-or $__val_lec -ne $__val_base_lec)) { [int]$__val_lec } else { 1 }; ")
+                    if any(ord(ch) > 127 for ch in tmp_path):
+                        import base64
+                        b64_tmp = base64.b64encode(tmp_path.encode('utf-8')).decode('ascii')
+                        dot_target = f"([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64_tmp}')))"
+                    else:
+                        dot_target = _ps_quote(tmp_path)
                     script = (
-                        "$__val_base_lec=(Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue); "
-                        "$__val_ok=$true; $__val_caught=$false; "
-                        f"try {{ . {_ps_quote(tmp_path)}; if (-not $?) {{ $__val_ok=$false }} }} "
+                        "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US'; "
+                        "$__val_base_lec=if(Test-Path Variable:LASTEXITCODE){$LASTEXITCODE}else{$null}; "
+                        "$__val_err0=$Error.Count; $__val_ok=$true; $__val_caught=$false; "
+                        f"try {{ . {dot_target}; if (-not $?) {{ $__val_ok=$false }} }} "
                         "catch { if ($_.InvocationInfo -and $_.InvocationInfo.ScriptName -like '*val-con-*') "
                         "{ Write-Output ($_.Exception.Message + [Environment]::NewLine + $_.InvocationInfo.PositionMessage) } "
                         "else { Write-Output ($_.ToString()) }; $__val_ok=$false; $__val_caught=$true }; "
-                        "$__val_lec=(Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue); "
+                        "$__val_lec=if(Test-Path Variable:LASTEXITCODE){$LASTEXITCODE}else{$null}; "
                         + code_expr
                         + tail + '\n'
                     )
@@ -2328,8 +2672,17 @@ class Console:
                     # 3) cd, set and exit /b keep working in the same persistent cmd.exe process.
                     from shell_hygiene import _batch_for_variables
                     self._cleanup_temp_cmd()
-                    fd, tmp_path = tempfile.mkstemp(prefix='val-con-', suffix='.cmd')
-                    body = _batch_for_variables(command.replace('\r\n', '\n')).strip('\n').replace('\n', '\r\n') + '\r\n'
+                    fd, tmp_path = tempfile.mkstemp(prefix='val-con-', suffix='.cmd', dir=self._temp_dir)
+                    body = _batch_for_variables(command.replace('\r\n', '\n').replace('\r', '\n')).strip('\n').replace('\n', '\r\n') + '\r\n'
+                    # Preserve lone literal `%` (e.g. `"50%"`) inside single-line structured cmd commands
+                    # without doubling `%%`, `%VAR%`, `%VAR:a=b%`, `%0..%9`, `%*`, or `%~f1`.
+                    if '\n' not in command.strip():
+                        body = re.sub(
+                            r'%%|%[A-Za-z_][A-Za-z0-9_]*(?::[^%\r\n]+)?%|%~[a-zA-Z]*[0-9]|%[0-9*]|%',
+                            lambda m: '%%' if m.group(0) == '%' else m.group(0),
+                            body,
+                        )
+                    body, _ = _cmd_rewrite_bare_exit(body)
                     with os.fdopen(fd, 'w', encoding='utf-8', newline='') as tmp_file:
                         tmp_file.write(body)
                     self._temp_cmd = tmp_path
@@ -2338,15 +2691,19 @@ class Console:
                     # cannot consume it. `call echo` + caret-escaped variables expands
                     # %ERRORLEVEL% and %CD% after the call without /V:ON (literal ! stays intact).
                     prefix = ''
-                    if isinstance(previous_exit, int) and not isinstance(previous_exit, bool) and previous_exit != 0:
+                    if (isinstance(previous_exit, int) and not isinstance(previous_exit, bool)
+                            and previous_exit != 0 and re.search(r'(?i)\berrorlevel\b', command)):
                         prefix = '@cmd /c exit %d\n' % previous_exit
+                    else:
+                        prefix = '@cmd /c exit 0\n'
                     # Capture the real ERRORLEVEL into a file before `cd` (which can reset
                     # ERRORLEVEL), then write cwd and only afterward emit the sentinel. This
                     # never re-expands %CD% through CALL, where '&' in a folder name would
                     # split the line and suppress completion.
-                    code_file = tmp_path + '.code'
-                    cwd_file = tmp_path + '.cwd'
-                    script = (prefix + '@call "' + tmp_path + '" & @echo off & @call echo %^errorlevel% > "'
+                    ref_tmp = self._cmd_temp_ref(tmp_path)
+                    code_file = ref_tmp + '.code'
+                    cwd_file = ref_tmp + '.cwd'
+                    script = (prefix + '@call "' + ref_tmp + '" & @echo off & @call echo %^errorlevel% > "'
                               + code_file + '" & @cd > "' + cwd_file + '" & @echo '
                               + self.sentinel + ' \n')
                     self.proc.stdin.write(script.encode('utf8'))
@@ -2406,10 +2763,11 @@ class Console:
             return False
         if self._nested_shell_child_alive():
             return False
-        if self._pty_nested_shell:
+        if self._pty_nested_shell and not self._command_may_change_prompt(self._pty_last_cmd):
             # A nested cmd inherits PROMPT (including our OSC markers) and a nested pwsh looks
             # exactly like our own prompt. Ignore those prompts while the child runs; once it
-            # is gone, only the outer shell's previous prompt line is trusted.
+            # is gone, only the outer shell's previous prompt line is trusted (unless the command
+            # itself also changed the outer prompt).
             return bool(self._pty_prompt_line and last == self._pty_prompt_line)
         # Only after a user command actually replaced the prompt (and therefore lost OSC) may
         # the old prompt line be used as a completion signal. Otherwise a program printing a
@@ -2588,7 +2946,7 @@ class Console:
             self._kill(*old)
         if need_start:
             with self.lock:
-                start_cwd = self.workspace if (not quiet and self.workspace and os.path.isdir(self.workspace)) else cwd
+                start_cwd = self.workspace if (self.workspace and os.path.isdir(self.workspace)) else cwd
                 self._start_pty_session(shell, start_cwd, quiet=quiet)
             # Wait until the initial OSC 133;D prompt arrives (fast & deterministic, no arbitrary sleep).
             settle = time.monotonic() + (4.0 if shell in ('powershell', 'pwsh') else 2.5)
@@ -2618,8 +2976,8 @@ class Console:
             sent_command = self._pty_script_command(command, shell)
             if sent_command != command:
                 self._display_history.append((sent_command, command))
-                if len(self._display_history) > 50:
-                    self._display_history = self._display_history[-50:]
+                if len(self._display_history) > 400:
+                    self._display_history = self._display_history[-400:]
             try:
                 self._pty_command_prompt = ''.join(self._screen.grid[self._screen.row]).rstrip() if self._screen is not None else ''
             except (IndexError, AttributeError):
@@ -2833,6 +3191,7 @@ class Console:
             self.run_output = ''
             self.run_output_truncated = False
             self.offset = 0
+            self._clear_epoch += 1
             self._agent_read_pos = 0
             self._input_wait_floor = None
             self._input_wait_floor_chars = None
@@ -2963,8 +3322,8 @@ class Console:
         with self.lock:
             base_cwd = str(confine_root) if confine_root else (self.workspace or (str(fallback_cwd) if fallback_cwd else os.getcwd()))
             shell = self.shell or default_shell()
-        # Split out the last token (respecting an opening quote if present).
-        m = re.search(r'(?:^|\s)("?)([^\s"]*)$', text)
+        # Split out the last token (respecting an unclosed opening quote that may contain spaces).
+        m = re.search(r'(?:^|\s)(")([^"]*)$', text) or re.search(r'(?:^|\s)()([^\s"]*)$', text)
         if not m:
             return {'prefix': text, 'matches': []}
         quote, token = m.group(1), m.group(2)
@@ -3138,9 +3497,11 @@ class ConsoleHub:
 
     def _owner_owns_tab(self, owner, tab_id):
         """Whether this owner has a claim on an agent-owned tab (caller holds self.lock)."""
-        if not owner or not tab_id:
+        if not owner or not tab_id or owner == '__invalid_owner__':
             return False
         tab = self.tabs.get(tab_id)
+        if tab is not None and getattr(tab, 'owner_id', None) == '__invalid_owner__':
+            return False
         if tab is not None and getattr(tab, 'owner_id', None) == owner:
             return True
         mapping = self._agent_tab_ids_by_owner.get(owner, {})
@@ -3160,11 +3521,19 @@ class ConsoleHub:
                 self._cond.wait(timeout=timeout)
             return self.seq
 
+    @staticmethod
+    def _norm_owner(owner_id):
+        """Normalize owner_id; explicit whitespace-only strings must never downgrade to unscoped legacy mode."""
+        if owner_id is None or owner_id == '':
+            return ''
+        s = str(owner_id).strip()
+        return s if s else '__invalid_owner__'
+
     def _get(self, tab_id=None, prefer_agent=False, shell_name=None, pty=False, owner_id=None,
              allow_other_owner=False):
         with self.lock:
             tid = str(tab_id or '').strip()
-            owner = str(owner_id).strip() if owner_id is not None else ''
+            owner = self._norm_owner(owner_id)
             if not tid:
                 if prefer_agent:
                     if owner:
@@ -3228,13 +3597,25 @@ class ConsoleHub:
                                  'with action="run", or open your own tab with tab_id="new".')
             return tab
 
-    def _agent_running(self):
+    def _agent_running(self, owner_id=None):
+        owner = self._norm_owner(owner_id)
         with self.lock:
             ids = set(self._agent_owned) | set(self._agent_tab_ids.values())
             if self._agent_tab_id:
                 ids.add(self._agent_tab_id)
-            tabs = [self.tabs[tid] for tid in ids if tid in self.tabs]
+            if owner:
+                tabs = [self.tabs[tid] for tid in ids if tid in self.tabs and self._owner_owns_tab(owner, tid)]
+            else:
+                tabs = [self.tabs[tid] for tid in ids if tid in self.tabs]
         return any(t.running for t in tabs)
+
+    def _visible_active_id(self, owner_id, tabs):
+        if not self._norm_owner(owner_id):
+            return self.active_id
+        visible_ids = [t['id'] for t in tabs]
+        if self.active_id in visible_ids:
+            return self.active_id
+        return visible_ids[-1] if visible_ids else ''
 
     def list_tabs(self, owner_id=None):
         with self.lock:
@@ -3242,7 +3623,7 @@ class ConsoleHub:
             agent_ids = set(self._agent_owned) | set(self._agent_tab_ids.values())
             if self._agent_tab_id:
                 agent_ids.add(self._agent_tab_id)
-            owner = str(owner_id).strip() if owner_id else ''
+            owner = self._norm_owner(owner_id)
             allowed = None
             if owner:
                 allowed = {tid for tid, c in ordered if c is not None and self._owner_owns_tab(owner, tid)}
@@ -3266,36 +3647,86 @@ class ConsoleHub:
             })
         return out
 
-    def snapshot(self, tab_id=None, ui=False, shell_name=None, full=False, pty=False, access_mode='full_pc',
-                 owner_id=None):
-        tab = self._get(tab_id, prefer_agent=not ui and not tab_id, shell_name=shell_name, pty=pty,
-                        owner_id=owner_id)
-        data = tab.snapshot(full=full)
-        tabs = self.list_tabs(owner_id=owner_id if not ui else None)
+    def _get_ui_scoped(self, tab_id, ui, shell_name=None, pty=False, owner_id=None):
+        """Resolve a tab for snapshot/snapshot_delta. When ui=True and owner_id is set with no
+        explicit tab_id, prefer the globally active tab if visible to this owner, else fall back
+        to a visible tab (or None when zero tabs are visible to this owner)."""
+        if ui and owner_id and not tab_id:
+            visible = self.list_tabs(owner_id=owner_id)
+            if not visible:
+                return None
+            vis_ids = [t['id'] for t in visible]
+            pick = self.active_id if self.active_id in vis_ids else vis_ids[-1]
+            return self._get(pick, prefer_agent=False, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        return self._get(tab_id, prefer_agent=(bool(owner_id) or not ui) and not tab_id,
+                         shell_name=shell_name, pty=pty, owner_id=owner_id)
+
+    def _empty_ui_snapshot(self, access_mode='full_pc'):
         is_sb = str(access_mode or 'full_pc') != 'full_pc'
         with self.lock:
-            data['active_tab'] = self.active_id
+            return {
+                'tab_id': '', 'title': '', 'mode': 'structured', 'shell': 'cmd',
+                'cwd': '', 'running': False, 'exit_code': None, 'output': '',
+                'run_text': '', 'display_text': '', 'active_tab': '', 'tabs': [],
+                'access_mode': 'sandbox' if is_sb else 'full_pc',
+                'available_shells': ['cmd', 'powershell'] if is_sb else available_shells(),
+                'pty_available': False if is_sb else pty_available(),
+                'agent_running': False, 'hub_seq': self.seq,
+            }
+
+    def snapshot(self, tab_id=None, ui=False, shell_name=None, full=False, pty=False, access_mode='full_pc',
+                 owner_id=None):
+        tab = self._get_ui_scoped(tab_id, ui, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        if tab is None:
+            return self._empty_ui_snapshot(access_mode=access_mode)
+        data = tab.snapshot(full=full)
+        eff_owner = owner_id if (owner_id or not ui) else None
+        tabs = self.list_tabs(owner_id=eff_owner)
+        is_sb = str(access_mode or 'full_pc') != 'full_pc'
+        with self.lock:
+            data['active_tab'] = tab.tab_id if (ui and eff_owner) else self._visible_active_id(eff_owner, tabs)
             data['tabs'] = tabs
             data['access_mode'] = 'sandbox' if is_sb else 'full_pc'
             data['available_shells'] = ['cmd', 'powershell'] if is_sb else available_shells()
+            if is_sb:
+                if data.get('shell') == 'pwsh':
+                    data['shell'] = 'cmd'
+                for _t in tabs:
+                    if isinstance(_t, dict) and _t.get('shell') == 'pwsh':
+                        _t['shell'] = 'cmd'
+                for _c in data.get('commands') or ():
+                    if isinstance(_c, dict) and _c.get('shell') == 'pwsh':
+                        _c['shell'] = 'cmd'
             data['pty_available'] = False if is_sb else pty_available()
-            data['agent_running'] = self._agent_running()
+            data['agent_running'] = self._agent_running(owner_id=eff_owner)
             data['hub_seq'] = self.seq
         return data
 
     def snapshot_delta(self, tab_id=None, since_total=None, since_session=None, ui=True, access_mode='full_pc',
                        owner_id=None):
-        tab = self._get(tab_id, prefer_agent=not ui and not tab_id, owner_id=owner_id)
+        tab = self._get_ui_scoped(tab_id, ui, owner_id=owner_id)
+        if tab is None:
+            return self._empty_ui_snapshot(access_mode=access_mode)
         data = tab.snapshot_delta(since_total, since_session)
-        tabs = self.list_tabs(owner_id=owner_id if not ui else None)
+        eff_owner = owner_id if (owner_id or not ui) else None
+        tabs = self.list_tabs(owner_id=eff_owner)
         is_sb = str(access_mode or 'full_pc') != 'full_pc'
         with self.lock:
-            data['active_tab'] = self.active_id
+            data['active_tab'] = tab.tab_id if (ui and eff_owner) else self._visible_active_id(eff_owner, tabs)
             data['tabs'] = tabs
             data['access_mode'] = 'sandbox' if is_sb else 'full_pc'
             data['available_shells'] = ['cmd', 'powershell'] if is_sb else available_shells()
+            if is_sb:
+                if data.get('shell') == 'pwsh':
+                    data['shell'] = 'cmd'
+                for _t in tabs:
+                    if isinstance(_t, dict) and _t.get('shell') == 'pwsh':
+                        _t['shell'] = 'cmd'
+                for _c in data.get('commands') or ():
+                    if isinstance(_c, dict) and _c.get('shell') == 'pwsh':
+                        _c['shell'] = 'cmd'
             data['pty_available'] = False if is_sb else pty_available()
-            data['agent_running'] = self._agent_running()
+            data['agent_running'] = self._agent_running(owner_id=eff_owner)
             data['hub_seq'] = self.seq
         return data
 
@@ -3328,6 +3759,35 @@ class ConsoleHub:
         except ValueError:
             return self.snapshot(self.active_id, ui=True, access_mode='sandbox')
 
+    def reset_for_full_pc(self):
+        """Reset sandbox-tainted console tabs when switching from Sandbox to Full-PC so stale
+        Sandbox cwd, PowerShell 5.1 shell, and output never leak into Full-PC."""
+        with self.lock:
+            old_tabs = list(self.tabs.values())
+            self._counter += 1
+            new_id = 't%d' % self._counter
+            fresh = Console(new_id, 'Terminal 1', mode='structured')
+            fresh.shell = default_shell()
+            fresh.on_change = self._notify
+            self.tabs = {new_id: fresh}
+            self.order = [new_id]
+            self.active_id = new_id
+            self._agent_tab_id = None
+            self._agent_tab_ids = {}
+            self._agent_tab_ids_by_owner = {}
+            self._agent_tab_id_by_owner = {}
+            self._agent_owned = set()
+            self._notify()
+        for t in old_tabs:
+            try:
+                t.close()
+            except Exception:
+                pass
+        try:
+            return self.snapshot(new_id, ui=True, access_mode='full_pc')
+        except ValueError:
+            return self.snapshot(self.active_id, ui=True, access_mode='full_pc')
+
     def run_sandboxed(self, command, shell, cwd, tab_id=None, timeout=60):
         tab = self._get(tab_id)
         tab.run_sandboxed(command, shell, cwd, timeout=timeout)
@@ -3336,7 +3796,9 @@ class ConsoleHub:
     def new_tab(self, shell=None, cwd=None, title=None, mode='structured', cols=120, rows=32, agent=False,
                 owner_id=None):
         shell = shell or default_shell()
-        owner = str(owner_id).strip() if owner_id is not None else ''
+        owner = self._norm_owner(owner_id)
+        if owner == '__invalid_owner__':
+            raise ValueError('Invalid console tab owner.')
         if mode == 'pty' and not pty_available():
             raise ValueError('Native Windows ConPTY is not available on this system.')
         with self.lock:
@@ -3366,57 +3828,65 @@ class ConsoleHub:
             self._notify()
         return self.snapshot(tid, owner_id=owner or None)
 
-    def select_tab(self, tab_id):
+    def select_tab(self, tab_id, owner_id=None):
+        owner = self._norm_owner(owner_id)
+        tab = self._get(tab_id, owner_id=owner or None)
+        if owner:
+            self._ensure_not_user_tab(tab, owner)
         with self.lock:
-            tid = str(tab_id or '').strip()
-            if tid not in self.tabs:
-                raise ValueError('That console tab does not exist.')
-            self.active_id = tid
+            self.active_id = tab.tab_id
             self._notify()
-        return self.snapshot(tid)
+        return self.snapshot(tab.tab_id, owner_id=owner or None)
 
-    def rename_tab(self, tab_id, title):
+    def rename_tab(self, tab_id, title, owner_id=None):
         name = str(title or '').strip()[:40]
         if not name:
             raise ValueError('Enter a name for the tab.')
-        with self.lock:
-            tid = str(tab_id or '').strip() or self.active_id
-            tab = self.tabs.get(tid)
-            if not tab:
-                raise ValueError('That console tab does not exist.')
+        owner = self._norm_owner(owner_id)
+        tab = self._get(tab_id, owner_id=owner or None)
+        if owner:
+            self._ensure_not_user_tab(tab, owner)
         with tab.lock:
             tab.title = name
         self._notify()
-        return self.snapshot(tid)
+        return self.snapshot(tab.tab_id, owner_id=owner or None)
 
     def close_tab(self, tab_id, owner_id=None):
         with self.lock:
-            tid = str(tab_id or '').strip() or self.active_id
+            owner = self._norm_owner(owner_id)
+            tid = str(tab_id or '').strip()
+            if not tid:
+                if owner:
+                    own_tid = self._agent_tab_id_by_owner.get(owner)
+                    tid = own_tid if (own_tid and own_tid in self.tabs) else self.active_id
+                else:
+                    tid = self.active_id
+            if tid not in self.tabs:
+                raise ValueError('That console tab does not exist.')
+            if owner:
+                if tid not in self._agent_owned:
+                    raise ValueError('That console tab belongs to the user and cannot be closed by an agent.')
+                if not self._owner_owns_tab(owner, tid):
+                    raise ValueError('That console tab belongs to another conversation.')
             if len(self.order) <= 1:
                 raise ValueError('At least one console tab must remain open.')
-            owner = str(owner_id).strip() if owner_id is not None else ''
-            if (owner and tid in self._agent_owned
-                    and not self._owner_owns_tab(owner, tid)):
-                raise ValueError('That console tab belongs to another conversation.')
             tab = self.tabs.pop(tid, None)
-            if not tab:
-                raise ValueError('That console tab does not exist.')
             self.order = [x for x in self.order if x != tid]
             if self.active_id == tid:
                 self.active_id = self.order[-1]
             self._agent_owned.discard(tid)
             self._agent_tab_ids = {k: v for k, v in self._agent_tab_ids.items() if v != tid}
-            for owner, mapping in list(self._agent_tab_ids_by_owner.items()):
+            for other_owner, mapping in list(self._agent_tab_ids_by_owner.items()):
                 cleaned = {k: v for k, v in mapping.items() if v != tid}
                 if cleaned:
-                    self._agent_tab_ids_by_owner[owner] = cleaned
+                    self._agent_tab_ids_by_owner[other_owner] = cleaned
                 else:
-                    self._agent_tab_ids_by_owner.pop(owner, None)
-                if self._agent_tab_id_by_owner.get(owner) == tid:
+                    self._agent_tab_ids_by_owner.pop(other_owner, None)
+                if self._agent_tab_id_by_owner.get(other_owner) == tid:
                     if cleaned:
-                        self._agent_tab_id_by_owner[owner] = next(reversed(cleaned.values()))
+                        self._agent_tab_id_by_owner[other_owner] = next(reversed(cleaned.values()))
                     else:
-                        self._agent_tab_id_by_owner.pop(owner, None)
+                        self._agent_tab_id_by_owner.pop(other_owner, None)
             if self._agent_tab_id == tid:
                 self._agent_tab_id = next(iter(self._agent_tab_ids.values()), None)
             self._notify()
@@ -3426,18 +3896,23 @@ class ConsoleHub:
         except ValueError:
             # The close already committed; an active tab of another conversation must not turn
             # that successful operation into an error.
+            tabs = self.list_tabs(owner_id=owner or None)
             with self.lock:
-                return {'active_tab': self.active_id, 'tabs': self.list_tabs(owner_id=owner or None)}
+                return {'active_tab': self._visible_active_id(owner or None, tabs), 'tabs': tabs}
 
-    def warm(self, shell, cwd, tab_id=None, mode=None):
-        tab = self._get(tab_id)
+    def warm(self, shell, cwd, tab_id=None, mode=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=bool(owner_id) and not tab_id, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         tab.warm(shell, cwd, mode=mode)
-        return self.snapshot(tab.tab_id)
+        return self.snapshot(tab.tab_id, owner_id=owner_id)
 
-    def resize(self, cols, rows, tab_id=None):
-        tab = self._get(tab_id)
+    def resize(self, cols, rows, tab_id=None, owner_id=None):
+        owner = self._norm_owner(owner_id)
+        tab = self._get(tab_id, prefer_agent=bool(owner) and not tab_id, owner_id=owner or None)
+        if owner:
+            self._ensure_not_user_tab(tab, owner)
         tab.resize(cols, rows)
-        return self.snapshot(tab.tab_id)
+        return self.snapshot(tab.tab_id, owner_id=owner or None)
 
     @staticmethod
     def _norm_ws(cwd):
@@ -3484,9 +3959,10 @@ class ConsoleHub:
             command.encode('utf-8')
         except UnicodeEncodeError:
             raise ValueError('Command contains invalid Unicode surrogate characters.') from None
-        shell = shell or default_shell()
-        if shell not in available_shells():
+        explicit_shell = str(shell).strip().lower() if shell else None
+        if explicit_shell is not None and explicit_shell not in available_shells():
             raise ValueError('Unsupported console shell.')
+        shell = explicit_shell
         import shell_hygiene
         if shell == 'cmd' and shell_hygiene.oversized_cmd_line(command):
             raise ValueError(shell_hygiene.CMD_LINE_TOO_LONG)
@@ -3496,7 +3972,7 @@ class ConsoleHub:
         if pty and stdin_text is not None:
             raise ValueError('Pre-fed input is not supported in PTY mode because unread input '
                              'would be executed as the next shell command.')
-        owner = str(owner_id).strip() if owner_id is not None else ''
+        owner = self._norm_owner(owner_id)
         ws_key = self._norm_ws(workspace_root) if workspace_root else None
         if ws_key and owner:
             # Two chats can share one project folder; the conversation id keeps their shell state apart.
@@ -3575,7 +4051,7 @@ class ConsoleHub:
                     self._reset_tab_for_workspace(tab, ws_key, cwd)
                 elif ws_key and not tab.owner_workspace:
                     tab.owner_workspace = ws_key
-                tab.start(command, shell, cwd, quiet=True, stdin_text=stdin_text, pty=bool(pty))
+                tab.start(command, target_shell, cwd, quiet=True, stdin_text=stdin_text, pty=bool(pty))
             return self.snapshot(tab.tab_id, owner_id=owner or None)
         if tab_id and str(tab_id).strip() not in self.tabs:
             raise ValueError(f'Console tab {tab_id!r} does not exist. Use tab_id="new" to open a dedicated '
@@ -3594,9 +4070,13 @@ class ConsoleHub:
                     owner and tab.tab_id in self._agent_owned
                     and not self._owner_owns_tab(owner, tab.tab_id)
                 )
-                if other_owner and (tab.running or tab._pty_busy):
-                    raise ValueError('The shared console is running a command for another conversation. '
-                                     'Wait for it to finish or stop it, or open a new tab with tab_id="new".')
+                if other_owner:
+                    if tab.running or tab._pty_busy:
+                        raise ValueError('The shared console is running a command for another conversation. '
+                                         'Wait for it to finish or stop it, or open a new tab with tab_id="new".')
+                    if tab_id:
+                        raise ValueError('That console tab belongs to another conversation. '
+                                         'Use tab_id="new" to open your own tab, or action="tabs" to list your tabs.')
                 effective_ws = ws_key or (self._norm_ws(cwd) + '|' + owner if (cwd and owner) else None)
                 if (effective_ws and tab.owner_workspace and tab.owner_workspace != effective_ws) or other_owner:
                     self._reset_tab_for_workspace(tab, effective_ws, cwd)
@@ -3606,44 +4086,60 @@ class ConsoleHub:
                     tkey = self._agent_shell_key(shell or tab.shell or default_shell(),
                                                  pty=bool(pty) or tab.mode == 'pty')
                     self._remember_agent_tab(owner, tab, tkey)
-            tab.start(command, shell, cwd, quiet=bool(agent), stdin_text=stdin_text,
+            effective_shell = shell or tab.shell or default_shell()
+            if effective_shell == 'cmd' and shell_hygiene.oversized_cmd_line(command):
+                raise ValueError(shell_hygiene.CMD_LINE_TOO_LONG)
+            tab.start(command, effective_shell, cwd, quiet=bool(agent), stdin_text=stdin_text,
                       pty=bool(pty) or tab.mode == 'pty')
         return self.snapshot(tab.tab_id, owner_id=owner or None)
 
+    def _ensure_not_user_tab(self, tab, owner_id):
+        """Prevent conversation-scoped agents from injecting into, signalling, or killing a user tab."""
+        owner = self._norm_owner(owner_id)
+        if owner and tab.tab_id not in self._agent_owned:
+            raise ValueError('That console tab belongs to the user. Start a command with action="run" '
+                             'or open your own tab with tab_id="new".')
+
     def interrupt(self, tab_id=None, shell_name=None, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         snap = tab.interrupt()
-        tabs = self.list_tabs(owner_id=owner_id or None)
+        eff_owner = owner_id or None
+        tabs = self.list_tabs(owner_id=eff_owner)
         with self.lock:
-            snap['active_tab'] = self.active_id
+            snap['active_tab'] = self._visible_active_id(eff_owner, tabs)
             snap['tabs'] = tabs
             snap['available_shells'] = available_shells()
             snap['pty_available'] = pty_available()
-            snap['agent_running'] = self._agent_running()
+            snap['agent_running'] = self._agent_running(owner_id=eff_owner)
             snap['hub_seq'] = self.seq
         return snap
 
     def send_signal(self, signal_name='ctrl_c', tab_id=None, shell_name=None, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         snap = tab.send_signal(signal_name)
-        tabs = self.list_tabs(owner_id=owner_id or None)
+        eff_owner = owner_id or None
+        tabs = self.list_tabs(owner_id=eff_owner)
         with self.lock:
-            snap['active_tab'] = self.active_id
+            snap['active_tab'] = self._visible_active_id(eff_owner, tabs)
             snap['tabs'] = tabs
             snap['available_shells'] = available_shells()
             snap['pty_available'] = pty_available()
-            snap['agent_running'] = self._agent_running()
+            snap['agent_running'] = self._agent_running(owner_id=eff_owner)
             snap['hub_seq'] = self.seq
         return snap
 
     def send_input(self, text, tab_id=None, shell_name=None, raw=False, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         tab.send_input(text, raw=raw)
         return self.snapshot(tab.tab_id, owner_id=owner_id or None)
 
     def wait_output(self, tab_id=None, shell_name=None, until=None, timeout=15.0, quiet_seconds=2.5, cancel_event=None,
                     wait_for_finish=False, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         matched, quiet_settled = tab.wait_until(
             until=until, timeout=timeout, quiet_seconds=quiet_seconds,
             cancel_event=cancel_event, wait_for_finish=wait_for_finish,
@@ -3657,6 +4153,7 @@ class ConsoleHub:
 
     def stop(self, tab_id=None, shell_name=None, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         stop_snap = tab.stop()
         snap = self.snapshot(tab.tab_id, owner_id=owner_id or None)
         snap['stopped'] = bool(stop_snap.get('stopped', False))
@@ -3664,23 +4161,29 @@ class ConsoleHub:
             snap['note'] = stop_snap['note']
         return snap
 
-    def restart(self, shell, cwd, tab_id=None, mode=None):
-        tab = self._get(tab_id)
+    def restart(self, shell, cwd, tab_id=None, mode=None, owner_id=None):
+        tab = self._get(tab_id, prefer_agent=bool(owner_id) and not tab_id, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         tab.restart(shell, cwd, mode=mode)
-        return self.snapshot(tab.tab_id)
+        return self.snapshot(tab.tab_id, owner_id=owner_id)
 
     def set_cwd(self, cwd, tab_id=None, owner_id=None):
         tab = self._get(tab_id, prefer_agent=bool(owner_id) and not tab_id, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         tab.set_cwd(cwd)
         return self.snapshot(tab.tab_id, owner_id=owner_id or None)
 
     def clear(self, tab_id=None, shell_name=None, owner_id=None, pty=False):
         tab = self._get(tab_id, prefer_agent=not tab_id, shell_name=shell_name, pty=pty, owner_id=owner_id)
+        self._ensure_not_user_tab(tab, owner_id)
         tab.clear()
         return self.snapshot(tab.tab_id, owner_id=owner_id or None)
 
-    def complete(self, line, fallback_cwd=None, tab_id=None, confine_root=None):
-        tab = self._get(tab_id)
+    def complete(self, line, fallback_cwd=None, tab_id=None, confine_root=None, owner_id=None):
+        owner = self._norm_owner(owner_id)
+        tab = self._get(tab_id, prefer_agent=bool(owner) and not tab_id, owner_id=owner or None)
+        if owner:
+            self._ensure_not_user_tab(tab, owner)
         return tab.complete(line, fallback_cwd, confine_root=confine_root)
 
     def close(self):

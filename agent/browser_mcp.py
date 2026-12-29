@@ -260,8 +260,10 @@ def _start() -> CdpPage:
             "--disable-extensions", "--disable-sync", "--disable-component-update",
             "--disable-background-networking", "--window-size=1440,900", "about:blank",
         ]
+        browser_env = {k: v for k, v in os.environ.items() if k != "STRATA_PC_ACCESS_KEY"}
         STATE["process"] = subprocess.Popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=browser_env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         STATE["port"] = port

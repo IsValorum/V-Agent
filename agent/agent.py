@@ -3718,8 +3718,67 @@ def _run_chat_stream(body, control=None, runtime=None):
         round_used_computer = False
         turn_trace_ids = set()
         round_plan_updated = False
+        parallel_futures = {}
+        parallel_pool = None
+        if len(ordered) >= 2 and HUB is not None:
+            from concurrent.futures import ThreadPoolExecutor
+            from output_paths import prepare_output_paths
+            from tool_approvals import APPROVALS, needs_approval, live_mode
+            _p_mode = live_mode(approval_chat_id, body.get('permission_mode', 'ask'))
+            if _p_mode not in ('ask', 'auto', 'run', 'full'):
+                _p_mode = 'ask'
+            _p_full = ACCESS.snapshot()['mode'] == 'full_pc'
+            _p_rem = approval_chat_id if agent_profile != "light" else None
+            _p_candidates = []
+            for _idx, _call in enumerate(ordered):
+                _nm = _call.get('name')
+                _ar = _call.get('parsed_args')
+                if needs_approval(_p_mode, _nm, _ar, agent_profile, _p_full) and not APPROVALS.granted(_p_rem, _nm):
+                    # Stop pre-launching once any earlier call requires interactive approval so denied
+                    # turns never run later side effects speculatively.
+                    break
+                if (not _call.get('args_valid') or _nm not in ('pc__terminal', 'pc__shell_run')
+                        or _nm not in allowed or not isinstance(_ar, dict)):
+                    # Stop at the first non-stateless-terminal call (e.g. pc__fs_write) so later
+                    # terminal calls never start before earlier file/tool side effects complete.
+                    break
+                if (str(_ar.get('action') or 'run').strip().lower() != 'run'
+                        or _ar.get('persistent') or _ar.get('pty') or _ar.get('tab_id')
+                        or _ar.get('background') or _ar.get('interactive')):
+                    break
+                try:
+                    validate_tool_arguments(allowed.get(_nm), _ar, strict=True, tool_name=_nm)
+                    _ca = prepare_output_paths(_nm, _ar, workspace, _p_full)
+                    workspace.check_tool(_nm.split('__', 1)[1], _ca, _p_full)
+                    if ticket is not None:
+                        _ca['_pc_workspace'] = ticket
+                    if _p_full:
+                        _ca['_pc_access_key'] = PC_ACCESS_KEY
+                    _p_candidates.append((_idx, _nm, _ca))
+                except Exception:
+                    continue
+            if len(_p_candidates) >= 2:
+                # Re-check live approval mode right before spawning futures so a live mode
+                # tightening during prelaunch preparation can never speculatively execute denied calls.
+                _cur_mode = live_mode(approval_chat_id, body.get('permission_mode', 'ask'))
+                if _cur_mode not in ('ask', 'auto', 'run', 'full'):
+                    _cur_mode = 'ask'
+                _cur_full = ACCESS.snapshot()['mode'] == 'full_pc'
+                _safe_candidates = []
+                if _cur_full == _p_full:
+                    for _idx, _nm, _ca in _p_candidates:
+                        if needs_approval(_cur_mode, _nm, _ca, agent_profile, _cur_full) and not APPROVALS.granted(_p_rem, _nm):
+                            break
+                        _safe_candidates.append((_idx, _nm, _ca))
+                if len(_safe_candidates) >= 2:
+                    parallel_pool = ThreadPoolExecutor(max_workers=min(6, len(_safe_candidates)), thread_name_prefix='term-par')
+                    _sig = control.cancel_signal(False)
+                    for _idx, _nm, _ca in _safe_candidates:
+                        parallel_futures[_idx] = parallel_pool.submit(HUB.call, _nm, _ca, _sig)
         for i, c in enumerate(ordered):
             if control.cancelled.is_set():
+                if parallel_pool is not None:
+                    parallel_pool.shutdown(wait=False, cancel_futures=True)
                 return
             args = c["parsed_args"]
             name = c["name"]
@@ -4030,7 +4089,10 @@ def _run_chat_stream(body, control=None, runtime=None):
                         try:
                             if name == "computer__screen_capture":
                                 capture_hidden = _hide_computer_overlay_for_capture()
-                            res = HUB.call(name, call_args, cancel=control.cancel_signal(name.startswith("computer__")))
+                            if i in parallel_futures:
+                                res = parallel_futures.pop(i).result()
+                            else:
+                                res = HUB.call(name, call_args, cancel=control.cancel_signal(name.startswith("computer__")))
                         finally:
                             if capture_hidden and not control.cancelled.is_set() and not control.computer_cancelled.is_set():
                                 _show_computer_overlay()
@@ -4218,6 +4280,8 @@ def _run_chat_stream(body, control=None, runtime=None):
             fallos_forma, fallos_contenido, _motivo = cuenta_de_fallos(
                 fallos_forma, fallos_contenido, ok, executed, status)
             if control.cancelled.is_set():
+                if parallel_pool is not None:
+                    parallel_pool.shutdown(wait=False, cancel_futures=True)
                 return
             if ok and name in ("pc__terminal", "pc__shell_run") and args.get("background") and approval_chat_id:
                 try:
@@ -4234,6 +4298,8 @@ def _run_chat_stream(body, control=None, runtime=None):
                 except (ValueError, TypeError):
                     pass
             add({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": tool_content})
+        if parallel_pool is not None:
+            parallel_pool.shutdown(wait=False)
         if (not round_plan_updated and chat_id and messages and messages[-1].get("role") == "tool"
                 and isinstance(messages[-1].get("content"), str)
                 and ("agent__plan" in allowed or "agent__plan" in DIFERIDAS)):

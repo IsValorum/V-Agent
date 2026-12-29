@@ -84,10 +84,13 @@ def _wait(slot: _Slot, timeout: float, cancel: threading.Event | None, what: str
     msg = slot.msg
     if not isinstance(msg, dict):
         raise McpError(f"{what} returned no valid response")
-    if "error" in msg:
+    if msg.get("error") is not None and msg.get("error") is not False:
         err = msg["error"] if isinstance(msg["error"], dict) else {"message": str(msg["error"])}
         raise McpError(f"{err.get('message') or 'error'} (code {err.get('code')})")
-    return msg.get("result") or {}
+    if "result" not in msg or not isinstance(msg["result"], dict):
+        got = type(msg.get("result")).__name__ if "result" in msg else "missing"
+        raise McpError(f"the server returned a malformed result ({got})")
+    return msg["result"]
 
 
 # ------------------------------------------------------------------------------------------------ transports
@@ -124,6 +127,20 @@ class StdioTransport:
         except OSError as e:
             raise McpError(f"could not start {command!r}: {e}") from None
         contain(self.proc)                              # ends with the server, however it ends (Windows)
+        self._job_obj = None
+        if os.name == "nt":
+            try:
+                try:
+                    import win_conpty
+                except ImportError:
+                    from agent import win_conpty
+                job = win_conpty.JobObject()
+                if job.assign(int(self.proc._handle)):
+                    self._job_obj = job
+                else:
+                    job.close()
+            except Exception:
+                self._job_obj = None
         self._err_reader = threading.Thread(target=self._read_stderr, daemon=True)
         self._err_reader.start()
         threading.Thread(target=self._read, daemon=True).start()
@@ -240,6 +257,18 @@ class StdioTransport:
             p.wait(timeout=2)
         except subprocess.TimeoutExpired:
             self._kill_tree(p)
+        job = getattr(self, "_job_obj", None)
+        self._job_obj = None
+        if job is not None:
+            try:
+                job.terminate(1)
+                job.wait_empty(2)
+            except Exception:
+                pass
+            try:
+                job.close()
+            except Exception:
+                pass
         for f in (p.stdout, p.stderr):
             try:
                 f.close()
@@ -721,6 +750,8 @@ class McpHub:
             try:
                 res = server.call(tool, arguments if isinstance(arguments, dict) else {},
                                   float(self.settings["timeout_s"]), cancel)
+                if not isinstance(res, dict):
+                    raise McpError(f"the server returned a malformed result ({type(res).__name__})")
                 text, ok = result_text(res), not res.get("isError")
                 if ok and structured_failure(name, text):
                     ok = False

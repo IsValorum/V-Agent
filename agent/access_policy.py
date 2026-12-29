@@ -25,31 +25,71 @@ def split_web_render_target(value):
     return page, (query if query_mark else ''), (fragment if hash_mark else '')
 
 
+def _is_link_or_junction(path):
+    """True for symlinks and Windows directory junctions (Path.is_symlink() is False for junctions)."""
+    try:
+        return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+    except OSError:
+        return False
+
+
 def _merge_tree(source, destination):
     """Move a legacy tree without overwriting current user files."""
     source, destination = Path(source), Path(destination)
-    if not source.exists():
+    if not source.exists() or not source.is_dir() or _is_link_or_junction(source) or _is_link_or_junction(destination):
         return
     if not destination.exists():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        source.rename(destination)
+        if not unsafe_tree_entries(source):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+            return
+        destination.mkdir(parents=True, exist_ok=True)
+    elif not destination.is_dir():
         return
+    skipped_link = False
     for item in source.iterdir():
+        if _is_link_or_junction(item):
+            skipped_link = True
+            continue
+        if item.is_file():
+            try:
+                if getattr(item.lstat(), 'st_nlink', 1) > 1:
+                    skipped_link = True
+                    continue
+            except OSError:
+                pass
         target = destination / item.name
-        if item.is_dir() and target.is_dir() and not item.is_symlink():
+        if _is_link_or_junction(target):
+            skipped_link = True
+            continue
+        if item.is_dir() and target.is_dir():
             _merge_tree(item, target)
+            continue
+        if item.is_dir() and not target.exists() and unsafe_tree_entries(item):
+            target.mkdir(parents=True, exist_ok=True)
+            _merge_tree(item, target)
+            skipped_link = True
             continue
         if target.exists():
             stem, suffix = target.stem, target.suffix
             index = 2
             while True:
                 candidate = target.with_name(f'{stem}.legacy-{index}{suffix}')
-                if not candidate.exists():
+                if not candidate.exists() and not _is_link_or_junction(candidate):
                     target = candidate
                     break
                 index += 1
+        if item.is_dir() and unsafe_tree_entries(item):
+            target.mkdir(parents=True, exist_ok=True)
+            _merge_tree(item, target)
+            skipped_link = True
+            continue
         item.rename(target)
-    source.rmdir()
+    if not skipped_link:
+        try:
+            source.rmdir()
+        except OSError:
+            pass
 
 
 def migrate_workspace_layout(root):
@@ -62,9 +102,9 @@ def migrate_workspace_layout(root):
         legacy = root / LEGACY_WORKSPACE_FOLDER
         if legacy.exists():
             _merge_tree(legacy, current)
-        if current.exists():
+        if current.is_dir() and not _is_link_or_junction(current):
             for conversation in current.iterdir():
-                if not conversation.is_dir() or conversation.is_symlink():
+                if not conversation.is_dir() or _is_link_or_junction(conversation):
                     continue
                 for old, new in WORKSPACE_SUBFOLDERS.items():
                     source, destination = conversation / old, conversation / new
@@ -133,6 +173,8 @@ class AccessPolicy:
                 continue
             if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
                 raise AccessDenied('Sandbox: symlinks and junctions are not allowed.')
+            if stat.S_ISREG(info.st_mode) and getattr(info, 'st_nlink', 1) > 1:
+                raise AccessDenied('Sandbox: hard-linked files are not allowed.')
 
     @property
     def workspaces(self):
@@ -222,12 +264,15 @@ class AccessPolicy:
             # Drive, network and parent (..) paths remain rejected below.
             value = value.lstrip('/\\')
         drive, tail = os.path.splitdrive(value)
-        if value.startswith(('\\\\', '//', '\\', '/')) or drive and not os.path.isabs(value):
+        if value.startswith(('\\\\', '//', '\\', '/')):
             # Decir donde SI se puede escribir: sin eso el modelo reintenta la misma ruta
             # o, peor, narra el escrito como si hubiera ocurrido.
             example = Path(value.replace('\\', '/')).name or 'file.txt'
             raise AccessDenied(f'Sandbox: "{value}" is an absolute path. Use a path relative to the '
                                f'working folder, e.g. "{example}" (writes inside {self.root}).')
+        if drive and not os.path.isabs(value):
+            raise AccessDenied(f'Sandbox: "{value}" contains a drive letter or stream colon. '
+                               f'Write inside {self.root} using a relative path.')
         raw = Path(value)
         for part in raw.parts:
             if part == raw.anchor or part in ('.', '..'):

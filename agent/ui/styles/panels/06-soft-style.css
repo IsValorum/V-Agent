@@ -81,7 +81,9 @@ body[data-theme-mode=day] .soft-btn.danger{color:#b4413a!important;}
 #refreshModels:hover:not(:disabled),#mcpReconnect:hover:not(:disabled){background:var(--soft-fill-hover,color-mix(in srgb,var(--text) 11%,transparent))!important;}
 
 /* Desktop frame (no native title bar): window buttons share the header row. */
-#windowControls{position:fixed;top:0;inset-inline-end:0;z-index:80;display:flex;align-items:stretch;gap:0;padding:0;height:var(--frame-height,48px);}
+#windowControls{position:fixed;top:0;inset-inline-end:0;z-index:80;display:flex;align-items:stretch;justify-content:flex-end;gap:0;padding:0;height:var(--frame-height,48px);}
+#windowControls::before{content:"";position:fixed;top:0;inset-inline-end:0;height:var(--frame-height,48px);width:var(--browser-width,520px);z-index:-1;pointer-events:none;background:color-mix(in srgb,var(--panel) 97%,transparent);border-inline-start:1px solid var(--soft-line,var(--border));transform:translate3d(100%,0,0);opacity:0;transition:transform var(--browser-dock-dur,340ms) var(--browser-dock-ease,cubic-bezier(.32,.72,0,1)),opacity var(--browser-dock-dur,340ms) var(--browser-dock-ease,cubic-bezier(.32,.72,0,1));}
+[dir=rtl] #windowControls::before{transform:translate3d(-100%,0,0);}
 #windowControls .window-control{position:relative;width:48px;height:100%;display:grid;place-items:center;padding:0;margin:0;border:0!important;border-radius:0!important;background:transparent!important;color:var(--muted);cursor:pointer;}
 #windowControls .window-control::before{content:"";position:absolute;inset:50% auto auto 50%;width:34px;height:30px;border-radius:9px;background:transparent;transform:translate(-50%,-50%);pointer-events:none;transition:background .12s ease,transform .12s ease;}
 #windowControls .window-control svg{position:relative;z-index:1;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round;}
@@ -93,12 +95,16 @@ body[data-theme-mode=day] .soft-btn.danger{color:#b4413a!important;}
 #windowControls .window-control:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
 body.desktop-frame .topbar{padding-inline-end:calc(150px + 12px);min-height:var(--frame-height,48px);}
 body.desktop-frame #sidebar .sidebar-chrome{min-height:30px;}
-/* With the side browser open, the controls sit on a strip above it instead of covering its toolbar. */
-body.desktop-frame.browser-open #browserDock{top:var(--frame-height,48px);}
-body.desktop-frame.browser-open #windowControls{width:var(--browser-width,520px);justify-content:flex-end;background:color-mix(in srgb,var(--panel) 97%,transparent);border-inline-start:1px solid var(--soft-line,var(--border));}
+/* With the side browser open, the controls sit on a strip above it instead of covering its toolbar.
+   Keep #browserDock at top:var(--frame-height) in desktop-frame unconditionally so closing it never
+   causes a 48px vertical jump while sliding out. */
+body.desktop-frame #browserDock{top:var(--frame-height,48px);}
+body.desktop-frame.browser-open #windowControls{width:var(--browser-width,520px);}
+body.desktop-frame.browser-open #windowControls::before{transform:translate3d(0,0,0);opacity:1;}
 body.desktop-frame.browser-open .topbar{padding-inline-end:32px;}
-body.browser-open.browser-fullscreen #chatwrap{margin-inline-end:0;}
-:root body.browser-open.browser-fullscreen #browserDock{inset-inline-start:0;inset-inline-end:0;width:100%!important;border-inline-start:0!important;box-shadow:none;background:var(--bg)!important;}
-body.browser-open.browser-fullscreen #browserDock .browser-dock-head{background:var(--panel)!important;}
-body.browser-open.browser-fullscreen .browser-dock-resize{display:none;}
-body.desktop-frame.browser-open.browser-fullscreen #windowControls{width:100vw;border-inline-start:0;}
+body.browser-fullscreen #chatwrap{margin-inline-end:0;}
+:root body.browser-fullscreen #browserDock{inset-inline-start:0;inset-inline-end:0;width:100%!important;border-inline-start:0!important;box-shadow:none;background:var(--bg)!important;}
+body.browser-fullscreen #browserDock .browser-dock-head{background:var(--panel)!important;}
+body.browser-fullscreen .browser-dock-resize{display:none;}
+body.desktop-frame.browser-fullscreen #windowControls{width:100vw;}
+body.desktop-frame.browser-fullscreen #windowControls::before{width:100vw;border-inline-start:0;}

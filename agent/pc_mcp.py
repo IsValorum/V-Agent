@@ -253,23 +253,105 @@ def _kill_tree(pid):
 
 
 def cancel_current():
-    """Stop the call in progress (its foreground command, or its wait); background jobs keep running."""
+    """Stop all foreground calls in progress (their processes or waits); background jobs keep running."""
     with _RUN_LOCK:
         if not _RUN["active"]:
             return
         CANCELLED.set()
-        process = _RUN["process"]
-    if process is not None and process.poll() is None:
-        _kill_tree(process.pid)
+        procs = [p for p in _RUN.get("by_thread", {}).values() if p is not None]
+        if _RUN.get("process") is not None and _RUN["process"] not in procs:
+            procs.append(_RUN["process"])
+    for process in procs:
+        if process.poll() is None:
+            _kill_tree(process.pid)
+
+
+def _format_exit_code(code):
+    """Format an exit code cleanly, annotating 32-bit Windows signed/unsigned negative & NTSTATUS codes."""
+    if code is None:
+        return 'none'
+    if isinstance(code, int) and not isinstance(code, bool):
+        if 0x80000000 <= code <= 0xFFFFFFFF:
+            return f"{code} ({code - 0x100000000} / 0x{code:08X})"
+        if -0x80000000 <= code < 0:
+            u32 = code + 0x100000000
+            return f"{code} ({u32} / 0x{u32:08X})"
+    return str(code)
 
 
 def _foreground(process):
-    """Record the command this call waits for, so a cancel can stop it; stop it at once after a cancel."""
+    """Record the command this thread waits for, so a cancel can stop all concurrent calls; stop at once after cancel."""
+    tid = threading.get_ident()
     with _RUN_LOCK:
+        by_thread = _RUN.setdefault("by_thread", {})
+        if process is None:
+            by_thread.pop(tid, None)
+        else:
+            by_thread[tid] = process
         _RUN["process"] = process
         cancelled = CANCELLED.is_set()
     if cancelled and process is not None and process.poll() is None:
         _kill_tree(process.pid)
+
+
+def _ps_has_top_level_block(text):
+    """True when a PowerShell script begins with optional comments/attributes followed by param()/begin/process/end."""
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ' \t\r\n':
+            i += 1
+            continue
+        if ch == '<' and text[i:i + 2] == '<#':
+            end = text.find('#>', i + 2)
+            if end < 0:
+                return False
+            i = end + 2
+            continue
+        if ch == '#':
+            end = text.find('\n', i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        if ch == '[':
+            depth = 1
+            i += 1
+            quote = None
+            while i < n and depth > 0:
+                c = text[i]
+                if quote:
+                    if quote == "'" and c == "'":
+                        if i + 1 < n and text[i + 1] == "'":
+                            i += 2
+                            continue
+                        quote = None
+                    elif quote == '"' and c == '`' and i + 1 < n:
+                        i += 2
+                        continue
+                    elif quote == '"' and c == '"':
+                        quote = None
+                else:
+                    if c in ("'", '"'):
+                        quote = c
+                    elif c == '<' and text[i:i + 2] == '<#':
+                        end = text.find('#>', i + 2)
+                        if end < 0:
+                            return False
+                        i = end + 2
+                        continue
+                    elif c == '#':
+                        end = text.find('\n', i + 1)
+                        i = n if end < 0 else end + 1
+                        continue
+                    elif c == '[':
+                        depth += 1
+                    elif c == ']':
+                        depth -= 1
+                i += 1
+            if depth != 0:
+                return False
+            continue
+        return bool(re.match(r'(?:param\s*\(|begin\s*\{|process\s*\{|end\s*\{)', text[i:], re.I))
+    return False
 
 
 def _background_argv(command: str, mode: str, *, allow_stdin: bool = False):
@@ -287,10 +369,14 @@ def _background_argv(command: str, mode: str, *, allow_stdin: bool = False):
             environment["STRATA_MCP_BATCH"] = batch
             argv = f'"{executable}" /d /s /c ""{batch}""'
         else:
-            environment["STRATA_MCP_COMMAND"] = command
+            environment["STRATA_MCP_COMMAND"] = command.replace("\r\n", "\n").replace("\r", "\n").strip()
             argv = (f'"{executable}" /d /v:on /s /c "chcp 65001<nul >nul & '
                     f'"{executable}" /d /q /v:off /s /c "!STRATA_MCP_COMMAND!""')
     elif mode in ("powershell", "pwsh"):
+        if mode == "powershell":
+            for _k in list(environment.keys()):
+                if _k.upper() == "PSMODULEPATH":
+                    environment.pop(_k, None)
         if mode == "pwsh":
             executable = shell_hygiene.pwsh_executable()
             if not executable:
@@ -298,17 +384,66 @@ def _background_argv(command: str, mode: str, *, allow_stdin: bool = False):
         else:
             executable = os.path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         nl = chr(10)
-        script = ("$ProgressPreference = 'SilentlyContinue'; "
+        # Extract leading comments (#... and <#...#>) and `using ...` statements so `using` stays
+        # at the very top of the script and [CmdletBinding()]/param()/begin/process/end work cleanly.
+        pos = 0
+        leading_prefix = []
+        _head_re = re.compile(r'\s*(?:<#[\s\S]*?#>|#[^\n]*(?:\n|$)|using\b[^\n]*(?:\n|$))', re.I)
+        while pos < len(command):
+            m = _head_re.match(command, pos)
+            if not m or m.end() == pos:
+                break
+            leading_prefix.append(m.group(0))
+            pos = m.end()
+        has_using = any(re.search(r'(?im)^\s*using\b', seg) for seg in leading_prefix)
+        setup_prefix = (''.join(leading_prefix).rstrip('\r\n') + nl) if has_using else ''
+        ps_body = command[pos:] if has_using else command
+        has_top_level_block = _ps_has_top_level_block(ps_body)
+        if has_top_level_block:
+            run_section = (
+                "$__va_err0 = $Error.Count;" + nl +
+                "& {" + nl + ps_body + nl + "}" + nl +
+                "if (-not $? -or $Error.Count -gt $__va_err0) { if ($Error.Count -gt $__va_err0) { exit 1 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+            )
+        else:
+            run_section = (
+                "$__va_err0 = $Error.Count;" + nl +
+                "try {" + nl + ps_body + nl +
+                "if (-not $?) { if ($Error.Count -gt $__va_err0) { exit 1 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + nl +
+                "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }"
+            )
+        script = (setup_prefix + "$ProgressPreference = 'SilentlyContinue'; "
                   "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
                   "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
                   "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Continue'; "
-                  "$global:LASTEXITCODE = $null; "
+                  + ("$PSDefaultParameterValues['Get-Content:Encoding']='utf8'; "
+                     "$PSDefaultParameterValues['Out-File:Encoding']='utf8'; "
+                     "$PSDefaultParameterValues['Set-Content:Encoding']='utf8'; "
+                     "$PSDefaultParameterValues['Add-Content:Encoding']='utf8'; "
+                     "$PSDefaultParameterValues['Select-String:Encoding']='utf8'; " if mode == "powershell" else "")
+                  + "$global:LASTEXITCODE = $null; "
                   # Error messages in English for the model (Windows writes them in the system language).
                   "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + nl +
-                  "try {" + nl + command + nl +
-                  "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + nl +
-                  "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
+                  run_section)
         encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        if len(encoded) > 28000:
+            # Scripts > ~10.5 KB exceed Windows' 32,767-char CreateProcess command-line limit as
+            # -EncodedCommand (WinError 206). Load from a self-deleting temp UTF-8 file into a
+            # ScriptBlock so $PSScriptRoot/$PSCommandPath stay empty (matching -EncodedCommand).
+            import tempfile
+            fd, ps_path = tempfile.mkstemp(prefix="va-ps-", suffix=".ps1")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                fh.write(script + nl)
+            environment["STRATA_MCP_BATCH"] = ps_path
+            q_path = ps_path.replace("'", "''")
+            runner = (
+                f"try {{ $__va_src = [System.IO.File]::ReadAllText('{q_path}', [System.Text.Encoding]::UTF8); "
+                f"Remove-Item -LiteralPath '{q_path}' -Force -ErrorAction SilentlyContinue; "
+                f"& ([ScriptBlock]::Create($__va_src)); "
+                f"$ec = if (-not $?) {{ if ($LASTEXITCODE) {{ $LASTEXITCODE }} else {{ 1 }} }} else {{ 0 }} }} "
+                f"finally {{ Remove-Item -LiteralPath '{q_path}' -Force -ErrorAction SilentlyContinue }}; exit $ec"
+            )
+            encoded = base64.b64encode(runner.encode("utf-16-le")).decode("ascii")
         flags = ["-NoLogo", "-NoProfile"] + ([] if allow_stdin else ["-NonInteractive"]) + ["-OutputFormat", "Text", "-EncodedCommand", encoded]
         argv = [executable, *flags]
     else:
@@ -320,6 +455,10 @@ def _start_background(args, policy):
     command = args.get("command")
     if not isinstance(command, str) or not command.strip():
         raise ValueError("command must contain a non-empty command string")
+    try:
+        command.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Command contains invalid Unicode surrogate characters.") from None
     with JOBS_LOCK:
         if len([job for job in JOBS.values() if job["process"].poll() is None]) >= 12:
             raise ValueError("Too many background jobs running; wait for or stop one first.")
@@ -338,18 +477,59 @@ def _start_background(args, policy):
     stdin_mode = subprocess.PIPE if interactive else subprocess.DEVNULL
     process = subprocess.Popen(argv, stdin=stdin_mode, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(policy.root),
                                env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
+    job_obj = None
+    try:
+        import win_conpty
+        job_obj = win_conpty.JobObject()
+        if not job_obj.assign(int(process._handle)):
+            job_obj.close()
+            job_obj = None
+    except Exception:
+        job_obj = None
     ident = uuid.uuid4().hex[:10]
-    job = {"id": ident, "process": process, "lines": collections.deque(), "chars": 0, "kept": 0, "read": 0,
+    job = {"id": ident, "process": process, "job_obj": job_obj, "batch": environment.get("STRATA_MCP_BATCH"),
+           "lines": collections.deque(), "chars": 0, "kept": 0, "read": 0,
            "command": command[:500], "started": time.time(), "exit": None, "interactive": interactive, "shell": shell_mode}
     with JOBS_LOCK:
         JOBS[ident] = job
+    def _split_incomplete_utf8(data):
+        # Hold back 1-3 trailing bytes only if they form an incomplete multi-byte UTF-8 sequence.
+        n = len(data)
+        for back in range(1, min(4, n + 1)):
+            b = data[n - back]
+            if b < 0x80:
+                return data, b""
+            if (b & 0xC0) == 0xC0:
+                need = 2 if (b & 0xE0) == 0xC0 else 3 if (b & 0xF0) == 0xE0 else 4 if (b & 0xF8) == 0xF0 else 0
+                if need and back < need:
+                    return data[:n - back], data[n - back:]
+                return data, b""
+        return data, b""
+
     def reader():
         assert process.stdout is not None
+        pending_bytes = b""
         try:
-            for raw in process.stdout:
-                line = shell_hygiene.decode(raw)
-                with JOBS_LOCK:
-                    _job_append(job, line)
+            fd = process.stdout.fileno()
+            while True:
+                try:
+                    raw = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not raw:
+                    break
+                buf = pending_bytes + raw
+                ready, pending_bytes = _split_incomplete_utf8(buf)
+                if ready:
+                    chunk = shell_hygiene.decode(ready)
+                    if chunk:
+                        with JOBS_LOCK:
+                            _job_append(job, chunk)
+            if pending_bytes:
+                chunk = shell_hygiene.decode(pending_bytes)
+                if chunk:
+                    with JOBS_LOCK:
+                        _job_append(job, chunk)
             process.wait()
             with JOBS_LOCK:
                 job["exit"] = process.returncode
@@ -387,8 +567,14 @@ JOB_QUIET = 15
 
 
 def _job_append(job, line):
-    job["lines"].append((job["chars"], line))
-    job["chars"] += len(line)
+    total_len = len(line)
+    start_pos = job["chars"]
+    job["chars"] += total_len
+    if total_len > JOB_BUFFER:
+        trimmed = total_len - JOB_BUFFER
+        line = line[-JOB_BUFFER:]
+        start_pos += trimmed
+    job["lines"].append((start_pos, line))
     job["kept"] += len(line)
     while job["kept"] > JOB_BUFFER and len(job["lines"]) > 1:
         job["kept"] -= len(job["lines"].popleft()[1])
@@ -425,6 +611,14 @@ def _job_view(job, include_output=True):
             text = shell_hygiene.clean("".join(line for _, line in job["lines"]))[-2000:]
             view["already_shown"] = True
         job["read"] = job["chars"]
+        if job.get("batch"):
+            text = _replace_console_wrapper_path(text, job["batch"])
+        if code not in (0, None) and not stopped:
+            hint = shell_hygiene.failure_hint(
+                job.get("command") or "", text,
+                interactive=bool(job.get("interactive")), shell=job.get("shell"))
+            if hint and hint.strip() not in text:
+                text = (text + hint).strip()
         view["output"] = text
     return view
 
@@ -466,9 +660,19 @@ def job_input(args):
     import shell_hygiene
     payload = shell_hygiene.format_stdin(text, job.get("shell") or "cmd")
     try:
-        job["process"].stdin.write(payload.encode("utf-8"))
-        job["process"].stdin.flush()
-    except OSError:
+        if (job.get("shell") or "cmd") == "cmd" and "\r\n" in payload:
+            lines = payload.split("\r\n")
+            if lines and lines[-1] == "":
+                lines = lines[:-1]
+            for idx, ln in enumerate(lines):
+                job["process"].stdin.write((ln + "\r\n").encode("utf-8"))
+                job["process"].stdin.flush()
+                if idx + 1 < len(lines):
+                    time.sleep(0.05)
+        else:
+            job["process"].stdin.write(payload.encode("utf-8"))
+            job["process"].stdin.flush()
+    except (OSError, ValueError):
         raise ValueError("Could not write to job stdin (process closed stdin).") from None
     with JOBS_LOCK:
         view = _job_view(job, include_output=False)
@@ -480,15 +684,18 @@ def job_wait(args):
     """Until the job ends, `until` appears in its new output (a server's "ready" line), or the timeout."""
     job = _job(args.get("job_id"))
     raw_timeout = args.get("timeout")
-    timeout = max(1, min(int(60 if raw_timeout is None else raw_timeout), 600))
-    until = str(args.get("until") or "").strip().lower()
+    timeout = _parse_timeout(raw_timeout, 60, 1, 600)
+    import shell_hygiene as _sh_wait
+    until = _sh_wait._ANSI.sub("", str(args.get("until") or "")).strip().lower()
     deadline = time.monotonic() + timeout
     found = quiet = False
     last_chars, last_change = job["chars"], time.monotonic()
     while time.monotonic() < deadline and job["process"].poll() is None and not CANCELLED.is_set():
         if until:
+            import shell_hygiene
             with JOBS_LOCK:
-                fresh = "".join(line for start, line in job["lines"] if start + len(line) > job["read"]).lower()
+                fresh_raw = "".join(line for start, line in job["lines"] if start + len(line) > job["read"])
+            fresh = shell_hygiene._ANSI.sub("", fresh_raw).lower()
             if until in fresh:
                 found = True
                 break
@@ -531,13 +738,27 @@ def job_list(args):
 
 def job_stop(args):
     job = _job(args.get("job_id"))
-    if job["process"].poll() is None:
+    was_running = job["process"].poll() is None
+    if was_running:
         job["stopped"] = True
         if job["process"].stdin:
             try:
                 job["process"].stdin.close()
             except OSError:
                 pass
+    job_obj = job.get("job_obj")
+    if job_obj is not None:
+        try:
+            job_obj.terminate(1)
+            job_obj.wait_empty(3)
+        except Exception:
+            pass
+        try:
+            job_obj.close()
+        except Exception:
+            pass
+        job["job_obj"] = None
+    if was_running and job["process"].poll() is None:
         try:
             subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
                             "/F", "/T", "/PID", str(job["process"].pid)],
@@ -548,23 +769,41 @@ def job_stop(args):
                 job["process"].kill()
             except OSError:
                 pass
+    if was_running:
+        try:
+            job["process"].wait(timeout=1.5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     with JOBS_LOCK:
         return json.dumps(_job_view(job), ensure_ascii=False)
 
 
 def ok(text, cap=None):
     # fs_read/doc_read pass cap=0: a file the model asked to read is never cut here.
+    if isinstance(text, str) and any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     cap=options('pc')['max_result_chars'] if cap is None else cap
     if cap and len(text) > cap:
         # Cabeza y cola, como Goose/Crush: lo que suele importar de un comando que falla esta al
-        # principio (lo que intento) y al final (el error). Compute the marker length first so
-        # len(trozo) <= cap (otherwise serve/mcp.py slices again and double-truncates).
-        tail = min(200, max(0, cap // 4))
+        # principio (lo que intento) y al final (el error + hints/notes). Keep len(trozo) <= cap
+        # strictly and report the exact omitted count.
+        tail = min(600, max(0, cap // 3))
         marker_guess = "\n[... truncated %d characters ...]\n" % len(text)
+        if len(marker_guess) >= cap:
+            compact = "[... truncated ...]"
+            trozo = compact[:cap] if len(compact) > cap else text[:max(0, cap - len(compact))] + compact
+            return {"content": [{"type": "text", "text": trozo[:cap]}]}
+        avail = cap - len(marker_guess)
+        if tail > avail:
+            tail = avail // 2
         cabeza = max(0, cap - tail - len(marker_guess))
         omitted = max(0, len(text) - cabeza - tail)
         marker = "\n[... truncated %d characters ...]\n" % omitted
+        # Recompute cabeza & omitted once so len(trozo) <= cap AND marker count matches actual omitted chars.
         cabeza = max(0, cap - tail - len(marker))
+        omitted = max(0, len(text) - cabeza - tail)
+        marker = "\n[... truncated %d characters ...]\n" % omitted
+        cabeza = max(0, min(cabeza, cap - tail - len(marker)))
         trozo = text[:cabeza] + marker + (text[-tail:] if tail else "")
         return {"content": [{"type": "text", "text": trozo}]}
     return {"content": [{"type": "text", "text": text}]}
@@ -598,7 +837,15 @@ def _temp_batch(command):
 def _save_output(policy, text):
     """Full output of a long command, in the working folder, for fs_read; its relative path or None."""
     try:
+        if isinstance(text, str) and any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+            text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
         folder = pathlib.Path(policy.root) / "outputs"
+        try:
+            from access_policy import _is_link_or_junction
+            if folder.exists() and _is_link_or_junction(folder):
+                return None
+        except Exception:
+            pass
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ("shell-%s-%s.txt" % (time.strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:6]))
         path.write_text(text, encoding="utf-8", errors="replace")
@@ -612,6 +859,10 @@ def shell_run(args, policy=None):
     command = args.get("command")
     if not isinstance(command, str) or not command.strip() or "\x00" in command:
         raise ValueError("command must contain a shell command.")
+    try:
+        command.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Command contains invalid Unicode surrogate characters.") from None
     raw_mode = args.get("shell") or "cmd"
     cwd = str(policy.root)
     raw_t = args.get("timeout")
@@ -620,8 +871,13 @@ def shell_run(args, policy=None):
     import shell_hygiene
     mode = shell_hygiene.resolve_windows_shell(raw_mode, full_access=True)
     stdin_text = args.get("input")
-    if stdin_text is not None and (not isinstance(stdin_text, str) or len(stdin_text) > 16000):
-        raise ValueError("input must be a string (max 16000 chars).")
+    if stdin_text is not None:
+        if not isinstance(stdin_text, str) or len(stdin_text) > 16000:
+            raise ValueError("input must be a string (max 16000 chars).")
+        try:
+            stdin_text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("Input contains invalid Unicode surrogate characters.") from None
     # The same command line as a background job (one place: cmd's code page and quoting, PowerShell's
     # UTF-8 and exit code), so both ways of running a command behave alike.
     argv, environment = _background_argv(command, mode, allow_stdin=stdin_text is not None)
@@ -672,13 +928,18 @@ def shell_run(args, policy=None):
             pass
     out = shell_hygiene.clean(shell_hygiene.decode(stdout)).strip()
     err = shell_hygiene.clean(shell_hygiene.decode(stderr)).strip()
+    if batch:
+        out = _replace_console_wrapper_path(out, batch)
+        err = _replace_console_wrapper_path(err, batch)
     # A command killed at its time limit has no exit code of its own: the 1 taskkill leaves read as the program's.
-    exit_text = "none (stopped at the time limit)" if timed_out else p.returncode
+    exit_text = "none (stopped at the time limit)" if timed_out else _format_exit_code(p.returncode)
     result = f"exit={exit_text}\nshell={mode}\ncwd={cwd}\n[stdout]\n" + (out or "(no output)")
     if err:
         result += "\n[stderr]\n" + err
-    result = shell_hygiene.fit_output(result, options("pc")["max_result_chars"], lambda text: _save_output(policy, text))
-    result += shell_hygiene.command_notes(command, mode, interactive=stdin_text is not None)
+    notes = shell_hygiene.command_notes(command, mode, interactive=stdin_text is not None)
+    max_chars = options("pc")["max_result_chars"]
+    result = shell_hygiene.fit_output(result, max(400, max_chars - len(notes)), lambda text: _save_output(policy, text))
+    result += notes
     _foreground(None)
     if (not timed_out and p.returncode == 0 and err
             and re.search(r'La l[ií]nea (?:escrita|de comandos) es demasiado larga|The (?:input|command) line is too long', err, re.I)):
@@ -693,7 +954,7 @@ def shell_run(args, policy=None):
                            shell_hygiene.failure_hint(command, out + "\n" + err, timed_out=True))
     if p.returncode:
         raise RuntimeError(shell_hygiene.add_hint(result, command_failure_hint(command, err) or
-                                                  shell_hygiene.failure_hint(command, out + "\n" + err, interactive=stdin_text is not None)))
+                                                  shell_hygiene.failure_hint(command, out + "\n" + err, interactive=stdin_text is not None, shell=mode)))
     return result
 
 
@@ -1936,7 +2197,7 @@ def _console_tool(args, full_access, policy):
     tab_id = str(args.get('tab_id') or '').strip() or None
     use_pty = bool(args.get('pty', False))
     chat_owner = getattr(policy, 'chat_id', None)
-    owner_id = str(chat_owner) if chat_owner else None
+    owner_id = str(chat_owner) if chat_owner else '__anonymous_agent__'
     if action == 'tabs':
         if not full_access:
             raise ValueError('Shared console requires Full-PC access.')
@@ -1951,13 +2212,12 @@ def _console_tool(args, full_access, policy):
             return json.dumps(data, ensure_ascii=False)
         if tab_action == 'new':
             import shell_hygiene
-            req_shell = shell_hygiene.resolve_windows_shell(args.get('shell') or 'cmd', full_access=True) if args.get('shell') else None
+            req_shell = shell_hygiene.resolve_windows_shell(args.get('shell') or 'cmd', full_access=True)
             payload = {
                 'action': 'new_tab', 'cwd': str(policy.root), 'source': 'agent',
                 'mode': 'pty' if use_pty else 'structured',
+                'shell': req_shell,
             }
-            if req_shell:
-                payload['shell'] = req_shell
             if args.get('title'):
                 payload['title'] = str(args['title'])[:40]
             if owner_id:
@@ -1981,9 +2241,17 @@ def _console_tool(args, full_access, policy):
         stdin_text = args.get('input')
         if stdin_text is not None and (not isinstance(stdin_text, str) or len(stdin_text) > 16000):
             raise ValueError('input must be a string (max 16000 chars).')
-        shell = args.get('shell') or 'powershell'
-        if shell not in ('powershell', 'cmd', 'pwsh'):
-            raise ValueError('shell must be powershell, cmd, or pwsh')
+        raw_shell = args.get('shell')
+        existing_tab = bool(tab_id and tab_id.lower() != 'new')
+        if raw_shell:
+            shell = str(raw_shell).strip().lower()
+            if shell not in ('powershell', 'cmd', 'pwsh'):
+                raise ValueError('shell must be powershell, cmd, or pwsh')
+        elif existing_tab:
+            # Preserve the existing tab's shell (e.g. a pwsh tab or PTY REPL) when shell is omitted.
+            shell = None
+        else:
+            shell = 'powershell'
         import shell_hygiene
         if shell == 'cmd' and shell_hygiene.oversized_cmd_line(command):
             raise ValueError(shell_hygiene.CMD_LINE_TOO_LONG)
@@ -2005,15 +2273,23 @@ def _console_tool(args, full_access, policy):
                                  "(Read-Host, set /p, input(), sys.stdin...). In the shared console any input "
                                  "the command does not consume is executed as the next command. Use "
                                  "action='start' and action='input' to answer a prompt that is already waiting.")
+            if shell in ('powershell', 'pwsh') and not shell_hygiene.reads_ps_host_stdin(command):
+                raise ValueError("Pre-fed input= in persistent PowerShell cannot reach native child processes "
+                                 "(PowerShell's host consumes the pipe). Omit persistent=true to use stateless "
+                                 "input=, or use action='start' followed by action='input'.")
+        if shell == 'powershell' and full_access and shell_hygiene.pwsh_executable():
+            shell = 'pwsh'
         if shell == 'pwsh':
             if not shell_hygiene.pwsh_executable():
                 raise ValueError("pwsh (PowerShell 7) is not installed on this PC; use shell='powershell' or shell='cmd'.")
-        cmd_set_mismatch = bool(not args.get('shell') and shell == 'powershell'
+        cmd_set_mismatch = bool(not args.get('shell') and shell in ('powershell', 'pwsh')
                                 and re.match(r'^\s*set\s+[A-Za-z_]\w*(=|\s*$)', command, re.I))
         raw_t = args.get('timeout')
         timeout = _parse_timeout(raw_t, options('pc')['command_timeout'], 5, 300)
-        req_body = {'action': 'run', 'command': command, 'shell': shell, 'cwd': str(policy.root),
+        req_body = {'action': 'run', 'command': command, 'cwd': str(policy.root),
                     'workspace_root': str(policy.root), 'source': 'agent'}
+        if shell:
+            req_body['shell'] = shell
         if owner_id:
             req_body['owner_id'] = owner_id
         if tab_id:
@@ -2051,8 +2327,11 @@ def _console_tool(args, full_access, policy):
                     wait_body['until'] = str(until_text)
                 if owner_id:
                     wait_body['owner_id'] = owner_id
+                initial_state = state if isinstance(state, dict) else {'tab_id': actual_tab, 'running': True, 'mode': 'pty', 'shell': shell}
                 state = _wait_console_chunked(wait_body, wait_sec)
-                if action == 'run' and state.get('running') and not state.get('until_found'):
+                if state is None:
+                    state = initial_state
+                if (action == 'run' or CANCELLED.is_set()) and state.get('running') and not state.get('until_found'):
                     cancelled_by_user = CANCELLED.is_set()
                     # Command exceeded timeout (or was cancelled) in PTY: interrupt cleanly with Ctrl+C.
                     signal_error = None
@@ -2063,38 +2342,42 @@ def _console_tool(args, full_access, policy):
                     except Exception as error:
                         signal_error = str(error)
                     still_running = bool(state.get('running'))
-                    session_reset = bool(state.get('stopped'))
-                    stop_note = ('Ctrl+C stopped the wrapped cmd batch; the session was reset '
-                                 '(cwd and variables are gone)'
-                                 if session_reset else 'Ctrl+C sent, session kept')
-                    output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '',
-                                                       state.get('echo_command') or command,
-                                                       state.get('echo_prompt'), state.get('prompt_line'),
-                                                       strip_prompt=not still_running,
-                                                       wrapper_path=state.get('wrapper_path') or '')
-                    shell_lines = (f"shell={state.get('shell')}\ncwd={state.get('cwd')}\n"
-                                   f"tab={actual_tab}\nmode=pty")
-                    exit_value = state.get('exit_code')
-                    exit_text = f"exit={exit_value}" if exit_value is not None else "exit=none"
-                    why = ('Ctrl+C could not be sent' if signal_error
-                           else 'Ctrl+C sent but the command is still running')
-                    saved_label = _console_saved_label(state)
-                    def _timeout_result(header_text):
-                        return _console_reply_text(
-                            header_text + '\n[stdout]\n' + (output or '(no output)'),
-                            policy, saved_label=saved_label)
-                    if cancelled_by_user:
-                        if still_running:
-                            header = f"{exit_text} (cancelled by the user; {why})\n" + shell_lines
-                            raise RuntimeError("Cancelled by the user before it finished; the command is still running.\n"
-                                               + _timeout_result(header))
-                        header = f"{exit_text} (stopped by user; {stop_note})\n" + shell_lines
-                        raise RuntimeError("Stopped by the user before it finished.\n" + _timeout_result(header))
-                    if still_running:
-                        header = f"{exit_text} (timed out; {why})\n" + shell_lines
+                    if not cancelled_by_user and not still_running and state.get('interrupted') == 'idle':
+                        # Command completed cleanly right before Ctrl+C landed; fall through to normal result.
+                        pass
                     else:
-                        header = f"{exit_text} (timed out; {stop_note})\n" + shell_lines
-                    raise RuntimeError(_timeout_result(header))
+                        session_reset = bool(state.get('stopped'))
+                        stop_note = ('Ctrl+C stopped the wrapped cmd batch; the session was reset '
+                                     '(cwd and variables are gone)'
+                                     if session_reset else 'Ctrl+C sent, session kept')
+                        output = _clean_pty_command_output(state.get('run_text') or state.get('screen_text') or '',
+                                                           state.get('echo_command') or command,
+                                                           state.get('echo_prompt'), state.get('prompt_line'),
+                                                           strip_prompt=not still_running,
+                                                           wrapper_path=state.get('wrapper_path') or '')
+                        shell_lines = (f"shell={state.get('shell')}\ncwd={state.get('cwd')}\n"
+                                       f"tab={actual_tab}\nmode=pty")
+                        exit_value = state.get('exit_code')
+                        exit_text = f"exit={exit_value}" if exit_value is not None else "exit=none"
+                        why = ('Ctrl+C could not be sent' if signal_error
+                               else 'Ctrl+C sent but the command is still running')
+                        saved_label = _console_saved_label(state)
+                        def _timeout_result(header_text):
+                            return _console_reply_text(
+                                header_text + '\n[stdout]\n' + (output or '(no output)'),
+                                policy, saved_label=saved_label)
+                        if cancelled_by_user:
+                            if still_running:
+                                header = f"{exit_text} (cancelled by the user; {why})\n" + shell_lines
+                                raise RuntimeError("Cancelled by the user before it finished; the command is still running.\n"
+                                                   + _timeout_result(header))
+                            header = f"{exit_text} (stopped by user; {stop_note})\n" + shell_lines
+                            raise RuntimeError("Stopped by the user before it finished.\n" + _timeout_result(header))
+                        if still_running:
+                            header = f"{exit_text} (timed out; {why})\n" + shell_lines
+                        else:
+                            header = f"{exit_text} (timed out; {stop_note})\n" + shell_lines
+                        raise RuntimeError(_timeout_result(header))
                 if not state.get('running') and state.get('run_text_truncated'):
                     try:
                         full_url = _console_poll_url(shell_name=shell if not actual_tab else None,
@@ -2116,7 +2399,7 @@ def _console_tool(args, full_access, policy):
                         policy, saved_label=_console_saved_label(state))
                 ec = state.get('exit_code')
                 if ec is not None:
-                    exit_line = f"exit={ec}"
+                    exit_line = f"exit={_format_exit_code(ec)}"
                 elif str(state.get('shell') or '').lower() == 'cmd':
                     exit_line = "status=completed (exit code unavailable in cmd PTY; completion is not proof of success)"
                 else:
@@ -2134,6 +2417,17 @@ def _console_tool(args, full_access, policy):
             while state.get('running') and time.monotonic() < settle and not CANCELLED.is_set():
                 time.sleep(0.1)
                 state = _local_json(poll_url, None, timeout=10)
+            if CANCELLED.is_set() and state.get('running'):
+                int_payload = {'action': 'interrupt', 'shell': shell, 'source': 'agent'}
+                if actual_tab:
+                    int_payload['tab_id'] = actual_tab
+                if owner_id:
+                    int_payload['owner_id'] = owner_id
+                try:
+                    _local_json('/api/harness/console', int_payload, timeout=15)
+                except Exception:
+                    pass
+                raise RuntimeError('Stopped by the user before it finished.')
             state = _full_console_state_if_truncated(state, actual_tab, shell, owner_id)
             output = _replace_console_wrapper_path(
                 shell_hygiene.clean(state.get('run_text') or ''), state.get('wrapper_path'))
@@ -2143,7 +2437,7 @@ def _console_tool(args, full_access, policy):
                 return _console_reply_text(
                     header + '\n[stdout]\n' + (output or '(waiting for output/input)'), policy,
                     saved_label=_console_saved_label(state))
-            header = f"shell={state.get('shell')} cwd={state.get('cwd')} exit={state.get('exit_code')}{tab_info}"
+            header = f"shell={state.get('shell')} cwd={state.get('cwd')} exit={_format_exit_code(state.get('exit_code'))}{tab_info}"
             result = _console_reply_text(
                 header + '\n[stdout]\n' + (output or '(no output)'), policy,
                 saved_label=_console_saved_label(state))
@@ -2168,6 +2462,9 @@ def _console_tool(args, full_access, policy):
             try:
                 state = _local_json('/api/harness/console', int_payload, timeout=15)
                 interrupted_state = state.get('interrupted')
+                if not state.get('running') and interrupted_state == 'idle':
+                    # Command finished right before interrupt() landed; do not report a false timeout or restart.
+                    timed_out = False
             except Exception:
                 stop_payload = {'action': 'stop', 'shell': shell, 'source': 'agent'}
                 if owner_id:
@@ -2191,7 +2488,7 @@ def _console_tool(args, full_access, policy):
         output = _replace_console_wrapper_path(
             shell_hygiene.clean(state.get('run_text') or ''), state.get('wrapper_path'))
         tab_info = f" tab={actual_tab}" if actual_tab else ''
-        header = 'shell=' + str(state.get('shell')) + ' cwd=' + str(state.get('cwd')) + ' exit=' + str(state.get('exit_code')) + tab_info
+        header = 'shell=' + str(state.get('shell')) + ' cwd=' + str(state.get('cwd')) + ' exit=' + _format_exit_code(state.get('exit_code')) + tab_info
         still_running = bool(state.get('running'))
         if cancelled_by_user:
             if still_running:
@@ -2228,7 +2525,8 @@ def _console_tool(args, full_access, policy):
             raise RuntimeError("Stopped by the user before it finished.\n" + result)
         if timed_out or state.get('exit_code') not in (0, None):
             result = shell_hygiene.add_hint(result, shell_hygiene.failure_hint(
-                command, output, timed_out=timed_out, allow_background=False, persistent=True, interactive=True))
+                command, output, timed_out=timed_out, allow_background=False, persistent=True, interactive=True,
+                shell=state.get('shell') or shell))
             raise RuntimeError(result)
         return result
     if action == 'wait':
@@ -2398,7 +2696,7 @@ def _console_tool(args, full_access, policy):
             if state.get('note'):
                 reply['note'] = state['note']
             elif stopped:
-                reply['note'] = 'Command stopped and shell session restarted; cwd and shell variables reset to the workspace root.'
+                reply['note'] = 'Command stopped; shell process was terminated and will restart on the next command (shell variables cleared; tab cwd preserved).'
             elif not stopped:
                 if state.get('mode') == 'pty' and not state.get('pty_alive'):
                     reply['note'] = 'No active PTY session was running.'
@@ -2417,15 +2715,15 @@ def _draft_target_name(snapshot):
 def _sandbox_streams(text):
     """Split sandbox_exec.run's report back into its stdout and stderr sections."""
     body = text.split('\n[stdout]\n', 1)[1] if '\n[stdout]\n' in text else text
+    # Strip only trailing [hint]/[note] footer lines added by sandbox_exec.run, never lines inside stdout/stderr.
+    lines = body.split('\n')
+    while lines and (lines[-1].startswith('[hint] ') or lines[-1].startswith('[note] ')):
+        lines.pop()
+    body = '\n'.join(lines)
     if '\n[stderr]\n' in body:
-        out, err = body.split('\n[stderr]\n', 1)
+        out, _sep, err = body.rpartition('\n[stderr]\n')
     else:
         out, err = body, ''
-    for marker in ('\n[hint]', '\n[note]'):
-        if marker in out:
-            out = out.split(marker, 1)[0]
-        if marker in err:
-            err = err.split(marker, 1)[0]
     out = '' if out.strip() == '(empty)' else out.strip('\n')
     return out, err.strip('\n')
 
@@ -2463,11 +2761,18 @@ def _run_python_file(path, policy, full_access, timeout=None):
     except (TypeError, ValueError):
         raise ValueError('timeout must be a number of seconds.')
     if not full_access:
+        if CANCELLED.is_set():
+            return {'ran': False, 'exit_code': None,
+                    'error': 'Stopped by the user before it finished.', 'sandboxed': True}
         from sandbox_exec import run as sandbox_run
         rel = os.path.relpath(str(path), str(policy.root))
         command = 'python "%s"' % rel
         try:
-            report = sandbox_run(policy.root, command, shell='cmd', timeout=limit, max_chars=8000)
+            report = sandbox_run(policy.root, command, shell='cmd', timeout=limit, max_chars=8000,
+                                 cancel_event=CANCELLED)
+            if CANCELLED.is_set():
+                return {'ran': True, 'exit_code': None,
+                        'error': 'Stopped by the user before it finished.', 'sandboxed': True}
             out, err = _sandbox_streams(report)
             return {'ran': True, 'exit_code': 0, 'timed_out': False, 'stdout': out,
                     'stderr': err, 'sandboxed': True}
@@ -2476,6 +2781,9 @@ def _run_python_file(path, policy, full_access, timeout=None):
                     'stdout': '', 'stderr': f'Did not finish within {limit} s.', 'sandboxed': True}
         except RuntimeError as error:
             text = str(error)
+            if CANCELLED.is_set() or 'stopped by the user' in text.lower():
+                return {'ran': True, 'exit_code': None,
+                        'error': 'Stopped by the user before it finished.', 'sandboxed': True}
             match = re.match(r'exit=(\d+)', text)
             out, err = _sandbox_streams(text)
             return {'ran': True, 'exit_code': int(match.group(1)) if match else 1,
@@ -2488,21 +2796,65 @@ def _run_python_file(path, policy, full_access, timeout=None):
                 'error': 'No Python interpreter was found on this PC. Install Python or add python.exe to PATH.'}
     argv = [executable, '-B', str(path)]
     env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
+    env.pop('STRATA_PC_ACCESS_KEY', None)
+    if CANCELLED.is_set():
+        return {'ran': False, 'exit_code': None, 'error': 'Stopped by the user before it finished.', 'sandboxed': False}
+    proc = None
+    job = None
     try:
-        completed = subprocess.run(
-            argv, cwd=str(policy.root), stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
-            encoding='utf-8', errors='replace', timeout=limit,
+        proc = subprocess.Popen(
+            argv, cwd=str(policy.root), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        try:
+            import win_conpty
+            job = win_conpty.JobObject()
+            if not job.assign(getattr(proc, '_handle', None)):
+                job.close()
+                job = None
+        except Exception:
+            job = None
+        _foreground(proc)
+        stdout_text, stderr_text = proc.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
+        if job is not None:
+            try:
+                job.terminate(1)
+                job.wait_empty(2)
+            except Exception:
+                pass
+        if proc is not None:
+            _kill_tree(proc.pid)
+            for stream in (proc.stdout, proc.stderr):
+                try:
+                    if stream:
+                        stream.close()
+                except OSError:
+                    pass
+            try:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         return {'ran': True, 'exit_code': None, 'timed_out': True,
                 'seconds': limit, 'stdout': '', 'stderr': f'Did not finish within {limit} s.'}
     except OSError as error:
         return {'ran': False, 'exit_code': None, 'error': str(error)}
-    def trim(text):
-        text = str(text or '')
+    finally:
+        _foreground(None)
+        if job is not None:
+            try:
+                job.terminate(1)
+                job.close()
+            except Exception:
+                pass
+    if CANCELLED.is_set():
+        return {'ran': True, 'exit_code': None, 'error': 'Stopped by the user before it finished.', 'sandboxed': False}
+    import shell_hygiene
+    def trim(raw_bytes):
+        text = shell_hygiene.clean(shell_hygiene.decode(raw_bytes or b'')) if isinstance(raw_bytes, (bytes, bytearray)) else shell_hygiene.clean(str(raw_bytes or ''))
         return text if len(text) <= 4000 else text[:4000] + f'\n[truncated, {len(text)} characters]'
-    return {'ran': True, 'exit_code': completed.returncode, 'timed_out': False,
-            'stdout': trim(completed.stdout), 'stderr': trim(completed.stderr), 'sandboxed': False}
+    return {'ran': True, 'exit_code': proc.returncode, 'timed_out': False,
+            'stdout': trim(stdout_text), 'stderr': trim(stderr_text), 'sandboxed': False}
 
 
 def _restored_target_name(restored, fallback_path=""):
@@ -2699,7 +3051,7 @@ def call(name, args, *, full_access=False, policy=None):
         import verify
         path=policy.path(args.get('path'),full_access)
         import diagnostics
-        project_check=args.get('check') not in (None,'','syntax')
+        project_check=args.get('check') not in (None,'','syntax','run')
         if path.is_dir() and args.get('run') and not project_check:
             raise ValueError("Pass check=<id> from the project checks list to run a check (omit run=true to list available checks).")
         if project_check and path.is_file() and not args.get('run'):
@@ -2923,6 +3275,14 @@ def call(name, args, *, full_access=False, policy=None):
                 os.fsync(f.fileno())
             os.replace(pending, path)
             pending = None
+            if str(path.suffix).lower() == '.py':
+                pycache_dir = path.parent / '__pycache__'
+                if pycache_dir.is_dir():
+                    for pyc in pycache_dir.glob(f'{path.stem}.*.pyc'):
+                        try:
+                            pyc.unlink()
+                        except OSError:
+                            pass
         finally:
             if pending is not None:
                 os.unlink(pending)
@@ -3118,6 +3478,14 @@ def call(name, args, *, full_access=False, policy=None):
             VERSIONS.capture(path,policy.root)
             os.replace(pending, path)
             pending = None
+            if str(path.suffix).lower() == '.py':
+                pycache_dir = path.parent / '__pycache__'
+                if pycache_dir.is_dir():
+                    for pyc in pycache_dir.glob(f'{path.stem}.*.pyc'):
+                        try:
+                            pyc.unlink()
+                        except OSError:
+                            pass
         finally:
             if pending is not None:
                 os.unlink(pending)
@@ -3201,16 +3569,36 @@ def call(name, args, *, full_access=False, policy=None):
         # pattern or the starting folder names them. A time limit keeps a search of a whole disk answerable.
         skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
                      ".ruff_cache", ".tox", ".idea", ".vs", "$recycle.bin", "system volume information"}
-        named = {part.lower() for part in re.split(r"[\\/]", pattern)} | {part.lower() for part in base.parts}
+        try:
+            rel_base_parts = base.relative_to(policy.root).parts if policy is not None else ()
+        except ValueError:
+            rel_base_parts = base.parts
+        named = {part.lower() for part in re.split(r"[\\/]", pattern)} | {part.lower() for part in rel_base_parts}
         skip_dirs -= named
         deadline = time.monotonic() + 25
         def walk():
             if base.is_file():
                 yield base
                 return
+            root_resolved = os.path.normcase(os.path.abspath(str(policy.root))) if policy is not None else ''
             for folder, dirs, names in os.walk(base):
-                dirs[:] = sorted(d for d in dirs if d.lower() not in skip_dirs)
+                at_root = (not full_access and root_resolved
+                           and os.path.normcase(os.path.abspath(folder)) == root_resolved)
+                kept = []
+                for d in sorted(dirs):
+                    if d.lower() in skip_dirs:
+                        continue
+                    if at_root and (d.lower() == 'drafts' and 'drafts' not in named or d.lower().startswith('.val-isolated-')):
+                        continue
+                    sub = pathlib.Path(folder) / d
+                    if (hasattr(sub, 'is_junction') and sub.is_junction()) or (not full_access and sub.is_symlink()):
+                        skipped["symlink"] += 1
+                        continue
+                    kept.append(d)
+                dirs[:] = kept
                 for item in sorted(names):
+                    if at_root and item.lower().startswith('.val-isolated-'):
+                        continue
                     yield pathlib.Path(folder) / item
         candidates = walk()
         for candidate in candidates:
@@ -3225,15 +3613,19 @@ def call(name, args, *, full_access=False, policy=None):
                 truncated = True
                 break
             try:
-                if candidate.is_symlink():
+                if not full_access and candidate.is_symlink():
                     skipped["symlink"] += 1
                     continue
                 if not candidate.is_file():
                     continue
+                st_info = candidate.lstat()
+                if not full_access and getattr(st_info, 'st_nlink', 1) > 1:
+                    skipped["hardlink"] = skipped.get("hardlink", 0) + 1
+                    continue
                 relative = str(candidate.relative_to(base)) if base.is_dir() else str(candidate)
                 if base.is_dir() and not wanted(relative, candidate.name):
                     continue
-                size = candidate.stat().st_size
+                size = st_info.st_size
                 if needle is None:
                     files.append({"path": relative, "bytes": size})
                     continue
@@ -3282,9 +3674,13 @@ def call(name, args, *, full_access=False, policy=None):
         if source == policy.root:
             raise ValueError("Cannot modify the workspace root.")
         if action == "delete":
-            if not source.exists() and not source.is_symlink():
+            from access_policy import _is_link_or_junction
+            is_reparse = source.is_symlink() or _is_link_or_junction(source)
+            if not source.exists() and not is_reparse:
                 raise ValueError("Path does not exist: " + str(source))
-            if source.is_dir() and not source.is_symlink():
+            if is_reparse and source.is_dir():
+                source.rmdir()
+            elif source.is_dir() and not is_reparse:
                 if any(source.iterdir()) and not bool(args.get("recursive")):
                     raise ValueError("Directory is not empty; pass recursive=true to delete it.")
                 if bool(args.get("recursive")):
@@ -3294,7 +3690,7 @@ def call(name, args, *, full_access=False, policy=None):
             else:
                 # Kept in the file's history first (file_history restores it), as fs_write and fs_edit do:
                 # a deletion the user did not want must not be final.
-                if source.is_file() and not source.is_symlink():
+                if source.is_file() and not is_reparse:
                     try:VERSIONS.capture(source, policy.root)
                     except (OSError, ValueError):pass
                 source.unlink()
@@ -3415,6 +3811,7 @@ def call(name, args, *, full_access=False, policy=None):
         interactive = args.get("interactive", False)
         if type(interactive) is not bool:
             raise ValueError("interactive must be true or false.")
+        norm_tab_id = str(args.get("tab_id") or "").strip()
         if action not in ("run", "start"):
             if not full_access:
                 raise ValueError("Persistent shared console requires Full-PC access.")
@@ -3423,8 +3820,8 @@ def call(name, args, *, full_access=False, policy=None):
             if args.get("command"):
                 raise ValueError(f"Do not pass command with action={action!r}; use action='run' to execute a command.")
             payload = {"action": action}
-            if args.get("tab_id"):
-                payload["tab_id"] = args.get("tab_id")
+            if norm_tab_id:
+                payload["tab_id"] = norm_tab_id
             if args.get("shell"):
                 payload["shell"] = shell_hygiene.resolve_windows_shell(args.get("shell"), full_access=True)
             if pty:
@@ -3433,7 +3830,7 @@ def call(name, args, *, full_access=False, policy=None):
                 if args.get(opt_key) is not None:
                     payload[opt_key] = args.get(opt_key)
             return _console_tool(payload, full_access, policy)
-        if persistent or pty or action == "start" or args.get("tab_id"):
+        if persistent or pty or action == "start" or norm_tab_id:
             if not full_access:
                 raise ValueError("persistent=true (shared visible console) requires Full-PC access. Omit persistent to run in Sandbox.")
             if background:
@@ -3445,11 +3842,14 @@ def call(name, args, *, full_access=False, policy=None):
             con_payload = {
                 "action": "start" if (action == "start" or interactive) else "run",
                 "command": args.get("command"),
-                "shell": shell,
                 "timeout": args.get("timeout"),
                 "pty": pty,
             }
-            for opt_key in ("input", "tab_id", "until", "title"):
+            if args.get("shell") or not norm_tab_id or norm_tab_id.lower() == "new":
+                con_payload["shell"] = shell
+            if norm_tab_id:
+                con_payload["tab_id"] = norm_tab_id
+            for opt_key in ("input", "until", "title"):
                 if args.get(opt_key) is not None:
                     con_payload[opt_key] = args.get(opt_key)
             return _console_tool(con_payload, full_access, policy)
@@ -3467,8 +3867,12 @@ def call(name, args, *, full_access=False, policy=None):
             raw_t = args.get('timeout')
             pc_cfg = options('pc')
             eff_t = _parse_timeout(raw_t, pc_cfg['command_timeout'], 5, 300)
-            return run(policy.root, command, shell, eff_t,
-                       background, max_chars=pc_cfg['max_result_chars'])
+            out = run(policy.root, command, shell, eff_t,
+                      background, max_chars=pc_cfg['max_result_chars'], cancel_event=CANCELLED,
+                      stdin_text=args.get("input"))
+            if CANCELLED.is_set():
+                raise RuntimeError("Stopped by the user before it finished.\n" + str(out))
+            return out
         run_args = {**args, "shell": shell}
         if background:
             return _start_background(run_args, policy)
@@ -3489,14 +3893,25 @@ def call(name, args, *, full_access=False, policy=None):
 
 
 def execute_request(params):
+    tid = threading.get_ident()
     with _RUN_LOCK:
-        CANCELLED.clear()
-        _RUN["active"], _RUN["process"] = True, None
+        count = _RUN.get("active_count", 0)
+        if count == 0:
+            CANCELLED.clear()
+        _RUN["active_count"] = count + 1
+        _RUN["active"] = True
+        _RUN.setdefault("by_thread", {})[tid] = None
     try:
         return _execute_request(params)
     finally:
         with _RUN_LOCK:
-            _RUN["active"], _RUN["process"] = False, None
+            _RUN.get("by_thread", {}).pop(tid, None)
+            remaining = max(0, _RUN.get("active_count", 1) - 1)
+            _RUN["active_count"] = remaining
+            if remaining == 0:
+                _RUN["active"] = False
+                _RUN["process"] = None
+                CANCELLED.clear()
 
 
 def _execute_request(params):
@@ -3553,14 +3968,38 @@ def _os_error_en(error):
     return None
 
 
+def shutdown_jobs():
+    """Terminate any live background jobs when the persistent worker shuts down cleanly on EOF."""
+    with JOBS_LOCK:
+        active_jobs = list(JOBS.values())
+    for job in active_jobs:
+        job_obj = job.get('job_obj')
+        if job_obj is not None:
+            try:
+                job_obj.terminate(1)
+                job_obj.close()
+            except Exception:
+                pass
+            job['job_obj'] = None
+        proc = job.get('process')
+        if proc is not None and proc.poll() is None:
+            _kill_tree(proc.pid)
+        batch = job.get('batch')
+        if batch:
+            try:
+                os.unlink(batch)
+            except OSError:
+                pass
+
+
 def main():
     from stdio_worker import serve
-    serve(__file__, TOOLS, 'pc', '1.4', timeout=310, protocol=PROTO,persistent=True,soft_cancel=True)
+    serve(__file__, TOOLS, 'pc', '1.4', timeout=610, protocol=PROTO,persistent=True,soft_cancel=True)
 
 
 if __name__ == '__main__':
     if '--mcp-worker' in sys.argv:
         from stdio_worker import serve_worker
-        serve_worker(execute_request, cancel=cancel_current)
+        serve_worker(execute_request, cancel=cancel_current, on_exit=shutdown_jobs)
     else:
         main()

@@ -112,7 +112,7 @@ class RemoteProvidersTests(unittest.TestCase):
    self.assertIs(m.snapshot()['api']['prompt_cache'],False)
    m.remote_context(identifier,60000);self.assertEqual(m.metrics()['engine']['max_context'],60000);self.assertEqual(m.loaded,identifier);m.remote_context(identifier,None);self.assertEqual(m.metrics()['engine']['max_context'],120000)
    restarted=engine_manager.EngineManager()
-   self.assertTrue(restarted.online);self.assertEqual(restarted.loaded,identifier)
+   self.assertTrue(restarted.online);self.assertIsNone(restarted.loaded)
    self.assertIs(restarted.snapshot()['api']['prompt_cache'],False)  # the switch survives a restart
    self.assertTrue(m.release_remote()['engine_online'])
    restarted_after_release=engine_manager.EngineManager()

@@ -455,7 +455,19 @@ def _dynamic_description(name, enabled_names, learning=False, full_pc=None):
     if name == 'pc__console':
         bg = (' For background jobs use pc__terminal when the mode exposes job tools.'
               if ('pc__terminal' in enabled_names or 'pc__shell_run' in enabled_names) else '')
-        return DESCRIPTIONS['pc__console'] + bg
+        has_pwsh = False
+        if full_pc is True:
+            try:
+                import shell_hygiene
+                has_pwsh = bool(shell_hygiene.pwsh_executable())
+            except Exception:
+                has_pwsh = False
+        base_desc = (
+            'Persistent visible terminal (keeps cwd/env). Full-PC only; Light mode asks per run. '
+            'PowerShell 7 (shell="pwsh"; supports && and ||) and cmd return full stdout (including child programs).'
+            if has_pwsh else DESCRIPTIONS['pc__console']
+        )
+        return base_desc + bg
     if name == 'web__download':
         readers = [n for n in ('pc__fs_read', 'pc__doc_read') if n in enabled_names]
         hint = (' Read the returned path with ' + ' or '.join(readers) + '.') if readers else ''
@@ -488,8 +500,9 @@ def _dynamic_description(name, enabled_names, learning=False, full_pc=None):
         save_note = ('Long output is saved to outputs/shell-*.txt (read with fs_read). '
                      if 'pc__fs_read' in enabled_names else
                      'Long output is saved to outputs/shell-*.txt. ')
+        shell_lead = 'Run cmd (default) or shell="pwsh" (PowerShell 7).' if has_pwsh else 'Run cmd (default) or shell="powershell".'
         parts = [
-            'Run cmd (default) or shell="powershell". Not bash (no ls/cat/grep/which). Cmd: double quotes, '
+            shell_lead + ' Not bash (no ls/cat/grep/which). Cmd: double quotes, '
             '%VAR%, & or &&, no interactive input (Read-Host/set /p ignore pipes; pass flags like -y). Multiline OK. Timeout '
             + str(limit) + 's default, max 300. ' + save_note
             + access_note + background_note + fs_hint
@@ -580,7 +593,9 @@ def compact_tools(tools, learning=False, full_pc=None):
                 has_pwsh = False
             shell_prop = props.get('shell')
             if isinstance(shell_prop, dict):
-                shell_prop['enum'] = ['cmd', 'powershell'] + (['pwsh'] if has_pwsh else [])
+                # When PowerShell 7 (pwsh) is installed in Full-PC mode, expose only cmd and pwsh so
+                # the model never falls back to legacy Windows PowerShell 5.1 (still accepted as alias).
+                shell_prop['enum'] = ['cmd', 'pwsh'] if has_pwsh else ['cmd', 'powershell']
             if full_pc is False or (full_pc is not None and not has_jobs):
                 props.pop('background', None)
                 props.pop('interactive', None)
@@ -598,12 +613,32 @@ def compact_tools(tools, learning=False, full_pc=None):
             background = props.get('background')
             if isinstance(background, dict):
                 background['description'] = 'Start without waiting; requires Full-PC access and a mode with job tools.'
+        if name == 'pc__console':
+            try:
+                import shell_hygiene
+                has_pwsh_c = full_pc is True and bool(shell_hygiene.pwsh_executable())
+            except Exception:
+                has_pwsh_c = False
+            shell_prop = props.get('shell')
+            if isinstance(shell_prop, dict) and has_pwsh_c:
+                shell_prop['enum'] = ['pwsh', 'cmd']
+                shell_prop['default'] = 'pwsh'
         for prop, text in PARAMETER_DESCRIPTIONS.get(name, {}).items():
             field = props.get(prop)
             if isinstance(field, dict):
-                if name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is True:
+                if name == 'pc__console' and prop == 'shell' and full_pc is True:
+                    try:
+                        import shell_hygiene
+                        has_pwsh_c = bool(shell_hygiene.pwsh_executable())
+                    except Exception:
+                        has_pwsh_c = False
+                    if has_pwsh_c:
+                        field['description'] = 'Shell: "pwsh" (PowerShell 7, default; supports && and ||) or "cmd". Omit on an existing tab to keep its current shell.'
+                    else:
+                        field['description'] = text
+                elif name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is True:
                     if has_pwsh:
-                        field['description'] = 'Shell: "cmd" (default), "powershell" (Windows PowerShell 5.1) or "pwsh" (PowerShell 7; supports &&, ||, and ";"). Full-PC returns full stdout'
+                        field['description'] = 'Shell: "cmd" (default) or "pwsh" (PowerShell 7; supports &&, ||, and ";"). Full-PC returns full stdout'
                     else:
                         field['description'] = 'Shell: "cmd" (default) or "powershell" (PowerShell 5.1 rejects && and ||; use ";"). Full-PC returns full stdout'
                 elif name in ('pc__terminal', 'pc__shell_run') and prop == 'shell' and full_pc is False:
@@ -934,20 +969,30 @@ def _validate_tool_arguments(schema, args, strict=True):
                 raise ValueError(f'Argument {key}: at most {field["maxItems"]} items allowed, got {len(value)}.')
             items_schema = (matched_branch.get('items') if matched_branch else None) or field.get('items')
             if isinstance(items_schema, dict):
-                if isinstance(items_schema.get('type'), str) and items_schema['type'] != 'object':
-                    item_kind = items_schema['type']
+                item_type = items_schema.get('type')
+                is_obj_items = (
+                    isinstance(items_schema.get('properties'), dict)
+                    and (item_type is None or item_type == 'object'
+                         or (isinstance(item_type, list) and 'object' in item_type))
+                )
+                if isinstance(item_type, str) and item_type != 'object':
+                    item_kind = item_type
                     for idx, item in enumerate(value):
                         if item_kind == 'string' and type(item) is int:
                             value[idx] = str(item)
                             continue
                         if not _matches_kind(item, item_kind):
                             raise ValueError(f'Argument {key}[{idx}]: expected {item_kind}, got {_shown(item)}.')
-                elif items_schema.get('type') == 'object' and isinstance(items_schema.get('properties'), dict):
+                elif is_obj_items:
+                    allow_null = isinstance(item_type, list) and 'null' in item_type
                     for idx, item in enumerate(value):
+                        if item is None and allow_null:
+                            continue
                         if not isinstance(item, dict):
                             raise ValueError(f'Argument {key}[{idx}]: expected object, got {_shown(item)}.')
                         try:
-                            _validate_tool_arguments(items_schema, item, strict=False)
+                            item_strict = strict and (items_schema.get('additionalProperties') is not True)
+                            _validate_tool_arguments(items_schema, item, strict=item_strict)
                         except ValueError as item_err:
                             raise ValueError(f'Argument {key}[{idx}]: {item_err}') from None
 

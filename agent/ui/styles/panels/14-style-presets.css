@@ -169,11 +169,19 @@
   -webkit-backdrop-filter:none!important;
   backdrop-filter:none!important;
 }
-/* Notification cards keep the opaque base fill so the column stays visually uniform. */
-:root[data-ui-style=glass] :is(#updateStack .update-card,.update-more-row),
-:root[data-ui-style=liquid] :is(#updateStack .update-card,.update-more-row){
-  background:color-mix(in srgb,var(--panel) 98%,transparent)!important;
-  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+/* Notification cards share a crisp, elevated frosted surface across Glass and Liquid Glass. */
+:root[data-ui-style=glass] :is(#appUpdateNotice,.notice-card,#updateStack .update-card,.update-more-row){
+  background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
+  border-color:color-mix(in srgb,var(--accent) 20%,var(--glass-edge,var(--border)))!important;
+  -webkit-backdrop-filter:blur(16px) saturate(165%)!important;
+  backdrop-filter:blur(16px) saturate(165%)!important;
+}
+:root[data-ui-style=liquid] :is(#appUpdateNotice,.notice-card,#updateStack .update-card,.update-more-row){
+  background:var(--liquid-window)!important;
+  border-color:var(--glass-edge)!important;
+  box-shadow:var(--liquid-rim)!important;
+  -webkit-backdrop-filter:var(--glass-filter)!important;
+  backdrop-filter:var(--glass-filter)!important;
 }
 :root[data-ui-style=glass] :is(#agentModeTooltip,#helpCard,.metrics-detail),
 :root[data-ui-style=liquid] :is(#agentModeTooltip,#helpCard,.metrics-detail){
@@ -221,11 +229,18 @@ body[data-theme-mode=day] #releaseNotesDialog::backdrop{background:rgba(15,20,30
     backdrop-filter:var(--glass-filter)!important;
   }
 }
-:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.remote-context-panel,.remote-efforts-block,#apiConnectionEditor,.api-extra,#modelEngineOptions,#modelTransfer,.maya-disclosure,.maya-env-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar,#engineSettings,.combined-card,.plugin-card,#modelLibrary,.console-output){
+:root[data-ui-style=liquid] :is(.settings-group,.model-card,.context-block,.context-compact-box,.remote-context-panel,.remote-efforts-block,#apiConnectionEditor,.api-extra,#modelEngineOptions,#modelTransfer,.maya-disclosure,.maya-env-box,.engine-quick,.tool-group,.engine-recommendation,.market-item,.ext-card,.layout-item,.mcp-option-server,.transfer-block,.engine-load-card,.engine-profile-bar,#engineSettings,#engineCard,.combined-card,.plugin-card,#modelLibrary,.console-output){
   background:var(--glass-fill-strong)!important;
   border-color:var(--liquid-well-edge)!important;
   border-radius:clamp(10px,calc(var(--radius,20px) * .85),22px)!important;
   box-shadow:none!important;
+}
+:root[data-ui-style=liquid] #engineCard{
+  background:var(--glass-fill)!important;
+  border:1px solid var(--glass-edge)!important;
+  border-radius:clamp(14px,calc(var(--radius,20px) * .95),24px)!important;
+  box-shadow:var(--liquid-rim)!important;
+  scrollbar-width:thin;
 }
 :root[data-ui-style=liquid] :is(.remote-context-panel>h4,#apiConnectionEditor>summary,.api-extra>summary,#remoteModelInfo>details>summary,#modelEngineOptions>summary,#modelTransfer>summary,.maya-disclosure>summary,.maya-env-box>summary){
   background:transparent!important;
@@ -1083,7 +1098,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 }
 /* iOS 26 Liquid Glass specular inner rim highlights (placed after the outer drop-shadow reset so
    windows, menus, pills and the composer keep their crisp optical glass rim without dark halos). */
-:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,#imageViewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn:not(.agent-active)){
+:root:not(#_)[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#viewer,#imageViewer,.agent-small-menu,#composerAddMenu,.val-confirm,.tool-approval,#toast,.compose-surface,#engineCard,#projectBtn,#agentModeSegments,.seg-pill,.topbar .icon-btn:not(.agent-active)){
   box-shadow:var(--liquid-rim)!important;
 }
 :root[data-ui-style=liquid] :is(#agentModeSegments button,.seg-pill button,.settings-navigation button,.agent-small-menu button,.topbar .icon-btn,#projectBtn){

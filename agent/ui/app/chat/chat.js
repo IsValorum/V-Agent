@@ -158,8 +158,8 @@ $("#followBtn").onclick = () => {
 };
 /* el boton se sienta encima del compositor, que cambia de alto mientras escribes */
 (function placeFollow() { const box = $("#composerBox"), b = $("#followBtn"); if (!box || !b) return;
-  const move = () => { b.style.bottom = (box.offsetHeight + 14) + "px"; };
-  move(); if (window.ResizeObserver) new ResizeObserver(move).observe(box); else addEventListener("resize", move); })();
+  const move = () => { if (document.body.classList.contains('browser-animating') || document.body.classList.contains('sidebar-resizing')) return; b.style.bottom = (box.offsetHeight + 14) + "px"; };
+  move(); if (window.ResizeObserver) new ResizeObserver(move).observe(box); else addEventListener("resize", move); addEventListener('val:browser-dock-settled', move); addEventListener('val:sidebar-resize-settled', move); })();
 function renderWelcome() {
   // No greeting or logo in the chat (owner's choice); the composer placeholder carries the hint.
   $("#chat").replaceChildren();syncWelcomeHint();syncFollowButton(0);
@@ -771,9 +771,10 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
     const list=document.createElement('div');list.className='tool-trace-list';
     group.append(overview,list);section.prepend(group);
   }
+  section._group=group;
   const overview=group.querySelector(':scope > .tool-overview'),labelEl=overview.querySelector('.tool-overview-label'),detailEl=overview.querySelector('.tool-overview-detail'),list=group.querySelector(':scope > .tool-trace-list');
   const activeCall=[...trace].reverse().find(call=>['running','drafting','validating','awaiting'].includes(call.status));
-  const thinkingNow=Boolean((browserOnly||computerOnly)&&browserMeta?.thinkingNow&&!activeCall);
+  const thinkingNow=Boolean((browserOnly||computerOnly||browserMeta?.workGroup)&&browserMeta?.thinkingNow&&!activeCall);
   const running=Boolean(activeCall||thinkingNow);
   const failedCount=trace.filter(call=>call.ok===false||['error','blocked','interrupted','missing'].includes(call.status)).length;
   overview.dataset.running=String(running);
@@ -823,34 +824,54 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       for(const call of trace){const t=toolTitle(call);counts.set(t,(counts.get(t)||0)+1);}
       const parts=[...counts.entries()].slice(0,4).map(([title,n])=>n>1?`${title} ×${n}`:title);
       if(counts.size>4)parts.push('+'+(counts.size-4));
-      // Only the failure count is red; successful tool names keep the normal summary colour.
-      // A single data-error on the whole detail used to paint every tool name red.
-      detailEl.replaceChildren();
-      if(parts.length){
-        const namesPart=document.createElement('span');namesPart.className='tool-overview-names';
-        namesPart.textContent=parts.join(' · ')+(failedCount?' · ':'');
-        detailEl.append(namesPart);
-      }
-      if(failedCount){
-        const errorPart=document.createElement('span');errorPart.className='tool-overview-error';
-        errorPart.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
-        detailEl.append(errorPart);
+      const summaryKey=parts.join('|')+'#'+failedCount;
+      if(detailEl._summaryKey!==summaryKey){
+        detailEl._summaryKey=summaryKey;
+        // Only the failure count is red; successful tool names keep the normal summary colour.
+        // A single data-error on the whole detail used to paint every tool name red.
+        detailEl.replaceChildren();
+        if(parts.length){
+          const namesPart=document.createElement('span');namesPart.className='tool-overview-names';
+          namesPart.textContent=parts.join(' · ')+(failedCount?' · ':'');
+          detailEl.append(namesPart);
+        }
+        if(failedCount){
+          const errorPart=document.createElement('span');errorPart.className='tool-overview-error';
+          errorPart.textContent=failedCount+' '+uiText(failedCount===1?'error':'errores');
+          detailEl.append(errorPart);
+        }
       }
     }
   }
   // Keep the data flag for compatibility; CSS paints only .tool-overview-error, not the whole line.
   detailEl.dataset.error=String(!running&&failedCount>0);
   section.querySelector(':scope > .browser-trace-note')?.remove();
+  // During high-speed live streaming (e.g. 200+ tok/s APIs or fast local engines), skip rebuilding
+  // hidden list children while the consolidated dropdown is collapsed; expanding it via toggle
+  // or finishing the stream renders immediately.
+  if(!group.open&&Boolean(revealFn)){
+    section._listDeferred=true;
+    return;
+  }
+  section._listDeferred=false;
   const entries=Array.isArray(browserMeta?.history)&&browserMeta.history.length?browserMeta.history:trace.map(call=>({call}));
+  if(!section._thinkMap)section._thinkMap=new Map();
+  if(!section._cardMap)section._cardMap=new Map();
   const activeThinkIds=new Set(entries.filter(e=>e.think!==undefined).map(e=>e.id));
-  for(const stale of list.querySelectorAll(':scope > details.browser-history-think')){
-    if(!activeThinkIds.has(stale.dataset.thinkId))stale.remove();
+  for(const [tid,el] of section._thinkMap){
+    if(!activeThinkIds.has(tid)){el.remove();section._thinkMap.delete(tid);}
+  }
+  const activeCardIds=new Set();
+  let _ci=0;
+  for(const e of entries){if(e.think===undefined){activeCardIds.add(e.call.id||'legacy-'+(_ci++));}}
+  for(const [cid,el] of section._cardMap){
+    if(!activeCardIds.has(cid)){el.remove();section._cardMap.delete(cid);}
   }
   let pos=0,callIndex=0;
   entries.forEach(entry=>{
     if(entry.think!==undefined){
       const tid=entry.id||'bthink-'+pos;
-      let thinkEl=[...list.querySelectorAll(':scope > details.browser-history-think')].find(el=>el.dataset.thinkId===tid);
+      let thinkEl=section._thinkMap.get(tid);
       if(!thinkEl){
         thinkEl=document.createElement('details');thinkEl.className='think browser-history-think';thinkEl.dataset.thinkId=tid;thinkEl.open=false;
         const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');
@@ -861,6 +882,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
         body.addEventListener('scroll',()=>{if(body.scrollHeight-body.scrollTop-body.clientHeight>=24)body._followThink=false;},{passive:true});
         thinkEl.append(summary,body);
         thinkEl.addEventListener('toggle',()=>{if(thinkEl.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
+        section._thinkMap.set(tid,thinkEl);
         list.append(thinkEl);
       }
       if(list.children[pos]!==thinkEl)list.insertBefore(thinkEl,list.children[pos]||null);
@@ -884,27 +906,33 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
     const call=entry.call;
     const index=callIndex++;
     const id=call.id||'legacy-'+index;
-    let card=[...list.querySelectorAll(':scope > .tool')].find(element=>element.dataset.traceId===id);
+    let card=section._cardMap.get(id);
     if(!card){
       card=document.createElement('details');card.className='tool';card.dataset.traceId=id;card.open=false;
       card.addEventListener('toggle',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
       const summary=document.createElement('summary'),name=document.createElement('strong'),hint=document.createElement('span'),state=document.createElement('span');name.className='tool-name';hint.className='tool-hint';state.className='tool-status';summary.append(name,hint,state);
-      const body=document.createElement('div');body.className='tool-body';card.append(summary,body);list.append(card);
+      const body=document.createElement('div');body.className='tool-body';card.append(summary,body);
+      section._cardMap.set(id,card);
+      list.append(card);
     }
     if(list.children[pos]!==card)list.insertBefore(card,list.children[pos]||null);
     pos+=1;
-    card.dataset.status=call.status||'legacy';
-    const stepInfo=browserOnly?browserStepInfo(call):null;
-    const cardLabelKey=stepInfo?stepInfo.key:toolTitle(call);
-    card.querySelector('.tool-name').dataset.uiLabel=cardLabelKey;card.querySelector('.tool-name').textContent=stepInfo?stepInfo.verb:uiText(cardLabelKey);
     const args=call.args&&typeof call.args==='object'?call.args:{};
-    const cardHint=stepInfo?(stepInfo.target||String(args.url||args.query||'')):(String(args.url||args.query||args.path||args.command||'')||draftHint(call));
-    card.querySelector('.tool-hint').textContent=cardHint;
     const progress = call.status === 'drafting' && call.draftChars ? ' · ' + formatTokens(call.draftChars) + ' caracteres' : '';
     const failedState=['error','blocked','interrupted','missing'].includes(call.status);
     const duration=Number.isFinite(call.elapsed_ms)?(call.elapsed_ms<1000?call.elapsed_ms+' ms':uiDecimal(call.elapsed_ms/1000,1)+' s'):'';
     const stateLabel=failedState?toolState(call)+(duration?' · '+duration:''):call.status==='running'||call.status==='drafting'||call.status==='validating'?toolState(call)+progress:duration;
-    card.querySelector('.tool-status').dataset.uiLabel=stateLabel;card.querySelector('.tool-status').textContent=uiText(stateLabel);
+    const stepInfo=browserOnly?browserStepInfo(call):null;
+    const cardLabelKey=stepInfo?stepInfo.key:toolTitle(call);
+    const cardHint=stepInfo?(stepInfo.target||String(args.url||args.query||'')):(String(args.url||args.query||args.path||args.command||'')||draftHint(call));
+    const headerSig=`${call.status||''}|${cardLabelKey}|${cardHint}|${stateLabel}`;
+    if(card._headerSig!==headerSig){
+      card._headerSig=headerSig;
+      card.dataset.status=call.status||'legacy';
+      const nameEl=card.querySelector('.tool-name');nameEl.dataset.uiLabel=cardLabelKey;nameEl.textContent=stepInfo?stepInfo.verb:uiText(cardLabelKey);
+      card.querySelector('.tool-hint').textContent=cardHint;
+      const statusEl=card.querySelector('.tool-status');statusEl.dataset.uiLabel=stateLabel;statusEl.textContent=uiText(stateLabel);
+    }
     const body=card.querySelector('.tool-body');
     if (call.status === 'drafting') {
       let preview = body.querySelector('.tool-draft-preview');
@@ -1576,6 +1604,7 @@ function syncProjectStripDock(animate=false){
   if(animate&&targets.length)animateFlipNodes(targets,0,motionDurationMs(),prevDock!==nextDock);
 }
 function updateComposerMetrics(){
+  if(document.body.classList.contains('browser-animating')||document.body.classList.contains('sidebar-resizing'))return;
   const box=$('#composerBox'),wrap=$('#chatwrap');if(!box||!wrap)return;
   const hadDock=!!wrap.dataset.stripDocked;
   syncProjectStripDock(hadDock&&wrap.dataset.empty==='false');
@@ -1633,6 +1662,8 @@ function updateComposerPosition(empty){
   updateComposerMetrics();
   if(window.ResizeObserver){const ro=new ResizeObserver(updateComposerMetrics);ro.observe(box);ro.observe(wrap);}
   else addEventListener('resize',updateComposerMetrics);
+  addEventListener('val:browser-dock-settled',updateComposerMetrics);
+  addEventListener('val:sidebar-resize-settled',updateComposerMetrics);
 })();
 function renderChat(skipIndex=-1) {
   syncContextMeter();

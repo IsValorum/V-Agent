@@ -112,7 +112,13 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
     return !clean?'':clean.length<=limit?clean:clean.slice(0,limit-1).trimEnd()+'…';
   };
   const notice=document.createElement('aside');notice.id='appUpdateNotice';notice.className='update-card';notice.hidden=true;notice.setAttribute('role','status');
-  const title=document.createElement('strong'),detail=document.createElement('span'),open=document.createElement('button'),close=document.createElement('button'),notesEl=document.createElement('p'),notesBtn=document.createElement('button'),downloadBtn=document.createElement('button'),laterBtn=document.createElement('button');
+  const head=document.createElement('div');head.className='update-card-head';
+  const icon=document.createElement('span');icon.className='update-card-icon';icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 21h14"/></svg>';
+  const headText=document.createElement('div');headText.className='update-card-text';
+  const title=document.createElement('strong'),detail=document.createElement('span');
+  headText.append(title,detail);head.append(icon,headText);
+  const actions=document.createElement('div');actions.className='update-actions';
+  const open=document.createElement('button'),close=document.createElement('button'),notesEl=document.createElement('p'),notesBtn=document.createElement('button'),downloadBtn=document.createElement('button'),laterBtn=document.createElement('button');
   // What only the notice could show before had to be found in Settings: the progress, a failed download
   // and, once the installer is verified, the button that installs it.
   const progressBox=document.createElement('div'),progressBar=document.createElement('progress'),errorEl=document.createElement('p'),installBtn=document.createElement('button');
@@ -124,7 +130,8 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
   notesBtn.type='button';notesBtn.className='update-notes-btn';notesBtn.hidden=true;
   downloadBtn.type='button';downloadBtn.className='update-install';downloadBtn.hidden=true;
   laterBtn.type='button';laterBtn.className='update-notes-btn';laterBtn.hidden=true;
-  open.type='button';close.type='button';close.className='update-card-close';close.textContent='×';
+  open.type='button';open.className='update-notes-btn';close.type='button';close.className='update-card-close';close.textContent='×';
+  actions.append(notesBtn,laterBtn,open,downloadBtn,installBtn);
   const openReleaseDialog=payload=>{
     if(typeof showReleaseNotes==='function')showReleaseNotes(payload);
     else if(typeof CustomEvent==='function')document.dispatchEvent(new CustomEvent('v-agent-show-notes',{detail:payload}));
@@ -201,7 +208,7 @@ async function watchAutomaticUpdates({requestJSON,uiText,uiDecimal,note,setDrawe
     notice.hidden=true;
   };
   renderNotice();
-  notice.append(title,detail,open,close,notesEl,notesBtn,downloadBtn,laterBtn,progressBox,errorEl,installBtn);(typeof notificationDock==='function'&&notificationDock()||document.body).append(notice);   // placed on screen by CSS order
+  notice.append(close,head,progressBox,notesEl,errorEl,actions);(typeof notificationDock==='function'&&notificationDock()||document.body).append(notice);
   if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('v-agent-app-state',event=>{if(!event.detail)return;lastApp=event.detail;renderNotice();if(lastApp.busy)wakePoll(800);});if(typeof window!=='undefined'){window.VALI18n?.onChange?.(renderNotice);window.VALI18n?.observe?.(notice);}
   for(;;){
     await new Promise(resolve=>{pollWake=resolve;pollTimer=setTimeout(()=>{pollWake=null;resolve();},delay);});

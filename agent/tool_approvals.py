@@ -37,26 +37,27 @@ def needs_approval(mode,name,args,agent_profile=None,full_access=False):
         and not args.get("command") and not args.get("background") and not args.get("input")
     )
     if agent_profile=="light" and name in ("pc__terminal","pc__shell_run") and not _term_read_only:return True
-    if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check") not in (None,"","syntax"):return True
+    if agent_profile=="light" and name=="pc__code_check" and args.get("run") and args.get("check")!="syntax":return True
     # Every argument that names a file: copy/move use desde/destino/source/destination/src/from/dest/to, not only path.
     sensitive=any(SENSITIVE.search(str(args.get(key) or '')) for key in ('path','desde','destino','source','destination','src','from','dest','to'))
     # file_history restores with `revision` and then overwrites the file: a write, never a read.
     restore=name=='pc__file_history' and bool(args.get('revision'))
+    fs_stat=name=='pc__fs_manage' and str(args.get('action') or '').strip().lower()=='stat'
     if mode=='ask':
         if restore:return True
-        if not full_access and not sensitive and name in LOCAL_READS:return False
-        if not full_access and name=='pc__code_check' and not args.get('run'):return False
+        if not full_access and not sensitive and (name in LOCAL_READS or fs_stat):return False
+        if not full_access and not sensitive and name=='pc__code_check' and (not args.get('run') or args.get('check')=='syntax'):return False
         return True
     if mode!='auto':return False
     # "Confirm changes": reads run, changes ask. It used to ask for searching files and listing
     # versions, which "Ask every time" allows: the looser mode was stricter for those reads.
     if restore:return True
-    if sensitive and name in LOCAL_READS:return True
-    if name in SAFE or name in AUTO_READS:return False
-    if name=='pc__code_check' and (not args.get('run') or args.get('check') in (None,'','syntax')):return False
+    if sensitive and (name in LOCAL_READS or fs_stat):return True
+    if name in SAFE or name in AUTO_READS or fs_stat:return False
+    if name=='pc__code_check' and not sensitive and (not args.get('run') or args.get('check')=='syntax'):return False
     if name=='pc__job' and args.get('action','wait') in ('list','status','wait'):return False
     if name=='computer__window' and args.get('action','list')=='list':return False
-    if name=='pc__console' and args.get('action')=='status':return False
+    if name=='pc__console' and _term_read_only:return False
     if name in ('pc__terminal','pc__shell_run') and _term_read_only:return False
     if name=='admin__admin' and args.get('action')=='status':return False
     return True

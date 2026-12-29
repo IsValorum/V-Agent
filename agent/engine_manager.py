@@ -166,9 +166,10 @@ class EngineManager:
         self._migrate_extra_headers()
         self.remote_models=list(self.settings.get('api',{}).get('models',[]))
         if self.kind=='api' and self.remote_models and self.settings.get('api',{}).get('base_url'):
+            # Keep the configured API catalog available, but never auto-connect/load a model on startup
+            # so closing V-Agent disconnects API models just like local engines.
             self.online=True
-            selected=self.settings.get('api',{}).get('selected_model')
-            if selected in {self.remote_identifier(m) for m in self.remote_models}:self.loaded=selected
+            self.loaded=None
 
     def save(self):atomic_json(self.file,self.settings)
     def credential_file(self,identifier=None):

@@ -138,8 +138,10 @@ def inspect(path,run=False,check=None,full_access=False,timeout=60,root_limit=No
     with tempfile.TemporaryDirectory(prefix='strata-diagnostic-') as folder:
         out=Path(folder)/'stdout';err=Path(folder)/'stderr'
         with out.open('wb') as stdout,err.open('wb') as stderr:
+            child_env={k:v for k,v in os.environ.items() if k!='STRATA_PC_ACCESS_KEY'}
+            child_env.update({'NO_COLOR':'1','CI':'1','GOTOOLCHAIN':'local','GOPROXY':'off'})
             process=subprocess.Popen(exec_cmd,cwd=root,stdout=stdout,stderr=stderr,stdin=subprocess.DEVNULL,
-                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),env={**os.environ,'NO_COLOR':'1','CI':'1','GOTOOLCHAIN':'local','GOPROXY':'off'})
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),env=child_env)
             try:code=process.wait(timeout=seconds)
             except subprocess.TimeoutExpired:
                 if os.name=='nt':subprocess.run(['taskkill','/F','/T','/PID',str(process.pid)],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=15)
@@ -149,7 +151,9 @@ def inspect(path,run=False,check=None,full_access=False,timeout=60,root_limit=No
                     process.kill()
                 process.wait(timeout=10);code=None
         def read(file):
-            with file.open('rb') as stream:return stream.read(16000).decode('utf-8',errors='replace')
+            import shell_hygiene
+            with file.open('rb') as stream:
+                return shell_hygiene.clean(shell_hygiene.decode(stream.read(16000)))
         result.update(executed=True,check=check,exit_code=code,ok=code==0,timed_out=code is None,
             stdout=read(out),stderr=read(err),truncated=out.stat().st_size>16000 or err.stat().st_size>16000,
             elapsed_ms=round((time.perf_counter()-started)*1000))

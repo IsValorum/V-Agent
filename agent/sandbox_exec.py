@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,13 +35,27 @@ def _scan(root):
         raise ValueError('Isolated execution requires a workspace without symbolic links or junctions: ' + path)
 
 
-def _cleanup_links(root):
+def _snapshot_paths(root):
+    """Collect normalized path -> (st_dev, st_ino) for existing files in `root` before a sandbox command runs."""
+    seen = {}
+    for folder, _dirs, names in os.walk(root):
+        for name in names:
+            full = os.path.join(folder, name)
+            try:
+                st = os.lstat(full)
+                seen[os.path.normcase(os.path.abspath(full))] = (st.st_dev, st.st_ino)
+            except OSError:
+                pass
+    return seen
+
+
+def _cleanup_links(root, existing_paths=None):
     """Remove links/hardlinks a command just created; return (removed, failures).
 
     The isolated runner requires a link-free workspace before starting (see _scan).  A command can
-    still create one; leaving it there would let the host file tools follow it later, so the link
-    entries themselves are removed (their targets are never touched) and the command is reported as
-    failed by run().
+    still create one; leaving it there would let the host file tools follow it later, so only the
+    newly created link entries themselves are removed (pre-existing original inodes are never
+    touched) and the command is reported as failed by run().
     """
     from access_policy import unsafe_tree_entries
     try:
@@ -47,18 +63,93 @@ def _cleanup_links(root):
     except (OSError, ValueError) as error:
         return [], ['could not inspect the workspace: ' + str(error)[:200]]
     removed, failures = [], []
+    hardlink_groups = {}
+    links_only = []
+    pre_inodes = set(existing_paths.values()) if isinstance(existing_paths, dict) else set()
+    preserved_inodes = set()
+    preserved_readonly_paths = {}
     for path, reason in unsafe:
+        if reason == 'link':
+            links_only.append(path)
+        else:
+            norm = os.path.normcase(os.path.abspath(path))
+            try:
+                st = os.lstat(path)
+                key = (st.st_dev, st.st_ino)
+                ctime = getattr(st, 'st_ctime_ns', 0)
+            except OSError:
+                key = None
+                ctime = 0
+            if isinstance(existing_paths, dict):
+                if norm in existing_paths and key is not None and existing_paths[norm] == key:
+                    # Only preserve if the path still points to its original pre-existing inode.
+                    preserved_inodes.add(key)
+                    try:
+                        if not (st.st_mode & stat.S_IWRITE):
+                            preserved_readonly_paths[key] = path
+                    except Exception:
+                        pass
+                    continue
+            elif existing_paths is not None and norm in existing_paths:
+                if key is not None:
+                    preserved_inodes.add(key)
+                    try:
+                        if not (st.st_mode & stat.S_IWRITE):
+                            preserved_readonly_paths[key] = path
+                    except Exception:
+                        pass
+                continue
+            hardlink_groups.setdefault(key, []).append((ctime, path))
+    def _force_unlink(target_path, restore_ro_path=None):
+        cleared_ro = False
         try:
-            if reason == 'link':
+            os.unlink(target_path)
+        except PermissionError:
+            try:
+                os.chmod(target_path, stat.S_IWRITE)
+                cleared_ro = True
+            except OSError:
+                pass
+            os.unlink(target_path)
+        finally:
+            if cleared_ro and restore_ro_path:
                 try:
-                    os.unlink(path)
+                    os.chmod(restore_ro_path, stat.S_IREAD)
                 except OSError:
-                    os.rmdir(path)
-            else:
-                os.unlink(path)
+                    pass
+    for path in links_only:
+        try:
+            try:
+                _force_unlink(path)
+            except OSError:
+                os.rmdir(path)
             removed.append(path)
         except OSError as error:
             failures.append(path + ': ' + str(error)[:160])
+    for key, entries in hardlink_groups.items():
+        # Never delete the last surviving link to a pre-existing inode (even if the original
+        # file was renamed after a hardlink was created), or when called with a non-dict/None snapshot
+        # unless another link to this inode was already preserved.
+        restore_ro = preserved_readonly_paths.get(key)
+        if key is not None and len(entries) > 1 and key not in preserved_inodes and (
+                existing_paths is None
+                or not isinstance(existing_paths, dict)
+                or key in pre_inodes):
+            sorted_entries = sorted(entries, key=lambda item: (item[0], item[1]))
+            kept_path = sorted_entries[0][1]
+            if not restore_ro:
+                try:
+                    if not (os.lstat(kept_path).st_mode & stat.S_IWRITE):
+                        restore_ro = kept_path
+                except OSError:
+                    pass
+            entries = sorted_entries[1:]
+        for _ctime, path in entries:
+            try:
+                _force_unlink(path, restore_ro_path=restore_ro)
+                removed.append(path)
+            except OSError as error:
+                failures.append(path + ': ' + str(error)[:160])
     return removed, failures
 
 
@@ -131,17 +222,17 @@ def runtimes():
 
 def _hint(code,err):
     text=err.lower()
-    if code==3221225794 or 'no se reconoce' in text or 'not recognized' in text or 'acceso denegado' in text or 'access is denied' in text:
+    if code in (3221225794, 3221225477) or 'no se reconoce' in text or 'not recognized' in text or 'acceso denegado' in text or 'access is denied' in text:
         tools=', '.join(runtimes()) or 'none'
         return ('\n[hint] Isolated mode runs CMD built-ins (echo, type, set, cd, mkdir, copy) plus: '+tools+
                 ' with shell="cmd" (use shell="cmd" for python/python3: this container loses external program output under PowerShell). '
-                'where, node, git and the drive root are unavailable here. '
-                'List or read files with fs_list/fs_read; '
+                'where, node, git, tree and some System32 tools are unavailable here. '
+                'List or read files with dir /s /b, Get-ChildItem -Recurse, or fs_list/fs_read; '
                 'do not guess other commands. Programs outside this list need the user to switch to Full PC access.')
     return ''
 
 
-def _config(root,script,timeout, *, allow_ui=False, extra_readonly=(), extra_env=None):
+def _config(root,script,timeout, *, allow_ui=False, extra_readonly=(), extra_env=None, scratch_dir=None, command_line=None):
     windows=Path(os.environ.get('SystemRoot',r'C:\Windows')).resolve()
     executable=windows/'System32'/'cmd.exe'
     extra=list(runtimes().values())
@@ -153,21 +244,28 @@ def _config(root,script,timeout, *, allow_ui=False, extra_readonly=(), extra_env
         denied=[str(path) for path,is_folder in protected_places() if not is_folder and Path(path).exists()]
     except Exception:
         denied=[]
+    env_dir=str(scratch_dir or root)
     environment={'SystemRoot':str(windows),'WINDIR':str(windows),'PATH':';'.join([str(windows/'System32'),*extra]),
-                 'TEMP':str(root),'TMP':str(root),'USERPROFILE':str(root),'LOCALAPPDATA':str(root),
+                 'TEMP':env_dir,'TMP':env_dir,'USERPROFILE':env_dir,'LOCALAPPDATA':env_dir,
                  'PYTHONIOENCODING':'utf-8','PYTHONDONTWRITEBYTECODE':'1',
                  # No colours, unbuffered and UTF-8 output, no pip prompts (see shell_hygiene).
                  'NO_COLOR':'1','FORCE_COLOR':'0','PY_COLORS':'0','TERM':'dumb','PYTHONUNBUFFERED':'1',
+                 'GIT_PAGER':'cat','GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never',
                  'PIP_NO_INPUT':'1','PIP_DISABLE_PIP_VERSION_CHECK':'1'}
     env=[f'{k}={v}' for k,v in environment.items()]
     if extra_env:
-        env=[item for item in env if item.split('=',1)[0] not in extra_env]
+        override_keys = {str(k).upper() for k in extra_env}
+        env=[item for item in env if item.split('=',1)[0].upper() not in override_keys]
         env.extend(f'{k}={v}' for k,v in extra_env.items())
+    rw_paths=[str(root)]
+    if scratch_dir is not None and str(scratch_dir) != str(root):
+        rw_paths.append(str(scratch_dir))
+    cmd_line=command_line or subprocess.list2cmdline([str(executable),'/d','/c',str(script)])
     config={'version':'0.8.0-alpha','containerId':'val-'+uuid.uuid4().hex,'containment':'processcontainer',
       'lifecycle':{'destroyOnExit':True,'preservePolicy':False},
-      'process':{'commandLine':subprocess.list2cmdline([str(executable),'/d','/c',script.name]),
+      'process':{'commandLine':cmd_line,
                  'cwd':str(root),'env':env,'timeout':timeout*1000},
-      'filesystem':{'readwritePaths':[str(root)],'readonlyPaths':[str(windows),*extra],'deniedPaths':denied},
+      'filesystem':{'readwritePaths':rw_paths,'readonlyPaths':[str(windows),*extra],'deniedPaths':denied},
       'network':{'defaultPolicy':'block','allowLocalNetwork':False,'allowedHosts':[],'blockedHosts':[],'enforcementMode':'capabilities'},
       'processContainer':{'leastPrivilege':True,'capabilities':[]},'fallback':{'allowDaclMutation':False}}
     if extra_readonly:config['filesystem']['readonlyPaths'].extend(str(path) for path in extra_readonly)
@@ -180,50 +278,93 @@ def _config(root,script,timeout, *, allow_ui=False, extra_readonly=(), extra_env
 def _powershell_script(command):
     """The same UTF-8/exit-code wrapper as Full-PC PowerShell, suitable for a temporary .ps1."""
     newline='\n'
-    return ("$ProgressPreference = 'SilentlyContinue'; "
-            "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
-            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-            "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Continue'; "
-            "$global:LASTEXITCODE = $null;" + newline +
-            "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + newline +
+    has_top_block = bool(re.search(
+        r'(?im)^\s*(?:param\s*\(|\[CmdletBinding\b|(?:begin|process|end|clean|dynamicparam)\s*\{|using\s+(?:namespace|module|assembly)\b)',
+        command or '',
+    ))
+    setup = ("$ProgressPreference = 'SilentlyContinue'; "
+             "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
+             "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+             "$OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Continue'; "
+             "$PSDefaultParameterValues['Get-Content:Encoding'] = 'utf8'; "
+             "$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'; "
+             "$PSDefaultParameterValues['Set-Content:Encoding'] = 'utf8'; "
+             "$PSDefaultParameterValues['Add-Content:Encoding'] = 'utf8'; "
+             "$PSDefaultParameterValues['Select-String:Encoding'] = 'utf8'; "
+             "$global:LASTEXITCODE = $null;" + newline +
+             "[System.Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US';" + newline +
+             "$__va_err0 = $Error.Count;" + newline)
+    if has_top_block:
+        b64_cmd = base64.b64encode(command.encode('utf-8')).decode('ascii')
+        return (setup +
+                "try {" + newline +
+                f"$__va_src = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64_cmd}'));" + newline +
+                "& ([ScriptBlock]::Create($__va_src))" + newline +
+                "if (-not $?) { if ($Error.Count -gt $__va_err0) { exit 1 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + newline +
+                "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
+    return (setup +
             "try {" + newline + command + newline +
-            "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + newline +
+            "if (-not $?) { if ($Error.Count -gt $__va_err0) { exit 1 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }" + newline +
             "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }")
 
 
 def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_readonly=(), extra_env=None,
-            cancel_event=None):
+            cancel_event=None, stdin_text=None):
     root=Path(root).resolve()
-    suffix='.ps1' if interpreter=='powershell' else '.cmd'
-    fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix=suffix,dir=root)
+    scratch=Path(tempfile.mkdtemp(prefix='val-mxc-env-')).resolve()
+    name=None
     try:
-        if interpreter=='powershell':
-            with os.fdopen(fd,'w',encoding='utf-8-sig',newline='\r\n') as file:
-                file.write(_powershell_script(command).replace('\r\n','\n'))
+        windows=Path(os.environ.get('SystemRoot',r'C:\Windows')).resolve()
+        merged_env=dict(extra_env or {})
+        command_line=None
+        if interpreter=='cmd' and '\n' not in command.replace('\r\n','\n').replace('\r','\n').strip():
+            # Single-line cmd matches Full-PC shell_run semantics (|| fallback, rmdir exit codes, %VAR%)
+            # without dropping any temporary script file inside the workspace.
+            cmd_exe=str(windows/'System32'/'cmd.exe')
+            merged_env['STRATA_MCP_COMMAND']=command.replace('\r\n','\n').replace('\r','\n').strip()
+            command_line=(f'"{cmd_exe}" /d /v:on /s /c ""%SystemRoot%\\System32\\chcp.com" 65001 <nul >nul 2>nul & '
+                          f'"{cmd_exe}" /d /q /v:off /s /c "!STRATA_MCP_COMMAND!""')
+            script_path=scratch/'run.cmd'
         else:
-            with os.fdopen(fd,'w',encoding='utf-8',newline='\r\n') as file:
-                # The same batch file as Full PC: loops typed as at the prompt (for %i) work, and the exit code is kept.
-                from shell_hygiene import batch_script
-                file.write(batch_script(command).replace('\r\n','\n'))
+            suffix='.ps1' if interpreter=='powershell' else '.cmd'
+            fd,name=tempfile.mkstemp(prefix='.val-isolated-',suffix=suffix,dir=scratch)
+            script_path=Path(name)
+            if interpreter=='powershell':
+                with os.fdopen(fd,'w',encoding='utf-8-sig',newline='\r\n') as file:
+                    file.write(_powershell_script(command).replace('\r\n','\n'))
+            else:
+                with os.fdopen(fd,'w',encoding='utf-8',newline='\r\n') as file:
+                    # The same batch file as Full PC: loops typed as at the prompt (for %i) work, and the exit code is kept.
+                    from shell_hygiene import batch_script
+                    file.write(batch_script(command).replace('\r\n','\n'))
         # Windows PowerShell needs Win32k during initialization (MXC reports DLL_INIT_FAILED without it).
         # UI access is also what the isolated renderer uses; filesystem and network policy stay the same.
-        config=_config(root,Path(name),timeout,allow_ui=allow_ui or interpreter=='powershell',extra_readonly=extra_readonly,extra_env=extra_env)
+        config=_config(root,script_path,timeout,allow_ui=allow_ui or interpreter=='powershell',
+                       extra_readonly=extra_readonly,extra_env=merged_env or None,
+                       scratch_dir=scratch,command_line=command_line)
         if interpreter=='powershell':
-            windows=Path(os.environ.get('SystemRoot',r'C:\Windows')).resolve()
             executable=windows/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
             config['process']['commandLine']=subprocess.list2cmdline([
                 str(executable),'-NoLogo','-NoProfile','-NonInteractive','-OutputFormat','Text',
-                '-ExecutionPolicy','Bypass','-File',name])
+                '-ExecutionPolicy','Bypass','-File',str(script_path)])
         payload=base64.b64encode(json.dumps(config,ensure_ascii=False).encode('utf-8')).decode('ascii')
+        stdin_file = None
         with tempfile.TemporaryFile() as stdout_file,tempfile.TemporaryFile() as stderr_file:
-            proc=subprocess.Popen([str(_BINARY),'--config-base64',payload],stdin=subprocess.DEVNULL,
+            if stdin_text is not None:
+                import shell_hygiene
+                stdin_file = tempfile.TemporaryFile()
+                stdin_file.write(shell_hygiene.format_stdin(stdin_text, interpreter).encode('utf-8'))
+                stdin_file.seek(0)
+            t0=time.monotonic()
+            proc=subprocess.Popen([str(_BINARY),'--config-base64',payload],
+                                  stdin=(stdin_file if stdin_file is not None else subprocess.DEVNULL),
                                   stdout=stdout_file,stderr=stderr_file,creationflags=_NO_WINDOW)
             def abort():
                 try:subprocess.run(['taskkill','/F','/T','/PID',str(proc.pid)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,creationflags=_NO_WINDOW)
                 except (OSError,subprocess.TimeoutExpired):proc.kill()
                 try:proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:proc.kill()
-            deadline=time.monotonic()+timeout+5
+            deadline=t0+timeout+5
             while proc.poll() is None:
                 if cancel_event is not None and cancel_event.is_set():
                     abort()
@@ -234,6 +375,7 @@ def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_re
                     if time.monotonic()>=deadline:
                         abort()
                         raise TimeoutError('Isolated command timed out.')
+            elapsed=time.monotonic()-t0
             def read(stream):
                 import shell_hygiene
                 limit = 2 * 1024 * 1024
@@ -242,13 +384,22 @@ def _launch(root,command,timeout, *, interpreter='cmd', allow_ui=False, extra_re
             out,err=read(stdout_file),read(stderr_file)
             # The isolation runtime reports its own time limit as JSON ("script timed out after 5000ms"): said as the
             # same plain timeout Full PC gives, so the model knows to raise timeout or split the work.
-            if '"backend_error"' in err and 'timed out' in err:
+            if proc.returncode != 0 and elapsed >= max(1.0, timeout - 1.0) and '"backend_error"' in err and 'timed out' in err:
                 raise TimeoutError(f'Timed out ({timeout}s): the command was stopped. Pass a larger timeout (up to 300) or split the work.'
                                    +('\n[partial stdout]\n'+out if out.strip() else ''))
+            if name:
+                for variant in (name, name.replace('\\', '/'), Path(name).name):
+                    out = out.replace(variant, '<console script>')
+                    err = err.replace(variant, '<console script>')
             return proc.returncode,out,err
     finally:
-        try:os.unlink(name)
-        except FileNotFoundError:pass
+        if stdin_file is not None:
+            try:stdin_file.close()
+            except OSError:pass
+        if name:
+            try:os.unlink(name)
+            except FileNotFoundError:pass
+        shutil.rmtree(scratch,ignore_errors=True)
 
 
 def status():
@@ -278,7 +429,7 @@ def _python_under_powershell(command):
     return bool(_PYTHON_UNDER_PS.search(command))
 
 def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
-        allow_ui=False,extra_readonly=(),extra_env=None,cancel_event=None):
+        allow_ui=False,extra_readonly=(),extra_env=None,cancel_event=None,stdin_text=None):
     if not isinstance(command,str) or not command.strip() or '\x00' in command or len(command)>30000:raise ValueError('Invalid command.')
     try:
         command.encode('utf-8')
@@ -299,19 +450,20 @@ def run(root,command,shell='cmd',timeout=60,background=False,max_chars=None, *,
     from access_policy import AccessPolicy
     AccessPolicy._check_links(Path(root))
     _scan(root)
+    pre_existing = _snapshot_paths(root)
     import shell_hygiene
     effective_timeout=60 if timeout is None else int(timeout)
     try:
         code,out,err=_launch(root,command,max(5,min(effective_timeout,300)),interpreter=shell,
                              allow_ui=allow_ui,extra_readonly=extra_readonly,extra_env=extra_env,
-                             cancel_event=cancel_event)
+                             cancel_event=cancel_event,stdin_text=stdin_text)
     except TimeoutError as error:
-        _cleanup_links(root)
+        _cleanup_links(root, existing_paths=pre_existing)
         raise TimeoutError(str(error)+shell_hygiene.failure_hint(command,'',timed_out=True,sandboxed=True)) from None
     except Exception:
-        _cleanup_links(root)
+        _cleanup_links(root, existing_paths=pre_existing)
         raise
-    removed, failed = _cleanup_links(root)
+    removed, failed = _cleanup_links(root, existing_paths=pre_existing)
     if removed or failed:
         detail = ('removed: ' + ', '.join(removed[:4])) if removed else ''
         if failed:

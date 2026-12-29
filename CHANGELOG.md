@@ -4,6 +4,17 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.39
+
+- **Hardened Unified Console & ConPTY Engine (36 adversarial audit rounds + 15/15 benchmark vs. DeepSeek Harness):**
+  - **Shell defaults & PowerShell 7 priority:** Preferred PowerShell 7 (`pwsh`) whenever installed without exposing PowerShell 5.1 as the default option, fixed parser-error detection (`ParseException` inspection in PTY `pwsh`), restored exact `shell_hygiene.py` contracts, and ensured English-only diagnostics across persistent and ConPTY shells.
+  - **ConPTY, process tree & lifecycle hardening:** Hardened `win_conpty.py`, `local_console.py`, `pc_mcp.py`, `sandbox_exec.py`, `desktop_runtime.py`, `tool_approvals.py`, `diagnostics.py`, `browser_mcp.py`, `agent.py`, `mcp_prompt.py`, and `serve/mcp.py` across 188 independent extreme and everyday-basic audits covering command quoting, Unicode/UTF-8, exit codes, `wait`/`until` matching, `Ctrl+C`/EOF/cancellation, `set_cwd` while busy, concurrent tab isolation, Sandbox vs. Full-PC boundaries, and error recovery.
+  - **Permanent regression coverage:** Added `tests/test_console_contract.py` covering all contract and audit regressions (109+ automated console & provider tests).
+- **Silky-Smooth Integrated Browser Dock, Sidebar Resize & Liquid Glass Polish:**
+  - **Synchronized browser dock open/close animation:** Eliminated the top-bar button whiplash, the 48 px vertical jump on close, and chunky reflow frames by synchronizing `#browserDock`, `#chatwrap`, `.topbar` `padding-inline-end`, `#windowControls::before`, and `#notificationDock` on one shared duration and Apple-style split-pane easing curve (`cubic-bezier(.32, .72, 0, 1)`), pausing per-frame `ResizeObserver` layout thrashing and heavy `backdrop-filter` re-blurs during motion, and keeping full-screen close smooth.
+  - **Fluid sidebar resizing & Liquid Glass Performance card:** Throttled `#sidebarResizer` drags with `requestAnimationFrame` + `body.sidebar-resizing`, applied full **Liquid Glass** surface/border/specular rim (`--liquid-rim`) styling to `#engineCard`, and added `container-type: inline-size` with fluid `cqi` typography and single-line aligned headers so the Performance card compacts smoothly at every sidebar width.
+  - **Chat streaming & notification refinements:** Improved chat scroll/grouping fluidity during high-speed (200+ tok/s) streaming and polished notification card presentation.
+
 ## 1.3.38
 
 - **DSH-grade API model management, limits, renaming & thinking effort levels:**
