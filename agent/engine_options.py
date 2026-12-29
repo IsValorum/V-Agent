@@ -13,8 +13,10 @@ Flags V-Agent already sets from its own controls (context, KV format, layers, ba
 checkpoints, draft model, MTP for Strata, vision, template, VRAM reserve) are deliberately not here.
 """
 from functools import lru_cache
+import json
 import math
 import re
+import shlex
 import subprocess
 
 # kind: 'int' | 'float' | 'choice' | 'bool' (flag present when True) | 'switch' (flag / no-flag) | 'text'
@@ -503,15 +505,87 @@ def _check(option, value):
     return value
 
 
+_CUSTOM_ARGS_KEY = 'custom_args'
+_CUSTOM_RAW_PREFIX = 'custom_raw__'
+_CUSTOM_BLOCKED_FLAGS = frozenset({
+    '--host', '--port', '--addr', '--api-key', '--api-keys', '--listen', '--bind',
+    '--serve', '--mcp-config', '--parent-pipe', '--help', '-h', '--version', '-v',
+})
+
+
+def parse_custom_args(raw):
+    """Parse multiline custom CLI flags into an argv list (one flag per line or space-separated).
+    Blank lines and `#` comment lines are ignored; unclosed quotes or blocked transport flags fail loudly."""
+    if raw is None:
+        return []
+    text = str(raw).strip()
+    if not text:
+        return []
+    if len(text) > 2000:
+        raise ValueError('Las banderas personalizadas no pueden superar 2000 caracteres.')
+    if '\x00' in text:
+        raise ValueError('Las banderas personalizadas contienen caracteres no válidos.')
+    tokens = []
+    for line_no, raw_line in enumerate(text.splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+            continue
+        try:
+            parts = shlex.split(line, posix=True)
+        except ValueError as error:
+            raise ValueError(f'Banderas personalizadas (línea {line_no}): {error}') from None
+        if not parts:
+            continue
+        if not parts[0].startswith('-'):
+            raise ValueError(f'Banderas personalizadas (línea {line_no}): cada línea debe empezar por una bandera (- o --), no «{parts[0]}».')
+        for part in parts:
+            if part.startswith('-'):
+                flag_name = part.split('=', 1)[0]
+                if flag_name in _CUSTOM_BLOCKED_FLAGS:
+                    raise ValueError(f'La bandera «{flag_name}» está reservada por V-Agent y no se puede añadir aquí.')
+        tokens.extend(parts)
+    return tokens
+
+
+def validate_custom_args(kind, raw, text):
+    """Parse custom flags and verify every flag exists in the engine's `--help` output.
+    Unknown flags raise ValueError instead of being silently ignored."""
+    tokens = parse_custom_args(raw)
+    if not tokens:
+        return []
+    if text:
+        invalid = []
+        for token in tokens:
+            if not token.startswith('-') or token in ('-', '--'):
+                continue
+            # Negative numbers like -1 are values for the previous flag, not flags.
+            if re.fullmatch(r'-\d+(?:\.\d+)?', token):
+                continue
+            flag_name = token.split('=', 1)[0]
+            if not re.search(r'(^|[\s,])' + re.escape(flag_name) + r'(?=[\s,=\[<]|$)', text, re.M):
+                if flag_name not in invalid:
+                    invalid.append(flag_name)
+        if invalid:
+            raise ValueError('Bandera personalizada no admitida por este motor: ' + ', '.join(invalid) + '.')
+    return tokens
+
+
 def validate(values, previous=None):
     """Merge and check saved options. Keys may belong to any engine (one model can move between them)."""
     if not isinstance(values, dict):
         raise ValueError('Opciones del motor no válidas.')
-    unknown = {k for k in values if k not in KEYS and k not in _LEGACY_KEYS and not _EXTRA_KEY_RE.fullmatch(str(k))}
+    unknown = {k for k in values if k not in KEYS and k != _CUSTOM_ARGS_KEY and k not in _LEGACY_KEYS and not _EXTRA_KEY_RE.fullmatch(str(k))}
     if unknown:
         raise ValueError('Opción del motor desconocida: ' + ', '.join(sorted(unknown)))
     result = dict(previous or {})
     for key, value in values.items():
+        if key == _CUSTOM_ARGS_KEY:
+            if value is None or not str(value).strip():
+                result.pop(_CUSTOM_ARGS_KEY, None)
+            else:
+                parse_custom_args(value)
+                result[_CUSTOM_ARGS_KEY] = str(value).strip()
+            continue
         if key in _LEGACY_KEYS and key not in KEYS:
             result.pop(key, None)
             continue
@@ -601,12 +675,36 @@ def arguments(kind, values, text, arch=None):
                 args.append(flag)
         else:
             args += [option['flag'], str(value)]
+    if (values or {}).get(_CUSTOM_ARGS_KEY):
+        args += validate_custom_args(kind, values[_CUSTOM_ARGS_KEY], text)
+    return args
+
+
+def _strip_subsequence(args, seq):
+    """Remove the last occurrence of `seq` from `args` (used to replace previous custom_args cleanly)."""
+    if not seq or len(seq) > len(args):
+        return args
+    for start in range(len(args) - len(seq), -1, -1):
+        if args[start:start + len(seq)] == seq:
+            return args[:start] + args[start + len(seq):]
     return args
 
 
 def without(kind, args, keys):
     """`args` without the flags (and their values) of these catalog keys."""
     key_set = set(keys)
+    working = list(args)
+    raw_seqs = []
+    for k in list(key_set):
+        if isinstance(k, str) and k.startswith(_CUSTOM_RAW_PREFIX):
+            try:
+                prev_tokens = json.loads(k[len(_CUSTOM_RAW_PREFIX):])
+                if isinstance(prev_tokens, list) and prev_tokens:
+                    raw_seqs.append([str(x) for x in prev_tokens])
+            except ValueError:
+                pass
+    for seq in sorted(raw_seqs, key=len, reverse=True):
+        working = _strip_subsequence(working, seq)
     options = [o for o in CATALOG.get(kind, []) if o['key'] in key_set and o.get('flag')]
     flags = {o['flag'] for o in options} | {o['off'] for o in options if o.get('off')}
     valueless = {o['flag'] for o in options if o['kind'] in ('bool', 'switch') and not o.get('managed_dir')} | {o['off'] for o in options if o.get('off')}
@@ -614,13 +712,13 @@ def without(kind, args, keys):
         if _EXTRA_KEY_RE.fullmatch(str(k)):
             flags.add('--' + k[6:].replace('_', '-'))
     kept, index = [], 0
-    while index < len(args):
-        item = args[index]
+    while index < len(working):
+        item = working[index]
         index += 1
         if item in flags:
             # An option found on the executable's help (flag__…) may take no value: what follows it is then
             # the next flag, which must stay (dropping it lost e.g. --model).
-            if item not in valueless and index < len(args) and not str(args[index]).startswith('--'):
+            if item not in valueless and index < len(working) and not str(working[index]).startswith('--'):
                 index += 1
             continue
         kept.append(item)
@@ -634,4 +732,9 @@ def apply(kind, args, values, text, previous=(), arch=None):
     values = values or {}
     all_opts = CATALOG.get(kind, []) + discover_extra_options(kind, text)
     applied = [o['key'] for o in all_opts if values.get(o['key']) is not None and supported(o, text) and _arch_ok(o, arch)]
-    return without(kind, args, set(previous) | set(applied)) + arguments(kind, values, text, arch=arch), applied
+    added = arguments(kind, values, text, arch=arch)
+    if values.get(_CUSTOM_ARGS_KEY):
+        custom_tokens = parse_custom_args(values[_CUSTOM_ARGS_KEY])
+        if custom_tokens:
+            applied.append(_CUSTOM_RAW_PREFIX + json.dumps(custom_tokens, ensure_ascii=False))
+    return without(kind, args, set(previous) | set(applied)) + added, applied

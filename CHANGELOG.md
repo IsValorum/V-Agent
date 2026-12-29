@@ -4,6 +4,19 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.37
+
+- **Real PowerShell 7 (`pwsh`) execution & English console diagnostics:**
+  - Fixed an inverted check in `agent.py` that silently downgraded `shell="pwsh"` to Windows PowerShell 5.1 whenever PowerShell 7 (`pwsh.exe`) was installed; `shell="pwsh"` now launches real PowerShell 7 (with `&&`/`||` support) and keeps tab metadata accurate.
+  - Added a dedicated hint in `shell_hygiene.py` when a PowerShell cmdlet (such as `Read-Host` or `Start-Sleep`) is invoked inside `cmd`, guiding the model to use `shell="powershell"` or `shell="pwsh"` instead of reporting it as missing from `PATH`.
+  - Set `CurrentUICulture = 'en-US'` at startup for persistent structured and ConPTY PowerShell/`pwsh` sessions so runtime and parser errors returned to the model stay in English.
+- **Custom CLI flags for all local engines (strictly validated):**
+  - Added a multiline **Custom flags** textarea in **Engine options** (Custom mode) for **Strata**, **Strata Rust**, **llama.cpp**, and **Project Maya** (also saved in engine profiles), supporting one flag per line or space-separated flags with quoting and `#` comments.
+  - Every custom flag is validated against the installed engine binary's `--help` on load; unknown flags or reserved transport flags fail the load loudly with a clear error message instead of being silently ignored, and editing/clearing custom flags cleanly removes previous flags from saved configs.
+- **Smooth Liquid Glass window dragging & complete translations:**
+  - Paused heavy live `backdrop-filter` blur while dragging, resizing, or animating floating windows in **Liquid Glass** (restoring full live glass immediately on release) and aligned drag `translate3d` offsets to physical device pixels so window movement stays locked to the display's native refresh rate (60–240 Hz) without lumpy blur artifacts.
+  - Translated all model template status lines (`no registered repo: using local copy`, `calls`, etc.) and the new custom-flags UI across all 14 interface languages.
+
 ## 1.3.36
 
 - **Hardened unified ConPTY console & multi-round stress-test fixes:** completed a full audit and five adversarial stress-test rounds across `local_console.py`, `win_conpty.py`, `pc_mcp.py`, `sandbox_exec.py`, `shell_hygiene.py`, `desktop_runtime.py`, and `mcp_prompt.py`:

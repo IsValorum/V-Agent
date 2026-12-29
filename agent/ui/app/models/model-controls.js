@@ -317,12 +317,23 @@ function pintarPlantilla(t){
   if(!t){fila.hidden=true;plantillaEstado=null;return;}
   plantillaEstado=t;fila.hidden=false;
   const malo=PLANTILLA_MAL.includes(t.estado);
+  const bytes=Number.isFinite(Number(t.bytes))?Number(t.bytes):null;
+  const statusMap={
+    aplicada:bytes!==null?uiText('plantilla del repo aplicada ({} B)').replace('{}',bytes):uiText('plantilla del repo aplicada'),
+    sin_plantilla:uiText('FALTA la plantilla del modelo: el motor usará la general de serve/'),
+    correccion_no_aplicada:uiText('activa la incrustada del GGUF: falta la corrección del repo'),
+    desactualizada:uiText('la copia local no es la del repo: hay versión nueva'),
+    sin_repo:bytes!==null?uiText('sin repo registrado: se usa la copia local ({} B)').replace('{}',bytes):uiText('sin repo registrado: se usa la copia local'),
+    sin_correccion_en_repo:bytes!==null?uiText('el repo no publica plantilla: se usa la incrustada ({} B)').replace('{}',bytes):uiText('el repo no publica plantilla: se usa la incrustada'),
+    sin_comprobacion:bytes!==null?uiText('sin red: se confía en la copia local ({} B)').replace('{}',bytes):uiText('sin red: se confía en la copia local')
+  };
+  const lineText=statusMap[t.estado]||uiText(t.linea||t.estado||'');
   // "llamadas json|xml" es lo que declara la plantilla de ESTE modelo: se lee de ella, no se
   // supone. Si alguna vez sale xml en un modelo que no lo pide, ahi se ve antes de la ronda.
-  txt.textContent=(t.linea||t.estado||'')+(t.formato?' · llamadas: '+t.formato:'')+(t.reaplicacion?' · '+t.reaplicacion:'');
-  txt.title=[t.repo||'sin repo registrado',t.archivo,t.sha_local?('sha '+t.sha_local):'',t.sha_repo?('repo '+t.sha_repo):'',t.revision?('revision '+t.revision):'',t.detalle||''].join(' · ');
+  txt.textContent=lineText+(t.formato?' · '+uiText('llamadas')+': '+t.formato:'')+(t.reaplicacion?' · '+uiText(t.reaplicacion):'');
+  txt.title=[t.repo||uiText('sin repo registrado'),t.archivo,t.sha_local?('sha '+t.sha_local):'',t.sha_repo?('repo '+t.sha_repo):'',t.revision?('revision '+t.revision):'',t.detalle||''].join(' · ');
   txt.dataset.bad=malo?'1':'';txt.dataset.ok=malo?'':'1';
-  $('#templateFix').textContent=malo?'Aplicar la del repo':'Reaplicar del repo';
+  $('#templateFix').textContent=uiText(malo?'Aplicar la del repo':'Reaplicar del repo');
 }
 async function consultarPlantilla(modelo,aplicar){
   if(!modelo)return;

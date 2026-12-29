@@ -417,6 +417,12 @@ def failure_hint(command, output, timed_out=False, sandboxed=False, allow_backgr
             return '\n[hint] On Windows use %s (or py -3).' % ('python' if name == 'python3' else 'python -m pip')
         if name in UNIX_EQUIVALENTS:
             return '\n[hint] `%s` is a Linux command; on this Windows PC use %s.' % (name, UNIX_EQUIVALENTS[name])
+        if match.group('name') and re.fullmatch(
+                r'(?:get|set|new|remove|read|write|start|stop|select|invoke|test|format|out|convertto|convertfrom|'
+                r'export|import|copy|move|rename|clear|add|join|split|resolve|measure|sort|where|foreach|compare|'
+                r'group|update|enable|disable|restart|wait|enter|exit)-[a-z][a-z0-9]+', name):
+            return ('\n[hint] `%s` is a PowerShell cmdlet, not a cmd.exe command. '
+                    'Re-run with shell="powershell" or shell="pwsh".' % name)
         return ('\n[hint] `%s` is not installed or not on PATH. Check with `where %s`; do not guess other names.'
                 % (name, name))
     if _GIT_AUTH.search(text):

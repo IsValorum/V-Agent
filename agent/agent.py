@@ -3960,12 +3960,6 @@ def _run_chat_stream(body, control=None, runtime=None):
                         status = 'completed'
                 elif HUB and name in HUB.routes():
                     modern_tool_arguments(name, args)
-                    if (name in ('pc__terminal', 'pc__shell_run') and isinstance(args, dict)
-                            and str(args.get('shell') or '').strip().lower() == 'pwsh'
-                            and full_pc_access):
-                        import shell_hygiene
-                        if shell_hygiene.pwsh_executable():
-                            args['shell'] = 'powershell'
                     validate_tool_arguments(allowed.get(name) or (DIFERIDAS.get(name) or {}).get('parameters') or {}, args, strict=name.startswith(("pc__","search__","web__","autobrowser__","admin__","computer__")), tool_name=name)
                     check_search_arguments(name, args, set(allowed) | set(DIFERIDAS))
                     if background_jobs_unavailable(name, args, allowed, DIFERIDAS):

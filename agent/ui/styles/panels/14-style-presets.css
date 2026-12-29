@@ -181,6 +181,16 @@
   backdrop-filter:var(--glass-filter)!important;
   border-radius:max(2px,var(--radius,20px))!important;
 }
+/* Pause heavy live backdrop-filter while dragging, resizing, or opening/closing a Liquid Glass floating window
+   so movement stays locked to the display's native refresh rate (60-240 Hz) without lumpy blur artifacts. */
+:root[data-ui-style=liquid] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer):is(.fw-dragging,.fw-resizing,[data-motion]){
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  background:color-mix(in srgb,var(--panel) 84%,transparent)!important;
+}
+:root[data-ui-style=liquid] body[data-theme-mode=day] :is(.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#viewer):is(.fw-dragging,.fw-resizing,[data-motion]){
+  background:color-mix(in srgb,var(--panel) 90%,transparent)!important;
+}
 :root[data-ui-style=liquid] :is(#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,.val-sheet){
   background:color-mix(in srgb,var(--panel) 74%,transparent)!important;
   -webkit-backdrop-filter:saturate(180%) blur(22px)!important;

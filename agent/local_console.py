@@ -36,6 +36,7 @@ _PS_PTY_PROMPT = (
     "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);"
     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
     "$OutputEncoding=[Console]::OutputEncoding;"
+    "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US';"
     "function prompt { $__ok=$?; $__lec=Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; "
     "$__prev=Get-Variable -Name __VA_LAST_EXIT -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
     "$__use_native=$__lec -and (($null -eq $__prev) -or ($__lec -ne $__prev)); "
@@ -1768,6 +1769,7 @@ class Console:
             init = ("[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "$OutputEncoding=[Console]::OutputEncoding;"
+                    "[System.Threading.Thread]::CurrentThread.CurrentUICulture='en-US';"
                     "$ProgressPreference='SilentlyContinue'")
             try:
                 self.proc.stdin.write((init + '\n').encode('utf8'))

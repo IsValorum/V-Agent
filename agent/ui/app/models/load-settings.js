@@ -786,10 +786,27 @@ function renderEngineOptions(){
   // window with no message reads as a broken one.
   if(!data||data.engine!==activeEngine){if(status)status.textContent=uiText('Leyendo las opciones del motor…');return;}
   // Project Maya runs one binary per model: without a model, or before it is prepared, there is no binary to ask.
-  if(!data.options.length){status.textContent=uiText(data.probed?'Este motor no ofrece más opciones.':activeEngine==='maya'?(model?'Prepara este modelo con Project Maya para ver las opciones de su binario.':'Elige un modelo de Project Maya para ver las opciones de su binario.'):'Instala el motor para ver sus opciones.');return;}
+  if(!data.options.length&&!data.probed){status.textContent=uiText(activeEngine==='maya'?(model?'Prepara este modelo con Project Maya para ver las opciones de su binario.':'Elige un modelo de Project Maya para ver las opciones de su binario.'):'Instala el motor para ver sus opciones.');return;}
   const autoMode=isEngineAutoMode();
   status.textContent=autoMode?uiText('Modo Automático: el motor decide todos los ajustes. Cambia a Personalizado o a un perfil para editar.'):uiText('Auto = el motor decide. Lo que cambies se guarda para este modelo y se aplica al cargarlo.');
   const locked=busy||engineBusy||autoMode;
+  // Custom CLI flags block: available in Custom mode for every local engine (Strata, Strata Rust, llama.cpp, Project Maya).
+  {
+    const customHeading=document.createElement('h5');customHeading.textContent=uiText('Banderas personalizadas');body.append(customHeading);
+    const customRow=document.createElement('div');customRow.className='setting-row engine-option engine-custom-flags';customRow.dataset.option='custom_args';
+    const customLabel=document.createElement('label');customLabel.htmlFor='engopt_custom_args';customLabel.textContent=uiText('Banderas adicionales para el motor');
+    const customArea=document.createElement('textarea');customArea.id='engopt_custom_args';customArea.rows=3;customArea.spellcheck=false;customArea.disabled=locked;
+    customArea.placeholder='--flag-a valor\n--flag-b\n--flag-c';
+    customArea.value=typeof engineCurrent.custom_args==='string'?engineCurrent.custom_args:'';
+    customArea.onchange=()=>{
+      const raw=customArea.value.trim();
+      customArea.setAttribute('aria-invalid','false');
+      engineOptionSet({key:'custom_args'},raw||null);
+    };
+    const customHelp=document.createElement('p');customHelp.className='mini engine-option-help';
+    customHelp.textContent=uiText('Escribe una bandera por línea (o separadas por espacios). Se pasan al motor al cargar y se validan contra sus opciones; si alguna no es válida, la carga avisará con error.');
+    customRow.append(customLabel,customArea,customHelp);body.append(customRow);
+  }
   const arch=(modelKV[model]?.architecture||'').toLowerCase();
   for(const group of data.groups){
     const options=data.options.filter(option=>option.group===group.id&&(!option.archs||!arch||option.archs.includes(arch)));if(!options.length)continue;
