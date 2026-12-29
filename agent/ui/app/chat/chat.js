@@ -805,8 +805,15 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       detailEl.textContent='';
     }
   }else{
-    labelEl.textContent=running?uiText(section._waiting?'Esperando permiso':'Ejecutando')+' · '+seconds+' s':trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
-    if(running&&activeCall){
+    const workGroup=Boolean(browserMeta?.workGroup);
+    const hasThinking=workGroup&&Array.isArray(browserMeta?.history)&&browserMeta.history.some(e=>e.think!==undefined);
+    const toolCountLabel=trace.length+' '+uiText(trace.length===1?'herramienta':'herramientas');
+    labelEl.textContent=running
+      ?uiText(section._waiting?'Esperando permiso':thinkingNow?'Pensando…':'Ejecutando')+(thinkingNow?'':' · '+seconds+' s')
+      :(hasThinking?uiText('Pensamiento y {}').replace('{}',toolCountLabel):toolCountLabel);
+    if(thinkingNow&&!activeCall){
+      detailEl.textContent=toolCountLabel;
+    }else if(running&&activeCall){
       const activeArgs=activeCall.args&&typeof activeCall.args==='object'?activeCall.args:{};
       const activeHint=String(activeArgs.url||activeArgs.query||activeArgs.path||activeArgs.command||'')||draftHint(activeCall);
       const activeChars=activeCall.status==='drafting'&&activeCall.draftChars?' · '+formatTokens(activeCall.draftChars)+' '+uiText('caracteres'):'';
@@ -1085,20 +1092,73 @@ function thinkBlock(text){
   const body=document.createElement('div');body.className='think-body';renderRich(body,text);
   think.append(summary,body);return think;
 }
+function consolidateWorkGroups(timeline,topReasoning='',liveTail=false){
+  if(!Array.isArray(timeline)||!timeline.length)return {timeline:timeline||[],top:topReasoning||''};
+  let top=topReasoning||'';
+  const items=[];
+  // If top reasoning immediately precedes a plain work segment (not a text update or Computer Use session),
+  // fold it into that same collapsible work group so Thinking + Tools stay together in chronological order.
+  const first=timeline[0];
+  if(top&&first&&!first.text&&!first.browserSession&&!first.computerSession){
+    items.push({think:top,_topFolded:true});
+    top='';
+  }
+  for(const seg of timeline)items.push(seg);
+  const out=[];
+  let run=[];
+  const flush=(isFinalRun=false)=>{
+    if(!run.length)return;
+    const calls=[];
+    const history=[];
+    let thinkCount=0,segCount=run.length;
+    run.forEach((seg,idx)=>{
+      if(seg.think!==undefined){
+        thinkCount++;
+        const isLast=liveTail&&isFinalRun&&idx===run.length-1;
+        history.push({think:seg.think,id:seg._topFolded?'wthink-top':('wthink-'+out.length+'-'+idx),live:Boolean(seg._live||isLast)});
+      }else if(seg.calls){
+        for(const c of seg.calls){calls.push(c);history.push({call:c});}
+      }
+    });
+    if(calls.length>0&&(thinkCount>0||segCount>1)){
+      const lastEntry=history.at(-1);
+      const thinkingNow=Boolean(lastEntry&&lastEntry.think!==undefined&&lastEntry.live);
+      out.push({workGroup:true,calls,history,historySig:sessionHistorySig(history),thinkingNow});
+    }else{
+      for(const seg of run)out.push(seg);
+    }
+    run=[];
+  };
+  for(const seg of items){
+    if(seg.text!==undefined||seg.browserSession||seg.computerSession){
+      flush(false);
+      out.push(seg);
+    }else{
+      run.push(seg);
+    }
+  }
+  flush(true);
+  return {timeline:out,top};
+}
 function renderToolTimeline(row,text,trace,reasoning){
   const layout=thinkingLayout(text,trace,reasoning);
   if(!layout.segments){renderToolTrace(row,trace);return text;}
-  const compact=typeof collapseToolSessions==='function'
+  let compact=typeof collapseToolSessions==='function'
     ?collapseToolSessions(layout.timeline,kind=>kind==='computer',false)
     :collapseBrowserTimeline(layout.timeline,false);
+  let top=layout.top;
   const computer=compact.find(segment=>segment.computerSession);
   if(computer&&layout.top&&topReasoningInComputerSession(layout)){
     // The first round's thinking also belongs inside the single Computer Use notification.
     computer.history.unshift({think:layout.top,id:'cthink-top',live:false});
     computer.historySig=sessionHistorySig(computer.history);
+    top='';
   }
+  const merged=consolidateWorkGroups(compact,top,false);
+  compact=merged.timeline;
+  if(merged.top)row.append(thinkBlock(merged.top));
   for(const segment of compact){
-    if(segment.calls)renderToolTrace(row,segment.calls,trace,null,(segment.browserSession||segment.computerSession)?segment:null);
+    if(segment.calls)renderToolTrace(row,segment.calls,trace,null,(segment.browserSession||segment.computerSession||segment.workGroup)?segment:null);
     else if(segment.think!==undefined)row.append(thinkBlock(segment.think));
     else{const update=document.createElement('div');update.className='bubble tool-update';renderRich(update,segment.text.trim());row.append(update);}
   }

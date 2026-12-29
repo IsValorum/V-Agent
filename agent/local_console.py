@@ -3477,7 +3477,7 @@ class ConsoleHub:
         tab._kill(*old)
 
     def start(self, command, shell, cwd, tab_id=None, agent=False, stdin_text=None, pty=False, workspace_root=None,
-              owner_id=None):
+              owner_id=None, title=None):
         if not isinstance(command, str) or not command.strip() or '\x00' in command or len(command) > 16000:
             raise ValueError('Enter a command (maximum 16000 characters).')
         try:
@@ -3502,7 +3502,7 @@ class ConsoleHub:
             # Two chats can share one project folder; the conversation id keeps their shell state apart.
             ws_key += '|' + owner
         if agent and str(tab_id or '').strip().lower() == 'new':
-            created = self.new_tab(shell, cwd, title=None, mode='pty' if pty else 'structured',
+            created = self.new_tab(shell, cwd, title=title or None, mode='pty' if pty else 'structured',
                                    cols=160 if pty else 120, rows=36 if pty else 32, agent=True,
                                    owner_id=owner or None)
             tab_id = created['tab_id']

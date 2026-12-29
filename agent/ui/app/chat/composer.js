@@ -577,7 +577,7 @@ async function generateResponse(replaceIndex=null) {
     const keepBrowserTrailing=activeBrowserPending&&(!tailTrim||liveBrowserTail);
     // Computer Use keeps its thinking inside the one notification even while intermediate text streams:
     // the notification stays pinned at the end, like the browser one.
-    const timeline=typeof collapseToolSessions==='function'
+    let timeline=typeof collapseToolSessions==='function'
       ?collapseToolSessions(rawTimeline,kind=>kind==='computer'||keepBrowserTrailing,kind=>kind==='computer'?activeComputerPending&&!tailTrim&&!toolsRunning:activeBrowserPending&&!tailTrim&&!toolsRunning)
       :typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
     let renderTail=tail;
@@ -596,6 +596,13 @@ async function generateResponse(replaceIndex=null) {
         topReasoning='';
       }
     }
+    if(typeof consolidateWorkGroups==='function'){
+      const lastSeg=timeline.at(-1);
+      if(lastSeg&&lastSeg.think!==undefined&&!streamComplete&&!tailTrim&&!toolsRunning)lastSeg._live=true;
+      const merged=consolidateWorkGroups(timeline,topReasoning,!streamComplete&&!tailTrim&&!toolsRunning);
+      timeline=merged.timeline;
+      topReasoning=merged.top;
+    }
     // Every paint: an update can also change after its group exists (the agent rewrites the text it already
     // showed when it retries or strips raw call markers). Groups are only redrawn when their calls changed.
     {
@@ -612,7 +619,7 @@ async function generateResponse(replaceIndex=null) {
           }
           view=null;
         }
-        const bMeta=(segment.browserSession||segment.computerSession)?segment:null;
+        const bMeta=(segment.browserSession||segment.computerSession||segment.workGroup)?segment:null;
         if(!view){
           const holder=document.createElement('div');
           if(kind==='calls'&&bMeta&&recycledBrowser){view=recycledBrowser;recycledBrowser=null;updateToolTrace(view,segment.calls,toolTrace,revealed,bMeta);}
@@ -822,7 +829,15 @@ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'a
         const choice=event.choices[0]||{},delta=choice.delta||{};
         if(delta.reasoning_content){finalReasoning+=delta.reasoning_content;if(!finalText)streamNote=uiText('Razonando…');setGenerationPhase(generation,'thinking');}
         if(delta.content){finalText+=delta.content;setGenerationPhase(generation,'writing');}
-        if(event.usage){lastUsage=event.usage;raiseGenerationUsage(generation,event.usage);}
+        if(event.usage){
+        lastUsage=event.usage;
+        raiseGenerationUsage(generation,event.usage);
+        if(!generation.liveUsages)generation.liveUsages=[];
+        generation.liveUsages.push(event.usage);
+        if(typeof lastHardwareState==='object'&&lastHardwareState&&typeof renderHardwareStats==='function'){
+          renderHardwareStats({...lastHardwareState,last_usage:event.usage});
+        }
+      }
         if(choice.finish_reason){ended=true;finishReason=choice.finish_reason;}
         queuePaint();return;
       }

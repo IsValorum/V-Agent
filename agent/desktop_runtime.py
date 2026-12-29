@@ -448,22 +448,37 @@ def install(a):
         for item in manager.remote_models:
             identifier=manager.remote_identifier(item)
             rows.append({'id':identifier,'model_id':item.get('id'),'name':item.get('display_name') or item.get('id'),
+                         'reported_display_name':item.get('reported_display_name') or item.get('id'),
+                         'custom_name':bool(item.get('custom_name')),
                          'hidden':identifier in hidden,'context':item.get('context'),'reported_context':item.get('reported_context'),
-                         'max_output_tokens':item.get('max_output_tokens'),'vision':item.get('vision',True),
-                         'vision_mode':item.get('vision_mode','auto'),'vision_reported':item.get('vision_reported'),
+                         'context_source':item.get('context_source','unknown'),
+                         'max_output_tokens':item.get('max_output_tokens'),'reported_max_output_tokens':item.get('reported_max_output_tokens'),
+                         'max_output_source':item.get('max_output_source','unknown'),
+                         'vision':item.get('vision',True),'vision_mode':item.get('vision_mode','auto'),'vision_reported':item.get('vision_reported'),
+                         'reasoning_efforts':item.get('reasoning_efforts'),'reasoning_efforts_source':item.get('reasoning_efforts_source','default'),
                          'in_use':manager.loaded==identifier})
         return {'models':rows,'hidden_count':sum(1 for row in rows if row['hidden']),'total':len(rows)}
 
-    def set_api_model_visibility(model_id,hidden):
-        """Hide an API model from the ordinary picker (or bring it back), per connection and device."""
+    def set_api_model_visibility(model_id=None,hidden=False,hidden_all=None):
+        """Hide/show one API model or all models of the active connection (keeping any in-use model visible)."""
         if manager.kind!='api':raise ValueError('Conecta una API para administrar sus modelos.')
-        item=next((model for model in manager.remote_models if manager.remote_identifier(model)==model_id),None)
-        if not item:raise ValueError('Ese modelo no está en la conexión API actual.')
-        if hidden and manager.loaded==model_id:raise ValueError('Ese modelo está en uso. Deja de usarlo antes de ocultarlo.')
         profile=_read_json(a.PROFILE_PATH,{})
         ignored=list(profile.get('ignored_models',[])) if isinstance(profile.get('ignored_models',[]),list) else []
-        if hidden and model_id not in ignored:ignored.append(model_id)
-        if not hidden:ignored=[identifier for identifier in ignored if identifier!=model_id]
+        if hidden_all is not None:
+            all_ids=[manager.remote_identifier(m) for m in manager.remote_models]
+            if hidden_all:
+                for identifier in all_ids:
+                    if identifier!=manager.loaded and identifier not in ignored:
+                        ignored.append(identifier)
+            else:
+                all_set=set(all_ids)
+                ignored=[identifier for identifier in ignored if identifier not in all_set]
+        else:
+            item=next((model for model in manager.remote_models if manager.remote_identifier(model)==model_id),None)
+            if not item:raise ValueError('Ese modelo no está en la conexión API actual.')
+            if hidden and manager.loaded==model_id:raise ValueError('Ese modelo está en uso. Deja de usarlo antes de ocultarlo.')
+            if hidden and model_id not in ignored:ignored.append(model_id)
+            if not hidden:ignored=[identifier for identifier in ignored if identifier!=model_id]
         profile['ignored_models']=ignored
         from ui_preferences import atomic_json
         atomic_json(a.PROFILE_PATH,profile)
@@ -1413,7 +1428,7 @@ def install(a):
                             is_agent=(body.get('source')=='agent')
                             if action=='warm':result=console.warm(shell,cwd,tab_id,mode=mode)
                             elif action=='restart':result=console.restart(shell,cwd,tab_id,mode=mode)
-                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None),owner_id=body.get('owner_id') if is_agent else None)
+                            else:result=console.start(body.get('command'),shell,cwd,tab_id,agent=is_agent,stdin_text=body.get('input'),pty=bool(body.get('pty')),workspace_root=body.get('workspace_root') or (str(cwd) if is_agent else None),owner_id=body.get('owner_id') if is_agent else None,title=body.get('title'))
                     else:raise ValueError('Unknown console action.')
                     if isinstance(result,dict) and 'tabs' in result:
                         result['access_mode']='full_pc' if is_full else 'sandbox'
@@ -1916,7 +1931,14 @@ def install(a):
                         raise ValueError('No se pudo conectar con '+(base or 'la API')+': '+why+'.') from None
                 elif self.path=='/api/harness/model-context':self._json(200,manager.remote_context(body.get('model'),body.get('context')))
                 elif self.path=='/api/harness/model-vision':self._json(200,manager.remote_vision(body.get('model'),body.get('mode')))
-                elif self.path=='/api/harness/api-models':self._json(200,set_api_model_visibility(body.get('model'),bool(body.get('hidden'))))
+                elif self.path=='/api/harness/remote-model-config':self._json(200,manager.remote_configure_model(body.get('model'),body))
+                elif self.path=='/api/harness/api-models/fetch':
+                    if manager.kind!='api':raise ValueError('Conecta una API para actualizar sus modelos.')
+                    manager.connect()
+                    self._json(200,api_model_visibility())
+                elif self.path=='/api/harness/api-models':
+                    if 'hidden_all' in body:self._json(200,set_api_model_visibility(hidden_all=bool(body.get('hidden_all'))))
+                    else:self._json(200,set_api_model_visibility(body.get('model'),bool(body.get('hidden'))))
                 elif self.path=='/api/models/vision':
                     model=selected(body.get('model'))
                     if not isinstance(model,dict) or not model.get('config'):raise ValueError('Elige un modelo válido.')

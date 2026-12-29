@@ -321,6 +321,26 @@ function setupSegmentedSliders(){
   window.addEventListener('resize',()=>requestAnimationFrame(syncAll));
 }
 setupSegmentedSliders();
+// Arrow-key navigation across horizontal toolbars (composer controls, segmented bars, action rows)
+// so keyboard users can move with Left/Right/Home/End in addition to Tab.
+document.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+  const active=document.activeElement;
+  if(!active||active.matches('input,textarea,select,[contenteditable]'))return;
+  const container=active.closest('.composer-tools,.project-strip,[data-segmented],.remote-context-actions,.remote-api-bar');
+  if(!container)return;
+  const items=[...container.querySelectorAll('button:not(:disabled)')].filter(el=>!el.hidden&&el.offsetWidth>0&&el.offsetHeight>0);
+  const idx=items.indexOf(active);
+  if(idx<0||items.length<2)return;
+  const rtl=document.documentElement.dir==='rtl';
+  const prevKey=rtl?'ArrowRight':'ArrowLeft',nextKey=rtl?'ArrowLeft':'ArrowRight';
+  let next=-1;
+  if(event.key===prevKey||event.key==='ArrowUp')next=(idx-1+items.length)%items.length;
+  else if(event.key===nextKey||event.key==='ArrowDown')next=(idx+1)%items.length;
+  else if(event.key==='Home')next=0;
+  else if(event.key==='End')next=items.length-1;
+  if(next>=0&&next!==idx){event.preventDefault();items[next].focus({preventScroll:true});}
+});
 // Screen-reader names of the page regions (sidebar, chat, composer): set here because the chat region is
 // deliberately not observed by the translator (its content is the conversation).
 function translateRegionLabels(){for(const el of document.querySelectorAll('[data-ui-aria]'))el.setAttribute('aria-label',uiText(el.dataset.uiAria));}

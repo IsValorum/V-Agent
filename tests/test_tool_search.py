@@ -167,9 +167,9 @@ class DeferRegistryTests(unittest.TestCase):
             self.assertEqual(select({'files': True}), ['pc__fs_read'])
             self.assertEqual(select({'files': True, 'memory': True}), ['memory__save', 'pc__fs_read'])
             self.assertEqual(select({'files': True, 'memory': True, 'history': True}),
-                             ['memory__save', 'memory__search_sessions', 'memory__read_session', 'pc__fs_read'])
+                             ['memory__read_session', 'memory__save', 'memory__search_sessions', 'pc__fs_read'])
             self.assertEqual(select({'files': True, 'history': True}),
-                             ['memory__search_sessions', 'memory__read_session', 'pc__fs_read'])
+                             ['memory__read_session', 'memory__search_sessions', 'pc__fs_read'])
             self.assertNotIn('memory__search_sessions',
                              select({'files': True, 'memory': True, 'history': True}, 'light'))
             self.assertNotIn('memory__read_session',

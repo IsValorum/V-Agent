@@ -84,12 +84,12 @@ try{
               <div><span class="telemetry-label" id="st-prefill-label">Lectura</span><div class="telemetry-value"><span id="st-prefill">—</span><small>tok/s</small></div></div>
             </div>
             <section id="apiTelemetry" class="telemetry-api" hidden aria-label="Uso de la API">
-              <div class="telemetry-caption"><span>Última respuesta API</span><span id="st-api-last-note">—</span></div>
+              <div class="telemetry-caption"><span>Última petición API</span><span id="st-api-last-note">—</span></div>
               <dl class="telemetry-details">
                 <div><dt>Entrada</dt><dd id="st-api-prompt">—</dd></div>
                 <div><dt>Salida</dt><dd id="st-api-completion">—</dd></div>
                 <div><dt>En caché</dt><dd id="st-api-cached">—</dd></div>
-                <div><dt>Aciertos de caché</dt><dd id="st-api-hit">—</dd></div>
+                <div><dt>Caché (última petición)</dt><dd id="st-api-hit">—</dd></div>
                 <div id="st-api-reasoning-row" hidden><dt>Razonamiento</dt><dd id="st-api-reasoning">—</dd></div>
                 <div id="st-api-cost-row" hidden><dt>Coste informado</dt><dd id="st-api-cost">—</dd></div>
               </dl>
@@ -100,7 +100,7 @@ try{
                 <div><dt>Tokens de salida</dt><dd id="st-api-session-completion">—</dd></div>
                 <div><dt>Total</dt><dd id="st-api-session-total">—</dd></div>
                 <div><dt>En caché</dt><dd id="st-api-session-cached">—</dd></div>
-                <div><dt>Aciertos de caché</dt><dd id="st-api-session-hit">—</dd></div>
+                <div><dt>Caché (acumulado)</dt><dd id="st-api-session-hit">—</dd></div>
               </dl>
             </section>
             <div class="telemetry-memory"><div class="telemetry-caption"><span>VRAM</span><span id="st-vram">—</span></div><div class="telemetry-track" id="st-vram-meter" role="meter" aria-label="Memoria gráfica utilizada" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Sin datos"><span></span></div></div>
@@ -405,8 +405,8 @@ try{
 <dialog id="apiModelsDialog" class="api-models-dialog" aria-labelledby="apiModelsTitle">
   <div class="dlg-head"><span class="t" id="apiModelsTitle">Administrar modelos de la API</span><button id="closeApiModels" type="button" aria-label="Cerrar">×</button></div>
   <div class="dlg-body">
-    <p class="mini api-models-intro">Oculta modelos para que no aparezcan en el selector rápido. No se borran de la API y puedes volver a mostrarlos aquí.</p>
-    <div class="api-models-toolbar"><input id="apiModelsSearch" type="search" placeholder="Buscar modelo…" aria-label="Buscar modelo de la API"><button id="apiModelsHiddenOnly" type="button" aria-pressed="false">Ver modelos ocultados <span id="apiModelsHiddenCount" class="api-models-count">0</span></button></div>
+    <p class="mini api-models-intro">Elige qué modelos aparecen en el selector, renómbralos o actualiza la lista desde el proveedor. No se borran de la API y puedes cambiar tu selección en cualquier momento.</p>
+    <div class="api-models-toolbar"><input id="apiModelsSearch" type="search" placeholder="Buscar modelo…" aria-label="Buscar modelo de la API"><button id="apiModelsFetch" type="button">Actualizar modelos</button><button id="apiModelsShowAll" type="button">Mostrar todos</button><button id="apiModelsHideAll" type="button">Ocultar todos</button><button id="apiModelsHiddenOnly" type="button" aria-pressed="false">Ver modelos ocultados <span id="apiModelsHiddenCount" class="api-models-count">0</span></button></div>
     <div id="apiModelsList" class="api-models-list" role="list"></div>
     <p id="apiModelsStatus" class="mini" role="status" aria-live="polite"></p>
     <div class="api-models-foot"><span id="apiModelsCount" class="mini"></span><button id="apiModelsDone" type="button">Cerrar</button></div>

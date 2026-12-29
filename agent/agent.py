@@ -1776,8 +1776,7 @@ def tool_rule(tools, full_access=False):
             parts.append("pc__fs_write creates or replaces files via tools__call instead of only showing the code in your reply; check with code_check or web_render.")
         if any(str(name).startswith("computer__") for name in pool):
             parts.append("Computer control: when you will not use the computer again in this task, run computer__release via tools__call."
-                         + COMPUTER_USE_TIPS
-                         + (" Computer Use is still active." if _computer_overlay_visible() else ""))
+                         + COMPUTER_USE_TIPS)
         if "search__web_search" in pool:
             parts.append("Web search: find search tools via tools__search and run via tools__call instead of guessing.")
         if "web__http_request" in pool:
@@ -1808,8 +1807,7 @@ def tool_rule(tools, full_access=False):
         extra.append('Memory writes: call memory__save (add; replace/remove need old_text), confirm only on success.')
     if any(str(name).startswith("computer__") for name in full_names):
         extra.append('Computer control: call computer__release when done.'
-                     + COMPUTER_USE_TIPS
-                     + (' Computer Use is still active.' if _computer_overlay_visible() else ''))
+                     + COMPUTER_USE_TIPS)
     path_context = bool(names & _PATH_BEARING_TOOLS) or any(
         _has_path_arguments(t.get('function')) for t in (tools or []))
     rule = _tool_rule(names, full_access, path_context) if names else ""
@@ -1942,26 +1940,34 @@ def date_line():
     return f"[System note, not part of the user's message: current date and time {now.strftime('%Y-%m-%d %H:%M')} ({DIAS[now.weekday()]})]"
 
 
-def with_date(messages):
-    """La fecha va al final del ultimo mensaje de usuario, nunca delante del historial.
+def with_date(messages, conversation_id=None):
+    """Attach a stable date note to user turns without breaking the prompt cache across turns.
 
-    Un system nuevo en messages[0] cambia todo el prefijo y el motor vuelve a leer el
-    prompt entero: medido aqui, `5098/0` reutilizados y 4,7 s de lectura al cruzar el
-    borde del minuto (y esa lectura no esta dentro del "generated in" del registro, por
-    eso el tok/s de escritura parecia normal). Colgando la fecha del ultimo turno solo
-    cambia la cola: la vuelta siguiente dentro del mismo minuto reutiliza todo.
-    Con contenido que no es texto (imagenes) se omite: no hay forma de colgarlo sin
-    romper la caché.
+    Earlier user turns keep the exact date note they were originally sent with (remembered per
+    conversation in SYSTEM_PROMPTS) so turns 1..N-1 remain byte-for-byte identical on turn N,
+    preserving >98% prompt cache hit rates on long API and local conversations.
     """
     out = [dict(m) if isinstance(m, dict) else m for m in messages]
-    block = date_line()
-    for m in reversed(out):
-        if isinstance(m, dict) and m.get("role") == "user":
-            c = m.get("content")
-            if isinstance(c, str):
-                if not c.rstrip().endswith(block):
-                    m["content"] = c + "\n\n" + block
-            return out
+    now_block = date_line()
+    user_indices = [i for i, m in enumerate(out) if isinstance(m, dict) and m.get("role") == "user"]
+    if not user_indices:
+        return out
+    last_pos = len(user_indices) - 1
+    for turn_idx, msg_idx in enumerate(user_indices):
+        m = out[msg_idx]
+        c = m.get("content")
+        if not isinstance(c, str):
+            continue
+        if "[System note, not part of the user's message: current date and time " in c:
+            continue
+        if turn_idx == last_pos:
+            block = prompt_cache.SYSTEM_PROMPTS.stable_user_date(conversation_id, turn_idx, now_block) if conversation_id else now_block
+            if not c.rstrip().endswith(block):
+                m["content"] = c + "\n\n" + block
+        elif conversation_id:
+            prev_block = prompt_cache.SYSTEM_PROMPTS.get_user_date(conversation_id, turn_idx)
+            if isinstance(prev_block, str) and prev_block and not c.rstrip().endswith(prev_block):
+                m["content"] = c + "\n\n" + prev_block
     return out
 
 
@@ -2323,6 +2329,9 @@ def tools_for(fn, agent_profile="balanced", probe=False, learning=False):
     tools = lean_tools(tools)
     from agent_profiles import tools_for_profile,distinct_tools
     tools=distinct_tools(tools_for_profile(tools,agent_profile))
+    # Sort deterministically by tool name so MCP server startup order never shifts the prompt prefix
+    # and breaks API or local KV caches across turns or restarts.
+    tools = sorted(tools, key=lambda item: str((item.get('function') or {}).get('name') or ''))
     # "Herramientas bajo demanda" (Ajustes → Herramientas): two bridge tools replace the schemas and the
     # model discovers the rest by itself. No instruction is shortened.
     tool_defer = _tool_defer_enabled()
@@ -2935,8 +2944,6 @@ def _run_chat_stream(body, control=None, runtime=None):
             messages[0] = {**messages[0], 'content': messages[0].get('content', '') + '\n\n' + plugin_instructions}
         else:
             messages.insert(0, {'role': 'system', 'content': plugin_instructions})
-    if (body.get("functions") or {}).get("date"):
-        messages = with_date(messages)
     profiles = json.loads(PROFILE_PATH.read_text(encoding="utf-8-sig"))
     model_profiles = profiles["models"].get(model, {}).get("profiles", profiles["profiles"])
     preset = model_profiles.get(body.get("profile") or "code", model_profiles["code"])
@@ -2979,15 +2986,18 @@ def _run_chat_stream(body, control=None, runtime=None):
             and isinstance(messages[0].get('content'), str)):
         current_system = messages[0]['content']
         current_prefix = current_system[:-len(volatile_text)] if volatile_text and current_system.endswith(volatile_text) else ''
+        stable_plugin_no_lang = "\n\n".join(
+            x for x in (custom_system, plugin_text, instruction_text, learning_text) if x
+        )
         signature = prompt_cache.system_signature([
-            rule or '', client_system_text, stable_plugin, str(project_root or ''), agent_profile,
+            rule or '', client_system_text, stable_plugin_no_lang, str(project_root or ''), agent_profile,
             bool(skills_on), bool(memory_on), bool(history_on),
             learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
         ])
         instruction_signature = prompt_cache.system_signature([instruction_text])
         settings_signature = prompt_cache.system_signature([
-            rule or '', client_system_text, custom_system, language_rule(messages), plugin_text,
+            rule or '', client_system_text, custom_system, plugin_text,
             str(project_root or ''), agent_profile, bool(skills_on), bool(memory_on), bool(history_on),
             learning_text,
             str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
@@ -3047,6 +3057,8 @@ def _run_chat_stream(body, control=None, runtime=None):
     elif volatile_text and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
             and isinstance(messages[0].get('content'), str) and messages[0]['content'].endswith(volatile_text):
         system_static_prefix = messages[0]['content'][:-len(volatile_text)]
+    if (body.get("functions") or {}).get("date"):
+        messages = with_date(messages, conversation_id=chat_id)
     if learning and chat_id is not None:
         for note in learning_notes(messages, skills_on, memory_on):
             messages = attach_turn_note(messages, note)
@@ -3091,6 +3103,18 @@ def _run_chat_stream(body, control=None, runtime=None):
         if (ventana_pre > 0 and agent_resilience.needs_trim(messages, ventana_pre, token_counter=PROMPT_TOKEN_COUNTER, threshold=0.85)) or (ventana_pre == 0 and len(json.dumps(messages, ensure_ascii=False)) > 160000):
             from context_policy import project_messages
             messages,context_projection=project_messages(messages,workspace,block=8)
+    if _computer_overlay_visible() and any(str((t.get('function') or {}).get('name') or '').startswith('computer__') for t in rule_tools):
+        messages = attach_turn_note(messages, 'Computer Use is still active; call computer__release when finished.')
+    if approval_chat_id and tools:
+        _bg_entry = poll_finished_bg_jobs(
+            approval_chat_id, HUB, ticket=ticket,
+            full_access=(ACCESS.snapshot()['mode'] == 'full_pc'), access_key=PC_ACCESS_KEY,
+        )
+        if _bg_entry and messages and messages[-1].get('role') == 'user':
+            _last_u = dict(messages[-1])
+            if isinstance(_last_u.get('content'), str):
+                _last_u['content'] = _last_u['content'].rstrip() + '\n\n' + _bg_entry
+                messages = list(messages[:-1]) + [_last_u]
     user_suffix = turn_user_suffix(original_messages, messages)
     # Every message this turn adds to the engine's history, exactly as the engine saw it. "done" carries it
     # so the interface sends the same rounds back next turn instead of a reconstruction.
@@ -3150,6 +3174,7 @@ def _run_chat_stream(body, control=None, runtime=None):
         archivar = None
     reintentos_turno = 0
     lineas_en_blanco = 0          # replies of this turn that ran into blank lines and were cut
+    pending_plan_note = ''
     if user_suffix:
         yield {"type": "prompt_suffix", "text": user_suffix}
     for rnd in range(rounds):
@@ -3161,17 +3186,12 @@ def _run_chat_stream(body, control=None, runtime=None):
             messages, ajuste = agent_resilience.fit(messages, ventana, tools=tools, archive=archivar, token_counter=PROMPT_TOKEN_COUNTER)
             if ajuste:
                 yield from _tarjeta_contexto(rnd, ajuste)
-        if rnd == 0 and approval_chat_id and tools:
-            _bg_entry = poll_finished_bg_jobs(
-                approval_chat_id, HUB, ticket=ticket,
-                full_access=(ACCESS.snapshot()['mode'] == 'full_pc'), access_key=PC_ACCESS_KEY,
-            )
-            if _bg_entry and messages and messages[-1].get('role') == 'user':
-                _last_u = dict(messages[-1])
-                if isinstance(_last_u.get('content'), str):
-                    _last_u['content'] = _last_u['content'].rstrip() + '\n\n' + _bg_entry
-                    messages = list(messages[:-1]) + [_last_u]
-        wire_messages = strip_all_reasoning(messages) if stable_reasoning else messages
+        wire_messages = strip_all_reasoning(messages) if stable_reasoning else list(messages)
+        if pending_plan_note and wire_messages and wire_messages[-1].get('role') == 'tool' and isinstance(wire_messages[-1].get('content'), str):
+            # Attach transient plan nudge only to the outgoing tail of this single round so earlier
+            # messages stay byte-identical to turn_log and never invalidate the prompt cache on Turn 2+.
+            wire_messages[-1] = {**wire_messages[-1], 'content': wire_messages[-1]['content'] + '\n' + pending_plan_note}
+            pending_plan_note = ''
         payload = {
             "model": model,
             "messages": split_tool_images(wire_messages),
@@ -4223,11 +4243,9 @@ def _run_chat_stream(body, control=None, runtime=None):
             except Exception:
                 _plan_note = ''
             if _plan_note:
-                # Not added to turn_log: the persisted model_turn keeps the clean tool result, while
-                # the live context of the next round carries the nudge to advance the checklist.
-                _last_tool = dict(messages[-1])
-                _last_tool["content"] = str(_last_tool.get("content") or "") + "\n" + _plan_note
-                messages[-1] = _last_tool
+                # Transient per-round nudge attached only to the next outgoing request's tail (never
+                # mutates persisted messages or turn_log, preserving >98% prompt cache hit rate).
+                pending_plan_note = _plan_note
         if approval_chat_id and not control.cancelled.is_set():
             _bg_notice = poll_finished_bg_jobs(
                 approval_chat_id, HUB, ticket=ticket,

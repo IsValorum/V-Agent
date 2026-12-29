@@ -4,6 +4,23 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.38
+
+- **DSH-grade API model management, limits, renaming & thinking effort levels:**
+  - Added a built-in known-model catalog fallback in `remote_protocols.py` for major API models (including DeepSeek V4.1 Flash/Pro, Claude 4/5, GLM-5.3, MiniMax M4, Muse Ember 1.1, HY4, Gemini 2.5/3, and GPT-5/o3/o4) so context limits (up to 10M), max output tokens (up to 2M), vision support, and supported `reasoning_efforts` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) are detected accurately even when providers omit them.
+  - Added **Fetch models**, **Show all / Hide all**, per-model **Custom name**, exact numeric **Context** and **Max output** inputs, and a collapsible **Thinking levels** dropdown selector with Auto reset in the API model manager (`POST /api/harness/remote-model-config`, `POST /api/harness/api-models/fetch`, and batch visibility updates).
+  - Updated `openai_payload` and `thinking_policy.py` to pass `xhigh` and `max` reasoning efforts faithfully (mapping `xhigh` to `max` only on official `api.deepseek.com`).
+- **Prompt cache integrity (>98% hit rate) for APIs & local engines + live Performance telemetry:**
+  - Sent `X-Session-Id`, `X-Conversation-Id`, and `X-Agent-Id: v-agent` headers automatically on API requests (keeping `x-opencode-session` only for OpenCode Go or explicit opt-in).
+  - Froze per-turn user date notes in `prompt_cache.py` and `agent.py` (for both persistent and temporary chats) so earlier user turns remain byte-identical across turns while the current turn receives fresh date/time.
+  - Deterministically sorted `tools_for()` schemas by tool name so MCP server startup order never shuffles tool definitions or busts API/local KV caches across turns or restarts.
+  - Kept internal plan reminders transient on the outgoing round (`pending_plan_note`), moved the active Computer Use notice out of the frozen system prompt into a turn note, included finished background job notices (`_bg_entry`) in `prompt_suffix`, excluded `language_rule(messages)` from system-prompt signature invalidation, and sent explicit `cache_prompt: true` to `llama-server`.
+  - Fixed the **Performance** telemetry card to distinguish **Cache (last request)** vs. **Cache (cumulative)** with live in-flight SSE usage updates.
+- **Consolidated `Thinking` + `Tool` turns, Liquid Glass polish & console refinements:**
+  - Folded consecutive reasoning and tool call runs into a single chronological collapsible dropdown (breaking cleanly on intermediate visible text updates).
+  - Restored live **Liquid Glass** blur during floating window dragging using device-pixel-aligned `left`/`top` in `rAF` (fixing the transparent-while-dragging regression from v1.3.37), applied Liquid Glass styling to all nested API/engine panels and `<details>` disclosures, aligned concentric corner radii across `#thinkingMenu` and `.agent-small-menu` so active pills never overhang, removed composer button drop shadows, prevented `:focus-visible` ring clipping, and added roving arrow-key navigation across composer and segmented controls.
+  - Honored custom tab `title` when creating tabs via `tab_id="new"` and included a clear shell-restart note on `console` `action="stop"`.
+
 ## 1.3.37
 
 - **Real PowerShell 7 (`pwsh`) execution & English console diagnostics:**

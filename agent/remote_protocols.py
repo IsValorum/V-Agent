@@ -78,11 +78,11 @@ def openai_payload(body,base_url,send_sampling=False,prompt_cache_key=None):
             if effort=='none':body['thinking']={'type':'disabled'}
             else:
                 body['thinking']={'type':'enabled'}
-                body['reasoning_effort']='max' if effort=='xhigh' else 'low' if effort=='minimal' else effort
+                body['reasoning_effort']='max' if (effort=='xhigh' and host=='api.deepseek.com') else effort
                 if isinstance(body.get('messages'),list):
                     body['messages']=[{**m,'reasoning_content':m.get('reasoning_content') or ''} if isinstance(m,dict) and m.get('role')=='assistant' and m.get('tool_calls') and 'reasoning_content' not in m else m for m in body['messages']]
         elif effort!='none':
-            body['reasoning_effort']='high' if effort=='xhigh' else 'low' if effort=='minimal' else effort
+            body['reasoning_effort']=effort
         elif host=='api.openai.com':
             body['reasoning_effort']='none'
     if prompt_cache_key:
@@ -147,25 +147,111 @@ def vision_capability(item):
     return None
 
 
+ALL_REASONING_EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
+# Built-in model specs (aligned with DeepSeek Harness / llm-pi-ai catalog) used ONLY as fallback
+# when a provider's /models response omits context window, max output tokens, vision, or reasoning levels.
+_KNOWN_REMOTE_MODELS = (
+    (r'deepseek[-_.]?v4\.1[-_.]?flash[-_.]?1214[-_.]?fast', {'context': 1_000_000, 'max_output_tokens': 393_216, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'deepseek[-_.]?v4\.1[-_.]?flash[-_.]?(?:1214|economy)', {'context': 1_000_000, 'max_output_tokens': 384_000, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'deepseek[-_.]?v4\.1[-_.]?flash', {'context': 1_000_000, 'max_output_tokens': 65_536, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'deepseek[-_.]?v4(?:[-_.]?pro)?', {'context': 1_000_000, 'max_output_tokens': 131_072, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'deepseek[-_.]?(?:r1|reasoner)', {'context': 131_072, 'max_output_tokens': 65_536, 'vision': False, 'reasoning_efforts': ['low', 'medium', 'high']}),
+    (r'muse[-_.]?ember[-_.]?1\.1', {'context': 1_048_576, 'max_output_tokens': 524_288, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'claude[-_.]?(?:haiku|sonnet|opus)[-_.]?(?:5|4)', {'context': 1_000_000, 'max_output_tokens': 64_000, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'glm[-_.]?5(?:\.\d+)?', {'context': 1_000_000, 'max_output_tokens': 131_072, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'minimax[-_.]?m4', {'context': 1_000_000, 'max_output_tokens': 131_072, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'\bhy4[-_.]?flash\b', {'context': 1_000_000, 'max_output_tokens': 131_072, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'\bhy4\b', {'context': 1_000_000, 'max_output_tokens': 65_536, 'vision': True, 'reasoning_efforts': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}),
+    (r'gemini[-_.]?(?:2\.5|3)', {'context': 1_048_576, 'max_output_tokens': 65_536, 'vision': True, 'reasoning_efforts': ['none', 'minimal', 'low', 'medium', 'high', 'max']}),
+    (r'(?:gpt[-_.]?5|\bo3\b|\bo4)', {'context': 400_000, 'max_output_tokens': 128_000, 'vision': True, 'reasoning_efforts': ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']}),
+)
+
+
+def _known_remote_spec(identifier):
+    name = str(identifier or '').strip().lower()
+    if '/' in name:
+        name = name.rsplit('/', 1)[-1]
+    for pattern, spec in _KNOWN_REMOTE_MODELS:
+        if re.search(pattern, name, re.I):
+            return spec
+    return {}
+
+
+def normalize_reasoning_efforts(raw):
+    """Normalize provider or user reasoning_efforts (list or DSH-style dict) into ordered effort keys."""
+    if raw is None:
+        return None
+    items = []
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            key = str(k).strip().lower()
+            if key in ('off', 'none', 'disabled') or v is None:
+                items.append('none')
+            elif key in ALL_REASONING_EFFORTS:
+                items.append(key)
+    elif isinstance(raw, (list, tuple, set)):
+        for entry in raw:
+            key = str(entry).strip().lower()
+            if key in ('off', 'none', 'disabled'):
+                items.append('none')
+            elif key in ALL_REASONING_EFFORTS:
+                items.append(key)
+    else:
+        return None
+    order = {name: idx for idx, name in enumerate(ALL_REASONING_EFFORTS)}
+    return sorted(dict.fromkeys(items), key=lambda x: order.get(x, 99))
+
+
+def _reported_reasoning_efforts(item):
+    if not isinstance(item, dict):
+        return None
+    caps = item.get('capabilities') if isinstance(item.get('capabilities'), dict) else {}
+    for source in (item, caps):
+        for key in ('reasoning_efforts', 'reasoningEfforts', 'thinking_levels', 'effort_levels'):
+            if source.get(key) is not None:
+                parsed = normalize_reasoning_efforts(source.get(key))
+                if parsed is not None:
+                    return parsed
+    return None
+
+
 def model_info(item,overrides):
     identifier=str(item['id'])
     limits=item.get('limits') if isinstance(item.get('limits'),dict) else {};architecture=item.get('top_provider') if isinstance(item.get('top_provider'),dict) else {}
-    context=next((n for n in (positive_int(item.get(k)) for k in ('context_length','context_window','max_input_tokens','max_model_len')) if n),None)
-    context=context or positive_int(limits.get('context')) or positive_int(architecture.get('context_length'))
+    reported_context=next((n for n in (positive_int(item.get(k)) for k in ('context_length','context_window','contextWindow','max_input_tokens','max_model_len')) if n),None)
+    reported_context=reported_context or positive_int(limits.get('context')) or positive_int(architecture.get('context_length'))
+    reported_output=positive_int(item.get('max_tokens')) or positive_int(item.get('maxTokens')) or positive_int(item.get('max_output_tokens')) or positive_int(item.get('max_completion_tokens')) or positive_int(architecture.get('max_completion_tokens')) or positive_int(limits.get('output'))
+    known=_known_remote_spec(identifier)
     manual=overrides.get(identifier,{}) if isinstance(overrides,dict) else {}
     manual=manual if isinstance(manual,dict) else {}
+    manual_ctx=positive_int(manual.get('context'))
+    context=manual_ctx or reported_context or known.get('context')
+    context_source='manual' if manual_ctx else ('provider' if reported_context else ('catalog' if known.get('context') else 'unknown'))
+    manual_out=positive_int(manual.get('max_output_tokens'))
+    max_output=manual_out or reported_output or known.get('max_output_tokens')
+    max_output_source='manual' if manual_out else ('provider' if reported_output else ('catalog' if known.get('max_output_tokens') else 'unknown'))
+    reported_name=str(item.get('display_name') or item.get('name') or identifier)
+    manual_name=str(manual.get('display_name') or '').strip()[:120]
+    display_name=manual_name or reported_name
     reported_vision=vision_capability(item)
+    if reported_vision is None and 'vision' in known:
+        reported_vision=known['vision']
     mode=manual.get('vision')
     if mode is True or mode=='on':mode='on'
     elif mode is False or mode=='off':mode='off'
     else:mode='auto'
     vision=True if mode=='on' else False if mode=='off' else reported_vision is not False
-    return {'id':identifier,'display_name':str(item.get('display_name') or item.get('name') or identifier),
-            'context':positive_int(manual.get('context')) or context,
-            'reported_context':context,'context_source':'manual' if positive_int(manual.get('context')) else 'provider' if context else 'unknown',
-            'max_output_tokens':positive_int(item.get('max_tokens')) or positive_int(item.get('max_output_tokens')) or positive_int(item.get('max_completion_tokens')) or positive_int(architecture.get('max_completion_tokens')) or positive_int(limits.get('output')),
+    reported_efforts=_reported_reasoning_efforts(item)
+    manual_efforts=normalize_reasoning_efforts(manual.get('reasoning_efforts')) if 'reasoning_efforts' in manual and manual.get('reasoning_efforts') is not None else None
+    efforts=manual_efforts if manual_efforts is not None else (reported_efforts if reported_efforts is not None else (list(known['reasoning_efforts']) if 'reasoning_efforts' in known else None))
+    efforts_source='manual' if manual_efforts is not None else ('provider' if reported_efforts is not None else ('catalog' if 'reasoning_efforts' in known else 'default'))
+    return {'id':identifier,'display_name':display_name,'reported_display_name':reported_name,'custom_name':bool(manual_name),
+            'context':context,'reported_context':reported_context,'context_source':context_source,
+            'max_output_tokens':max_output,'reported_max_output_tokens':reported_output,'max_output_source':max_output_source,
             'vision':vision,'vision_reported':reported_vision,'vision_mode':mode,
             'vision_source':'manual' if mode!='auto' else 'provider' if reported_vision is not None else 'default',
+            'reasoning_efforts':efforts,'reported_reasoning_efforts':reported_efforts,'reasoning_efforts_source':efforts_source,
             'capabilities':item.get('capabilities') if isinstance(item.get('capabilities'),dict) else {}}
 
 
@@ -674,7 +760,7 @@ def append_api_version_query(url, cfg, preset):
     return f'{url}{sep}api-version={quote(api_ver, safe="")}'
 
 
-def build_provider_headers(cfg, api_key='', *, stream=False, session_id=None, default_ua=None, extra_headers=None):
+def build_provider_headers(cfg, api_key='', *, stream=False, session_id=None, conversation_id=None, default_ua=None, extra_headers=None):
     """Build hardened provider HTTP headers without Python/Stainless leaks and with SSE anti-buffering."""
     cfg = cfg or {}
     protocol = str(cfg.get('protocol') or 'openai').strip().lower()
@@ -712,9 +798,13 @@ def build_provider_headers(cfg, api_key='', *, stream=False, session_id=None, de
                 headers[header] = _clean_header_value(cfg[field])
 
     send_session = cfg.get('send_session_id')
-    if send_session is None:
-        send_session = (preset == 'opencode')
-    if send_session and session_id:
+    if send_session is not False and session_id:
+        clean_sid = _clean_header_value(session_id)
+        headers['X-Session-Id'] = clean_sid
+        headers['X-Conversation-Id'] = _clean_header_value(conversation_id or clean_sid)
+        headers['X-Agent-Id'] = 'v-agent'
+    send_opencode = (send_session is True) or (send_session is None and preset == 'opencode')
+    if send_opencode and session_id:
         headers['x-opencode-session'] = _clean_header_value(session_id)
 
     referer = _clean_header_value(cfg.get('http_referer') or (DEFAULT_OPENROUTER_REFERER if preset == 'openrouter' else ''))

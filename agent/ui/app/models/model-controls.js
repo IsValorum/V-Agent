@@ -101,21 +101,65 @@ function renderModelList(selected){
   if(selectedRow)box.scrollTop=Math.max(0,selectedRow.offsetTop-box.clientHeight/2+selectedRow.offsetHeight/2);
   syncModelSelectionSummary();
 }
+const REMOTE_EFFORT_ORDER=['none','minimal','low','medium','high','xhigh','max'];
+function renderRemoteEffortChips(model,resetToAuto=false){
+  const box=$('#remoteEffortChips'),hint=$('#remoteEffortsHint'),sum=$('#remoteEffortsSummary'),panel=$('#remoteModelInfo');
+  if(!box)return;
+  const active=resetToAuto
+    ?(Array.isArray(model?.reported_reasoning_efforts)?model.reported_reasoning_efforts:['none','low','medium','high','xhigh','max'])
+    :(Array.isArray(model?.reasoning_efforts)?model.reasoning_efforts:['none','low','medium','high','xhigh','max']);
+  const activeSet=new Set(active);
+  const updateSummary=()=>{
+    if(!sum)return;
+    const count=box.querySelectorAll('input[type=checkbox]:checked').length;
+    sum.textContent=count===0?uiText('Desactivado'):String(count)+' / '+REMOTE_EFFORT_ORDER.length;
+  };
+  box.replaceChildren(...REMOTE_EFFORT_ORDER.map(level=>{
+    const label=document.createElement('label');label.className='chk remote-effort-opt';
+    const chk=document.createElement('input');chk.type='checkbox';chk.dataset.effort=level;chk.checked=activeSet.has(level);
+    chk.onchange=()=>{if(panel)panel.dataset.effortsManual='1';updateSummary();};
+    const span=document.createElement('span');span.textContent=typeof thinkLabel==='function'?thinkLabel(level,{labels:{}}):level;
+    label.append(chk,span);
+    return label;
+  }));
+  updateSummary();
+  if(hint){
+    const src=resetToAuto?'default':(model?.reasoning_efforts_source||'default');
+    hint.textContent=src==='manual'?uiText('Niveles elegidos por ti para este modelo.'):src==='provider'?uiText('Niveles declarados por la API.'):src==='catalog'?uiText('Niveles detectados del catálogo de modelos.'):uiText('Niveles por defecto (puedes activar o desactivar cada nivel).');
+  }
+}
 function updateRemoteContextSlider(){
-  const input=$('#remoteContextInput');if(!input)return;
-  const label=formatTokens(Number(input.value)||0)+' tokens';
+  const input=$('#remoteContextInput'),num=$('#remoteContextNumber');if(!input)return;
+  const val=Number(num?.value)||Number(input.value)||0;
+  const label=formatTokens(val)+' tokens';
   if($('#remoteContextOutput'))$('#remoteContextOutput').textContent=label;
   input.setAttribute('aria-valuetext',label);
 }
 function syncRemoteContextSlider(model){
-  const input=$('#remoteContextInput');if(!input)return;
-  const native=Number(model?.max_context||model?.reported_context)||0,top=native>=2048?native:262144;
+  const input=$('#remoteContextInput'),num=$('#remoteContextNumber');if(!input)return;
+  const native=Number(model?.max_context||model?.reported_context)||0;
+  const current=Number(model?.context)||native||131072;
+  const top=Math.max(native>=2048?native:1048576,current);
   input.max=String(top);
   const ticks=[2048,top/4,top/2,top*3/4,top].map(value=>{const span=document.createElement('span');span.textContent=shortTokens(Math.round(value));return span;});
   $('#remoteContextTicks').replaceChildren(...ticks);
-  $('#remoteContextMax').textContent=native?uiText('Máximo del modelo')+': '+formatTokens(native)+' tokens':uiText('La API no informa del máximo; se usa el de V-Agent')+': '+formatTokens(262144)+' tokens';
-  const current=Number(model?.context)||top;
+  const src=model?.context_source||'unknown';
+  $('#remoteContextMax').textContent=src==='provider'?uiText('Máximo del modelo')+': '+formatTokens(native)+' tokens':src==='catalog'?uiText('Detectado por catálogo')+': '+formatTokens(current)+' tokens':uiText('Puedes escribir cualquier límite o mover el control.');
   if(document.activeElement!==input)input.value=String(Math.max(2048,Math.min(top,current)));
+  if(num&&document.activeElement!==num)num.value=String(current);
+  const nameIn=$('#remoteModelNameInput');
+  if(nameIn&&document.activeElement!==nameIn){
+    nameIn.placeholder=model?.reported_display_name||model?.remote_id||uiText('Nombre del proveedor');
+    nameIn.value=model?.custom_name?(model.display_name||''):'';
+  }
+  const outIn=$('#remoteMaxOutputInput'),outHint=$('#remoteMaxOutputHint');
+  if(outIn&&document.activeElement!==outIn)outIn.value=model?.max_output_tokens?String(model.max_output_tokens):'';
+  if(outHint){
+    const osrc=model?.max_output_source||'unknown';
+    outHint.textContent=osrc==='manual'?uiText('Salida máxima indicada por ti.'):osrc==='provider'?uiText('Declarado por la API.'):osrc==='catalog'?uiText('Detectado por catálogo (puedes cambiarlo).'):uiText('Vacío = automático.');
+  }
+  const panel=$('#remoteModelInfo');if(panel)panel.dataset.effortsManual='0';
+  renderRemoteEffortChips(model);
   updateRemoteContextSlider();
 }
 function syncModelSelectionSummary(){
@@ -129,7 +173,7 @@ function syncModelSelectionSummary(){
     state.textContent=!model?'':loading?uiText('Cargando…'):inMemory?uiText(model.remote?'En uso':'En memoria'):uiText('Sin cargar');
     state.title=loadedModel&&!inMemory?uiText('En memoria:')+' '+(modelNames[loadedModel]||loadedModel):'';
   }
-  if($('#remoteContextValue')){$('#remoteContextValue').textContent=model?.context?model.context.toLocaleString()+' tokens':uiText('No informado');$('#remoteContextOrigin').textContent=model?.context_source==='manual'?uiText('Límite indicado por ti'):model?.context_source==='provider'?uiText('Declarado por la API'):uiText('La API no publica este dato');}
+  if($('#remoteContextValue')){$('#remoteContextValue').textContent=model?.context?model.context.toLocaleString()+' tokens':uiText('No informado');$('#remoteContextOrigin').textContent=model?.context_source==='manual'?uiText('Límite indicado por ti'):model?.context_source==='provider'?uiText('Declarado por la API'):model?.context_source==='catalog'?uiText('Detectado por catálogo'):uiText('La API no publica este dato');}
   syncRemoteContextSlider(model);
   if($('#remoteVisionMode')){
     const mode=model?.vision_mode||'auto',reported=model?.vision_reported;
@@ -724,14 +768,15 @@ function renderApiTelemetry(s){
   const usage=s?.last_usage&&typeof s.last_usage==='object'?s.last_usage:null;
   const number=value=>apiUsageNumber(value);
   const show=(id,text)=>{const node=$('#'+id);if(node)node.textContent=text;};
+  const fmtPct=pct=>pct===null?'—':(pct>=90?uiDecimal(pct,1):String(Math.round(pct)))+' %';
   const prompt=number(usage?.prompt_tokens),completion=number(usage?.completion_tokens),cached=apiUsageCached(usage);
-  const hit=prompt>0&&cached!==null?Math.round(cached/prompt*100):null;
+  const hit=prompt>0&&cached!==null?(cached/prompt*100):null;
   show('st-api-prompt',prompt===null?'—':formatTokens(prompt));
   show('st-api-completion',completion===null?'—':formatTokens(completion));
   show('st-api-cached',cached===null?'—':formatTokens(cached));
-  show('st-api-hit',hit===null?'—':hit+' %');
+  show('st-api-hit',fmtPct(hit));
   show('st-api-last-note',usage?formatTokens(prompt===null?0:prompt+(completion||0))+' tokens':'—');
-  const hitNode=$('#st-api-hit');if(hitNode){hitNode.dataset.level=hit===null?'unknown':hit>=90?'good':hit>=50?'medium':'low';hitNode.title=uiText('Porcentaje de tokens de entrada servidos por la caché de la API. Objetivo: 90 % o más.');}
+  const hitNode=$('#st-api-hit');if(hitNode){hitNode.dataset.level=hit===null?'unknown':hit>=90?'good':hit>=50?'medium':'low';hitNode.title=uiText('Porcentaje de tokens de entrada servidos por la caché de la API en la última petición.');}
   const reasoning=number(usage?.completion_tokens_details?.reasoning_tokens);
   if($('#st-api-reasoning-row'))$('#st-api-reasoning-row').hidden=reasoning===null;
   show('st-api-reasoning',reasoning===null?'—':formatTokens(reasoning));
@@ -745,8 +790,8 @@ function renderApiTelemetry(s){
     if(!message||message.pre_compaction||message.role!=='assistant')continue;
     const detail=message.performance?.detail;
     if(detail&&(detail.promptNew!=null||detail.cached!=null||detail.generated!=null)){
-      const fresh=number(detail.promptNew)||0,cached=number(detail.cached)||0;
-      promptTotal+=fresh+cached;cachedTotal+=cached;completionTotal+=number(detail.generated)||0;
+      const fresh=number(detail.promptNew)||0,cTok=number(detail.cached)||0;
+      promptTotal+=fresh+cTok;cachedTotal+=cTok;completionTotal+=number(detail.generated)||0;
       requests+=Math.max(1,number(detail.rounds)||1);continue;
     }
     const item=message.usage;if(!item||typeof item!=='object')continue;
@@ -754,13 +799,22 @@ function renderApiTelemetry(s){
     if(!p&&!c)continue;
     promptTotal+=p;completionTotal+=c;cachedTotal+=apiUsageCached(item)||0;requests++;
   }
-  const sessionHit=promptTotal>0?Math.round(cachedTotal/promptTotal*100):null;
+  // Include live rounds already finished inside the active in-flight generation so both sections stay synchronized in real time.
+  const liveUsageList=typeof activeGeneration!=='undefined'&&Array.isArray(activeGeneration?.liveUsages)?activeGeneration.liveUsages:null;
+  if(liveUsageList&&liveUsageList.length){
+    for(const item of liveUsageList){
+      const p=number(item?.prompt_tokens)||0,c=number(item?.completion_tokens)||0;
+      if(!p&&!c)continue;
+      promptTotal+=p;completionTotal+=c;cachedTotal+=apiUsageCached(item)||0;requests++;
+    }
+  }
+  const sessionHit=promptTotal>0?(cachedTotal/promptTotal*100):null;
   show('st-api-session-requests',requests?requests+' '+uiText('peticiones'):'—');
   show('st-api-session-prompt',requests?formatTokens(promptTotal):'—');
   show('st-api-session-completion',requests?formatTokens(completionTotal):'—');
   show('st-api-session-total',requests?formatTokens(promptTotal+completionTotal):'—');
   show('st-api-session-cached',requests?formatTokens(cachedTotal):'—');
-  show('st-api-session-hit',sessionHit===null?'—':sessionHit+' %');
+  show('st-api-session-hit',fmtPct(sessionHit));
   const sessionHitNode=$('#st-api-session-hit');if(sessionHitNode)sessionHitNode.dataset.level=sessionHit===null?'unknown':sessionHit>=90?'good':sessionHit>=50?'medium':'low';
 }
 function renderHardwareStats(s) {
@@ -911,6 +965,19 @@ function paintApiModelsManager(){
     meta.textContent=[model.model_id||'',model.context?uiNumber(model.context)+' '+uiText('tokens de contexto'):'',model.max_output_tokens?uiText('Salida máxima')+' '+uiNumber(model.max_output_tokens):''].filter(Boolean).join(' · ');
     text.append(name,meta);
     const badge=document.createElement('span');badge.className='api-model-state';badge.textContent=uiText(model.hidden?'Oculto':'Visible');
+    const renameBtn=document.createElement('button');renameBtn.type='button';renameBtn.className='api-model-rename';renameBtn.textContent=uiText('Renombrar');
+    renameBtn.onclick=async()=>{
+      const nextName=await valConfirm({title:uiText('Renombrar modelo'),message:model.model_id||model.id,confirm:uiText('Guardar'),input:{value:model.custom_name?(model.name||''):'',placeholder:model.reported_display_name||model.model_id||''}});
+      if(nextName===false||nextName===null||nextName===undefined)return;
+      const status=$('#apiModelsStatus');status.textContent=uiText('Guardando…');
+      try{
+        await requestJSON('/api/harness/remote-model-config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:model.id,display_name:String(nextName).trim()})});
+        const data=await requestJSON('/api/harness/api-models',{cache:'no-store'});
+        apiModelsManagerRows=Array.isArray(data.models)?data.models:[];
+        paintApiModelsManager();await loadModels();
+        $('#apiModelsStatus').textContent=uiText('Nombre del modelo actualizado.');
+      }catch(error){$('#apiModelsStatus').textContent=error.message;}
+    };
     const toggle=document.createElement('button');toggle.type='button';toggle.className='api-model-toggle';toggle.dataset.hidden=String(!!model.hidden);
     toggle.textContent=uiText(model.hidden?'Mostrar':'Ocultar');
     toggle.disabled=!!model.in_use&&!model.hidden;
@@ -924,7 +991,7 @@ function paintApiModelsManager(){
         $('#apiModelsStatus').textContent=uiText(model.hidden?'El modelo vuelve a estar disponible.':'El modelo queda oculto del selector rápido.');
       }catch(error){$('#apiModelsStatus').textContent=error.message;paintApiModelsManager();}
     };
-    row.append(text,badge,toggle);box.append(row);
+    row.append(text,badge,renameBtn,toggle);box.append(row);
   }
 }
 async function openApiModelsManager(){
@@ -943,4 +1010,22 @@ if($('#apiModelsDialog')){
   apiModelsDialog.addEventListener('click',event=>{if(event.target===apiModelsDialog)apiModelsDialog.close();});
   $('#apiModelsSearch').addEventListener('input',paintApiModelsManager);
   $('#apiModelsHiddenOnly').onclick=()=>{apiModelsHiddenOnly=!apiModelsHiddenOnly;paintApiModelsManager();};
+  if($('#apiModelsFetch'))$('#apiModelsFetch').onclick=async()=>{
+    const btn=$('#apiModelsFetch'),status=$('#apiModelsStatus');btn.disabled=true;status.textContent=uiText('Actualizando modelos desde la API…');
+    try{
+      const data=await requestJSON('/api/harness/api-models/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(70000)});
+      apiModelsManagerRows=Array.isArray(data.models)?data.models:[];paintApiModelsManager();await loadModels();
+      status.textContent=uiText('Modelos actualizados')+': '+(data.total||0);
+    }catch(error){status.textContent=error.message;}finally{btn.disabled=false;}
+  };
+  const setAllApiVisibility=async hideAll=>{
+    const status=$('#apiModelsStatus');status.textContent=uiText('Guardando…');
+    try{
+      const data=await requestJSON('/api/harness/api-models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hidden_all:hideAll})});
+      apiModelsManagerRows=Array.isArray(data.models)?data.models:[];paintApiModelsManager();await loadModels();
+      status.textContent=uiText(hideAll?'Modelos ocultados (se mantuvo visible el que está en uso).':'Todos los modelos vuelven a estar visibles.');
+    }catch(error){status.textContent=error.message;}
+  };
+  if($('#apiModelsShowAll'))$('#apiModelsShowAll').onclick=()=>setAllApiVisibility(false);
+  if($('#apiModelsHideAll'))$('#apiModelsHideAll').onclick=()=>setAllApiVisibility(true);
 }

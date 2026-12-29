@@ -20,8 +20,9 @@ bindSampling("frequency", "frequency", "frequency_penalty", v=>uiDecimal(v, 1));
 function apiResponseCeiling(){
   if(activeEngine!=='api')return 0;
   const model=modelCatalog.find(item=>item.id===$('#model').value);if(!model)return 0;
-  const reported=Number(model.max_output_tokens),context=Number(model.reported_context||model.context);
-  return Math.floor(Math.min(reported>0?reported:32000,context>0?context:256000,256000));
+  const reported=Number(model.max_output_tokens),context=Number(model.context||model.reported_context);
+  const maxOut=reported>0?reported:32000;
+  return Math.floor(Math.min(maxOut,context>0?context:2000000,2000000));
 }
 function applyApiResponseMaximum(){
   if(activeEngine!=='api'||$('#p_max').value!=='0')return false;

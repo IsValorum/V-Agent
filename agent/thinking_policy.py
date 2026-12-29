@@ -84,7 +84,13 @@ def capability(model,kind='strata'):
         return {'mode':'levels','choices':['default',*choices],'default':default if default in choices else 'default',
                 'labels':{x:x for x in choices if isinstance(x,str)},'source':'Project Maya · reasoning_effort'}
     if kind=='api':
-        levels=['none','low','medium','high','xhigh']
+        raw=(model or {}).get('reasoning_efforts')
+        if isinstance(raw,list):
+            if not raw:
+                return {'mode':'fixed','choices':[],'default':'default','labels':{},'source':'Provider API'}
+            levels=[str(x) for x in raw if isinstance(x,str)]
+        else:
+            levels=['none','low','medium','high','xhigh','max']
         return {'mode':'levels','choices':['default',*levels],'default':'default','labels':{x:x for x in levels},'source':'Provider API'}
     try:
         cfg=json.loads(Path(model['config']).read_text(encoding='utf-8-sig'))

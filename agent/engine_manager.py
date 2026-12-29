@@ -379,12 +379,12 @@ class EngineManager:
             try:atomic_json(store_path,cache)
             except OSError:pass
             return fresh
-    def headers(self,stream=False,session_id=None,extra_headers=None):
+    def headers(self,stream=False,session_id=None,conversation_id=None,extra_headers=None):
         import app_updates
         default_ua=default_user_agent(app_updates.VERSION)
         if self.kind=='api':
             api_cfg={**self.settings.get('api',{}),'extra_headers':self.read_extra_headers()}
-            return build_provider_headers(api_cfg,self.key(),stream=stream,session_id=session_id,default_ua=default_ua,extra_headers=extra_headers)
+            return build_provider_headers(api_cfg,self.key(),stream=stream,session_id=session_id,conversation_id=conversation_id,default_ua=default_ua,extra_headers=extra_headers)
         key=self.llama_key if self.kind in ('llama','rust','maya') else ''
         headers={'Content-Type':'application/json','User-Agent':default_ua,'Accept':'text/event-stream' if stream else 'application/json','Accept-Encoding':'identity'}
         if stream:headers['Cache-Control']='no-cache'
@@ -466,6 +466,60 @@ class EngineManager:
         model['vision_reported']=reported;model['vision_mode']=mode
         model['vision']=True if mode=='on' else False if mode=='off' else reported is not False
         model['vision_source']='manual' if mode!='auto' else ('provider' if reported is not None else 'default')
+        cfg['models']=self.remote_models
+        if cfg.get('id'):self.settings.setdefault('connections',{})[cfg['id']]=dict(cfg)
+        self.save()
+        return model
+
+    def remote_configure_model(self,model_id,changes):
+        """DSH-style per-model configuration: custom display name, context window, max output tokens,
+        vision mode, and supported reasoning effort levels."""
+        model=next((m for m in self.remote_models if self.remote_identifier(m)==model_id),None)
+        if not model:raise ValueError('Selecciona un modelo de la conexión actual.')
+        if not isinstance(changes,dict):raise ValueError('Configuración del modelo no válida.')
+        from remote_protocols import normalize_reasoning_efforts
+        cfg=self.settings['api'];overrides=cfg.setdefault('model_overrides',{})
+        entry=dict(overrides.get(model['id'],{})) if isinstance(overrides.get(model['id'],{}),dict) else {}
+        if 'display_name' in changes:
+            name=str(changes.get('display_name') or '').strip()[:120]
+            if name:entry['display_name']=name
+            else:entry.pop('display_name',None)
+        if 'context' in changes:
+            raw_ctx=changes.get('context')
+            if raw_ctx in (None,'',0):entry.pop('context',None)
+            else:
+                val=positive_int(raw_ctx)
+                if not val or val<1024 or val>10_000_000:raise ValueError('El contexto debe estar entre 1.024 y 10.000.000 tokens.')
+                entry['context']=val
+        if 'max_output_tokens' in changes:
+            raw_out=changes.get('max_output_tokens')
+            if raw_out in (None,'',0):entry.pop('max_output_tokens',None)
+            else:
+                val=positive_int(raw_out)
+                if not val or val<256 or val>2_000_000:raise ValueError('La salida máxima debe estar entre 256 y 2.000.000 tokens.')
+                entry['max_output_tokens']=val
+        if 'vision' in changes:
+            mode=str(changes.get('vision') or 'auto').strip().lower()
+            if mode not in ('auto','on','off'):raise ValueError('La preferencia de imágenes debe ser automática, sí o no.')
+            if mode=='auto':entry.pop('vision',None)
+            else:entry['vision']=mode
+        if 'reasoning_efforts' in changes:
+            raw_eff=changes.get('reasoning_efforts')
+            if raw_eff is None:entry.pop('reasoning_efforts',None)
+            else:
+                norm=normalize_reasoning_efforts(raw_eff)
+                if norm is None:raise ValueError('Niveles de pensamiento no válidos.')
+                entry['reasoning_efforts']=norm
+        if entry:overrides[model['id']]=entry
+        else:overrides.pop(model['id'],None)
+        # Recompute model_info preserving reported fields cleanly.
+        synthetic={'id':model['id'],'display_name':model.get('reported_display_name') or model['id'],
+                   'context_window':model.get('reported_context'),'max_output_tokens':model.get('reported_max_output_tokens'),
+                   'capabilities':model.get('capabilities') or {}}
+        if model.get('vision_reported') is not None:synthetic['capabilities']={**synthetic['capabilities'],'vision':model.get('vision_reported')}
+        if model.get('reported_reasoning_efforts') is not None:synthetic['reasoning_efforts']=model.get('reported_reasoning_efforts')
+        refreshed=model_info(synthetic,overrides)
+        model.clear();model.update(refreshed)
         cfg['models']=self.remote_models
         if cfg.get('id'):self.settings.setdefault('connections',{})[cfg['id']]=dict(cfg)
         self.save()
@@ -919,8 +973,8 @@ class EngineManager:
             # limit, 32,000 when the provider does not say, never more than 256,000 ("no reply needs more"),
             # fitted to the room the prompt leaves in the window with 15 % estimate error and 1 % headroom,
             # and never under 1,024.
-            ceiling=min(positive_int(remote.get('max_output_tokens')) or 32000,256000)
-            window=positive_int(remote.get('reported_context')) or positive_int(remote.get('context'))
+            ceiling=min(positive_int(remote.get('max_output_tokens')) or 32000,2_000_000)
+            window=positive_int(remote.get('context')) or positive_int(remote.get('reported_context'))
             if window:
                 # Providers refuse prompt + max_tokens above their window: leave room for this prompt.
                 prompt=self.estimate_prompt(len(json.dumps(body.get('messages') or [],ensure_ascii=False))+len(json.dumps(body.get('tools') or [],ensure_ascii=False)))
@@ -941,7 +995,8 @@ class EngineManager:
         if self.kind=='llama':
             # llama-server's own live figures: its timings on every chunk and the prompt read's progress
             # while it reads (timings_per_token, return_progress), and the final usage.
-            body['timings_per_token']=True;body['return_progress']=True;body['stream_options']={'include_usage':True}
+            # Explicitly request prefix KV cache reuse on every turn.
+            body['cache_prompt']=True;body['timings_per_token']=True;body['return_progress']=True;body['stream_options']={'include_usage':True}
         if claude:
             remote_cfg=self.selected_remote() or {}
             model_for_cache=str(remote_cfg.get('id') or body.get('model') or '')
@@ -959,7 +1014,7 @@ class EngineManager:
         target=urllib.parse.urlsplit(self.url('/messages' if claude else '/chat/completions'));decoder=ClaudeStream() if claude else None
         timeout=cfg.get('timeout',180) if self.kind=='api' else 1800
         session_id=self.session_uuid(cache_conversation) if self.kind=='api' else None
-        req_headers=self.headers(stream=bool(body.get('stream',True)),session_id=session_id)
+        req_headers=self.headers(stream=bool(body.get('stream',True)),session_id=session_id,conversation_id=conv_id or session_id)
         connection=(http.client.HTTPSConnection(target.hostname,target.port or 443,timeout=timeout,context=ssl.create_default_context())
                     if target.scheme=='https' else http.client.HTTPConnection(target.hostname,target.port or 80,timeout=timeout))
         if conv_id != getattr(self,'_last_conv_id',None):

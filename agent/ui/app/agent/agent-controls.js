@@ -2,7 +2,7 @@
 
 function currentThinking(){return modelCatalog?.find(m=>m.id===$('#model').value)?.thinking||{mode:'fixed',choices:[],default:'default'};}
 // Spanish base phrases go through uiText like the rest of the interface.
-const THINK_LABELS=new Proxy({none:'Sin pensar',think:'Pensar',minimal:'Mínimo',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Máximo',max:'Máximo',default:'Auto'},{get:(labels,key)=>typeof key==='string'&&labels[key]?uiText(labels[key]):undefined});
+const THINK_LABELS=new Proxy({none:'Sin pensar',think:'Pensar',minimal:'Mínimo',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',default:'Auto'},{get:(labels,key)=>typeof key==='string'&&labels[key]?uiText(labels[key]):undefined});
 // A level is shown with the name the model's template gives it; only toggles and Auto use the phrases above.
 function thinkLabel(value,info=currentThinking()){return info.labels?.[value]||THINK_LABELS[value]||value;}
 function syncAgentControls(){

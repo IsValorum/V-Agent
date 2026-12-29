@@ -2018,6 +2018,8 @@ def _console_tool(args, full_access, policy):
             req_body['owner_id'] = owner_id
         if tab_id:
             req_body['tab_id'] = tab_id
+        if args.get('title'):
+            req_body['title'] = str(args.get('title'))
         if use_pty:
             req_body['pty'] = True
         if stdin_text is not None:
@@ -2395,6 +2397,8 @@ def _console_tool(args, full_access, policy):
             reply['stopped'] = stopped
             if state.get('note'):
                 reply['note'] = state['note']
+            elif stopped:
+                reply['note'] = 'Command stopped and shell session restarted; cwd and shell variables reset to the workspace root.'
             elif not stopped:
                 if state.get('mode') == 'pty' and not state.get('pty_alive'):
                     reply['note'] = 'No active PTY session was running.'
@@ -3445,7 +3449,7 @@ def call(name, args, *, full_access=False, policy=None):
                 "timeout": args.get("timeout"),
                 "pty": pty,
             }
-            for opt_key in ("input", "tab_id", "until"):
+            for opt_key in ("input", "tab_id", "until", "title"):
                 if args.get(opt_key) is not None:
                     con_payload[opt_key] = args.get(opt_key)
             return _console_tool(con_payload, full_access, policy)

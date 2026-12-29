@@ -176,6 +176,7 @@ class SystemPromptCache:
         self.max_entries = int(max_entries)
         self._lock = threading.Lock()
         self._items: OrderedDict[str, dict] = OrderedDict()
+        self._ephemeral_dates: OrderedDict[str, dict] = OrderedDict()
         self._file=Path(path) if path else None
         if self._file:
             self._load_locked()
@@ -278,6 +279,56 @@ class SystemPromptCache:
             self._items.move_to_end(str(conversation_id))
             self._save_locked()
             return entry
+
+    def stable_user_date(self, conversation_id, turn_index: int, current_date_line: str) -> str:
+        """Return the frozen date note for ``(conversation_id, turn_index)`` so earlier user turns
+        keep byte-identical text across subsequent turns (both persistent and temporary chats)."""
+        if not conversation_id:
+            return current_date_line
+        key = str(conversation_id)
+        idx = str(int(turn_index))
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is not None:
+                meta = entry.setdefault('meta', {})
+                dates = meta.setdefault('user_dates', {})
+                if not isinstance(dates, dict):
+                    dates = {}
+                    meta['user_dates'] = dates
+                existing = dates.get(idx)
+                if isinstance(existing, str) and existing:
+                    return existing
+                dates[idx] = current_date_line
+                if len(dates) > 400:
+                    for old_k in list(dates.keys())[:len(dates) - 400]:
+                        dates.pop(old_k, None)
+                self._save_locked()
+                return current_date_line
+            dates = self._ephemeral_dates.setdefault(key, {})
+            self._ephemeral_dates.move_to_end(key)
+            while len(self._ephemeral_dates) > 128:
+                self._ephemeral_dates.popitem(last=False)
+            existing = dates.get(idx)
+            if isinstance(existing, str) and existing:
+                return existing
+            dates[idx] = current_date_line
+            return current_date_line
+
+    def get_user_date(self, conversation_id, turn_index: int):
+        if not conversation_id:
+            return None
+        key = str(conversation_id)
+        idx = str(int(turn_index))
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is not None:
+                dates = (entry.get('meta') or {}).get('user_dates')
+                if isinstance(dates, dict) and isinstance(dates.get(idx), str):
+                    return dates[idx]
+            dates = self._ephemeral_dates.get(key)
+            if isinstance(dates, dict) and isinstance(dates.get(idx), str):
+                return dates[idx]
+            return None
 
     def __len__(self) -> int:
         with self._lock:

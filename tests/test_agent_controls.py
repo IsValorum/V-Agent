@@ -19,7 +19,7 @@ class ControlsTests(unittest.TestCase):
         self.assertEqual(fixed['choices'],[]);apply(payload,'high',fixed)
         self.assertNotIn('enable_thinking',payload['chat_template_kwargs']);self.assertNotIn('reasoning_effort',payload)
         api_info=capability({},'api')
-        self.assertEqual(api_info['choices'],['default','none','low','medium','high','xhigh'])
+        self.assertEqual(api_info['choices'],['default','none','low','medium','high','xhigh','max'])
         apply(payload,'default',api_info);self.assertNotIn('reasoning_effort',payload)
         apply(payload,'medium',api_info);self.assertEqual(payload['reasoning_effort'],'medium')
         apply(payload,'none',api_info);self.assertEqual(payload['reasoning_effort'],'none')

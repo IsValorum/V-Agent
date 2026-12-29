@@ -2114,6 +2114,21 @@
     "vi": "Đang làm mới danh mục…",
     "zh": "正在刷新目录…"
   },
+  "Actualizando modelos desde la API…": {
+    "ar": "جارٍ تحديث النماذج من API…",
+    "de": "Modelle werden von der API abgerufen…",
+    "en": "Fetching models from API…",
+    "fr": "Récupération des modèles depuis l’API…",
+    "hi": "API से मॉडल लाए जा रहे हैं…",
+    "id": "Mengambil model dari API…",
+    "ja": "API からモデルを取得中…",
+    "ko": "API에서 모델을 불러오는 중…",
+    "pt": "Buscando modelos da API…",
+    "th": "กำลังดึงรายการโมเดลจาก API…",
+    "tr": "API’den modeller alınıyor…",
+    "vi": "Đang tải mô hình từ API…",
+    "zh": "正在从 API 获取模型…"
+  },
   "Actualizar": {
     "ar": "تحديث",
     "de": "Aktualisieren",
@@ -2161,18 +2176,18 @@
   },
   "Actualizar modelos": {
     "ar": "تحديث النماذج",
-    "de": "Modelle aktualisieren",
-    "en": "Refresh models",
+    "de": "Modelle abrufen",
+    "en": "Fetch models",
     "fr": "Actualiser les modèles",
-    "hi": "मॉडल रीफ़्रेश करें",
-    "id": "Muat ulang model",
-    "ja": "モデルを再読み込み",
-    "ko": "모델 새로 고침",
-    "pt": "Atualizar modelos",
-    "th": "รีเฟรชโมเดล",
-    "tr": "Modelleri yenile",
-    "vi": "Làm mới mô hình",
-    "zh": "刷新模型"
+    "hi": "मॉडल लाएँ",
+    "id": "Ambil model",
+    "ja": "モデルを取得",
+    "ko": "모델 불러오기",
+    "pt": "Buscar modelos",
+    "th": "ดึงรายการโมเดล",
+    "tr": "Modelleri getir",
+    "vi": "Tải danh sách mô hình",
+    "zh": "获取模型"
   },
   "Actualizar vista": {
     "ar": "تحديث العرض",
@@ -4093,6 +4108,21 @@
     "tr": "Otomatik (OpenCode Go)",
     "vi": "Tự động (OpenCode Go)",
     "zh": "自动 (OpenCode Go)"
+  },
+  "Automático (V-Agent: Session / Conversation / Agent ID)": {
+    "ar": "تلقائي (V-Agent: Session / Conversation / Agent ID)",
+    "de": "Automatisch (V-Agent: Session / Conversation / Agent ID)",
+    "en": "Automatic (V-Agent: Session / Conversation / Agent ID)",
+    "fr": "Automatique (V-Agent : Session / Conversation / Agent ID)",
+    "hi": "स्वचालित (V-Agent: Session / Conversation / Agent ID)",
+    "id": "Otomatis (V-Agent: Session / Conversation / Agent ID)",
+    "ja": "自動 (V-Agent: Session / Conversation / Agent ID)",
+    "ko": "자동 (V-Agent: Session / Conversation / Agent ID)",
+    "pt": "Automático (V-Agent: Session / Conversation / Agent ID)",
+    "th": "อัตโนมัติ (V-Agent: Session / Conversation / Agent ID)",
+    "tr": "Otomatik (V-Agent: Session / Conversation / Agent ID)",
+    "vi": "Tự động (V-Agent: Session / Conversation / Agent ID)",
+    "zh": "自动 (V-Agent: Session / Conversation / Agent ID)"
   },
   "Automático (datos locales de V-Agent)": {
     "ar": "تلقائي (بيانات V-Agent المحلية)",
@@ -6299,6 +6329,21 @@
     "vi": "Header HTTP (Tên: giá trị, mỗi dòng một mục)",
     "zh": "HTTP 请求头（名称: 值，每行一个）"
   },
+  "Cabeceras de sesión y agente": {
+    "ar": "ترويسات الجلسة والوكيل",
+    "de": "Sitzungs- und Agent-Header",
+    "en": "Session & agent headers",
+    "fr": "En-têtes de session et d’agent",
+    "hi": "सेशन और एजेंट हेडर",
+    "id": "Header sesi & agen",
+    "ja": "セッションおよびエージェントヘッダー",
+    "ko": "세션 및 에이전트 헤더",
+    "pt": "Cabeçalhos de sessão e agente",
+    "th": "ส่วนหัวเซสชันและเอเจนต์",
+    "tr": "Oturum ve ajan üstbilgileri",
+    "vi": "Tiêu đề phiên & tác nhân",
+    "zh": "会话与代理请求头"
+  },
   "Cabeceras personalizadas (Nombre: Valor)": {
     "ar": "ترويسات مخصصة (الاسم: القيمة)",
     "de": "Benutzerdefinierte Header (Name: Wert)",
@@ -6328,6 +6373,36 @@
     "tr": "Harici MTP başı",
     "vi": "Đầu MTP bên ngoài",
     "zh": "外部 MTP 头"
+  },
+  "Caché (acumulado)": {
+    "ar": "التخزين المؤقت (التراكمي)",
+    "de": "Cache (gesamt)",
+    "en": "Cache (session total)",
+    "fr": "Cache (cumulé)",
+    "hi": "कैश (कुल सत्र)",
+    "id": "Cache (total sesi)",
+    "ja": "キャッシュ（会話合計）",
+    "ko": "캐시(대화 누적)",
+    "pt": "Cache (acumulado)",
+    "th": "แคช (สะสมทั้งแชท)",
+    "tr": "Önbellek (toplam)",
+    "vi": "Bộ nhớ đệm (tích lũy)",
+    "zh": "缓存（会话累计）"
+  },
+  "Caché (última petición)": {
+    "ar": "التخزين المؤقت (آخر طلب)",
+    "de": "Cache (letzte Anfrage)",
+    "en": "Cache (last request)",
+    "fr": "Cache (dernière requête)",
+    "hi": "कैश (अंतिम अनुरोध)",
+    "id": "Cache (permintaan terakhir)",
+    "ja": "キャッシュ（最後のリクエスト）",
+    "ko": "캐시(마지막 요청)",
+    "pt": "Cache (última solicitação)",
+    "th": "แคช (คำขอล่าสุด)",
+    "tr": "Önbellek (son istek)",
+    "vi": "Bộ nhớ đệm (yêu cầu gần nhất)",
+    "zh": "缓存（上次请求）"
   },
   "Caché KV": {
     "ar": "ذاكرة KV المؤقتة",
@@ -10109,6 +10184,51 @@
     "vi": "Đã hoàn tất thiết lập Project Maya.",
     "zh": "Project Maya 设置完成。"
   },
+  "Configuración del modelo API": {
+    "ar": "إعدادات نموذج API",
+    "de": "API-Modellkonfiguration",
+    "en": "API model settings",
+    "fr": "Paramètres du modèle API",
+    "hi": "API मॉडल सेटिंग्स",
+    "id": "Pengaturan model API",
+    "ja": "API モデル設定",
+    "ko": "API 모델 설정",
+    "pt": "Configurações do modelo API",
+    "th": "การตั้งค่าโมเดล API",
+    "tr": "API model ayarları",
+    "vi": "Cài đặt mô hình API",
+    "zh": "API 模型设置"
+  },
+  "Configuración del modelo API guardada.": {
+    "ar": "تم حفظ إعدادات نموذج API.",
+    "de": "API-Modelleinstellungen gespeichert.",
+    "en": "API model settings saved.",
+    "fr": "Paramètres du modèle API enregistrés.",
+    "hi": "API मॉडल सेटिंग्स सहेजी गईं।",
+    "id": "Pengaturan model API disimpan.",
+    "ja": "API モデル設定を保存しました。",
+    "ko": "API 모델 설정이 저장되었습니다.",
+    "pt": "Configurações do modelo API salvas.",
+    "th": "บันทึกการตั้งค่าโมเดล API แล้ว",
+    "tr": "API model ayarları kaydedildi.",
+    "vi": "Đã lưu cài đặt mô hình API.",
+    "zh": "API 模型设置已保存。"
+  },
+  "Configuración restaurada a los valores de la API.": {
+    "ar": "تمت استعادة الإعدادات إلى قيم API.",
+    "de": "Auf API-Standardwerte zurückgesetzt.",
+    "en": "Settings restored to API defaults.",
+    "fr": "Paramètres réinitialisés aux valeurs de l’API.",
+    "hi": "सेटिंग्स API डिफ़ॉल्ट पर रीसेट हुईं।",
+    "id": "Pengaturan dikembalikan ke bawaan API.",
+    "ja": "API の既定値に復元しました。",
+    "ko": "API 기본값으로 복원되었습니다.",
+    "pt": "Configurações restauradas para os valores da API.",
+    "th": "คืนค่าเป็นค่าเริ่มต้นจาก API แล้ว",
+    "tr": "Ayarlar API varsayılanlarına döndürüldü.",
+    "vi": "Đã khôi phục về mặc định của API.",
+    "zh": "已恢复为 API 默认值。"
+  },
   "Configuración → General": {
     "ar": "الإعدادات ← عام",
     "de": "Einstellungen → Allgemein",
@@ -11669,6 +11789,21 @@
     "vi": "Do API báo cáo",
     "zh": "由 API 报告"
   },
+  "Declarado por la API.": {
+    "ar": "معلن من API.",
+    "de": "Von der API gemeldet.",
+    "en": "Reported by the API.",
+    "fr": "Déclaré par l’API.",
+    "hi": "API द्वारा घोषित।",
+    "id": "Dilaporkan oleh API.",
+    "ja": "API によって宣言されています。",
+    "ko": "API가 선언한 값입니다.",
+    "pt": "Declarado pela API.",
+    "th": "ประกาศโดย API",
+    "tr": "API tarafından bildirildi.",
+    "vi": "Do API khai báo.",
+    "zh": "由 API 声明。"
+  },
   "Decodificación especulativa con la cabeza MTP del modelo. Sin valor, desactivado.": {
     "ar": "فك ترميز تخميني باستخدام رأس MTP للنموذج. الفارغ يعني معطّل.",
     "de": "Spekulatives Dekodieren mit dem MTP-Kopf des Modells. Leer = aus.",
@@ -12523,6 +12658,36 @@
     "tr": "Teknik ayrıntılar",
     "vi": "Chi tiết kỹ thuật",
     "zh": "技术细节"
+  },
+  "Detectado por catálogo": {
+    "ar": "مكتشف من الدليل",
+    "de": "Aus Katalog erkannt",
+    "en": "Detected from catalog",
+    "fr": "Détecté depuis le catalogue",
+    "hi": "कैटलॉग से पहचाना गया",
+    "id": "Terdeteksi dari katalog",
+    "ja": "カタログから検出",
+    "ko": "카탈로그에서 감지됨",
+    "pt": "Detectado pelo catálogo",
+    "th": "ตรวจพบจากแค็ตตาล็อก",
+    "tr": "Katalogdan algılandı",
+    "vi": "Phát hiện từ danh mục",
+    "zh": "从目录检测"
+  },
+  "Detectado por catálogo (puedes cambiarlo).": {
+    "ar": "مكتشف من الدليل (يمكنك تغييره).",
+    "de": "Aus Katalog erkannt (änderbar).",
+    "en": "Detected from catalog (editable).",
+    "fr": "Détecté depuis le catalogue (modifiable).",
+    "hi": "कैटलॉग से पहचाना गया (बदल सकते हैं)।",
+    "id": "Terdeteksi dari katalog (dapat diubah).",
+    "ja": "カタログから検出（変更可）。",
+    "ko": "카탈로그에서 감지됨(변경 가능).",
+    "pt": "Detectado pelo catálogo (você pode alterar).",
+    "th": "ตรวจพบจากแค็ตตาล็อก (แก้ไขได้)",
+    "tr": "Katalogdan algılandı (değiştirebilirsiniz).",
+    "vi": "Phát hiện từ danh mục (có thể đổi).",
+    "zh": "从目录检测（可修改）。"
   },
   "Detener": {
     "ar": "إيقاف",
@@ -15404,6 +15569,21 @@
     "vi": "Chọn mô hình",
     "zh": "选择模型"
   },
+  "Elegir modelos visibles": {
+    "ar": "اختيار النماذج المرئية",
+    "de": "Sichtbare Modelle wählen",
+    "en": "Choose visible models",
+    "fr": "Choisir les modèles visibles",
+    "hi": "दिखने वाले मॉडल चुनें",
+    "id": "Pilih model terlihat",
+    "ja": "表示するモデルを選択",
+    "ko": "표시할 모델 선택",
+    "pt": "Escolher modelos visíveis",
+    "th": "เลือกโมเดลที่แสดง",
+    "tr": "Görünür modelleri seç",
+    "vi": "Chọn mô hình hiển thị",
+    "zh": "选择显示的模型"
+  },
   "Elegir motor": {
     "ar": "اختر المحرك",
     "de": "Engine wählen",
@@ -15583,6 +15763,21 @@
     "tr": "Modelin ilk parçasını seçin: …-00001-of-….gguf.",
     "vi": "Chọn phần đầu tiên của mô hình: …-00001-of-….gguf.",
     "zh": "请选择模型的第一部分：…-00001-of-….gguf。"
+  },
+  "Elige qué modelos aparecen en el selector, renómbralos o actualiza la lista desde el proveedor. No se borran de la API y puedes cambiar tu selección en cualquier momento.": {
+    "ar": "اختر النماذج التي تظهر في القائمة أو أعد تسميتها أو حدّثها من المزوّد. لا تُحذف من API ويمكنك تعديل اختيارك في أي وقت.",
+    "de": "Wähle aus, welche Modelle im Auswahlmenü erscheinen, benenne sie um oder lade die Liste neu. Sie werden nicht gelöscht.",
+    "en": "Choose which models appear in the picker, rename them, or fetch the latest list from your provider. Nothing is deleted from the API and you can edit your selection anytime.",
+    "fr": "Choisissez les modèles affichés dans le sélecteur, renommez-les ou actualisez la liste depuis le fournisseur.",
+    "hi": "चुनें कि चयनकर्ता में कौन से मॉडल दिखें, उनका नाम बदलें या प्रदाता से सूची अपडेट करें।",
+    "id": "Pilih model yang tampil di pemilih, ubah namanya, atau perbarui daftar dari penyedia kapan saja.",
+    "ja": "セレクターに表示するモデルを選択・改名したり、プロバイダーから最新一覧を取得したりできます。",
+    "ko": "선택기에 표시할 모델을 고르거나 이름을 바꾸고 공급자에서 최신 목록을 불러올 수 있습니다.",
+    "pt": "Escolha quais modelos aparecem no seletor, renomeie-os ou atualize a lista do provedor a qualquer momento.",
+    "th": "เลือกโมเดลที่จะแสดงในตัวเลือก เปลี่ยนชื่อ หรืออัปเดตรายการจากผู้ให้บริการได้ทุกเมื่อ",
+    "tr": "Seçicide hangi modellerin görüneceğini seçin, yeniden adlandırın veya sağlayıcıdan listeyi yenileyin.",
+    "vi": "Chọn mô hình hiển thị trong bộ chọn, đổi tên hoặc tải danh sách mới nhất từ nhà cung cấp bất cứ lúc nào.",
+    "zh": "选择显示在选择器中的模型、重命名它们或从提供商刷新列表；随时可修改。"
   },
   "Elige un GGUF borrador compatible.": {
     "ar": "اختر GGUF مسودة متوافقًا.",
@@ -17083,6 +17278,21 @@
     "tr": "Bir yanıt yazın veya ajanın karar vermesine izin verin.",
     "vi": "Nhập câu trả lời hoặc để tác tử quyết định.",
     "zh": "输入回答，或让智能体决定。"
+  },
+  "Escribe una salida máxima positiva.": {
+    "ar": "أدخل حدًا أقصى إيجابيًا للإخراج.",
+    "de": "Gib eine positive maximale Ausgabe ein.",
+    "en": "Enter a positive max output limit.",
+    "fr": "Saisissez une sortie maximale positive.",
+    "hi": "एक धनात्मक अधिकतम आउटपुट दर्ज करें।",
+    "id": "Masukkan batas output maksimum positif.",
+    "ja": "正の最大出力トークン数を入力してください。",
+    "ko": "양수의 최대 출력 한도를 입력하세요.",
+    "pt": "Digite uma saída máxima positiva.",
+    "th": "กรอกจำนวนเอาต์พุตสูงสุดที่เป็นค่าบวก",
+    "tr": "Pozitif bir maksimum çıktı sınırı girin.",
+    "vi": "Nhập giới hạn đầu ra tối đa dương.",
+    "zh": "请输入正数的最大输出上限。"
   },
   "Escribiendo la respuesta": {
     "ar": "جارٍ كتابة الرد",
@@ -21213,8 +21423,8 @@
     "ar": "حفظ التغييرات",
     "de": "Änderungen speichern",
     "en": "Save changes",
-    "fr": "Enregistrer",
-    "hi": "बदलाव सहेजें",
+    "fr": "Enregistrer les modifications",
+    "hi": "परिवर्तन सहेजें",
     "id": "Simpan perubahan",
     "ja": "変更を保存",
     "ko": "변경 사항 저장",
@@ -22633,6 +22843,21 @@
     "tr": "İçe ve dışa aktarma",
     "vi": "Nhập & xuất",
     "zh": "导入和导出"
+  },
+  "Imágenes": {
+    "ar": "الصور",
+    "de": "Bilder",
+    "en": "Images",
+    "fr": "Images",
+    "hi": "छवियाँ",
+    "id": "Gambar",
+    "ja": "画像",
+    "ko": "이미지",
+    "pt": "Imagens",
+    "th": "รูปภาพ",
+    "tr": "Görseller",
+    "vi": "Hình ảnh",
+    "zh": "图像"
   },
   "Inactiva": {
     "ar": "خامل",
@@ -27509,6 +27734,21 @@
     "vi": "Mô hình",
     "zh": "模型"
   },
+  "Modelos actualizados": {
+    "ar": "تم تحديث النماذج",
+    "de": "Modelle aktualisiert",
+    "en": "Models fetched",
+    "fr": "Modèles actualisés",
+    "hi": "मॉडल अपडेट हुए",
+    "id": "Model diperbarui",
+    "ja": "モデルを更新しました",
+    "ko": "모델 업데이트됨",
+    "pt": "Modelos atualizados",
+    "th": "อัปเดตโมเดลแล้ว",
+    "tr": "Modeller güncellendi",
+    "vi": "Đã cập nhật mô hình",
+    "zh": "已获取模型"
+  },
   "Modelos de la API": {
     "ar": "نماذج API",
     "de": "API-Modelle",
@@ -27568,6 +27808,21 @@
     "tr": "En çok kullanılan modeller",
     "vi": "Mô hình dùng nhiều nhất",
     "zh": "最常用的模型"
+  },
+  "Modelos ocultados (se mantuvo visible el que está en uso).": {
+    "ar": "تم إخفاء النماذج (بقي النموذج المستخدم مرئيًا).",
+    "de": "Modelle ausgeblendet (aktives Modell bleibt sichtbar).",
+    "en": "Models hidden (the active model stays visible).",
+    "fr": "Modèles masqués (le modèle actif reste visible).",
+    "hi": "मॉडल छिपाए गए (सक्रिय मॉडल दिखता रहेगा)।",
+    "id": "Model disembunyikan (model aktif tetap terlihat).",
+    "ja": "モデルを非表示にしました（使用中のモデルは表示維持）。",
+    "ko": "모델을 숨겼습니다(사용 중인 모델은 유지).",
+    "pt": "Modelos ocultados (o modelo em uso continua visível).",
+    "th": "ซ่อนโมเดลแล้ว (คงโมเดลที่ใช้งานอยู่ไว้)",
+    "tr": "Modeller gizlendi (kullanımdaki model görünür kaldı).",
+    "vi": "Đã ẩn các mô hình (giữ lại mô hình đang dùng).",
+    "zh": "已隐藏模型（保留当前使用的模型）。"
   },
   "Moderado": {
     "ar": "معتدل",
@@ -27974,6 +28229,21 @@
     "vi": "Hiển thị lời chào",
     "zh": "显示问候语"
   },
+  "Mostrar todos": {
+    "ar": "إظهار الكل",
+    "de": "Alle anzeigen",
+    "en": "Show all",
+    "fr": "Tout afficher",
+    "hi": "सभी दिखाएँ",
+    "id": "Tampilkan semua",
+    "ja": "すべて表示",
+    "ko": "모두 표시",
+    "pt": "Mostrar todos",
+    "th": "แสดงทั้งหมด",
+    "tr": "Tümünü göster",
+    "vi": "Hiện tất cả",
+    "zh": "显示全部"
+  },
   "Mostrar viñetas de ayuda": {
     "ar": "إظهار تلميحات المساعدة",
     "de": "Hilfe-Tooltips anzeigen",
@@ -28365,11 +28635,11 @@
     "zh": "无效的采样设置。"
   },
   "Muy alto": {
-    "ar": "مرتفع جدًا",
+    "ar": "عالي جدًا",
     "de": "Sehr hoch",
-    "en": "Very high",
+    "en": "Extra high",
     "fr": "Très élevé",
-    "hi": "बहुत अधिक",
+    "hi": "अत्यधिक उच्च",
     "id": "Sangat tinggi",
     "ja": "非常に高い",
     "ko": "매우 높음",
@@ -28377,7 +28647,7 @@
     "th": "สูงมาก",
     "tr": "Çok yüksek",
     "vi": "Rất cao",
-    "zh": "非常高"
+    "zh": "超高"
   },
   "Más": {
     "ar": "المزيد",
@@ -29113,6 +29383,81 @@
     "tr": "Tam kullanıcı düzeyi: her yerde dosyalar, PowerShell/CMD, gerçek HTTP, indirmeler, görünür ve otonom tarayıcı, HF ve makine bilgileri. UAC yükseltmesi yok.",
     "vi": "Toàn bộ cấp người dùng: tệp ở mọi nơi, PowerShell/CMD, HTTP thật, tải xuống, trình duyệt hiển thị và tự động, HF và thông tin máy. Không nâng quyền UAC.",
     "zh": "完整用户级权限：任意位置的文件、PowerShell/CMD、真实 HTTP、下载、可见及自主浏览器、HF 和机器信息。不进行 UAC 提权。"
+  },
+  "Niveles de pensamiento": {
+    "ar": "مستويات التفكير",
+    "de": "Denkstufen",
+    "en": "Thinking levels",
+    "fr": "Niveaux de réflexion",
+    "hi": "थिंकिंग स्तर",
+    "id": "Tingkat pemikiran",
+    "ja": "思考レベル",
+    "ko": "사고 수준",
+    "pt": "Níveis de pensamento",
+    "th": "ระดับการคิด",
+    "tr": "Düşünme düzeyleri",
+    "vi": "Mức độ suy luận",
+    "zh": "思考等级"
+  },
+  "Niveles declarados por la API.": {
+    "ar": "مستويات معلنة من API.",
+    "de": "Von der API gemeldete Stufen.",
+    "en": "Levels reported by the API.",
+    "fr": "Niveaux déclarés par l’API.",
+    "hi": "API द्वारा घोषित स्तर।",
+    "id": "Tingkat yang dilaporkan API.",
+    "ja": "API が報告したレベル。",
+    "ko": "API가 보고한 수준입니다.",
+    "pt": "Níveis declarados pela API.",
+    "th": "ระดับที่ API ระบุ",
+    "tr": "API tarafından bildirilen düzeyler.",
+    "vi": "Các mức do API khai báo.",
+    "zh": "API 声明的等级。"
+  },
+  "Niveles detectados del catálogo de modelos.": {
+    "ar": "مستويات مكتشفة من دليل النماذج.",
+    "de": "Aus dem Modellkatalog erkannte Stufen.",
+    "en": "Levels detected from the model catalog.",
+    "fr": "Niveaux détectés depuis le catalogue.",
+    "hi": "मॉडल कैटलॉग से पहचाने गए स्तर।",
+    "id": "Tingkat terdeteksi dari katalog model.",
+    "ja": "モデルカタログから検出されたレベル。",
+    "ko": "모델 카탈로그에서 감지된 수준입니다.",
+    "pt": "Níveis detectados pelo catálogo de modelos.",
+    "th": "ระดับที่ตรวจพบจากแค็ตตาล็อกโมเดล",
+    "tr": "Model kataloğundan algılanan düzeyler.",
+    "vi": "Các mức phát hiện từ danh mục mô hình.",
+    "zh": "从模型目录检测到的等级。"
+  },
+  "Niveles elegidos por ti para este modelo.": {
+    "ar": "مستويات اخترتها لهذا النموذج.",
+    "de": "Von dir gewählte Stufen für dieses Modell.",
+    "en": "Levels chosen by you for this model.",
+    "fr": "Niveaux choisis par vous pour ce modèle.",
+    "hi": "इस मॉडल के लिए आपके चुने स्तर।",
+    "id": "Tingkat yang Anda pilih untuk model ini.",
+    "ja": "このモデル用に手動設定されたレベル。",
+    "ko": "이 모델에 직접 설정한 수준입니다.",
+    "pt": "Níveis escolhidos por você para este modelo.",
+    "th": "ระดับที่คุณเลือกสำหรับโมเดลนี้",
+    "tr": "Bu model için seçtiğiniz düzeyler.",
+    "vi": "Các mức bạn chọn cho mô hình này.",
+    "zh": "你为此模型选择的等级。"
+  },
+  "Niveles por defecto (puedes activar o desactivar cada nivel).": {
+    "ar": "المستويات الافتراضية (يمكنك تفعيل أو تعطيل كل مستوى).",
+    "de": "Standardstufen (einzeln ein-/ausschaltbar).",
+    "en": "Default levels (toggle any level on or off).",
+    "fr": "Niveaux par défaut (activables individuellement).",
+    "hi": "डिफ़ॉल्ट स्तर (प्रत्येक को चालू/बंद करें)।",
+    "id": "Tingkat bawaan (aktifkan/nonaktifkan tiap tingkat).",
+    "ja": "既定のレベル（各レベルを個別に切替可能）。",
+    "ko": "기본 수준(각 수준을 개별 켜기/끄기 가능).",
+    "pt": "Níveis padrão (você pode ativar ou desativar cada um).",
+    "th": "ระดับเริ่มต้น (เปิดหรือปิดแต่ละระดับได้)",
+    "tr": "Varsayılan düzeyler (her birini açıp kapatabilirsiniz).",
+    "vi": "Mức mặc định (có thể bật/tắt từng mức).",
+    "zh": "默认等级（可逐项开启或关闭）。"
   },
   "No": {
     "ar": "لا",
@@ -31784,6 +32129,21 @@
     "vi": "Tên lệnh",
     "zh": "命令名称"
   },
+  "Nombre del modelo actualizado.": {
+    "ar": "تم تحديث اسم النموذج.",
+    "de": "Modellname aktualisiert.",
+    "en": "Model name updated.",
+    "fr": "Nom du modèle mis à jour.",
+    "hi": "मॉडल का नाम अपडेट हो गया।",
+    "id": "Nama model diperbarui.",
+    "ja": "モデル名を更新しました。",
+    "ko": "모델 이름이 업데이트되었습니다.",
+    "pt": "Nome do modelo atualizado.",
+    "th": "อัปเดตชื่อโมเดลแล้ว",
+    "tr": "Model adı güncellendi.",
+    "vi": "Đã cập nhật tên mô hình.",
+    "zh": "模型名称已更新。"
+  },
   "Nombre del perfil": {
     "ar": "اسم الملف",
     "de": "Profilname",
@@ -31814,6 +32174,21 @@
     "vi": "Tên prompt hệ thống",
     "zh": "系统提示词名称"
   },
+  "Nombre del proveedor": {
+    "ar": "اسم المزوّد",
+    "de": "Anbietername",
+    "en": "Provider name",
+    "fr": "Nom du fournisseur",
+    "hi": "प्रदाता का नाम",
+    "id": "Nama penyedia",
+    "ja": "プロバイダー名",
+    "ko": "공급자 이름",
+    "pt": "Nome do provedor",
+    "th": "ชื่อจากผู้ให้บริการ",
+    "tr": "Sağlayıcı adı",
+    "vi": "Tên nhà cung cấp",
+    "zh": "提供商名称"
+  },
   "Nombre en la lista": {
     "ar": "الاسم المعروض",
     "de": "Anzeigename",
@@ -31828,6 +32203,21 @@
     "tr": "Görünen ad",
     "vi": "Tên hiển thị",
     "zh": "显示名称"
+  },
+  "Nombre personalizado": {
+    "ar": "اسم مخصص",
+    "de": "Benutzerdefinierter Name",
+    "en": "Custom name",
+    "fr": "Nom personnalisé",
+    "hi": "कस्टम नाम",
+    "id": "Nama kustom",
+    "ja": "カスタム名",
+    "ko": "사용자 지정 이름",
+    "pt": "Nome personalizado",
+    "th": "ชื่อที่กำหนดเอง",
+    "tr": "Özel ad",
+    "vi": "Tên tùy chỉnh",
+    "zh": "自定义名称"
   },
   "Nombre que aparece en tu barra lateral. Se guarda en el navegador y en el disco del agente.": {
     "ar": "الاسم المعروض في الشريط الجانبي، يُحفظ محليًا.",
@@ -32368,6 +32758,21 @@
     "tr": "Notları gizle",
     "vi": "Ẩn ghi chú",
     "zh": "隐藏说明"
+  },
+  "Ocultar todos": {
+    "ar": "إخفاء الكل",
+    "de": "Alle ausblenden",
+    "en": "Hide all",
+    "fr": "Tout masquer",
+    "hi": "सभी छिपाएँ",
+    "id": "Sembunyikan semua",
+    "ja": "すべて非表示",
+    "ko": "모두 숨기기",
+    "pt": "Ocultar todos",
+    "th": "ซ่อนทั้งหมด",
+    "tr": "Tümünü gizle",
+    "vi": "Ẩn tất cả",
+    "zh": "隐藏全部"
   },
   "Oculto": {
     "ar": "مخفي",
@@ -33629,6 +34034,21 @@
     "vi": "Đang suy nghĩ",
     "zh": "思考中"
   },
+  "Pensamiento y {}": {
+    "ar": "التفكير و{}",
+    "de": "Denken & {}",
+    "en": "Thinking & {}",
+    "fr": "Réflexion et {}",
+    "hi": "थिंकिंग और {}",
+    "id": "Pemikiran & {}",
+    "ja": "思考と {}",
+    "ko": "사고 및 {}",
+    "pt": "Pensamento e {}",
+    "th": "การคิดและ {}",
+    "tr": "Düşünme ve {}",
+    "vi": "Suy luận & {}",
+    "zh": "思考与 {}"
+  },
   "Pensando…": {
     "ar": "جارٍ التفكير…",
     "de": "Denkt nach…",
@@ -34828,6 +35248,21 @@
     "tr": "Tensöre göre",
     "vi": "Theo tensor",
     "zh": "按张量"
+  },
+  "Porcentaje de tokens de entrada servidos por la caché de la API en la última petición.": {
+    "ar": "نسبة رموز الإدخال التي خُدمت من ذاكرة التخزين المؤقت لـ API في آخر طلب.",
+    "de": "Anteil der Eingabe-Token aus dem API-Cache bei der letzten Anfrage.",
+    "en": "Share of input tokens served from the API prompt cache on the latest request.",
+    "fr": "Part des jetons d’entrée servis par le cache de l’API lors de la dernière requête.",
+    "hi": "अंतिम अनुरोध में API कैश से दिए गए इनपुट टोकन का प्रतिशत।",
+    "id": "Persentase token input dari cache API pada permintaan terakhir.",
+    "ja": "直近のリクエストで API キャッシュから返された入力トークンの割合。",
+    "ko": "마지막 요청에서 API 프롬프트 캐시로 처리된 입력 토큰 비율입니다.",
+    "pt": "Porcentagem de tokens de entrada servidos pelo cache da API na última solicitação.",
+    "th": "สัดส่วนโทเค็นอินพุตที่ได้จากแคชของ API ในคำขอล่าสุด",
+    "tr": "Son istekte API önbelleğinden karşılanan giriş token oranı.",
+    "vi": "Tỷ lệ token đầu vào lấy từ bộ nhớ đệm API trong yêu cầu gần nhất.",
+    "zh": "最近一次请求中由 API 提示词缓存命中的输入 token 比例。"
   },
   "Porcentaje de tokens de entrada servidos por la caché de la API. Objetivo: 90 % o más.": {
     "ar": "النسبة المئوية لرموز الإدخال التي تخدمها ذاكرة التخزين المؤقت لواجهة برمجة التطبيقات. الهدف: 90% أو أكثر.",
@@ -36073,6 +36508,21 @@
     "tr": "Bu çubuktaki herhangi bir düğmeyi sürükleyerek sırasını değiştirebilir veya sol ile sağ arasında taşıyabilirsiniz. Ayrıca Ayarlar → Kişiselleştirme → Düzen bölümünden ayarlayabilir veya sıfırlayabilirsiniz.",
     "vi": "Bạn có thể kéo bất kỳ nút nào trên thanh này để sắp xếp lại hoặc chuyển giữa bên trái và bên phải. Bạn cũng có thể chỉnh hoặc đặt lại trong Cài đặt → Cá nhân hóa → Bố cục.",
     "zh": "你可以拖动此栏中的任意按钮来调整顺序或在左右两侧之间移动。也可以在“设置 → 个性化 → 布局”中调整或重置。"
+  },
+  "Puedes escribir cualquier límite o mover el control.": {
+    "ar": "يمكنك كتابة أي حد أو تحريك شريط التمرير.",
+    "de": "Gib ein beliebiges Limit ein oder nutze den Regler.",
+    "en": "Enter any limit or drag the slider.",
+    "fr": "Saisissez n’importe quelle limite ou déplacez le curseur.",
+    "hi": "कोई भी सीमा लिखें या स्लाइडर घुमाएँ।",
+    "id": "Ketik batas apa pun atau geser pengatur.",
+    "ja": "任意の上限を入力するかスライダーを動かしてください。",
+    "ko": "원하는 한도를 입력하거나 슬라이더를 움직이세요.",
+    "pt": "Digite qualquer limite ou mova o controle.",
+    "th": "พิมพ์ขีดจำกัดหรือเลื่อนแถบได้ตามต้องการ",
+    "tr": "İstediğiniz sınırı yazabilir veya kaydırıcıyı oynatabilirsiniz.",
+    "vi": "Nhập giới hạn bất kỳ hoặc kéo thanh trượt.",
+    "zh": "可输入任意上限或拖动滑块。"
   },
   "Pulsa Aplicar y recargar para usarlo ahora.": {
     "ar": "اضغط تطبيق وإعادة التحميل لاستخدامه الآن.",
@@ -37439,6 +37889,21 @@
     "vi": "Đổi tên cuộc trò chuyện",
     "zh": "重命名对话"
   },
+  "Renombrar modelo": {
+    "ar": "إعادة تسمية النموذج",
+    "de": "Modell umbenennen",
+    "en": "Rename model",
+    "fr": "Renommer le modèle",
+    "hi": "मॉडल का नाम बदलें",
+    "id": "Ubah nama model",
+    "ja": "モデル名を変更",
+    "ko": "모델 이름 변경",
+    "pt": "Renomear modelo",
+    "th": "เปลี่ยนชื่อโมเดล",
+    "tr": "Modeli yeniden adlandır",
+    "vi": "Đổi tên mô hình",
+    "zh": "重命名模型"
+  },
   "Renombrar perfil": {
     "ar": "إعادة تسمية الملف",
     "de": "Profil umbenennen",
@@ -38608,6 +39073,36 @@
     "tr": "maksimum çıktı",
     "vi": "sản lượng tối đa",
     "zh": "最大输出"
+  },
+  "Salida máxima (tokens)": {
+    "ar": "الحد الأقصى للإخراج (رموز)",
+    "de": "Max. Ausgabe (Token)",
+    "en": "Max output (tokens)",
+    "fr": "Sortie maximale (jetons)",
+    "hi": "अधिकतम आउटपुट (टोकन)",
+    "id": "Output maksimum (token)",
+    "ja": "最大出力 (トークン)",
+    "ko": "최대 출력 (토큰)",
+    "pt": "Saída máxima (tokens)",
+    "th": "เอาต์พุตสูงสุด (โทเค็น)",
+    "tr": "Maks. çıktı (token)",
+    "vi": "Đầu ra tối đa (token)",
+    "zh": "最大输出 (tokens)"
+  },
+  "Salida máxima indicada por ti.": {
+    "ar": "الحد الأقصى للإخراج الذي حددته.",
+    "de": "Von dir festgelegte maximale Ausgabe.",
+    "en": "Max output set by you.",
+    "fr": "Sortie maximale définie par vous.",
+    "hi": "आपके द्वारा तय अधिकतम आउटपुट।",
+    "id": "Output maksimum yang Anda tentukan.",
+    "ja": "手動で設定された最大出力。",
+    "ko": "사용자가 설정한 최대 출력.",
+    "pt": "Saída máxima definida por você.",
+    "th": "เอาต์พุตสูงสุดที่คุณกำหนด",
+    "tr": "Sizin belirlediğiniz maks. çıktı.",
+    "vi": "Đầu ra tối đa do bạn đặt.",
+    "zh": "你设置的最高输出。"
   },
   "Salir de pantalla completa": {
     "ar": "الخروج من ملء الشاشة",
@@ -39868,6 +40363,21 @@
     "tr": "Zaten özel bir derlemeniz varsa, indirmeden veya yeniden derlemeden klasörünü ya da ikili dosyasını seçin.",
     "vi": "Nếu bạn đã có bản dựng tùy chỉnh, hãy chọn thư mục hoặc tệp nhị phân của nó mà không cần tải xuống hay biên dịch lại.",
     "zh": "如果你已有自定义构建，可直接选择其文件夹或二进制文件，无需下载或重新编译。"
+  },
+  "Siempre enviar (+ compatibilidad OpenCode)": {
+    "ar": "إرسال دائمًا (+ توافق OpenCode)",
+    "de": "Immer senden (+ OpenCode-Kompatibilität)",
+    "en": "Always send (+ OpenCode compatibility)",
+    "fr": "Toujours envoyer (+ compatibilité OpenCode)",
+    "hi": "हमेशा भेजें (+ OpenCode संगतता)",
+    "id": "Selalu kirim (+ kompatibilitas OpenCode)",
+    "ja": "常に送信（+ OpenCode 互換）",
+    "ko": "항상 전송(+ OpenCode 호환)",
+    "pt": "Sempre enviar (+ compatibilidade OpenCode)",
+    "th": "ส่งเสมอ (+ รองรับ OpenCode)",
+    "tr": "Her zaman gönder (+ OpenCode uyumluluğu)",
+    "vi": "Luôn gửi (+ tương thích OpenCode)",
+    "zh": "始终发送（+ OpenCode 兼容）"
   },
   "Siempre enviar UUID v4": {
     "ar": "إرسال UUID v4 دائمًا",
@@ -42689,6 +43199,21 @@
     "vi": "Mọi expert trên CPU",
     "zh": "所有专家放在 CPU 上"
   },
+  "Todos los modelos vuelven a estar visibles.": {
+    "ar": "أصبحت جميع النماذج مرئية مجددًا.",
+    "de": "Alle Modelle sind wieder sichtbar.",
+    "en": "All models are visible again.",
+    "fr": "Tous les modèles sont à nouveau visibles.",
+    "hi": "सभी मॉडल फिर से दिखने लगे हैं।",
+    "id": "Semua model terlihat kembali.",
+    "ja": "すべてのモデルを再表示しました。",
+    "ko": "모든 모델이 다시 표시됩니다.",
+    "pt": "Todos os modelos voltaram a ficar visíveis.",
+    "th": "แสดงโมเดลทั้งหมดอีกครั้งแล้ว",
+    "tr": "Tüm modeller yeniden görünür.",
+    "vi": "Tất cả mô hình đã hiển thị lại.",
+    "zh": "所有模型已重新显示。"
+  },
   "Todos los modos": {
     "ar": "جميع الأوضاع",
     "de": "Alle Modi",
@@ -43724,6 +44249,21 @@
     "vi": "Dùng toàn bộ VRAM vật lý (NVML)",
     "zh": "使用全部物理 VRAM（NVML）"
   },
+  "Usar valores de la API": {
+    "ar": "استخدام قيم API",
+    "de": "API-Werte verwenden",
+    "en": "Use API defaults",
+    "fr": "Utiliser les valeurs de l’API",
+    "hi": "API मान उपयोग करें",
+    "id": "Gunakan nilai API",
+    "ja": "API の既定値を使用",
+    "ko": "API 기본값 사용",
+    "pt": "Usar valores da API",
+    "th": "ใช้ค่าจาก API",
+    "tr": "API değerlerini kullan",
+    "vi": "Dùng giá trị từ API",
+    "zh": "使用 API 默认值"
+  },
   "User-Agent demasiado largo (máximo 200 caracteres).": {
     "ar": "User-Agent طويل جدًا (200 حرف كحد أقصى).",
     "de": "User-Agent zu lang (maximal 200 Zeichen).",
@@ -44023,6 +44563,21 @@
     "tr": "Uzmanlar yerleştirildikten sonra boş bırakılan VRAM (varsayılan 512).",
     "vi": "VRAM để trống sau khi đặt expert (mặc định 512).",
     "zh": "放置专家后保留空闲的显存（默认 512）。"
+  },
+  "Vacío = automático.": {
+    "ar": "فارغ = تلقائي.",
+    "de": "Leer = automatisch.",
+    "en": "Empty = automatic.",
+    "fr": "Vide = automatique.",
+    "hi": "खाली = स्वचालित।",
+    "id": "Kosong = otomatis.",
+    "ja": "空欄 = 自動。",
+    "ko": "비워 두면 자동.",
+    "pt": "Vazio = automático.",
+    "th": "เว้นว่าง = อัตโนมัติ",
+    "tr": "Boş = otomatik.",
+    "vi": "Để trống = tự động.",
+    "zh": "留空 = 自动。"
   },
   "Vacío = valor por defecto del motor. Se aplica al cargar el modelo.": {
     "ar": "فارغ = القيمة الافتراضية للمحرك. يُطبّق عند تحميل النموذج.",
@@ -49243,6 +49798,21 @@
     "tr": "Bu sohbetteki son ölçüm",
     "vi": "Số đo gần nhất trong cuộc trò chuyện này",
     "zh": "此聊天的上次测量"
+  },
+  "Última petición API": {
+    "ar": "آخر طلب API",
+    "de": "Letzte API-Anfrage",
+    "en": "Last API request",
+    "fr": "Dernière requête API",
+    "hi": "अंतिम API अनुरोध",
+    "id": "Permintaan API terakhir",
+    "ja": "最後の API リクエスト",
+    "ko": "마지막 API 요청",
+    "pt": "Última solicitação API",
+    "th": "คำขอ API ล่าสุด",
+    "tr": "Son API isteği",
+    "vi": "Yêu cầu API gần nhất",
+    "zh": "上次 API 请求"
   },
   "Última respuesta API": {
     "ar": "أحدث استجابة لواجهة برمجة التطبيقات",

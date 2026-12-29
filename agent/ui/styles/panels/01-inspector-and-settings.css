@@ -165,7 +165,7 @@ button{transition-property:background-color,color,border-color,box-shadow,opacit
 #modelBtnLabel{min-width:0;}
 #searchToggle{flex:none;margin-inline:2px;color:var(--muted);}
 #searchToggle:hover:not(:disabled){color:var(--text);}
-#searchToggle[aria-pressed=true]{color:var(--accent-ink,#101216)!important;background:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 85%,var(--text))!important;box-shadow:0 2px 8px color-mix(in srgb,var(--accent) 32%,transparent);}
+#searchToggle[aria-pressed=true]{color:var(--accent-ink,#101216)!important;background:var(--accent)!important;border-color:color-mix(in srgb,var(--accent) 85%,var(--text))!important;box-shadow:none!important;}
 .agent-small-menu{position:fixed;inset:auto;margin:0;padding:6px;width:230px;max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--text);}
 .agent-small-menu:not(:popover-open){display:none;}
 .agent-small-menu button{display:block;width:100%;text-align:start;padding:9px 10px;border:0;background:transparent;border-radius:7px;font-size:12px;}

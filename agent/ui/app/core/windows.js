@@ -249,9 +249,14 @@
     raise(item);
     const z=cssZoom(),rect=vrect(item.el),startX=event.clientX/z,startY=event.clientY/z;
     freezeLayout(item);
-    const limits=area(),dpr=window.devicePixelRatio||1;
+    const limits=area(),dpr=window.devicePixelRatio||1,liquid=document.documentElement.dataset.uiStyle==='liquid';
     let dx=0,dy=0,dragRaf=0;
-    const paint=()=>{dragRaf=0;item.el.style.transform=`translate3d(${Math.round(dx*dpr)/dpr}px,${Math.round(dy*dpr)/dpr}px,0)`;};
+    const paint=()=>{
+      dragRaf=0;
+      const sx=Math.round(dx*dpr)/dpr,sy=Math.round(dy*dpr)/dpr;
+      if(liquid){item.el.style.left=(rect.left+sx)+'px';item.el.style.top=(rect.top+sy)+'px';}
+      else item.el.style.transform=`translate3d(${sx}px,${sy}px,0)`;
+    };
     const move=moveEvent=>{
       const x=clamp(rect.left+moveEvent.clientX/z-startX,limits.left-80,limits.right-80);
       const y=clamp(rect.top+moveEvent.clientY/z-startY,0,vh()-56);

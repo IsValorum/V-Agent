@@ -106,7 +106,7 @@ function setupEngineControls(){
     </section>
     <div id="apiOptions" hidden><div class="api-connection-row"><select id="apiConnection" aria-label="Conexión API guardada"><option value="">Nueva conexión</option></select><button id="newApiConnection" type="button" title="Añadir API">+</button></div>
       <details id="apiConnectionEditor" open><summary>Añadir o editar conexión</summary><div class="api-form-grid"><label>Proveedor / Preset<select id="apiPreset"><option value="auto">Auto (según URL)</option><option value="openai">OpenAI compatible</option><option value="anthropic">Claude · Anthropic</option><option value="openrouter">OpenRouter</option><option value="opencode">OpenCode Go / Go Plus</option><option value="opencode-zen">OpenCode Zen</option><option value="azure">Azure OpenAI</option></select></label><label>Protocolo<select id="apiProtocol"><option value="openai">OpenAI compatible</option><option value="anthropic">Claude · Anthropic</option></select></label><label class="api-wide">Nombre<input id="apiName" maxlength="100" placeholder="Mi conexión"></label><label class="api-wide">URL base<input id="apiBase" type="url" placeholder="https://api.openai.com/v1" autocomplete="off"></label><label class="api-wide">Clave API<input id="apiKey" type="password" placeholder="Clave API" autocomplete="new-password"></label></div>
-      <details class="api-extra"><summary>Opciones de conexión y cabeceras</summary><div class="api-extra-grid"><label>Autenticación<select id="apiAuthMode"><option value="auto">Automático según dialecto</option><option value="bearer">Authorization: Bearer</option><option value="x-api-key">x-api-key (Anthropic)</option><option value="api-key">api-key (Azure)</option><option value="none">Sin cabecera de clave</option></select></label><label>User-Agent<select id="apiUserAgentPreset"><option value="default">Por defecto (V-Agent)</option><option value="opencode/1.0.0">opencode/1.0.0</option><option value="claude-cli/1.0.0">claude-cli/1.0.0</option><option value="custom">Personalizado</option></select><input id="apiUserAgent" hidden maxlength="200" placeholder="ej. mi-cliente/1.0" autocomplete="off"></label><label>Sesión por conversación (x-opencode-session)<select id="apiSessionMode"><option value="auto">Automático (OpenCode Go)</option><option value="always">Siempre enviar UUID v4</option><option value="off">Desactivado</option></select></label><div id="apiOpenAIFields"><label>Organización<input id="apiOrganization" autocomplete="off"></label><label>Proyecto API<input id="apiProject" autocomplete="off"></label><label class="chk"><input id="apiSampling" type="checkbox"> Personalizar temperatura y Top P</label><label class="chk"><input id="apiUsage" type="checkbox" checked> Solicitar conteo de tokens en streaming</label></div><div id="apiClaudeFields" hidden><label>Versión de la API (anthropic-version)<input id="apiVersion" value="2023-06-01" placeholder="2023-06-01"></label><label>Cabecera anthropic-beta (opcional)<input id="apiAnthropicBeta" placeholder="prompt-caching-2024-07-31" autocomplete="off"></label><label class="chk"><input id="apiPromptCache" type="checkbox" checked> Caché de prompts</label><label>Duración de la caché de prompts<select id="apiCacheTtl"><option value="auto">Automático (recomendado)</option><option value="5m">5 minutos</option><option value="1h">1 hora</option></select></label><p class="mini">La caché de prompts guarda el inicio de la conversación en el proveedor para no reprocesarlo y ahorrar tiempo y tokens. Automático usa 5 minutos y pasa a 1 hora tras una pausa en chats interactivos, en proveedores compatibles.</p></div><div id="apiAzureFields" hidden><label>Versión de Azure (api-version)<input id="apiAzureVersion" placeholder="2024-10-21" autocomplete="off"></label></div><label>HTTP-Referer (OpenRouter / proxy)<input id="apiHttpReferer" placeholder="https://github.com/IsValorum/V-Agent" autocomplete="off"></label><label>X-Title (OpenRouter / proxy)<input id="apiXTitle" placeholder="V-Agent" autocomplete="off"></label><label>Cabeceras personalizadas (Nombre: Valor)<textarea id="apiExtraHeaders" rows="3" spellcheck="false" placeholder="X-Custom-Header: valor"></textarea></label><label>Espera máxima (segundos)<input id="apiTimeout" type="number" min="10" max="1800" value="180"></label><p class="mini">Las imágenes se configuran por modelo en la ficha de la conexión.</p></details></details>
+      <details class="api-extra"><summary>Opciones de conexión y cabeceras</summary><div class="api-extra-grid"><label>Autenticación<select id="apiAuthMode"><option value="auto">Automático según dialecto</option><option value="bearer">Authorization: Bearer</option><option value="x-api-key">x-api-key (Anthropic)</option><option value="api-key">api-key (Azure)</option><option value="none">Sin cabecera de clave</option></select></label><label>User-Agent<select id="apiUserAgentPreset"><option value="default">Por defecto (V-Agent)</option><option value="opencode/1.0.0">opencode/1.0.0</option><option value="claude-cli/1.0.0">claude-cli/1.0.0</option><option value="custom">Personalizado</option></select><input id="apiUserAgent" hidden maxlength="200" placeholder="ej. mi-cliente/1.0" autocomplete="off"></label><label>Cabeceras de sesión y agente<select id="apiSessionMode"><option value="auto">Automático (V-Agent: Session / Conversation / Agent ID)</option><option value="always">Siempre enviar (+ compatibilidad OpenCode)</option><option value="off">Desactivado</option></select></label><div id="apiOpenAIFields"><label>Organización<input id="apiOrganization" autocomplete="off"></label><label>Proyecto API<input id="apiProject" autocomplete="off"></label><label class="chk"><input id="apiSampling" type="checkbox"> Personalizar temperatura y Top P</label><label class="chk"><input id="apiUsage" type="checkbox" checked> Solicitar conteo de tokens en streaming</label></div><div id="apiClaudeFields" hidden><label>Versión de la API (anthropic-version)<input id="apiVersion" value="2023-06-01" placeholder="2023-06-01"></label><label>Cabecera anthropic-beta (opcional)<input id="apiAnthropicBeta" placeholder="prompt-caching-2024-07-31" autocomplete="off"></label><label class="chk"><input id="apiPromptCache" type="checkbox" checked> Caché de prompts</label><label>Duración de la caché de prompts<select id="apiCacheTtl"><option value="auto">Automático (recomendado)</option><option value="5m">5 minutos</option><option value="1h">1 hora</option></select></label><p class="mini">La caché de prompts guarda el inicio de la conversación en el proveedor para no reprocesarlo y ahorrar tiempo y tokens. Automático usa 5 minutos y pasa a 1 hora tras una pausa en chats interactivos, en proveedores compatibles.</p></div><div id="apiAzureFields" hidden><label>Versión de Azure (api-version)<input id="apiAzureVersion" placeholder="2024-10-21" autocomplete="off"></label></div><label>HTTP-Referer (OpenRouter / proxy)<input id="apiHttpReferer" placeholder="https://github.com/IsValorum/V-Agent" autocomplete="off"></label><label>X-Title (OpenRouter / proxy)<input id="apiXTitle" placeholder="V-Agent" autocomplete="off"></label><label>Cabeceras personalizadas (Nombre: Valor)<textarea id="apiExtraHeaders" rows="3" spellcheck="false" placeholder="X-Custom-Header: valor"></textarea></label><label>Espera máxima (segundos)<input id="apiTimeout" type="number" min="10" max="1800" value="180"></label><p class="mini">Las imágenes se configuran por modelo en la ficha de la conexión.</p></details></details>
       <div class="api-connect-footer"><span id="apiConnectionHelp" class="mini"></span><button id="connectApi" type="button">Guardar y conectar</button></div></div><p id="engineHint" class="mini" role="status"></p>`;
   $('#controls-model').prepend(host);const power=$('#engineToggle').closest('.power-row');if(power)host.append(power);
   const mayaModelBox=document.createElement('section');mayaModelBox.id='mayaModelSettings';mayaModelBox.className='maya-model-settings';mayaModelBox.hidden=true;
@@ -377,11 +377,73 @@ await runMayaAction('uninstall');
     if(selectedKind!=='api'&&$('#engineHint').textContent)$('#engineHint').scrollIntoView({block:'nearest',behavior:'smooth'});
   }
   $('#applyEngine').onclick=()=>apply();$('#connectApi').onclick=()=>apply(true);
-  const remote=document.createElement('section');remote.id='remoteModelInfo';remote.hidden=true;remote.innerHTML='<div class="remote-context-stats"><span>Contexto permitido</span><strong id="remoteContextValue">No informado</strong><small id="remoteContextOrigin"></small></div><section class="remote-context-panel"><h4>Configurar límite de contexto</h4><p class="mini remote-context-help">Solo informa al agente del límite. No amplía el contexto del proveedor.</p><div class="remote-context-setting"><label for="remoteContextInput">Límite de contexto</label><output id="remoteContextOutput" for="remoteContextInput">—</output><input id="remoteContextInput" type="range" min="2048" max="262144" step="1" value="16384"><div id="remoteContextTicks" class="context-ticks remote-context-ticks" aria-hidden="true"></div><p id="remoteContextMax" class="mini"></p></div><div class="remote-context-actions"><button type="button" id="saveRemoteContext">Guardar límite</button><button type="button" id="resetRemoteContext">Usar dato de la API</button></div></section><div class="remote-vision"><label for="remoteVisionMode">Imágenes</label><select id="remoteVisionMode"><option value="auto">Automático · según la API</option><option value="on">Siempre permitir</option><option value="off">No permitir</option></select><p id="remoteVisionHint" class="mini" role="status"></p></div>';
+  const remote=document.createElement('section');remote.id='remoteModelInfo';remote.hidden=true;remote.innerHTML=`
+    <div class="remote-api-bar"><button type="button" id="remoteFetchModelsBtn" class="soft-btn">Actualizar modelos</button><button type="button" id="remoteManageModelsBtn" class="soft-btn">Elegir modelos visibles</button></div>
+    <div class="remote-context-stats"><span>Contexto permitido</span><strong id="remoteContextValue">No informado</strong><small id="remoteContextOrigin"></small></div>
+    <section class="remote-context-panel">
+      <h4>Configuración del modelo API</h4>
+      <div class="remote-field-row"><label for="remoteModelNameInput">Nombre personalizado</label><input id="remoteModelNameInput" type="text" maxlength="120" placeholder="Nombre del proveedor" autocomplete="off"></div>
+      <div class="remote-context-setting"><label for="remoteContextInput">Límite de contexto</label><div class="remote-num-pair"><output id="remoteContextOutput" for="remoteContextInput">—</output><input id="remoteContextNumber" type="number" min="1024" max="10000000" step="1" aria-label="Límite de contexto en tokens"></div><input id="remoteContextInput" type="range" min="2048" max="262144" step="1" value="131072"><div id="remoteContextTicks" class="context-ticks remote-context-ticks" aria-hidden="true"></div><p id="remoteContextMax" class="mini"></p></div>
+      <div class="remote-field-row"><label for="remoteMaxOutputInput">Salida máxima (tokens)</label><input id="remoteMaxOutputInput" type="number" min="256" max="2000000" step="256" placeholder="Automático"><p id="remoteMaxOutputHint" class="mini"></p></div>
+      <details class="remote-efforts-block" id="remoteEffortsDetails"><summary><span class="remote-efforts-title">Niveles de pensamiento</span><span id="remoteEffortsSummary" class="mini"></span></summary><div class="remote-efforts-body"><div id="remoteEffortChips" class="remote-effort-list" role="group" aria-label="Niveles de pensamiento"></div><div class="remote-efforts-foot"><p id="remoteEffortsHint" class="mini"></p><button type="button" id="remoteEffortsAuto" class="text-btn">Automático</button></div></div></details>
+      <div class="remote-context-actions"><button type="button" id="saveRemoteContext">Guardar cambios</button><button type="button" id="resetRemoteContext">Usar valores de la API</button></div>
+    </section>
+    <div class="remote-vision"><label for="remoteVisionMode">Imágenes</label><select id="remoteVisionMode"><option value="auto">Automático · según la API</option><option value="on">Siempre permitir</option><option value="off">No permitir</option></select><p id="remoteVisionHint" class="mini" role="status"></p></div>`;
   $('#controls-model').append(remote);
-  $('#remoteContextInput').addEventListener('input',updateRemoteContextSlider);
-  const saveContext=async reset=>{if(busy||engineBusy)return;if(!reset&&!(Number($('#remoteContextInput').value)>0)){note('Escribe un límite de contexto positivo.');return;}try{await requestJSON('/api/harness/model-context',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('#model').value,context:reset?null:Number($('#remoteContextInput').value)})});await loadModels();}catch(error){note(error.message);}};
-  $('#saveRemoteContext').onclick=()=>saveContext(false);$('#resetRemoteContext').onclick=()=>saveContext(true);
+  window.VALI18n?.observe(remote);
+  $('#remoteContextInput').addEventListener('input',()=>{
+    const num=$('#remoteContextNumber');if(num)num.value=$('#remoteContextInput').value;
+    updateRemoteContextSlider();
+  });
+  $('#remoteContextNumber').addEventListener('input',()=>{
+    const raw=Number($('#remoteContextNumber').value)||0;
+    const slider=$('#remoteContextInput');
+    if(raw>Number(slider.max))slider.max=String(Math.min(10000000,raw));
+    if(raw>=2048)slider.value=String(raw);
+    updateRemoteContextSlider();
+  });
+  $('#remoteManageModelsBtn').onclick=()=>openApiModelsManager();
+  $('#remoteFetchModelsBtn').onclick=async()=>{
+    if(busy||engineBusy)return;
+    const btn=$('#remoteFetchModelsBtn');btn.disabled=true;
+    try{
+      const data=await requestJSON('/api/harness/api-models/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(70000)});
+      await loadModels();
+      note(uiText('Modelos actualizados')+': '+(data.total||0));
+    }catch(error){note(error.message);}finally{btn.disabled=false;}
+  };
+  $('#remoteEffortsAuto').onclick=()=>{
+    remote.dataset.effortsManual='0';
+    const model=modelCatalog.find(item=>item.id===$('#model').value);
+    if(typeof renderRemoteEffortChips==='function')renderRemoteEffortChips(model,true);
+  };
+  const saveRemoteConfig=async reset=>{
+    if(busy||engineBusy)return;
+    const modelId=$('#model').value;if(!modelId)return;
+    let payload;
+    if(reset){
+      payload={model:modelId,display_name:'',context:null,max_output_tokens:null,reasoning_efforts:null};
+    }else{
+      const ctxVal=Number($('#remoteContextNumber')?.value||$('#remoteContextInput')?.value)||0;
+      const outRaw=($('#remoteMaxOutputInput')?.value||'').trim();
+      const outVal=outRaw?Number(outRaw):null;
+      const nameVal=($('#remoteModelNameInput')?.value||'').trim();
+      if(!(ctxVal>=1024)){note(uiText('Escribe un límite de contexto positivo.'));return;}
+      if(outRaw&&!(outVal>=256)){note(uiText('Escribe una salida máxima positiva.'));return;}
+      payload={model:modelId,display_name:nameVal,context:ctxVal,max_output_tokens:outVal};
+      if(remote.dataset.effortsManual==='1'){
+        payload.reasoning_efforts=[...remote.querySelectorAll('#remoteEffortChips input[type=checkbox]:checked')].map(b=>b.dataset.effort);
+      }
+    }
+    try{
+      await requestJSON('/api/harness/remote-model-config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      remote.dataset.effortsManual='0';
+      await loadModels();
+      syncAgentControls();
+      note(uiText(reset?'Configuración restaurada a los valores de la API.':'Configuración del modelo API guardada.'));
+    }catch(error){note(error.message);}
+  };
+  $('#saveRemoteContext').onclick=()=>saveRemoteConfig(false);$('#resetRemoteContext').onclick=()=>saveRemoteConfig(true);
   $('#remoteVisionMode').onchange=async()=>{const select=$('#remoteVisionMode'),modelId=$('#model').value;select.disabled=true;try{const model=await requestJSON('/api/harness/model-vision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:modelId,mode:select.value})});const current=modelCatalog.find(item=>item.id===modelId);if(current)Object.assign(current,model,{id:modelId});syncModelSelectionSummary();note(uiText('Preferencia de imágenes guardada para este modelo.'));}catch(error){note(error.message);syncModelSelectionSummary();}finally{select.disabled=false;}};
   $('#model').addEventListener('change',()=>syncMayaModelSettings());
   window.VALI18n?.onChange?.(()=>{
