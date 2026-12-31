@@ -191,6 +191,9 @@ body.browser-open #browserDock{transform:translate3d(0,0,0);}
 .browser-list-item:hover{background:color-mix(in srgb,var(--accent) 9%,transparent);}
 .browser-list-item small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}
 .browser-list-empty{color:var(--muted);font-size:12px;padding:8px;line-height:1.5;}
+.browser-download-item{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--text) 3.5%,transparent);}
+.browser-download-item strong{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.browser-download-item small{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .browser-dock-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-top:1px solid var(--soft-line,var(--border));font-size:10.5px;color:var(--muted);}
 .browser-state{flex:none;}
 .browser-dock-resize{position:absolute;inset-inline-start:-5px;top:0;bottom:0;width:14px;cursor:ew-resize;touch-action:none;z-index:85;}

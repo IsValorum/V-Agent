@@ -41,11 +41,31 @@ function syncAgentModeSeat(){
     if(document.getElementById('scopeBtn')?.getAttribute('aria-expanded')==='true'||document.getElementById('mcpBtn')?.getAttribute('aria-expanded')==='true')window.closeChatControls?.(false,true);
   }
 }
+// The warning appears every time the Complete mode is chosen, unless the user asked not to see it
+// again: "No mostrar más en esta sesión" lasts until the window is closed (sessionStorage); "No volver
+// a mostrar" lasts on this device until it is re-enabled in Settings → General (localStorage).
+const AGENT_MODE_WARNING_SESSION='valAgentModeWarningSession';
+const AGENT_MODE_WARNING_FOREVER='valAgentModeWarningHidden';
+function markAgentModeWarning(hiddenSession,hiddenForever){
+  try{if(hiddenSession)sessionStorage.setItem(AGENT_MODE_WARNING_SESSION,'1');}catch{}
+  try{if(hiddenForever)localStorage.setItem(AGENT_MODE_WARNING_FOREVER,'1');}catch{}
+}
+function agentModeWarningHidden(){
+  let session=false,forever=false;
+  try{session=sessionStorage.getItem(AGENT_MODE_WARNING_SESSION)==='1';}catch{}
+  try{forever=localStorage.getItem(AGENT_MODE_WARNING_FOREVER)==='1';}catch{}
+  return {session,forever};
+}
 function showAgentModeWarning(){
   return new Promise(resolve=>{
+    // Both boxes unchecked by default, so the warning keeps appearing until the user opts out.
     const dialog=document.createElement('dialog');dialog.id='agentModeWarning';dialog.className='tool-approval agent-mode-warning';
-    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales y de planificación, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». Esta ventana es el aviso de seguridad del modo: al usar administrador, V-Agent eleva su ayudante según la política de UAC de Windows (si Windows eleva sin preguntar no aparece ningún UAC; si pide UAC, solo una vez por sesión). Al salir de Completo se detiene el ayudante elevado.</p><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
-    const finish=value=>{if(!dialog.open&&!dialog.isConnected)return;if(dialog.open)dialog.close();dialog.remove();resolve(value==='activate');};
+    dialog.innerHTML='<h3>Activar Agente completo</h3><p>Activa todas las herramientas normales y de planificación, incluidas consola, navegador, control del equipo, administrador, subagentes y tareas programadas. Memoria, skills, historial y aprendizaje siguen opcionales y el alcance y las aprobaciones no cambian.</p><p class="mini">Control del equipo, consola y administrador requieren «Toda la PC». Esta ventana es el aviso de seguridad del modo: al usar administrador, V-Agent eleva su ayudante según la política de UAC de Windows (si Windows eleva sin preguntar no aparece ningún UAC; si pide UAC, solo una vez por sesión). Al salir de Completo se detiene el ayudante elevado.</p><label class="agent-mode-choice"><input type="checkbox" data-no-session> No mostrar más en esta sesión</label><label class="agent-mode-choice"><input type="checkbox" data-no-forever> No volver a mostrar</label><div><button type="button" data-cancel>Cancelar</button><button type="button" class="danger" data-confirm>Activar de todos modos</button></div>';
+    const finish=value=>{
+      // The opt-out only counts when the user confirms: Cancelar (or Escape) must not silence a later warning.
+      if(value==='activate')markAgentModeWarning(dialog.querySelector('[data-no-session]').checked,dialog.querySelector('[data-no-forever]').checked);
+      if(!dialog.open&&!dialog.isConnected)return;if(dialog.open)dialog.close();dialog.remove();resolve(value==='activate');
+    };
     dialog.querySelector('[data-cancel]').onclick=()=>finish('cancel');
     dialog.querySelector('[data-confirm]').onclick=()=>finish('activate');
     dialog.oncancel=event=>{event.preventDefault();finish('cancel');};
@@ -61,7 +81,11 @@ async function setAgentMode(key,options={}){
   if(!AGENT_MODES[key]||busy||setAgentMode.saving){if(AGENT_MODES[key])resetModeChoice();return false;}
   setAgentMode.saving=true;
   try{
-    if(key==='advanced'&&!options.silent&&!await showAgentModeWarning()){resetModeChoice();return false;}
+    // The warning is skipped only while an opt-out from a previous confirmation is active: "this session"
+    // (until the window closes) or "never again" (until re-enabled in Settings → General).
+    let skipWarning=false;
+    if(key==='advanced'&&!options.silent){const hideWarning=agentModeWarningHidden();skipWarning=hideWarning.session||hideWarning.forever;}
+    if(key==='advanced'&&!options.silent&&!skipWarning&&!await showAgentModeWarning()){resetModeChoice();return false;}
     // Save first: a failed request must not leave the UI saying a mode was saved when a reload
     // will restore the previous one. While this is in flight other mode clicks are ignored.
     try{await requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_profile:key})});}

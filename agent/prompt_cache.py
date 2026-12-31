@@ -233,9 +233,13 @@ class SystemPromptCache:
             entry = self._items.get(key)
             if entry is not None and entry["signature"] == signature:
                 self._items.move_to_end(key)
-                if meta is not None and entry.get('meta') != dict(meta):
-                    entry['meta']=dict(meta)
-                    self._save_locked()
+                if meta is not None:
+                    merged = dict(meta)
+                    if 'user_dates' not in merged and isinstance((entry.get('meta') or {}).get('user_dates'), dict):
+                        merged['user_dates'] = dict(entry['meta']['user_dates'])
+                    if entry.get('meta') != merged:
+                        entry['meta'] = merged
+                        self._save_locked()
                 return entry
         built = build()
         if len(built) == 2:
@@ -275,7 +279,11 @@ class SystemPromptCache:
             entry=self._items.get(str(conversation_id))
             if entry is None:return None
             entry['signature']=signature
-            if meta is not None:entry['meta']=dict(meta)
+            if meta is not None:
+                merged = dict(meta)
+                if 'user_dates' not in merged and isinstance((entry.get('meta') or {}).get('user_dates'), dict):
+                    merged['user_dates'] = dict(entry['meta']['user_dates'])
+                entry['meta'] = merged
             self._items.move_to_end(str(conversation_id))
             self._save_locked()
             return entry

@@ -32,6 +32,10 @@ PYTHON_TARGETS = ['agent', 'backend.py', 'serve', 'tools', 'web_mcp', 'scripts',
 RUFF_SELECT = 'F,E9,B,PLE'
 # Style-only or intentional patterns in this code base (re-exports, lambdas, loop closures read at once…).
 RUFF_IGNORE = 'F401,F541,E731,B008,B905,B006,B007,B904,B023,B017,B028,B009,B010'
+# The built-in MCP servers are read-only for contributors (AGENTS.md). shell_hygiene.py has one
+# historical local, `cmd_bare_no_echo`, assigned and never read; it cannot be edited from this
+# checkout, so only the unused-local rule is ignored for that file. Every other rule still applies.
+RUFF_PER_FILE_IGNORES = 'agent/shell_hygiene.py:F841'
 CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 TEXT = {'.py', '.js', '.cjs', '.mjs', '.css', '.html', '.json', '.md', '.toml', '.yml', '.yaml', '.cmd', '.ps1', '.rs', '.txt'}
 
@@ -60,7 +64,8 @@ def ruff():
         return record('ruff', 'skip', 'ruff not installed')
     version = subprocess.run([exe, '--version'], capture_output=True, text=True).stdout.strip()
     result = subprocess.run([exe, 'check', '--no-cache', '--output-format', 'concise', '--select', RUFF_SELECT,
-                             '--ignore', RUFF_IGNORE, *PYTHON_TARGETS], cwd=ROOT, capture_output=True, text=True)
+                             '--ignore', RUFF_IGNORE, '--per-file-ignores', RUFF_PER_FILE_IGNORES, *PYTHON_TARGETS],
+                            cwd=ROOT, capture_output=True, text=True)
     findings = [line for line in result.stdout.splitlines() if re.match(r'.+:\d+:\d+: ', line)]
     record(f'ruff ({version}) on all Python', 'pass' if result.returncode == 0 else 'fail',
            f'{len(findings)} findings' + (': ' + ' | '.join(findings[:5]) if findings else ''))

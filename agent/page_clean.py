@@ -307,3 +307,18 @@ def extract_clean_html(html: str | None, page_url: str = '', fallback_text: str 
         if cleaned_ext and (len(cleaned_ext) >= 180 or not cleaned_fallback or len(cleaned_fallback) < 500):
             return cleaned_ext
     return cleaned_fallback
+
+
+def extract_clean_browser_html(html: str | None, page_url: str = '', fallback_text: str = '', title: str = '') -> tuple[str, set[str]]:
+    """Clean a visible-browser snapshot like WebVisit and return the refs that survived the cleanup.
+
+    The browser marks clickable elements with data-val-ref. Removing navigation, ads, cookie notices
+    and hidden nodes from a copy of the snapshot HTML gives both the clean page text and the set of
+    interactive refs worth showing to the model.
+    """
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html or '', 'html.parser')
+    strip_html_noise(soup)
+    refs = {str(el.get('data-val-ref')) for el in soup.select('[data-val-ref]') if el.get('data-val-ref')}
+    text = extract_clean_html(str(soup), page_url=page_url, fallback_text=fallback_text, title=title)
+    return text, refs

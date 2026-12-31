@@ -120,3 +120,24 @@ async function refreshBackgroundSessions(targetIds){
   }catch{}
 }
 window.refreshBackgroundSessions=refreshBackgroundSessions;
+
+let workspaceReconcileBusy=false;
+async function reconcileDeletedWorkspaces(){
+  if(!sessionsReady||busy||workspaceReconcileBusy)return false;
+  workspaceReconcileBusy=true;
+  try{
+    // The core removes chats whose sandbox folder disappeared and answers only the live ids.
+    const data=await requestJSON('/api/v1/sessions/status',{cache:'no-store'});
+    const server=new Set(data.ids||[]);
+    const missing=convs.filter(chat=>!server.has(chat.id)&&savedSessionBodies.has(chat.id)
+      &&!pendingSessionSaves.has(chat.id)&&!inFlightSessionSaves.has(chat.id)).map(chat=>chat.id);
+    if(!missing.length)return false;
+    const currentRemoved=!!currentId&&missing.includes(currentId);
+    for(const id of missing)dropLocalConversation(id);
+    if(currentRemoved)note(uiText('La carpeta de este chat ya no existe; la conversación se eliminó.'));
+    saveConvsLS();renderConvs();
+    return true;
+  }catch{return false;}
+  finally{workspaceReconcileBusy=false;}
+}
+window.reconcileDeletedWorkspaces=reconcileDeletedWorkspaces;

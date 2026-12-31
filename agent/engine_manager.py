@@ -233,7 +233,7 @@ class EngineManager:
         for key,item in active_installations().items():
             if Path(item.get('executable','')).is_file():
                 mapped={'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan'}.get(key,key);base=result.get(mapped,{})
-                result[mapped]={**base,'version':base.get('version','') if key.startswith('llama-') else item['tag'].lstrip('v'),'build':item['tag'],'commit':'','source':item['repository']}
+                result[mapped]={**base,'version':base.get('version','') if key.startswith('llama-') else item['tag'].lstrip('v'),'build':item.get('build') or item['tag'],'commit':'','source':item['repository']}
         return result
     def snapshot(self):
         def public(cfg):

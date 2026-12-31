@@ -244,7 +244,8 @@ class AuxModulesAudit(unittest.TestCase):
                  mock.patch('importlib.import_module', return_value=fake_mod) as imp:
                 backend.main()
             imp.assert_called_once_with(mod_name)
-            serve_w.assert_called_once_with(fake_mod.execute_request)
+            serve_w.assert_called_once_with(fake_mod.execute_request, cancel=fake_mod.cancel_current,
+                                            on_exit=fake_mod.shutdown_jobs)
             fake_mod.reset_mock()
             with mock.patch('sys.argv', ['backend.py', '--role', role]), \
                  mock.patch('importlib.import_module', return_value=fake_mod) as imp:

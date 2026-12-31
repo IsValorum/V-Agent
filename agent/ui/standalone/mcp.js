@@ -23,7 +23,7 @@
       ['ocr_scanned','OCR en páginas escaneadas (Windows OCR)','checkbox'],
       ['include_metadata','Incluir metadatos del documento','checkbox'],
     ],
-    pc:[['command_timeout','Comandos · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]]],
+    pc:[['command_timeout','Comandos · espera predeterminada (s)','number',[5,300]],['max_result_chars','Límite de salida (caracteres)','number',[1000,1000000]],['browser_clean','Navegación limpia','checkbox']],
     tools:[['defer','Herramientas bajo demanda','checkbox']],
   };
   async function requestJSON(url,init){const response=await fetch(url,init);const data=await response.json();if(!response.ok||data.error)throw new Error(data.error||('HTTP '+response.status));return data;}
@@ -64,7 +64,7 @@
       const button=document.getElementById('saveMCPOptions'),status=document.getElementById('mcpOptionsState'),body={};
             for(const server in fields){body[server]={};for(const [key,,type] of fields[server]){const input=document.getElementById('mcpopt-'+server+'-'+key);if(!input)continue;if(input.checkValidity&&!input.checkValidity()){input.reportValidity?.();return;}body[server][key]=type==='checkbox'?!!input.checked:type==='number'?Number(input.value):input.value;}}
       button.disabled=true;
-try{const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});loaded=saved;applyOptions(saved);status.textContent=t('Guardado en este equipo');const deferBtn=document.getElementById('deferToolsBtn');if(deferBtn)deferBtn.setAttribute('aria-checked',String(!!(saved?.tools&&saved.tools.defer)));if(typeof window.refreshToolCost==='function')window.refreshToolCost();}
+try{const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});loaded=saved;applyOptions(saved);status.textContent=t('Guardado en este equipo');const deferBtn=document.getElementById('deferToolsBtn');if(deferBtn)deferBtn.setAttribute('aria-checked',String(!!(saved?.tools&&saved.tools.defer)));if(typeof CustomEvent==='function')window.dispatchEvent?.(new CustomEvent('val:mcp-options-changed',{detail:saved}));if(typeof window.refreshToolCost==='function')window.refreshToolCost();}
       catch(error){status.textContent=t('No se pudieron guardar los ajustes.')+(error?.message?' '+error.message:'');}finally{button.disabled=false;}
     };
     window.VALI18n?.observe?.(host);

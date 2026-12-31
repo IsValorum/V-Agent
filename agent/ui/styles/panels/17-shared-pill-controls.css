@@ -1,0 +1,55 @@
+/* Shared pill controls: one geometry and one motion language for switches and action buttons.
+   All pill controls read --pill-motion from the user's animation-speed preference. */
+:root{--pill-motion:min(calc(var(--motion-duration,620ms) * .35),260ms);--pill-ease:cubic-bezier(.34,1.46,.54,1);}
+
+.pill-btn,.pill-switch{
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  border-radius:999px!important;
+  font-weight:600;
+  line-height:1.2;
+  cursor:pointer;
+  transition:background-color var(--pill-motion) ease,border-color var(--pill-motion) ease,color var(--pill-motion) ease,box-shadow var(--pill-motion) ease,transform var(--pill-motion) var(--pill-ease)!important;
+}
+.pill-btn:hover:not(:disabled),.pill-switch:hover:not(:disabled){transform:translateY(-1px);}
+.pill-btn:active:not(:disabled),.pill-switch:active:not(:disabled){transform:translateY(0) scale(.97);}
+.pill-btn:focus-visible,.pill-switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+
+/* Pill switch with the sliding thumb used by "Bajo demanda" and the llama.cpp update channel. */
+.pill-switch{
+  height:28px;
+  padding-block:0;
+  padding-inline:11px 46px;
+  border:1.5px solid color-mix(in srgb,var(--text) 30%,var(--panel))!important;
+  background:color-mix(in srgb,var(--text) 6%,var(--panel))!important;
+  color:var(--text)!important;
+  font-size:11px;
+  font-weight:550;
+  flex:none;
+}
+.pill-switch::before{content:'';position:absolute;inset-inline-end:6px;top:50%;width:28px;height:16px;margin-top:-8px;border-radius:999px;background:color-mix(in srgb,var(--text) 24%,transparent);transition:background var(--pill-motion) ease;}
+.pill-switch::after{content:'';position:absolute;inset-inline-end:20px;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0 / .28);transition:inset-inline-end var(--pill-motion) cubic-bezier(.3,.7,.2,1.15),background var(--pill-motion) ease;}
+.pill-switch:hover:not(:disabled):not([aria-checked=true]),.pill-switch:focus-visible:not([aria-checked=true]){border-color:var(--accent)!important;background:color-mix(in srgb,var(--accent) 14%,var(--panel))!important;}
+.pill-switch[aria-checked=true]{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--accent-ink,#101216)!important;font-weight:600;box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 24%,transparent);}
+.pill-switch[aria-checked=true]::before{background:color-mix(in srgb,var(--accent-ink,#101216) 28%,transparent);}
+.pill-switch[aria-checked=true]::after{inset-inline-end:8px;background:var(--accent-ink,#101216);box-shadow:none;}
+
+/* Engine update channel row in Settings → System and engines. */
+.engine-channel-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 2px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--border) 78%,transparent);border-radius:12px;background:color-mix(in srgb,var(--text) 3%,transparent);}
+.engine-channel-copy{display:grid;gap:2px;min-width:0;}
+.engine-channel-copy strong{font-size:11.5px;}
+.engine-channel-copy .mini{margin:0;line-height:1.35;}
+
+/* Stable / Experimental label on update notifications and engine cards. */
+.update-channel-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--border));background:color-mix(in srgb,var(--accent) 11%,transparent);color:var(--accent);font-size:9.5px;font-weight:650;line-height:1.45;white-space:nowrap;flex:none;}
+.update-channel-badge[data-channel=experimental]{border-color:color-mix(in srgb,#e0a64a 48%,var(--border));background:color-mix(in srgb,#e0a64a 14%,transparent);color:#e0a64a;}
+body[data-theme-mode=day] .update-channel-badge[data-channel=experimental]{color:#9a620d;}
+.update-card-version-row{display:flex;align-items:center;gap:7px;min-width:0;}
+.update-card-version-row .update-card-version{min-width:0;flex:0 1 auto;}
+
+/* Reduced motion: keep state changes instant. */
+@media(prefers-reduced-motion:reduce){.pill-btn,.pill-switch,.pill-switch::before,.pill-switch::after{transition:none!important;}.pill-btn:hover:not(:disabled),.pill-btn:active:not(:disabled),.pill-switch:hover:not(:disabled),.pill-switch:active:not(:disabled){transform:none!important;}}
+/* Terminal style keeps its square controls. */
+:root[data-ui-style=cli] .pill-btn,:root[data-ui-style=cli] .pill-switch{border-radius:0!important;}
+:root[data-ui-style=cli] .pill-switch::before,:root[data-ui-style=cli] .pill-switch::after{border-radius:0!important;}

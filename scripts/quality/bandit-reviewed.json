@@ -66,12 +66,13 @@
     {
       "test": "B310",
       "file": "agent/engine_updates.py",
-      "count": 2,
+      "count": 3,
       "fingerprints": [
         "02da567994687726",
-        "9755bb29b01d82d1"
+        "33216b64db21fe60",
+        "33216b64db21fe60"
       ],
-      "reason": "Fixed https URLs of the engines' official GitHub releases, checked against published digests."
+      "reason": "Fixed https URLs of the engines' official GitHub releases, checked against published digests. The two identical entries are the shared stable-channel helpers (latest release, nightly-tag.txt pointer and tagged build) reading only fixed api.github.com/raw GitHub URLs; the download keeps its fixed URL and digest check."
     },
     {
       "test": "B310",
@@ -211,15 +212,6 @@
       "reason": "The owner's configured before_load hook command; a string is run by the shell as documented in the run config."
     },
     {
-      "test": "B604",
-      "file": "agent/admin_mcp.py",
-      "count": 1,
-      "fingerprints": [
-        "a6423000d6d27ced"
-      ],
-      "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."
-    },
-    {
       "test": "B608",
       "file": "agent/file_versions.py",
       "count": 1,
@@ -267,12 +259,34 @@
     },
     {
       "test": "B604",
-      "file": "agent/pc_mcp.py",
+      "file": "agent/admin_mcp.py",
       "count": 1,
       "fingerprints": [
-        "9e7503af87e03715"
+        "a6423000d6d27ced"
       ],
-      "reason": "False positive: sandbox_run receives the literal shell selector 'cmd'; execution happens through the verified Windows process container, not subprocess(shell=True)."
+      "reason": "False positive: admin() forwards its shell parameter ('powershell' or 'cmd') to the local run() helper, not subprocess(shell=True)."
+    },
+    {
+      "test": "B604",
+      "file": "agent/local_console.py",
+      "count": 2,
+      "fingerprints": [
+        "051a2c6ebe7da136",
+        "b37c983be0cf358f"
+      ],
+      "reason": "False positive: shell is the configured shell name ('cmd'/'powershell'/'pwsh') used to build the environment, not subprocess(shell=True)."
+    },
+    {
+      "test": "B604",
+      "file": "agent/pc_mcp.py",
+      "count": 4,
+      "fingerprints": [
+        "028acfe012637c56",
+        "08692d9017317a57",
+        "f4e9d18b9065ae25",
+        "8cf654f2a63531f5"
+      ],
+      "reason": "False positive: sandbox_run receives the literal shell selector 'cmd'; execution happens through the verified Windows process container, not subprocess(shell=True). The other entries pass the shell name to failure_hint/sandbox helpers, never to subprocess(shell=True)."
     }
   ]
 }

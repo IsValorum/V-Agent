@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 for _stream in (sys.stdout, sys.stderr):  # screen texts (⌄, ×, accents) on any console code page
     _stream.reconfigure(encoding='utf-8', errors='replace')
 SKIP_TOUR = "try{localStorage.setItem('val-tour-done','1')}catch(e){}"
-CLOSE_TOUR = ("[...document.querySelectorAll('.tour-card button')].find(b=>/Saltar|Skip/.test(b.textContent))?.click();"
-              "document.querySelector('.update-card-close')?.click()")
+CLOSE_TOUR = "[...document.querySelectorAll('.tour-card button')].find(b=>/Saltar|Skip/.test(b.textContent))?.click()"
+CLOSE_NOTICES = CLOSE_TOUR + ";document.querySelector('.update-card-close')?.click()"
 
 
 def browser_path():
@@ -150,10 +150,10 @@ class Browser:
             raise RuntimeError('CDP %s: %s' % (detail.get('code', ''), detail.get('message', detail)))
         return message.get('result', {})
 
-    async def open(self, url):
+    async def open(self, url, close_notices=True):
         await self.call('Page.navigate', {'url': url})
         await asyncio.sleep(4)
-        await self.run(CLOSE_TOUR)
+        await self.run(CLOSE_NOTICES if close_notices else CLOSE_TOUR)
         await asyncio.sleep(.5)
 
     async def run(self, script):

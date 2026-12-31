@@ -731,6 +731,40 @@
     const tabs=[];let activeId=null,nextId=1,listMode='',open=false,boundsTimer=0,pollTimer=0,refreshing=false,bridgeActive=false;
     let agentPulseTimer=0;
     let agentControlLocked=false,agentControlStopped=false,stoppedBridgeId='',bridgeCurrent=null;
+    // Visible browser downloads land in the active conversation's Sandbox folder. Full-PC is not needed.
+    function conversationDownloadDir(){
+      // A new empty chat gets its identifier now (exactly as a goal or a first message would) so the
+      // download never falls back to the application's global folder; the workspace follows that chat.
+      const id=(typeof ensureConversationId==='function'?ensureConversationId():(typeof activeChatId==='function'?activeChatId():''))||'';
+      if(!id)return '';
+      const base=(typeof pcAccess!=='undefined'&&pcAccess.workspaces)?pcAccess.workspaces:(typeof pcAccess!=='undefined'&&pcAccess.root)?String(pcAccess.root).replace(/\\+$/,'')+'\\conversations':'';
+      if(!base)return '';
+      const separator=base.includes('/')&&!base.includes('\\')?'/':'\\';
+      return String(base).replace(/[\\/]+$/,'')+separator+id;
+    }
+    // A tab remembers the folder it was created for (a chat may change while a tab is still open).
+    // An explicit model-chosen folder (validated by the core against the workspace policy) wins.
+    function applyTabDownloadDir(tab,explicit){
+      if(explicit)tab.explicitDownloadDir=String(explicit);
+      const dir=tab.explicitDownloadDir||conversationDownloadDir();
+      tab.downloadDir=dir;
+      // The command only records the folder for this tab label, so it can (and should) be sent
+      // before the WebView exists: an early download must never fall back to the global folder.
+      if(hasTauri())tauri('browser_tab_download_dir',{label:tab.label,dir:dir||null}).catch(()=>{});
+      return dir;
+    }
+    // Downloads the user or the model triggered in a tab, so the agent learns where each file landed.
+    async function attachDownloads(tab,result){
+      if(!tab||!hasTauri())return result;
+      try{
+        const state=await tauri('browser_tab_state',{label:tab.label});
+        if(state&&Array.isArray(state.downloads)&&state.downloads.length){
+          const list=state.downloads.slice(-10);
+          if(result&&typeof result==='object')result.downloads=list;
+        }
+      }catch{}
+      return result;
+    }
     const AGENT_PULSE_HOLD=1600;
     const AGENT_STOPPED_MESSAGE="The user stopped the agent's use of the browser and took control. Do not retry browser actions until the user asks you to continue.";
     function markAgentUse(active=false,immediate=false){
@@ -936,8 +970,7 @@
     function renderListItems(){
       const items=document.getElementById('browserListItems');items.replaceChildren();
       if(listMode==='downloads'){
-        const note=document.createElement('p');note.className='browser-list-empty';note.textContent='Las descargas del navegador integrado se gestionan en Windows. Los archivos se guardan en tu carpeta de descargas.';
-        items.append(note);return;
+        renderDownloadsList(items);return;
       }
       const source=listMode==='bookmarks'?bookmarks:history;
       if(!source.length){const note=document.createElement('p');note.className='browser-list-empty';note.textContent=listMode==='bookmarks'?'No hay marcadores guardados.':'No hay páginas en el historial.';items.append(note);return;}
@@ -947,6 +980,36 @@
         const small=document.createElement('small');small.textContent=entry.url;
         button.append(title,small);button.onclick=()=>{hideList();navigateTab(active(),entry.url);};items.append(button);
       }
+    }
+    // Real downloads of the visible browser: every tab remembers where its files landed
+    // (the conversation Sandbox by default; another allowed folder if the model chose one).
+    let downloadsRefreshTimer=0;
+    async function renderDownloadsList(items){
+      clearTimeout(downloadsRefreshTimer);
+      const note=document.createElement('p');note.className='browser-list-empty';
+      let all=[];
+      if(hasTauri()){
+        const states=await Promise.all(tabs.filter(t=>t.view).map(t=>tauri('browser_tab_state',{label:t.label}).catch(()=>null)));
+        for(const state of states)if(state&&Array.isArray(state.downloads))all.push(...state.downloads);
+      }
+      all=all.sort((a,b)=>Number(b.id||0)-Number(a.id||0));
+      items.replaceChildren();
+      if(!all.length){
+        note.textContent=uiText('Aún no hay descargas. Los archivos que descarga el navegador se guardan en la carpeta del chat.');
+        items.append(note);
+      }else if(listMode==='downloads'){
+        for(const item of all){
+        const row=document.createElement('div');row.className='browser-download-item';
+        const title=document.createElement('strong');title.textContent=item.name||'';
+        const info=document.createElement('small');
+        const state={downloading:uiText('Descargando…'),completed:uiText('Completado'),failed:uiText('Error')}[item.state]||item.state||'';
+        info.textContent=state+' · '+String(item.path||'');
+        info.title=String(item.path||'');
+        row.append(title,info);items.append(row);
+        }
+      }
+      // While the list is open, a download that is still running finishes in view.
+      if(listMode==='downloads'&&!listView.hidden)downloadsRefreshTimer=setTimeout(()=>{if(listMode==='downloads'&&!listView.hidden)renderListItems();},1200);
     }
     function showStart(){
       start.hidden=false;listView.hidden=true;listMode='';
@@ -979,6 +1042,7 @@
     }
     function newTab(url='',background=false){
       const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false,incognito:incognitoActive()};
+      applyTabDownloadDir(tab);
       const previous=active();
       nextId+=1;localStorage.setItem(COUNTER_KEY,String(nextId));tabs.push(tab);activeId=tab.id;
       if(previous&&previous.id!==tab.id&&previous.view)tauri('browser_tab_hide',{label:previous.label}).catch(()=>{});
@@ -1075,6 +1139,9 @@
       const bounds=(open&&rect.width>=40&&rect.height>=40)?windowBox(rect):{x:0,y:0,w:1200,h:800};
       const show=open;
       try{
+        if(tab.pendingDownloadDir)tab.explicitDownloadDir=tab.pendingDownloadDir;
+        applyTabDownloadDir(tab,tab.explicitDownloadDir);
+        delete tab.pendingDownloadDir;
         if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
         else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show,incognito:!!tab.incognito});tab.view=true;}
         await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);record(tab.url,tab.title,tab);
@@ -1196,7 +1263,9 @@
     function toggleDock(){
       open?closeDock():openDock();
     }
-    window.VALBrowser={open:url=>{openDock();navigateActive(url);},navigate:navigateActive,toggle:toggleDock,close:closeDock,isAgentControlling:()=>agentControlLocked};
+    window.VALBrowser={open:url=>{openDock();navigateActive(url);},navigate:navigateActive,toggle:toggleDock,close:closeDock,isAgentControlling:()=>agentControlLocked,
+      // The open chat changed: tabs without an explicit model-chosen folder follow the new chat's Sandbox.
+      syncDownloadDir:()=>{for(const tab of tabs)if(!tab.explicitDownloadDir)applyTabDownloadDir(tab);}};
     document.addEventListener('click',event=>{
       if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       if(!hasTauri())return;
@@ -1261,7 +1330,7 @@
     });
     const observer=new ResizeObserver(()=>syncSoon());observer.observe(page);
     window.addEventListener('resize',()=>{applyWidth();syncSoon();window.VALWindows?.arrange();});
-    applyWidth();renderTabs();renderRecent();renderInput();
+      applyWidth();renderTabs();renderRecent();renderInput();
     if(typeof S!=='undefined'&&S.functions)agentUse.checked=!!S.functions.browser;
 
     function tabsSnapshot(){
@@ -1292,8 +1361,11 @@
       const rect=page.getBoundingClientRect();
       const bounds=(open&&rect.width>=40&&rect.height>=40)?windowBox(rect):{x:0,y:0,w:1200,h:800};
       const show=Boolean(open&&showThis);
+      if(tab.pendingDownloadDir)tab.explicitDownloadDir=tab.pendingDownloadDir;
+      applyTabDownloadDir(tab,tab.explicitDownloadDir);
       if(tab.view)await tauri('browser_tab_navigate',{label:tab.label,url,visible:show});
       else{await tauri('browser_tab_open',{label:tab.label,url,...bounds,visible:show,incognito:!!tab.incognito});tab.view=true;}
+      delete tab.pendingDownloadDir;
       await waitReady(tab);
       const meta=await tauri('browser_tab_dom',{label:tab.label,action:'eval',script:'({title:document.title,url:location.href})',selector:null,text:null,key:null,max_chars:null}).catch(()=>null);
       if(meta&&meta.ok&&meta.value){
@@ -1325,6 +1397,7 @@
             const explicitTarget=args.tab_index!=null||Boolean(args.tab_id);
             let tab=args.new_tab?newTab('',true):(explicitTarget?resolveTargetTab(args):active());
             if(!tab||(!explicitTarget&&!!tab.incognito!==incognitoActive()))tab=newTab('',true);
+            if(args.download_dir)tab.pendingDownloadDir=String(args.download_dir);
             const ok=await navigateTab(tab,String(args.url||''),true);
             if(!ok)throw new Error('Could not open page: '+String(args.url||''));
             const idx=tabs.indexOf(tab);
@@ -1337,6 +1410,8 @@
             const mode=(args.mode==='snapshot'||args.mode==='none')?args.mode:'text';
             const created=urls.map(()=>{
               const tab={id:'tab'+nextId,label:'browser'+nextId,url:'',title:'Nueva pestaña',view:false,incognito:incognitoActive()};
+              if(args.download_dir)tab.pendingDownloadDir=String(args.download_dir);
+              applyTabDownloadDir(tab);
               nextId+=1;tabs.push(tab);return tab;
             });
             localStorage.setItem(COUNTER_KEY,String(nextId));
@@ -1403,6 +1478,7 @@
               result=tabsSnapshot();
             }else if(tabAction==='new'){
               const tab=newTab('',true);
+              if(args.download_dir)applyTabDownloadDir(tab,args.download_dir);
               if(args.url){
                 const ok=await navigateTab(tab,String(args.url),true);
                 if(!ok)throw new Error('Could not open page: '+String(args.url||''));
@@ -1430,6 +1506,7 @@
           }else{
             const tab=resolveTargetTab(args);
             if(!tab||!tab.view)throw new Error('No page is open in that browser tab. Use action="open" or action="search" first.');
+            if(args.download_dir)applyTabDownloadDir(tab,args.download_dir);
             if(open)setState(uiText('Agente'));
             if(action==='snapshot'||action==='text'||action==='click'||action==='fill'||action==='press'||action==='eval'||action==='upload'||action==='scroll'){
               const prevUrl=tab.url||'';
@@ -1440,14 +1517,15 @@
                 result.tab_index=idx;result.tab_count=tabs.length;
               }
               if(action==='upload'){await new Promise(resolve=>setTimeout(resolve,200));if(agentControlLocked)guardPage(tab,true);}
-              if(action==='click'||(action==='press'&&(!args.key||args.key==='Enter'))){
-                await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);
-                if(agentControlLocked)guardPage(tab,true);
-                if(result&&typeof result==='object'&&tab.url&&tab.url!==prevUrl){
-                  result.navigated=true;result.url=tab.url;
-                  if(action==='press')result.submitted=true;
-                }
+            if(action==='click'||(action==='press'&&(!args.key||args.key==='Enter'))){
+              await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);
+              if(agentControlLocked)guardPage(tab,true);
+              if(result&&typeof result==='object'&&tab.url&&tab.url!==prevUrl){
+                result.navigated=true;result.url=tab.url;
+                if(action==='press')result.submitted=true;
               }
+            }
+            if(['click','press','reload','back','forward','snapshot','text'].includes(action))result=await attachDownloads(tab,result);
             }else if(action==='back'||action==='forward'||action==='reload'){
               await tauri('browser_tab_'+action,{label:tab.label});await new Promise(resolve=>setTimeout(resolve,350));await waitReady(tab);await refreshTab(tab);if(agentControlLocked)guardPage(tab,true);if(open)syncBounds();
               result={open:true,url:tab.url,tab_index:tabs.indexOf(tab),tab_count:tabs.length};

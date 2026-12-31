@@ -22,6 +22,7 @@
     "allow-browser-tab-hide",
     "allow-browser-tab-close",
     "allow-browser-tab-state",
+    "allow-browser-tab-download-dir",
     "allow-browser-tab-navigate",
     "allow-browser-tab-back",
     "allow-browser-tab-forward",

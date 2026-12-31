@@ -26,6 +26,15 @@ class MCPOptionsTests(unittest.TestCase):
             for body in ({'pc':{'command_timeout':True}},{'duckduckgo':{'visit_tokens':-1}},{'documents':{'max_pages':-1}},{'documents':{'extract_mode':'pdf'}},{'pc':{'root':'C:\\'}},{'unknown':{}},{'duckduckgo':{'count':1.5}}):
                 with self.assertRaises(ValueError):store.save(body)
                 self.assertEqual(store.get(),before)
+    def test_browser_page_cleaning_option_defaults_on_and_can_be_turned_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=MCPOptions(Path(folder)/'options.json')
+            self.assertIs(store.get()['pc']['browser_clean'], True)
+            saved=store.save({'pc':{'browser_clean':False}})
+            self.assertIs(saved['pc']['browser_clean'], False)
+            self.assertIs(store.get()['pc']['browser_clean'], False)
+            with self.assertRaises(ValueError):
+                store.save({'pc':{'browser_clean':'yes'}})
     def test_visit_supports_unlimited_and_high_budgets(self):
         import buscador_mcp as web
         long_text='palabra larga '*3000  # ~42000 chars (> 11500 old cap)

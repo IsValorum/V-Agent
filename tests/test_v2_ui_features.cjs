@@ -175,6 +175,9 @@ class FakeElement {
   assert.equal(cards.length, 2, 'each tool call has its own collapsible details.tool');
   assert.equal(cards[0].open, false, 'individual tool c1 must start collapsed');
   assert.equal(cards[1].open, false, 'individual tool c2 must start collapsed');
+  assert.equal(cards[0].querySelector('.tool-body').children.length, 0, 'a closed card does not prebuild its body');
+  assert.equal(cards[1].querySelector('.tool-body').children.length, 0, 'every closed card stays lazy');
+  assert.equal(typeof cards[0].listeners['val:details-opening']?.[0], 'function', 'cards render before the height animation measures');
 
   const overviewLabel = sec.querySelector('.tool-overview-label');
   const overviewDetail = sec.querySelector('.tool-overview-detail');
@@ -192,8 +195,11 @@ class FakeElement {
   // Expanding group & individual card reveals parameters/result
   group.open = true;
   cards[1].open = true;
+  chatCtx.updateToolTrace(sec, trace);
   assert.equal(group.open, true);
   assert(cards[1].querySelector('.tool-body'), 'tool body present inside details.tool');
+  assert(cards[1].querySelector('.tool-body').textContent.includes('boom'), 'opening one card renders its own result');
+  assert.equal(cards[0].querySelector('.tool-body').children.length, 0, 'a sibling card left closed stays lazy');
 
   // Finish trace cleanly
   trace[0].status = 'ok';

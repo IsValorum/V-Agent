@@ -47,14 +47,16 @@ class AppPreferences:
                     'windows':data.get('windows',{}) if isinstance(data,dict) else {},
                     'decoration':data.get('decoration',{}) if isinstance(data,dict) else {},
                     'animation_ms':duration if type(duration) is int and 100<=duration<=1600 else 620,
+                    'llama_experimental':data.get('llama_experimental') is True if isinstance(data,dict) else False,
                     'tour_done':data.get('tour_done') is True if isinstance(data,dict) else False,
                     'system_prompts':prompts,
                     'active_system_prompt':active_sp}
     def save(self,body):
-        if not isinstance(body,dict) or not body or set(body)-{'language','animation_ms','agent_profile','decoration','windows','tour_done','system_prompts','active_system_prompt'}:
+        if not isinstance(body,dict) or not body or set(body)-{'language','animation_ms','agent_profile','decoration','windows','llama_experimental','tour_done','system_prompts','active_system_prompt'}:
             raise ValueError('Preferencia no admitida.')
         if 'language' in body and body['language'] not in LANGUAGES:raise ValueError('Idioma no admitido.')
         if 'tour_done' in body and type(body['tour_done']) is not bool:raise ValueError('Invalid tutorial state.')
+        if 'llama_experimental' in body and type(body['llama_experimental']) is not bool:raise ValueError('Invalid llama.cpp channel setting.')
         if 'animation_ms' in body and (type(body['animation_ms']) is not int or not 100<=body['animation_ms']<=1600):
             raise ValueError('Duración no admitida.')
         if 'agent_profile' in body and body['agent_profile'] not in ('text','light','balanced','advanced'):raise ValueError('Perfil no admitido.')

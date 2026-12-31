@@ -110,9 +110,12 @@ class NativePolicyTests(unittest.TestCase):
         hub.wait.return_value = None
         hub.routes.return_value = {}
 
+        run_seq = [0]
+
         def run(functions, frontend_ask=True):
             seen.clear()
-            body = {'model': 'test', 'conversation_id': 'native-ask-' + str(len(seen)),
+            run_seq[0] += 1
+            body = {'model': 'test', 'conversation_id': 'native-ask-' + str(run_seq[0]),
                     'agent_profile': 'balanced', 'permission_mode': 'run',
                     'functions': {'files': True, **functions}, 'ask_user': frontend_ask,
                     'messages': [{'role': 'user', 'content': 'hola'}], 'rounds': 3}
@@ -173,9 +176,10 @@ class NativePolicyTests(unittest.TestCase):
         self.assertIn('agent__ask_user', agent.DIFERIDAS)
         self.assertIn('tools__call', resident)
 
-        # Disabling the only enabled function must not leave bridges advertising an empty store.
+        # Disabling the only enabled function on a new chat must not leave bridges advertising an empty store.
         seen.clear()
-        body_only_disabled = {**body, 'ask_user': False, 'functions': {'ask_user': True}}
+        body_only_disabled = {**body, 'conversation_id': 'native-defer-chat-empty',
+                              'ask_user': False, 'functions': {'ask_user': True}}
         with patch.object(agent, 'HUB', hub), \
              patch.object(agent, 'VRAM_AUTO', False), \
              patch.object(agent.ACCESS, 'snapshot', return_value={'mode': 'full_pc'}), \

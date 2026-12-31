@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // Window resources follow the bundled VAL monogram collection.
-use std::{io::{Read,Write},net::{TcpStream,SocketAddr},path::PathBuf,process::{Child,Command,Stdio},sync::{Arc,Mutex},time::Duration};
+use std::{collections::HashMap,io::{Read,Write},net::{TcpStream,SocketAddr},path::PathBuf,process::{Child,Command,Stdio},sync::{Arc,LazyLock,Mutex},sync::atomic::{AtomicU64,Ordering},time::Duration};
 use std::os::windows::process::CommandExt;
 use tauri::{AppHandle,LogicalPosition,LogicalSize,Manager,Url,Webview,WebviewUrl,WebviewWindowBuilder};
-use tauri::webview::{PageLoadEvent,WebviewBuilder};
+use tauri::webview::{DownloadEvent,PageLoadEvent,PermissionKind,PermissionResponse,WebviewBuilder};
 mod browser_adblock;
 
 // WebView2 otherwise blocks the whole page while a script dialog is open; an
@@ -23,10 +23,56 @@ const BROWSER_DIALOG_SCRIPT:&str=r#"
 "#;
 
 #[derive(serde::Serialize)]
-struct BrowserState{open:bool,url:String,blocked:u64}
+struct BrowserState{open:bool,url:String,blocked:u64,downloads:Vec<BrowserDownload>}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct BrowserUploadFile{name:String,#[serde(default)]mime:String,data:String}
+#[derive(Clone,serde::Serialize)]
+struct BrowserDownload{id:u64,label:String,url:String,name:String,path:String,state:String}
 static BROWSER_TAB_LOCK:Mutex<()> = Mutex::new(());
+// Folder chosen for each browser tab's downloads (the active conversation's Sandbox by default).
+static BROWSER_DOWNLOAD_DIRS:LazyLock<Mutex<HashMap<String,PathBuf>>> = LazyLock::new(||Mutex::new(HashMap::new()));
+// Every download started in the visible browser, so the UI and the agent can report where it landed.
+static BROWSER_DOWNLOADS:LazyLock<Mutex<Vec<BrowserDownload>>> = LazyLock::new(||Mutex::new(Vec::new()));
+static NEXT_DOWNLOAD_ID:AtomicU64 = AtomicU64::new(1);
+
+fn browser_download_dir(label:&str,dir:Option<String>)->Result<(),String>{
+ if let Some(raw)=dir{
+  let trimmed=raw.trim();
+  if !trimmed.is_empty(){
+   let path=PathBuf::from(trimmed);
+   if !path.is_absolute(){return Err("La carpeta de descargas debe ser una ruta absoluta.".into());}
+   std::fs::create_dir_all(&path).map_err(|error|format!("No se pudo crear la carpeta de descargas: {error}"))?;
+   BROWSER_DOWNLOAD_DIRS.lock().unwrap_or_else(|error|error.into_inner()).insert(label.to_string(),path);
+  }else{
+   BROWSER_DOWNLOAD_DIRS.lock().unwrap_or_else(|error|error.into_inner()).remove(label);
+  }
+ }
+ Ok(())
+}
+fn allocate_download_path(dir:&PathBuf,name:&str,reserved:&[BrowserDownload])->PathBuf{
+ let parsed=PathBuf::from(name);
+ let stem=parsed.file_stem().and_then(|value|value.to_str()).unwrap_or("download");
+ let extension=parsed.extension().and_then(|value|value.to_str()).unwrap_or("");
+ for index in 0..10000{
+  let file=if index==0{name.to_string()}else if extension.is_empty(){format!("{stem} ({index})")}else{format!("{stem} ({index}).{extension}")};
+  let path=dir.join(file);
+  let text=path.to_string_lossy();
+  let taken=path.exists()||reserved.iter().any(|item|item.state=="downloading"&&item.path.eq_ignore_ascii_case(&text));
+  if !taken{return path;}
+ }
+ dir.join(format!("{stem}-{}.{}",NEXT_DOWNLOAD_ID.fetch_add(1,Ordering::Relaxed),if extension.is_empty(){"bin"}else{extension}))
+}
+fn browser_download_name(url:&str,current:&PathBuf)->String{
+ let clean=|value:&str|{let name:String=value.chars().map(|c|if c=='/'||c=='\\'||c==':'||c=='<'||c=='>'||c=='"'||c=='|'||c=='?'||c=='*'||(c as u32)<32{'_'}else{c}).collect();let trimmed=name.trim_matches(|c:char|c=='.'||c==' ').to_string();if trimmed.is_empty(){"download.bin".to_string()}else{trimmed.chars().take(160).collect()}};
+ if let Some(name)=current.file_name().and_then(|value|value.to_str()){if !name.trim().is_empty(){return clean(name);}}
+ if let Ok(parsed)=Url::parse(url){
+  if let Some(segment)=parsed.path_segments().and_then(|parts|parts.filter(|part|!part.is_empty()).last()){if !segment.is_empty(){return clean(segment);}}
+ }
+ "download.bin".to_string()
+}
+fn browser_download_records(label:&str)->Vec<BrowserDownload>{
+ BROWSER_DOWNLOADS.lock().unwrap_or_else(|error|error.into_inner()).iter().filter(|item|item.label==label).cloned().collect()
+}
 struct CoreState{child:Option<Child>,exiting:bool,startup:Option<std::thread::JoinHandle<()>>}
 
 #[link(name="dwmapi")]
@@ -201,8 +247,8 @@ fn valid_label(label:&str)->bool{
 fn tab(app:&AppHandle,label:&str)->Option<Webview>{if !valid_label(label){return None;}app.get_webview(label)}
 fn tab_state(app:&AppHandle,label:&str)->BrowserState{
  if let Some(view)=tab(app,label){
-  BrowserState{open:true,url:view.url().map(|url|url.to_string()).unwrap_or_default(),blocked:browser_adblock::blocked_count()}
- }else{BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count()}}
+  BrowserState{open:true,url:view.url().map(|url|url.to_string()).unwrap_or_default(),blocked:browser_adblock::blocked_count(),downloads:browser_download_records(label)}
+ }else{BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count(),downloads:browser_download_records(label)}}
 }
 fn set_bounds(view:&Webview,x:f64,y:f64,w:f64,h:f64)->Result<(),String>{
  if ![x,y,w,h].iter().all(|value|value.is_finite()){return Err("Medidas de navegador no válidas.".into());}
@@ -231,10 +277,41 @@ async fn browser_tab_open(app:AppHandle,label:String,url:String,x:f64,y:f64,w:f6
      .incognito(incognito.unwrap_or(false))
      .on_navigation(|url|matches!(url.scheme(),"http"|"https"|"about"|"file")&&internal_navigation(url))
     .on_new_window(move|url,_features|{
-      if matches!(url.scheme(),"http"|"https"|"file")&&internal_navigation(&url){
+     if matches!(url.scheme(),"http"|"https"|"file")&&internal_navigation(&url){
       if let Some(child)=tab(&app_handle,&tab_label){let _=child.navigate(url);}
      }
      tauri::webview::NewWindowResponse::Deny
+    })
+    // Downloads never interrupt the user with WebView2's multi-download prompt and land in the
+    // folder chosen for this tab (the conversation's Sandbox by default) with unique names.
+    .on_permission_request(|_,kind|match kind{
+     PermissionKind::AutomaticDownloads=>PermissionResponse::Allow,
+     _=>PermissionResponse::Default,
+    })
+    .on_download(|webview,event|{
+     let label=webview.label().to_string();
+     match event{
+      DownloadEvent::Requested{url,destination}=>{
+       let dir=BROWSER_DOWNLOAD_DIRS.lock().unwrap_or_else(|error|error.into_inner()).get(&label).cloned()
+        .unwrap_or_else(||user_data().join("downloads"));
+       let _=std::fs::create_dir_all(&dir);
+       let name=browser_download_name(url.as_str(),destination);
+       let mut items=BROWSER_DOWNLOADS.lock().unwrap_or_else(|error|error.into_inner());
+       let path=allocate_download_path(&dir,&name,&items);
+       let record=BrowserDownload{id:NEXT_DOWNLOAD_ID.fetch_add(1,Ordering::Relaxed),label:label.clone(),url:url.to_string(),name,path:path.to_string_lossy().into_owned(),state:"downloading".into()};
+       items.push(record);
+       *destination=path;
+      }
+      DownloadEvent::Finished{url,path,success}=>{
+       let mut items=BROWSER_DOWNLOADS.lock().unwrap_or_else(|error|error.into_inner());
+       if let Some(item)=items.iter_mut().rev().find(|item|item.label==label&&item.url==url.as_str()&&item.state=="downloading"){
+        item.state=if success{"completed"}else{"failed"}.into();
+        if success{if let Some(actual)=path{item.path=actual.to_string_lossy().into_owned();}}
+       }
+      }
+      _=>{}
+     }
+     true
     })
     .initialization_script(BROWSER_DIALOG_SCRIPT)
     .initialization_script_for_all_frames(BROWSER_DIALOG_SCRIPT)
@@ -277,10 +354,16 @@ fn browser_tab_hide(app:AppHandle,label:String)->Result<(),String>{
 fn browser_tab_close(app:AppHandle,label:String)->Result<BrowserState,String>{
  let _close_guard=BROWSER_TAB_LOCK.lock().unwrap_or_else(|error|error.into_inner());
  if let Some(view)=tab(&app,&label){view.close().map_err(|error|error.to_string())?;}
- Ok(BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count()})
+ BROWSER_DOWNLOAD_DIRS.lock().unwrap_or_else(|error|error.into_inner()).remove(&label);
+ Ok(BrowserState{open:false,url:String::new(),blocked:browser_adblock::blocked_count(),downloads:Vec::new()})
 }
 #[tauri::command]
 fn browser_tab_state(app:AppHandle,label:String)->BrowserState{tab_state(&app,&label)}
+#[tauri::command]
+fn browser_tab_download_dir(label:String,dir:Option<String>)->Result<(),String>{
+ if !valid_label(&label){return Err("Identificador de pestaña no válido.".into());}
+ browser_download_dir(&label,dir)
+}
 #[tauri::command]
 async fn browser_clear_history(app:AppHandle)->Result<(),String>{
  let view=app.get_webview("main").ok_or("No se encontró la ventana principal.")?;
@@ -938,7 +1021,7 @@ fn main(){
  let setup_child=owned.clone();
  let app=tauri::Builder::default()
  .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(window)=app.get_window("main"){let _=window.show();let _=window.unminimize();let _=window.set_focus();}}))
- .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,set_ui_zoom,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_clear_history,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
+ .invoke_handler(tauri::generate_handler![open_sandbox_folder,open_engine_folder,open_guide,open_uninstaller,save_export_file,window_appearance,window_brand_icon,restart_app,set_ui_zoom,browser_tab_open,browser_tab_bounds,browser_tab_show,browser_tab_hide,browser_tab_close,browser_tab_state,browser_tab_download_dir,browser_clear_history,browser_tab_navigate,browser_tab_back,browser_tab_forward,browser_tab_reload,browser_tab_dom])
  .setup(move|app|{
   let (width,height)=app.primary_monitor()?.map(|monitor|{
    let area=monitor.work_area();let scale=monitor.scale_factor();

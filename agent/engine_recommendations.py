@@ -80,6 +80,7 @@ def _entry(key, recommended, reason, releases, required_driver=None):
         'reason': reason,
         'tag': tag,
         'current': current,
+        'channel': release.get('channel') or '',
         'status': status,
         'available': bool(release.get('available')),
         'asset': asset.get('name') or '',

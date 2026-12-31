@@ -123,7 +123,7 @@ window.VALPalette=(()=>{
     const base=TH[TH.mode];const amoled=d.amoled&&TH.mode==='night';
     if(bootIconAtStart===null)bootIconAtStart={logo:d.logo,icon:effectiveIcon(d)};
     const surface=palettes[d.logo]?.surface||'dark';
-    root.dataset.amoled=String(amoled);root.dataset.brandLogo=d.logo;root.dataset.bootSurface=surface;root.dataset.greeting=d.showGreeting?'on':'off';root.dataset.uiStyle=d.uiStyle;root.dataset.composerGlass=d.composerGlass?'on':'off';root.dataset.buttonStyle=d.buttonStyle;try{localStorage.setItem('valUiStyle',d.uiStyle+' '+d.buttonStyle);localStorage.setItem('valComposerGlass',d.composerGlass?'on':'off');}catch{}
+    root.dataset.amoled=String(amoled);root.dataset.palette=d.palette;root.dataset.brandLogo=d.logo;root.dataset.bootSurface=surface;root.dataset.greeting=d.showGreeting?'on':'off';root.dataset.uiStyle=d.uiStyle;root.dataset.composerGlass=d.composerGlass?'on':'off';root.dataset.buttonStyle=d.buttonStyle;try{localStorage.setItem('valUiStyle',d.uiStyle+' '+d.buttonStyle);localStorage.setItem('valComposerGlass',d.composerGlass?'on':'off');}catch{}
     for(const key of ['bg','panel','codeBg','userBg'])root.style.setProperty('--'+key,amoled?'#000000':base[key]);
     root.style.setProperty('--chat-logo-width',d.logoSize+'px');syncDesktopChrome({...base,panel:amoled?'#000000':base.panel},TH.mode);syncApplicationIcon(effectiveIcon(d));
     root.style.setProperty('--val-logo-image','url("/assets/branding/'+d.logo+'-cutout.svg")');

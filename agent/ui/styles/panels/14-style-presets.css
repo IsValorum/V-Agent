@@ -1083,10 +1083,7 @@ body{--ui-text-factor:clamp(.82,var(--font-scale,1),1.32);font-size:var(--chat-f
 @media(prefers-reduced-motion:reduce){
   #chatwrap #projectBtn,#chatwrap #agentModeSegments,#chatwrap #activityChip{animation:none!important;transition:none!important;}
 }
-:root[data-ui-style=deco] .fw-head #deferToolsBtn{border-radius:999px!important;}
-:root[data-ui-style=cli] .fw-head #deferToolsBtn{border-radius:0!important;border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
-:root[data-ui-style=cli] .fw-head #deferToolsBtn::before,
-:root[data-ui-style=cli] .fw-head #deferToolsBtn::after{border-radius:0!important;}
+:root[data-ui-style=cli] .fw-head #deferToolsBtn{border-color:color-mix(in srgb,var(--accent) 34%,var(--cli-line))!important;}
 :root[data-ui-style=cli] .fw-head #deferToolsBtn[aria-checked=true]{border-color:var(--accent)!important;}
 /* Flat, crisp surfaces without drop-shadow halos across all notifications, windows, dialogs, popup menus and the composer area. */
 :root:not(#_):not([data-ui-style=liquid]) :is(#notificationDock,#updateStack .update-card,#appUpdateNotice,#appUpdateNotice.update-card-major,.notice-card,.update-more-row,.update-card,#toast,.app-update-modal,.tour-card,.fw,section.fw,#drawer,#composerControls,#toolsWindow,#consoleWindow,#engineOptionsWindow,#engineConfigWindow,#transferWindow,#modelsWindow,#releaseNotesDialog,#editMessageDialog,#addModelDialog,#projectDialog,#viewer,#imageViewer,dialog,.val-sheet,.val-confirm,.tool-approval,#browserDock,#followBtn,.agent-small-menu,#thinkingMenu,#permissionMenu,#agentModeMenu,#convMenu,#projectMenu,#composerAddMenu,#helpCard,#agentModeTooltip,.metrics-detail,.chat-find-bar,#projectBtn,#agentModeSegments,#agentModeSegments button,.seg-pill,#activityChip,#queuedMessage,#tempChatBanner,#composerBox .composer-control,#composerBox #attach,#composerBox #send,#composerBox .help-trigger,#composerBox .chip,#composerBox .file-chip),

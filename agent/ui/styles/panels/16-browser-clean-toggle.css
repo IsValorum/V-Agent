@@ -1,0 +1,38 @@
+/* "Navegación limpia": a compact pill switch, smaller than the browser tool's native switch
+   (34×20) and sharing the pill geometry/motion language. It removes ads, menus, warnings and
+   repeated text from what the agent reads; it never changes what the user sees in the browser. */
+.browser-clean-toggle.pill-switch--small{
+  height:18px;
+  padding-inline:5px 28px;
+  font-size:9.5px;
+  font-weight:550;
+  line-height:1;
+  letter-spacing:0;
+}
+.browser-clean-toggle.pill-switch--small::before{
+  inset-inline-end:3px;
+  width:19px;
+  height:11px;
+  margin-top:-5.5px;
+}
+.browser-clean-toggle.pill-switch--small::after{
+  inset-inline-end:12px;
+  width:9px;
+  height:9px;
+  margin-top:-4.5px;
+}
+.browser-clean-toggle.pill-switch--small[aria-checked=true]::after{
+  inset-inline-end:4px;
+}
+.browser-clean-toggle.pill-switch--small:disabled{opacity:.5;cursor:default;}
+/* The Tools window's generic button rule sets min-height:32px and a larger font; this switch is
+   deliberately smaller than the native browser switch beside it, so it wins those two properties. */
+#toolsWindow #browserCleanToggle.pill-switch--small,
+#composerControls #browserCleanToggle.pill-switch--small{
+  height:18px!important;
+  min-height:18px!important;
+  padding-block:0!important;
+  padding-inline:5px 28px!important;
+  font-size:9.5px!important;
+  line-height:1!important;
+}

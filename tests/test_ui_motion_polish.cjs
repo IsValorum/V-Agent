@@ -182,9 +182,11 @@ function target(connected=true){return {isConnected:connected,dataset:{}};}
   assert.match(read('agent/ui/app/settings/settings.js'),/deferButton\.setAttribute\('aria-checked',String\(on\)\)/);
   assert.match(read('agent/ui/standalone/mcp.js'),/deferBtn\.setAttribute\('aria-checked'/);
   const switchCss=read('agent/ui/styles/panels/05-sheets-and-tool-windows.css');
-  assert.match(switchCss,/#deferToolsBtn\[aria-checked=true\]::after\{inset-inline-end:8px/);
-  assert.match(switchCss,/#deferToolsBtn\{[^}]*--switch-motion:min\(calc\(var\(--motion-duration,620ms\) \* \.35\), 260ms\)/,'the switch follows the animation-speed preference');
-  assert.match(switchCss,/#deferToolsBtn::after\{[^}]*transition:inset-inline-end var\(--switch-motion\)/);
+  const pillCss=read('agent/ui/styles/panels/17-shared-pill-controls.css');
+  assert.match(pillCss,/\.pill-switch\[aria-checked=true\]::after\{inset-inline-end:8px/);
+  assert.match(pillCss,/--pill-motion:min\(calc\(var\(--motion-duration,620ms\) \* \.35\),260ms\)/,'shared pills follow the animation-speed preference');
+  assert.match(pillCss,/\.pill-switch::after\{[^}]*transition:inset-inline-end var\(--pill-motion\)/);
+  assert.match(switchCss,/\.fw-head #deferToolsBtn\{[^}]*margin-inline-start:auto/,'the tools switch keeps only its header placement here');
 
   // New turns only (not a re-render of old history), and the new lists, use the Motion helpers.
   assert.match(read('agent/ui/app/chat/chat.js'),/markMessageEntry\(edited\)/);

@@ -1,7 +1,9 @@
 """Host-side file confinement. Arbitrary host commands require explicit full-PC access."""
 import hmac
+import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import threading
@@ -12,8 +14,11 @@ SANDBOX = DATA_ROOT / 'workspaces'
 WORKSPACE_FOLDER = 'conversations'
 LEGACY_WORKSPACE_FOLDER = 'conversaciones'
 WORKSPACE_SUBFOLDERS = {'borradores': 'drafts', 'salidas': 'outputs', 'contexto': 'context'}
+CONVERSATION_INDEX = 'conversation-folders.json'
 _MIGRATED = set()
 _MIGRATION_LOCK = threading.Lock()
+_INDEX_LOCK = threading.RLock()
+_INDEX_CACHE = {}
 
 PC_PRIVATE_ARGS = frozenset(("_pc_access_key", "_pc_workspace", "pc_access_key", "pc_workspace"))
 
@@ -181,7 +186,142 @@ class AccessPolicy:
         return self.root / WORKSPACE_FOLDER
 
     def for_conversation(self, chat_id):
-        return AccessPolicy(self.workspaces / conversation_id(chat_id))
+        cid = conversation_id(chat_id)
+        policy = AccessPolicy(self.workspaces / cid)
+        # Temporary chats are indexed too: if one is promoted to a saved chat, deleting its folder
+        # must delete the conversation. A temporary chat without a session never deletes anything.
+        self.register_conversation(cid)
+        return policy
+
+    def _index_state(self):
+        """Folders that belonged to conversations, kept beside conversations/ (not inside it)."""
+        path = self.root / CONVERSATION_INDEX
+        key = os.path.normcase(str(self.root))
+        with _INDEX_LOCK:
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                mtime = None
+            cached = _INDEX_CACHE.get(key)
+            if cached and cached[0] == mtime:
+                return cached[1]
+            state = {'conversations': set(), 'pending_removal': set()}
+            try:
+                raw = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError, TypeError):
+                raw = None
+            if isinstance(raw, dict):
+                for field in state:
+                    values = raw.get(field)
+                    if isinstance(values, list):
+                        state[field] = {value for value in values
+                                         if isinstance(value, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,79}', value)
+                                         }
+            _INDEX_CACHE[key] = (mtime, state)
+            return state
+
+    def _save_index_state(self, state):
+        path = self.root / CONVERSATION_INDEX
+        payload = {'version': 1, **{field: sorted(values) for field, values in state.items()}}
+        tmp = path.with_name(path.name + '.tmp-' + secrets.token_hex(4))
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding='utf-8')
+        os.replace(tmp, path)
+        _INDEX_CACHE[os.path.normcase(str(self.root))] = (path.stat().st_mtime_ns, state)
+
+    def register_conversation(self, chat_id):
+        """Remember that this conversation had a sandbox folder (so its later absence is meaningful)."""
+        cid = conversation_id(chat_id)
+        with _INDEX_LOCK:
+            state = self._index_state()
+            if cid in state['conversations'] and cid not in state['pending_removal']:
+                return
+            state['conversations'].add(cid)
+            state['pending_removal'].discard(cid)
+            self._save_index_state(state)
+
+    def forget_conversation(self, chat_id):
+        cid = conversation_id(chat_id)
+        with _INDEX_LOCK:
+            state = self._index_state()
+            if cid not in state['conversations']:
+                return
+            state['conversations'].discard(cid)
+            self._save_index_state(state)
+
+    def mark_pending_removal(self, chat_id):
+        """A deleted chat whose folder could not be removed yet (locked by a running process)."""
+        cid = conversation_id(chat_id)
+        with _INDEX_LOCK:
+            state = self._index_state()
+            if cid in state['pending_removal'] and cid not in state['conversations']:
+                return
+            state['conversations'].discard(cid)
+            state['pending_removal'].add(cid)
+            self._save_index_state(state)
+
+    def clear_pending_removal(self, chat_id):
+        cid = conversation_id(chat_id)
+        with _INDEX_LOCK:
+            state = self._index_state()
+            if cid not in state['pending_removal']:
+                return
+            state['pending_removal'].discard(cid)
+            self._save_index_state(state)
+
+    def registered_conversations(self):
+        with _INDEX_LOCK:
+            return set(self._index_state()['conversations'])
+
+    def pending_removals(self):
+        with _INDEX_LOCK:
+            return set(self._index_state()['pending_removal'])
+
+    def scan_conversation_folders(self, keep=None):
+        """Register folders already on disk (upgrades) so deleting them later is noticed."""
+        found = []
+        try:
+            with os.scandir(self.workspaces) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    name = entry.name
+                    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,79}', name):
+                        continue
+                    if keep is not None and not keep(name):
+                        continue
+                    found.append(name)
+        except OSError:
+            return
+        with _INDEX_LOCK:
+            state = self._index_state()
+            changed = False
+            for cid in found:
+                if cid not in state['conversations'] or cid in state['pending_removal']:
+                    state['conversations'].add(cid)
+                    state['pending_removal'].discard(cid)
+                    changed = True
+            if changed:
+                self._save_index_state(state)
+
+    def conversation_workspace_path(self, chat_id):
+        return self.workspaces / conversation_id(chat_id)
+
+    def conversation_workspace_state(self, chat_id):
+        """'present', 'missing' or 'unknown' (an unreadable folder must never delete a chat)."""
+        path = self.conversation_workspace_path(chat_id)
+        try:
+            info = os.stat(path)
+        except FileNotFoundError:
+            return 'missing'
+        except OSError:
+            return 'unknown'
+        return 'present' if stat.S_ISDIR(info.st_mode) else 'missing'
+
+    def conversation_workspace_exists(self, chat_id):
+        return self.conversation_workspace_state(chat_id) == 'present'
 
     def remove_conversation(self, chat_id):
         """Delete a conversation's isolated sandbox folder and all files inside it.
@@ -206,17 +346,20 @@ class AccessPolicy:
         if not inside:
             return False
 
-        def _make_writable(func, path, _exc):
-            try:
-                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-                func(path)
-            except OSError:
-                pass
+        def _on_rm_error(func, path, exc_info):
+            # Only read-only files are retried here; a folder held open by a process must fail
+            # loudly so the caller can close that process and retry later instead of claiming
+            # the workspace was removed while an empty folder stays behind.
+            error = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+            if not isinstance(error, PermissionError):
+                raise error
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            func(path)
 
         for attempt in range(3):
             try:
-                shutil.rmtree(target, onerror=_make_writable)
-                return True
+                shutil.rmtree(target, onerror=_on_rm_error)
+                return not target.exists()
             except FileNotFoundError:
                 return True
             except PermissionError:

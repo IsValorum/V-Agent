@@ -144,7 +144,7 @@ class PromptHygieneTests(unittest.TestCase):
             'pc__fs_read': ('line and end_line', 'saved outputs/', 'fs_list'),
             'pc__web_render': ('log output', 'In Sandbox', 'In Full-PC', 'Timeouts are inconclusive',
                                'does not prove correct visuals, interactions or requirements'),
-            'pc__terminal': ('shell="powershell"', 'Not bash', 'double quotes', '%VAR%', '& or &&',
+            'pc__terminal': ('shell="pwsh"', 'Not bash', 'double quotes', '%VAR%', '& or &&',
                               'Background jobs need Full-PC', 'background=true', 'cd/set are not kept'),
             'web__http_request': ('not a search engine', 'does not execute page JavaScript', 'max_bytes',
                                   'readability', 'web__download'),

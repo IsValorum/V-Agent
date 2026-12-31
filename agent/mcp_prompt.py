@@ -79,6 +79,7 @@ PARAMETER_DESCRIPTIONS = {
         'selector': 'CSS selector (click/fill/upload; optional press).',
         'text': "Fill value: text, <select> label or 'true'/'false' for checkbox/radio (alias for press key).",
         'paths': 'Non-empty array of local file paths for upload (selector = file input).',
+        'save_dir': "Optional folder for browser downloads (workspace-relative, or absolute with Full-PC access). Omit for the conversation's Sandbox folder; downloads never prompt.",
         'key': 'Key for press (default Enter).',
         'script': 'JS expression for eval.',
         'timeout': 'Seconds (5-90, default 40).',

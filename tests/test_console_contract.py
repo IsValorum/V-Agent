@@ -232,7 +232,6 @@ class ConsoleContractTests(unittest.TestCase):
 
     def test_rounds12_to_15_regressions(self):
         """Regression guard for Rounds 12-15 extreme OpenKodo High audits."""
-        import os
         import tempfile
         from pathlib import Path
         import pc_mcp

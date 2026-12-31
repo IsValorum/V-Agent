@@ -3,19 +3,29 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const ROOT=path.join(__dirname,'..');
 const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
 
-// 1. The engine notification card keeps the base opaque fill in Glass and Liquid.
-//    It was the only card of the column you could see the page through (20 % of the panel in Liquid,
-//    1-3 RGB units from the day background), so it read as a grey smudge next to the opaque notices.
+// 1. Notification cards keep their current elevated frosted surface in Glass and Liquid Glass, and
+//    the engine performance card keeps its Liquid Glass treatment. The old opaque-fill override for
+//    notifications was superseded by the current translucent card design.
 {
   const css=read('agent/ui/styles/panels/14-style-presets.css').replace(/\/\*[\s\S]*?\*\//g,'');
   const rules=[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m=>({selector:m[1].trim(),body:m[2]}))
     .filter(r=>/\[data-ui-style=(glass|liquid)\]/.test(r.selector)&&r.selector.includes('#updateStack .update-card')&&/background\s*:/.test(r.body));
   assert.ok(rules.length>0,'a Glass/Liquid rule must set the background of the engine notification card');
-  const last=rules.at(-1);
-  assert.match(last.body,/background\s*:\s*color-mix\(in srgb,\s*var\(--panel\)\s*98%,\s*transparent\)\s*!important/,'the last background for the engine card must be the opaque base fill, got: '+last.body.replace(/\s+/g,' ').slice(0,160));
-  assert.match(last.body,/backdrop-filter\s*:\s*none\s*!important/,'the engine card must not keep a live blur over an opaque fill');
-  const glass=read('agent/ui/styles/panels/07-glass-switches-and-fields.css');
-  assert.ok(glass.includes('#updateStack .update-card'),'Glass still styles the card (the override in 14 must come later)');
+  const lastFor=style=>rules.filter(r=>r.selector.includes('[data-ui-style='+style+']')).at(-1);
+  const glass=lastFor('glass'),liquid=lastFor('liquid');
+  assert.ok(glass&&liquid,'Glass and Liquid each style the notification card');
+  assert.match(glass.body,/background\s*:\s*color-mix\(in srgb,\s*var\(--panel\)\s*84%,\s*transparent\)\s*!important/,'Glass notifications keep the frosted 84 % panel fill, got: '+glass.body.replace(/\s+/g,' ').slice(0,160));
+  assert.match(glass.body,/backdrop-filter\s*:\s*blur\(16px\) saturate\(165%\)\s*!important/,'Glass notifications keep their crisp frosted blur');
+  assert.match(liquid.body,/background\s*:\s*var\(--liquid-window\)\s*!important/,'Liquid notifications use the shared Liquid Glass window fill');
+  assert.match(liquid.body,/box-shadow\s*:\s*var\(--liquid-rim\)\s*!important/,'Liquid notifications keep the specular rim');
+  assert.match(liquid.body,/backdrop-filter\s*:\s*var\(--glass-filter\)\s*!important/,'Liquid notifications keep the Liquid Glass backdrop filter');
+  const engine=[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m=>({selector:m[1].trim(),body:m[2]}))
+    .filter(r=>r.selector.includes('[data-ui-style=liquid]')&&r.selector.includes('#engineCard')&&/background\s*:/.test(r.body)).at(-1);
+  assert.ok(engine,'the engine performance card has a Liquid Glass rule');
+  assert.match(engine.body,/background\s*:\s*var\(--glass-fill\)\s*!important/,'the engine card keeps its Liquid Glass fill');
+  assert.match(engine.body,/box-shadow\s*:\s*var\(--liquid-rim\)\s*!important/,'the engine card keeps its Liquid Glass rim');
+  const glassBase=read('agent/ui/styles/panels/07-glass-switches-and-fields.css');
+  assert.ok(glassBase.includes('#updateStack .update-card'),'Glass still styles the card (the override in 14 must come later)');
 }
 
 // 2. Choosing "APIs" shows the connection form in the model window; the engine window would hold nothing else.

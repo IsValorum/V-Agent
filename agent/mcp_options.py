@@ -19,7 +19,8 @@ SCHEMA = {
         'include_links': (True, bool), 'include_tables': (True, bool),
         'max_result_chars': (0, 0, 1000000),
     },
-    'pc': {'command_timeout': (60, 5, 300), 'max_result_chars': (8000, 1000, 1000000)},
+    'pc': {'command_timeout': (60, 5, 300), 'max_result_chars': (8000, 1000, 1000000),
+           'browser_clean': (True, bool)},
     'tools': {
         # Progressive disclosure: ship two bridge tools and load the rest on demand (its own section,
         # not a server: it changes what the model receives, not how a server behaves).

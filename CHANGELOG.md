@@ -4,6 +4,33 @@ All notable changes to V-Agent are listed here. Versions follow [Semantic Versio
 Minor updates delivered through the signed components channel are numbered per version:
 **1.0.0 C1**, **1.0.0 C2**… They change only the listed parts and never the version number.
 
+## 1.3.40
+
+- **Workspace synchronization and conversation management:**
+  - Deleting a conversation now also deletes its own Sandbox folder; deleting a chat folder outside V-Agent removes the conversation from the interface and history within seconds, while external project folders are never touched.
+  - The sidebar gains a selection mode with Select all, a selected count, Delete (N) and one confirmation dialog listing every selected conversation with checkboxes; partial failures keep only the conversations that could not be removed selected.
+  - The "Changes not applied" banner uses fixed warning colors (red in every theme, yellow with the Ruby palette) and a shared pill-shaped Apply and reload action.
+- **Stable prompt cache while toggling tools:**
+  - Tool definitions are frozen per conversation (`wire_tools`) and sent with lightweight `tools__search` / `tools__call` bridges. Disabling a tool mid-chat removes it from execution without invalidating the provider prompt cache; enabling a tool adds it through the bridge immediately. Pure Chat mode never receives bridges.
+  - `tool_rule` preserves direct-call behavior for deferred tools; per-turn user dates stay frozen in cached prompts; only changing the On-demand switch invalidates cached prompts.
+- **Chat readability and smooth disclosure:**
+  - Removed the duplicated Thinking block when a reply begins with text before its first tool call.
+  - Removed the heuristic that guessed whether streamed text was an intermediate update or the final answer: text becomes an update when a tool call actually begins, and final answers always remain normal bubbles.
+  - Collapsed tool, thinking and group bodies are built lazily when opened, and the opening animation measures after synchronous content rendering for smooth, jump-free expansion.
+- **Integrated browser improvements:**
+  - Page cleaning (`pc.browser_clean`, on by default) removes ads, menus, cookie notices, related links and repeated boilerplate before the model reads a page, keeps only interactive elements that survive the cleaned HTML, and filters ads from search results; it uses the same cleaning pipeline as WebVisit.
+  - The Tools control is now the compact **Clean browsing** pill switch (18 px high), smaller than the browser's 34×20 switch, with the same label in Settings and translations in all 14 languages.
+  - Browser downloads no longer show the repeated multi-download permission prompt. Files are stored by default in the active chat's Sandbox with unique names; the model can choose another allowed folder with the optional `save_dir` argument (validated by the access policy). Snapshot results list download names, states and saved paths, and the Downloads panel refreshes while open. A new `browser_tab_download_dir` Tauri command sets the folder per tab.
+- **Composer and mode warning:**
+  - Attach and file pickers stay enabled while a reply is generating; Send queues the next message with text and/or files and sends it automatically when the reply finishes. Queued files return to the composer if the queued message is removed, and queueing waits for an in-progress attachment read.
+  - The Full agent warning adds square checkboxes for "Don't show this again this session" and "Don't show again". Both start unchecked and are stored only when the user confirms. Settings → General adds "Show the warning when enabling Full agent" to restore the warning and clear both opt-outs.
+- **Engine updates and shared controls:**
+  - llama.cpp updates default to the stable channel from the latest stable GitHub release (including `nightly-tag.txt` pointers such as `v1.2.0` → `b13368`); experimental builds are an opt-in preference (`llama_experimental`). Channel changes reuse cached data, builds are compared numerically and never downgraded, and cards and update notices show Stable/Experimental badges.
+  - Shared `.pill-btn` / `.pill-switch` styles with a common animation duration now cover On-demand tools, Clean browsing, conversation selection and batch actions, and Apply and reload.
+- **Quality and verification:**
+  - Test expectations were aligned with the v1.3.39 console security contract (cross-conversation tab takeover refused), the current worker callbacks, PowerShell 7 schema and fullscreen CSS; the folder-lock test now holds an open file handle instead of racing a child process; ruff has one documented per-file F841 exception for the locked `agent/shell_hygiene.py`.
+  - 1,252 Python tests, 69 Node suites, static analysis (ruff, bandit, ESLint) and isolated headless-browser checks for the changed interface flows pass. The interface catalog has 3,357 translated phrases.
+
 ## 1.3.39
 
 - **Hardened Unified Console & ConPTY Engine (36 adversarial audit rounds + 15/15 benchmark vs. DeepSeek Harness):**

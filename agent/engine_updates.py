@@ -30,10 +30,14 @@ _LOOSE={'llama-cpu':(('llama','win','cpu','64'),('.zip',),('arm','cudart')),
         'rust':(('strata','win','64'),('.exe',),('arm',))}
 
 
-def _pick_asset(key,releases):
+LLAMA_FEEDS=('llama-cpu','llama-cuda','llama-vulkan')
+
+
+def _pick_asset(key,releases,include_prerelease=False,prerelease_only=False):
     """((release, asset) of the newest build for `key`, None), or (None, the asset names the releases carry)."""
     _,pattern,_=FEEDS[key]
-    published=[r for r in releases if not r.get('draft') and (not r.get('prerelease') or key.startswith('llama-'))]
+    published=[r for r in releases if not r.get('draft') and (
+        bool(r.get('prerelease')) if prerelease_only else (include_prerelease or not r.get('prerelease')))]
     strict=[(r,a) for r in published for a in r.get('assets',[]) if re.fullmatch(pattern,a['name'])]
     if strict:
         return max(strict,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or '')),None
@@ -43,6 +47,103 @@ def _pick_asset(key,releases):
     if len({a['name'] for _,a in loose})==1:
         return max(loose,key=lambda pair:str(pair[0].get('published_at') or pair[0].get('created_at') or '')),None
     return None,sorted({a['name'] for r in published for a in r.get('assets',[])})[:12]
+
+
+def _published(release):
+    return str(release.get('published_at') or release.get('created_at') or '')
+
+
+def _build_number(value):
+    """The numeric bNNNN build of a llama.cpp tag/version, or None for a semver-only tag."""
+    match=re.search(r'(?<![A-Za-z0-9])b(\d+)(?![0-9])',str(value or ''),re.I)
+    return int(match.group(1)) if match else None
+
+
+def _release_available(release,current,current_build):
+    """Never offer an older llama.cpp build as an update (stable may point to an older bNNNN)."""
+    tag=str(release.get('tag') or '')
+    if not tag:return False
+    candidate=_build_number(release.get('build_tag') or tag)
+    installed=_build_number(current_build or current)
+    if candidate is not None and installed is not None:return candidate>installed
+    return tag.lstrip('v')!=str(current).lstrip('v')
+
+
+def _current_version(key,builds,installed):
+    item=installed.get(key,{}) if isinstance(installed,dict) else {}
+    installed_ok=bool(item.get('executable')) and Path(item['executable']).is_file()
+    inst_tag=str(item.get('tag') or '') if installed_ok else ''
+    mapped={'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan'}.get(key,key)
+    info=(builds or {}).get(mapped,{}) if isinstance(builds,dict) else {}
+    fallback=(builds or {}).get(key,{}) if isinstance(builds,dict) else {}
+    current=inst_tag or info.get('build') or info.get('version') or fallback.get('version') or ''
+    current_build=(item.get('build') if installed_ok else '') or info.get('build') or current
+    return str(current),str(current_build)
+
+
+def _github_request(url):
+    import app_updates
+    return urllib.request.Request(url,headers={'User-Agent':'V-Agent/'+app_updates.VERSION,
+                                               'Accept':'application/vnd.github+json','Accept-Encoding':'identity'})
+
+
+def _github_json(url,timeout=15):
+    with urllib.request.urlopen(_github_request(url),timeout=timeout) as response:
+        return json.load(response)
+
+
+def _github_text(url,timeout=15):
+    with urllib.request.urlopen(_github_request(url),timeout=timeout) as response:
+        raw=response.read()
+    return raw.decode('utf-8','replace') if isinstance(raw,(bytes,bytearray)) else str(raw)
+
+
+def _llama_stable_info(repo,releases):
+    """(stable release, release holding its binaries, build tag, error) for llama.cpp.
+
+    Versioned stable releases (v1.2.0) publish only nightly-tag.txt pointing at the bNNNN
+    experimental build that was promoted. Newer repos may carry the Windows assets directly.
+    """
+    stable=None
+    try:
+        latest=_github_json('https://api.github.com/repos/'+repo+'/releases/latest')
+        if isinstance(latest,dict) and latest.get('tag_name') and not latest.get('draft') and not latest.get('prerelease'):
+            stable=latest
+    except Exception:
+        stable=None
+    if stable is None:
+        candidates=[r for r in releases if not r.get('draft') and not r.get('prerelease') and r.get('tag_name')]
+        if candidates:stable=max(candidates,key=_published)
+    if not stable:
+        return None,None,'','No hay una versión estable publicada de llama.cpp.'
+    assets=stable.get('assets') or []
+    pointer=next((a for a in assets if str(a.get('name') or '').lower()=='nightly-tag.txt'),None)
+    build_tag=str(stable.get('tag_name') or '')
+    target=stable
+    if pointer:
+        try:
+            raw=_github_text(pointer.get('browser_download_url') or '')
+            build_tag=next((line.strip() for line in raw.splitlines() if line.strip()),'')
+        except Exception as error:
+            return stable,None,'',app_updates_message(error) or 'No se pudo leer la compilación de la versión estable.'
+        if not re.fullmatch(r'b\d+',build_tag):
+            return stable,None,'','La versión estable de llama.cpp no indica una compilación válida.'
+        target=next((r for r in releases if r.get('tag_name')==build_tag),None)
+        if target is None:
+            try:target=_github_json('https://api.github.com/repos/'+repo+'/releases/tags/'+build_tag)
+            except Exception as error:
+                return stable,None,build_tag,app_updates_message(error) or 'No se pudo consultar la compilación estable de llama.cpp.'
+        if not isinstance(target,dict) or not target.get('assets'):
+            return stable,None,build_tag,'La compilación estable de llama.cpp no tiene archivos publicados.'
+    return stable,target,build_tag,''
+
+
+def app_updates_message(error):
+    try:
+        import app_updates
+        return app_updates.friendly_network_error(error) or str(error)
+    except Exception:
+        return str(error)
 
 def active_installations():
     try:data=json.loads((DATA_ROOT/'engine-updates/active.json').read_text(encoding='utf8'))
@@ -107,9 +208,10 @@ def _version_folder(record):
     return None
 
 class Updates:
-    def __init__(self,builds,on_change=None):
+    def __init__(self,builds,on_change=None,include_experimental=None):
         self.root=DATA_ROOT/'engine-updates';self.root.mkdir(parents=True,exist_ok=True)
         self.builds=builds;self.on_change=on_change;self.lock=threading.RLock();self.busy=False;self.installing=False;self.progress=None
+        self.include_experimental=include_experimental
         try:
             self.state=json.loads((self.root/'status.json').read_text(encoding='utf8'))
             if not isinstance(self.state,dict) or not isinstance(self.state.get('releases',{}),dict):raise ValueError('Invalid update cache.')
@@ -163,6 +265,60 @@ class Updates:
                 else:_remove_tree(folder)
     def snapshot(self):
         with self.lock:return {**self.state,'busy':self.busy,'installing':self.installing,'installed':active_installations(),'progress':dict(self.progress) if self.progress else None}
+    def _experimental_enabled(self):
+        value=self.include_experimental
+        try:
+            if callable(value):value=value()
+        except Exception:
+            value=False
+        return value is True
+
+    def _llama_candidate(self,key,release,asset,dependencies,current,current_build,*,channel,stable=None,build_tag=''):
+        stable=stable or release
+        return {'tag':str(stable.get('tag_name') or '') if channel=='stable' else str(release.get('tag_name') or ''),
+                'build_tag':str(build_tag or release.get('tag_name') or ''),
+                'development':bool(release.get('prerelease')),
+                'channel':channel,'current':current,
+                'available':_release_available({'tag':str(stable.get('tag_name') or '') if channel=='stable' else str(release.get('tag_name') or ''),
+                                                'build_tag':str(build_tag or release.get('tag_name') or '')},current,current_build),
+                'notes':str(stable.get('body') or '')[:100000],
+                'url':stable.get('html_url') or release.get('html_url') or '',
+                'repository':FEEDS[key][0],'asset':asset,'dependencies':dependencies}
+
+    def _channel_error(self,key,channel,message):
+        return {'available':False,'repository':FEEDS[key][0],'channel':channel,'error':message}
+
+    def _apply_llama_channel(self,key,channels,current,current_build,experimental):
+        selected=channels.get('experimental' if experimental else 'stable')
+        if not selected:
+            selected=self._channel_error(key,'experimental' if experimental else 'stable',
+                                         'No hay una versión experimental publicada de llama.cpp.' if experimental else 'No hay una versión estable publicada de llama.cpp.')
+        result=dict(selected)
+        result['current']=current
+        if result.get('asset'):
+            result['available']=_release_available(result,current,current_build)
+        else:
+            result['available']=False
+        return result
+
+    def refresh_channel(self,include_experimental=None):
+        """Apply the experimental preference to cached llama.cpp channels without another network check."""
+        experimental=self._experimental_enabled() if include_experimental is None else include_experimental is True
+        with self.lock:
+            channels=self.state.get('channels') or {}
+            releases=dict(self.state.get('releases') or {})
+            builds=self.builds();installed=active_installations()
+            changed=False
+            for key in LLAMA_FEEDS:
+                candidates=channels.get(key)
+                if not isinstance(candidates,dict):continue
+                current,current_build=_current_version(key,builds,installed)
+                releases[key]=self._apply_llama_channel(key,candidates,current,current_build,experimental)
+                changed=True
+            if changed:
+                self.state['releases']=releases;self.state['llama_experimental']=experimental
+                self.save()
+            return self.snapshot()
     def save(self):atomic_json(self.root/'status.json',self.state)
     def check(self,force=False,max_age=30*60):
         """Look for new engine builds. force: the user asked (also clears "remind me later"); max_age: how old
@@ -176,16 +332,44 @@ class Updates:
             self.busy=True
         def work():
             try:
-                repos={};releases={};builds=self.builds();installed=active_installations()
+                repos={};releases={};channels={};builds=self.builds();installed=active_installations()
+                experimental=self._experimental_enabled();llama_stable={}
                 for key,(repo,_pattern,exe) in FEEDS.items():
                     try:
                         if repo not in repos:
-                            import app_updates
-                            req=urllib.request.Request('https://api.github.com/repos/'+repo+'/releases?per_page=20',headers={'User-Agent':'V-Agent/'+app_updates.VERSION,'Accept':'application/vnd.github+json','Accept-Encoding':'identity'})
-                            with urllib.request.urlopen(req,timeout=15) as response:repos[repo]=json.load(response)
+                            repos[repo]=_github_json('https://api.github.com/repos/'+repo+'/releases?per_page=100')
+                        listing=repos[repo]
+                        current,current_build=_current_version(key,builds,installed)
+                        if key in LLAMA_FEEDS:
+                            exp_candidate,exp_names=_pick_asset(key,listing,prerelease_only=True)
+                            if exp_candidate:
+                                exp_release,exp_asset=exp_candidate
+                                exp_deps=[a for a in exp_release.get('assets',[]) if key=='llama-cuda' and a['name'].lower().startswith('cudart') and a['name'].lower().endswith('.zip')]
+                                exp_info=self._llama_candidate(key,exp_release,exp_asset,exp_deps,current,current_build,channel='experimental')
+                            else:
+                                exp_info=self._channel_error(key,'experimental','No hay una versión experimental de llama.cpp con el precompilado esperado.')
+                                exp_info['assets']=exp_names
+                            if repo not in llama_stable:
+                                llama_stable[repo]=_llama_stable_info(repo,listing)
+                            stable,target,build_tag,stable_error=llama_stable[repo]
+                            stable_info=None
+                            if stable and target:
+                                stable_candidate,stable_names=_pick_asset(key,[target],include_prerelease=True)
+                                if stable_candidate:
+                                    stable_release,stable_asset=stable_candidate
+                                    stable_deps=[a for a in target.get('assets',[]) if key=='llama-cuda' and a['name'].lower().startswith('cudart') and a['name'].lower().endswith('.zip')]
+                                    stable_info=self._llama_candidate(key,stable_release,stable_asset,stable_deps,current,current_build,channel='stable',stable=stable,build_tag=build_tag)
+                                else:
+                                    stable_info=self._channel_error(key,'stable','La compilación estable de llama.cpp no trae el precompilado esperado.')
+                                    stable_info['assets']=stable_names
+                            else:
+                                stable_info=self._channel_error(key,'stable',stable_error or 'No hay una versión estable publicada de llama.cpp.')
+                            channels[key]={'stable':stable_info,'experimental':exp_info}
+                            releases[key]=self._apply_llama_channel(key,channels[key],current,current_build,experimental)
+                            continue
                         # The newest compatible build by publication date, straight to it (no stepping through
                         # the ones in between); GitHub's list order is by creation, not publication.
-                        candidate,names=_pick_asset(key,repos[repo])
+                        candidate,names=_pick_asset(key,listing)
                         if candidate is None:
                             # Not "nothing published": what the releases do carry goes with it, so a renamed asset
                             # is visible instead of a bare refusal.
@@ -193,11 +377,7 @@ class Updates:
                                            'message':'No hay un precompilado de este motor con el nombre que V-Agent conoce.'}
                             continue
                         release,asset=candidate;tag=release['tag_name']
-                        inst=installed.get(key,{})
-                        inst_tag=inst.get('tag') if inst.get('executable') and Path(inst['executable']).is_file() else ''
-                        current=inst_tag or builds.get({'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan','rust':'rust'}.get(key,key),{}).get('build') or builds.get(key,{}).get('version') or ''
-                        deps=[a for a in release.get('assets',[]) if key=='llama-cuda' and a['name'].lower().startswith('cudart') and a['name'].lower().endswith('.zip')]
-                        releases[key]={'tag':tag,'development':bool(release.get('prerelease')),'current':current,'available':tag.lstrip('v')!=str(current).lstrip('v'),'notes':str(release.get('body') or '')[:100000],'url':release['html_url'],'repository':repo,'asset':asset,'dependencies':deps}
+                        releases[key]={'tag':tag,'development':bool(release.get('prerelease')),'channel':'stable','current':current,'available':tag.lstrip('v')!=str(current).lstrip('v'),'notes':str(release.get('body') or '')[:100000],'url':release['html_url'],'repository':repo,'asset':asset,'dependencies':[]}
                     except Exception as error:
                         import app_updates
                         known=dict((self.state.get('releases') or {}).get(key) or {})
@@ -210,7 +390,7 @@ class Updates:
                     releases['maya']=maya_engine.check_latest_release(maya_ver)
                 except Exception as error:
                     releases['maya']={'available':False,'source_only':True,'error':str(error),'repository':'mw00/project-maya'}
-                with self.lock:self.state.update(releases=releases,checked_at=time.time());self.save()
+                with self.lock:self.state.update(releases=releases,channels=channels,llama_experimental=experimental,checked_at=time.time());self.save()
             finally:
                 with self.lock:self.busy=False;self.installing=False
         threading.Thread(target=work,daemon=True).start();return self.snapshot()
@@ -231,7 +411,8 @@ class Updates:
             release=self.state.get('releases',{}).get(key,{})
             mapped={'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan'}.get(key,key);build=self.builds().get(mapped,{})
             current=previous.get('tag') if previous else build.get('build') or build.get('version','')
-            release.update(current=current,available=release.get('tag','').lstrip('v')!=str(current).lstrip('v'))
+            current_build=(previous.get('build') if previous else '') or build.get('build') or current
+            release.update(current=current,available=_release_available(release,current,current_build))
             self.state['operation']='Restaurado: '+key;self.save()
             snap=self.snapshot()
         self._notify_change(key)
@@ -268,8 +449,7 @@ class Updates:
             mapped={'llama-cpu':'cpu','llama-cuda':'cuda','llama-vulkan':'vulkan'}.get(key,key);build=self.builds().get(mapped,{})
             current=build.get('build') or build.get('version','')
             if release:
-                tag=str(release.get('tag') or '')
-                release.update(current=current,available=bool(release.get('asset') and tag and tag.lstrip('v')!=str(current).lstrip('v')))
+                release.update(current=current,available=bool(release.get('asset') and _release_available(release,current,current)))
                 release.pop('error',None)
             self.progress=None;self.state.pop('error',None);self.state['operation']='Eliminado: '+key;self.save()
             snap=self.snapshot()
@@ -373,7 +553,8 @@ class Updates:
                     detail=(result.stderr or result.stdout or '').strip().splitlines()
                     suffix=(' ('+detail[-1][:180]+')') if detail else f' (código {result.returncode})'
                     raise ValueError('El precompilado no puede iniciarse; se conserva el motor anterior.'+suffix)
-                record={'tag':release['tag'],'executable':str(exe),'repository':FEEDS[key][0],'files':files}
+                record={'tag':release['tag'],'build':release.get('build_tag') or release['tag'],
+                        'executable':str(exe),'repository':FEEDS[key][0],'files':files}
                 with self.lock:
                     active=active_installations();active[key]=record;atomic_json(self.root/'active.json',active)
                     entry=self.state.setdefault('releases',{}).setdefault(key,{})

@@ -763,6 +763,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
   if(!group){
     group=document.createElement('details');group.className='tool-trace-group';group.open=false;
     group.addEventListener('toggle',()=>{if(group.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
+    group.addEventListener('val:details-opening',()=>{if(group.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
     const overview=document.createElement('summary');overview.className='tool-overview';overview.title=uiText('Expandir o retraer el historial de herramientas');
     const chevron=document.createElement('span');chevron.className='tool-overview-chevron';chevron.setAttribute('aria-hidden','true');chevron.textContent='▸';
     const label=document.createElement('span');label.className='tool-overview-label';
@@ -882,6 +883,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
         body.addEventListener('scroll',()=>{if(body.scrollHeight-body.scrollTop-body.clientHeight>=24)body._followThink=false;},{passive:true});
         thinkEl.append(summary,body);
         thinkEl.addEventListener('toggle',()=>{if(thinkEl.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
+        thinkEl.addEventListener('val:details-opening',()=>{if(thinkEl.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
         section._thinkMap.set(tid,thinkEl);
         list.append(thinkEl);
       }
@@ -890,7 +892,9 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       const live=Boolean(entry.live);
       const streaming=String(live);if(thinkEl.dataset.streaming!==streaming)thinkEl.dataset.streaming=streaming;
       const sum=thinkEl.querySelector('summary');if(sum){const txt=uiText(live?'Pensando…':'Pensamiento');if(sum.textContent!==txt)sum.textContent=txt;}
-      if((group.open&&thinkEl.open)||!live){
+      // Settled thinking inside a closed Pensamiento must not build its Markdown when the outer
+      // unified group opens: render it only when this nested disclosure is actually open.
+      if(thinkEl.open){
         const body=thinkEl.querySelector('.think-body');
         const shownThink=live&&revealFn?revealFn(tid,entry.think):entry.think;
         if(thinkEl._think!==shownThink||thinkEl._thinkStreaming!==live){
@@ -910,6 +914,7 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
     if(!card){
       card=document.createElement('details');card.className='tool';card.dataset.traceId=id;card.open=false;
       card.addEventListener('toggle',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
+      card.addEventListener('val:details-opening',()=>{if(card.open&&section._trace)updateToolTrace(section,section._trace,section._full,null,section._browserMeta);});
       const summary=document.createElement('summary'),name=document.createElement('strong'),hint=document.createElement('span'),state=document.createElement('span');name.className='tool-name';hint.className='tool-hint';state.className='tool-status';summary.append(name,hint,state);
       const body=document.createElement('div');body.className='tool-body';card.append(summary,body);
       section._cardMap.set(id,card);
@@ -934,6 +939,9 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
       const statusEl=card.querySelector('.tool-status');statusEl.dataset.uiLabel=stateLabel;statusEl.textContent=uiText(stateLabel);
     }
     const body=card.querySelector('.tool-body');
+    // Card bodies (parameters, results, pretty renderers) are expensive. Build them only for the
+    // card the user actually opened; a closed card keeps just its header until requested.
+    if (!group.open || !card.open) return;
     if (call.status === 'drafting') {
       let preview = body.querySelector('.tool-draft-preview');
       if (!preview) {
@@ -954,7 +962,6 @@ function updateToolTrace(section,trace,full=section._full||trace,revealFn=null,b
         preview.addEventListener('scroll',()=>{const bottom=preview.scrollHeight-preview.scrollTop-preview.clientHeight<22;if(direction>0&&performance.now()<intentUntil&&bottom)preview._followDraft=true;else if(!bottom)preview._followDraft=false;},{passive:true});
         body.replaceChildren(label, preview);
       }
-      if (!group.open || !card.open) return;
       const rawDraft = toolName(call)==='fs_edit' ? readableEditDraft(call) : readableDraft(call);
       const shownDraft = revealFn ? revealFn('tool-' + id, rawDraft) : rawDraft;
       const follow = preview._followDraft && !chatHasSelection(preview) && !selectingChat;
@@ -1107,13 +1114,6 @@ function topReasoningInComputerSession(layout){
   const first=layout&&Array.isArray(layout.timeline)?layout.timeline[0]:null;
   return Boolean(first&&Array.isArray(first.calls)&&first.calls.some(isComputerTraceCall));
 }
-// A short single-paragraph update after a tool is shown already in its tool-update bubble while it
-// streams, not first as a plain reply bubble and only then moved. Browser calls used to be the
-// only case with this treatment; use the same rule for every tool.
-function isLiveUpdateTail(text){
-  const trimmed=String(text||'').trim();
-  return Boolean(trimmed)&&trimmed.length<=320&&!/\n\s*\n|^#{1,6}\s|```|\n[-*]\s|\n\d+[.)]\s|^\s*\||\n\s*\|/.test(trimmed);
-}
 function thinkBlock(text){
   const think=document.createElement('details');think.className='think';
   const summary=document.createElement('summary');summary.textContent=uiText('Pensamiento');
@@ -1184,7 +1184,10 @@ function renderToolTimeline(row,text,trace,reasoning){
   }
   const merged=consolidateWorkGroups(compact,top,false);
   compact=merged.timeline;
-  if(merged.top)row.append(thinkBlock(merged.top));
+  // renderChat already painted the first-round thinking above the timeline. Only draw it here when
+  // no top block exists yet; otherwise a reply that starts with text before its first tool call
+  // showed the same Pensamiento twice.
+  if(merged.top&&!row.querySelector(':scope > details.think'))row.append(thinkBlock(merged.top));
   for(const segment of compact){
     if(segment.calls)renderToolTrace(row,segment.calls,trace,null,(segment.browserSession||segment.computerSession||segment.workGroup)?segment:null);
     else if(segment.think!==undefined)row.append(thinkBlock(segment.think));

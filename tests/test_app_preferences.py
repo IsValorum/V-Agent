@@ -32,7 +32,7 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(self.store.get()['animation_ms'],620)
         self.store.save({'language':'en','animation_ms':1000})
         self.store.save({'language':'fr'})
-        self.assertEqual(AppPreferences(self.path).get(),{'language':'fr','animation_ms':1000,'agent_profile':'balanced','decoration':{},'windows':{},'tour_done':False,'system_prompts':[],'active_system_prompt':''})
+        self.assertEqual(AppPreferences(self.path).get(),{'language':'fr','animation_ms':1000,'agent_profile':'balanced','llama_experimental':False,'decoration':{},'windows':{},'tour_done':False,'system_prompts':[],'active_system_prompt':''})
         for value in (0,1601,True,620.5,'620'):
             with self.assertRaises(ValueError):self.store.save({'animation_ms':value})
         self.assertEqual(self.store.get()['animation_ms'],1000)

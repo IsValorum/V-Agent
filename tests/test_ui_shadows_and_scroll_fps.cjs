@@ -88,8 +88,8 @@ const panelsCss = fs.readFileSync(path.join(root, 'agent/ui/dist/assets/ui-panel
   assert.match(picker, /Downloads/, 'the first open starts in Downloads');
   assert.match(picker, /remember_selection\(kind, path\)/, 'a successful pick remembers its folder');
 
-  assert.match(panelsCss, /\.fw-head #deferToolsBtn\{[^}]*border:1\.5px solid/, '#deferToolsBtn always displays a crisp border');
-  assert.match(panelsCss, /\.fw-head #deferToolsBtn\[aria-checked=true\]\{[^}]*background:var\(--accent\)/, '#deferToolsBtn fills with accent color when enabled');
+  assert.match(panelsCss, /\.pill-switch\{[^}]*border:1\.5px solid/, '#deferToolsBtn and the other pill switches always display a crisp border');
+  assert.match(panelsCss, /\.pill-switch\[aria-checked=true\]\{[^}]*background:var\(--accent\)/, '#deferToolsBtn and the other pill switches fill with accent color when enabled');
   const modesJs = fs.readFileSync(path.join(root, 'agent/ui/app/agent/agent-modes.js'), 'utf8');
   assert.match(modesJs, /target\.closest\('\[title\][^']*'\)/, 'global themed tooltip intercepts native [title] attributes');
   assert.match(panelsCss, /:root\[data-ui-style=cli\][^}]*#agentModeTooltip/, 'Terminal style covers themed tooltips');
@@ -172,7 +172,7 @@ const panelsCss = fs.readFileSync(path.join(root, 'agent/ui/dist/assets/ui-panel
     messages: [{ role: 'assistant', content: 'hi' }],
     busy: true,
     window: { getSelection: () => null, addEventListener() {}, ResizeObserver: undefined },
-    document: { addEventListener() {} },
+    document: { addEventListener() {}, body: { classList: { contains: () => false } } },
     addEventListener() {},
     requestAnimationFrame() { return 1; },
     syncTurnNav() {},

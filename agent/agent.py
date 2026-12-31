@@ -66,6 +66,8 @@ from access_policy import AccessPolicy, AccessDenied, PC_PRIVATE_ARGS, conversat
 import hardware_stats
 ACCESS = AccessPolicy()
 ACCESS_CHANGE_HOOKS = []
+CONVERSATION_REMOVAL_HOOKS = []
+_PRUNE_LOCK = threading.RLock()
 PC_ACCESS_KEY = secrets.token_urlsafe(32)
 APPEARANCE = AppearanceStore(SETTINGS_ROOT / "ui-preferences.json")
 PREPARATION = ModelPreparation()
@@ -75,6 +77,87 @@ ACTIVE_CONTEXT_LOCK = threading.Lock()
 # (the turn keeps running and the model receives a normal, non-error cancellation result).
 ACTIVE_CONTROL = {}
 ACTIVE_CONTROL_LOCK = threading.Lock()
+
+
+def _run_conversation_removal_hooks(chat_id, workspace_root):
+    """Let the console (and any other owner of processes) release a chat's folder before it is deleted."""
+    for hook in list(CONVERSATION_REMOVAL_HOOKS):
+        try:
+            hook(chat_id, str(workspace_root) if workspace_root else None)
+        except Exception:
+            pass
+
+
+def _retry_pending_workspace_removals(policy=None, sessions=None):
+    """Retry folders of deleted chats that a running process kept locked at deletion time."""
+    policy = policy or ACCESS
+    sessions = sessions or SESSIONS
+    for cid in policy.pending_removals():
+        try:
+            state = policy.conversation_workspace_state(cid)
+            if state == 'missing':
+                policy.clear_pending_removal(cid)
+                continue
+            if state != 'present':
+                continue
+            if sessions.get(cid):
+                policy.clear_pending_removal(cid)
+                continue
+            _run_conversation_removal_hooks(cid, policy.conversation_workspace_path(cid))
+            if policy.remove_conversation(cid):
+                policy.clear_pending_removal(cid)
+        except (ValueError, OSError):
+            continue
+
+
+def prune_missing_workspace_sessions(policy=None, sessions=None, projects=None):
+    """Delete conversations whose own sandbox folder was removed from disk.
+
+    Only conversations registered as folder owners are considered, so old chats that never had a
+    folder are never touched by absence alone. External project folders are never followed: only
+    the per-chat sandbox folder (workspaces/conversations/<id>) triggers this.
+    """
+    policy = policy or ACCESS
+    sessions = sessions or SESSIONS
+    projects = projects or PROJECTS
+    removed = []
+    with _PRUNE_LOCK:
+        try:
+            _retry_pending_workspace_removals(policy, sessions)
+            live_ids = set(sessions.ids())
+            policy.scan_conversation_folders(live_ids.__contains__)
+            registered = policy.registered_conversations()
+            if not registered or not policy.workspaces.is_dir():
+                return removed
+        except (ValueError, OSError, AttributeError):
+            return removed
+        with ACTIVE_CONTEXT_LOCK:
+            active = ACTIVE_CONTEXT_RUN.get('conversation_id')
+        for cid in sorted(registered):
+            try:
+                if policy.conversation_workspace_state(cid) != 'missing':
+                    continue
+                chat = sessions.get(cid)
+                if not chat:
+                    policy.forget_conversation(cid)
+                    continue
+                if cid == active:
+                    continue
+                sessions.delete(cid, chat['revision'])
+                try:
+                    projects.unassign(cid)
+                except (ValueError, OSError):
+                    pass
+                try:
+                    planning_tools.remove_conversation(cid)
+                except (ValueError, OSError):
+                    pass
+                _run_conversation_removal_hooks(cid, policy.conversation_workspace_path(cid))
+                policy.forget_conversation(cid)
+                removed.append(cid)
+            except (ValueError, OSError, Conflict):
+                continue
+    return removed
 COMPUTER_CANCELLED_TEXT = (
     "User cancelled Computer Use. This is NOT an error: the user stopped Computer Use on purpose. "
     "Do not retry this call or call any computer tool again in this reply unless the user asks. "
@@ -584,8 +667,11 @@ def deferred_search(query, limit=None, group=None):
         result = {'catalog': listed, 'total': total, 'shown': shown,
                   'legend': 'Compact catalog: parameters lists field names (* = required). For full parameter types and options of one tool, call tools__search with query set to its exact name. If total > shown, pass limit=50 or group=<family>.'}
         if not listed:
-            result['hint'] = ('No deferred tools in group %r. Omit group to list every deferred family; '
-                              'memory tools are always direct, never deferred.' % group)
+            if not DIFERIDAS:
+                result['hint'] = 'No on-demand tools are currently active; call the direct tools declared in your tool list directly.'
+            else:
+                result['hint'] = ('No deferred tools in group %r. Omit group to list every deferred family; '
+                                  'memory tools are always direct, never deferred.' % group)
         return result
     scored = []
     for name, function in DIFERIDAS.items():
@@ -787,6 +873,99 @@ def apply_deferred(tools, store=None):
         elif name:
             target[name] = function
     return resident + deferred_bridges() if target else tools
+
+
+_BRIDGE_TOOL_NAMES = frozenset(('tools__search', 'tools__call'))
+
+
+def _compact_tool_signature(name, fn):
+    """Compact one-line signature `name(req*, opt, ...)` for mid-chat added tools."""
+    schema = (fn or {}).get('parameters') if isinstance((fn or {}).get('parameters'), dict) else {}
+    props = schema.get('properties') if isinstance(schema.get('properties'), dict) else {}
+    required = [k for k in (schema.get('required') or []) if k in props]
+    shown = [k + '*' for k in required]
+    if 'action' in props and 'action' not in required:
+        shown.insert(0, 'action')
+    has_extra = any(k not in required and k != 'action' for k in props)
+    if shown:
+        sig = ', '.join(shown) + (',...' if has_extra else '')
+    elif has_extra:
+        sig = '...'
+    else:
+        sig = ''
+    return '%s(%s)' % (name, sig)
+
+
+def reconcile_prefix_tools(current_tools, current_deferred, frozen_wire_tools=None, *, persistent_chat=True):
+    """Keep the wire `tools` block byte-identical across mid-chat tool toggles (prefix cache stability).
+
+    * On Turn 1 (with >= 1 active tool), direct tools are kept native and the two lightweight bridges
+      (`tools__search`, `tools__call`) are appended once and frozen in `wire_tools`. Pure Chat (0 tools)
+      never injects bridges.
+    * Disabling a frozen direct tool mid-chat keeps its schema in `wire_tools` (100% cache intact) while
+      removing it from `active_allowed` and recording it in `disabled_frozen` so execution is hard-blocked.
+    * Enabling a new tool mid-chat routes it through `active_deferred` + the already-present bridges,
+      keeping `wire_tools` byte-identical (100% cache intact). Re-enabling a previously frozen direct tool
+      restores native direct execution immediately.
+    """
+    current_tools = list(current_tools or ())
+    current_deferred = dict(current_deferred or {})
+    if not persistent_chat:
+        allowed = {t['function']['name']: (t['function'].get('parameters') or {})
+                   for t in current_tools if isinstance(t, dict) and (t.get('function') or {}).get('name')}
+        return current_tools, allowed, current_deferred, set(), set(), None
+
+    active_fn_map = {}
+    for tool in current_tools:
+        fn = (tool.get('function') or {}) if isinstance(tool, dict) else {}
+        name = fn.get('name') or ''
+        if name and name not in _BRIDGE_TOOL_NAMES:
+            active_fn_map[name] = fn
+    for name, fn in current_deferred.items():
+        if name and name not in _BRIDGE_TOOL_NAMES and name not in active_fn_map:
+            active_fn_map[name] = fn
+
+    frozen_list = [t for t in (frozen_wire_tools or ())
+                   if isinstance(t, dict) and (t.get('function') or {}).get('name')]
+
+    if not frozen_list:
+        if not active_fn_map:
+            return [], {}, {}, set(), set(), []
+        wire = list(current_tools)
+        present = {(t.get('function') or {}).get('name') for t in wire if isinstance(t, dict)}
+        for bridge in deferred_bridges():
+            if bridge['function']['name'] not in present:
+                wire.append(bridge)
+                present.add(bridge['function']['name'])
+        allowed = {t['function']['name']: (t['function'].get('parameters') or {}) for t in wire}
+        return wire, allowed, dict(current_deferred), set(), set(), json.loads(json.dumps(wire))
+
+    frozen_direct_names = {t['function']['name'] for t in frozen_list
+                           if t['function']['name'] not in _BRIDGE_TOOL_NAMES}
+    has_bridges = _BRIDGE_TOOL_NAMES.issubset({t['function']['name'] for t in frozen_list})
+
+    # Pre-upgrade snapshot without bridges: still soft-disable safely, only re-freeze if new tools need bridges.
+    if not has_bridges and (set(active_fn_map) - frozen_direct_names):
+        wire = list(current_tools)
+        present = {(t.get('function') or {}).get('name') for t in wire if isinstance(t, dict)}
+        for bridge in deferred_bridges():
+            if bridge['function']['name'] not in present:
+                wire.append(bridge)
+                present.add(bridge['function']['name'])
+        allowed = {t['function']['name']: (t['function'].get('parameters') or {}) for t in wire}
+        return wire, allowed, dict(current_deferred), set(), set(), json.loads(json.dumps(wire))
+
+    wire = list(frozen_list)
+    disabled_frozen = frozen_direct_names - set(active_fn_map)
+    active_deferred = {name: fn for name, fn in active_fn_map.items() if name not in frozen_direct_names}
+    bridged_added = {name for name in active_deferred if name not in current_deferred}
+    allowed = {}
+    if active_fn_map:
+        for tool in wire:
+            name = tool['function']['name']
+            if name in _BRIDGE_TOOL_NAMES or name in active_fn_map:
+                allowed[name] = tool['function'].get('parameters') or {}
+    return wire, allowed, active_deferred, disabled_frozen, bridged_added, frozen_list
 
 
 def background_jobs_unavailable(name, args, allowed, deferred):
@@ -1742,13 +1921,15 @@ def _has_path_arguments(function):
     return isinstance(props, dict) and any(key in props for key in _PATH_PARAM_KEYS)
 
 
-def tool_rule(tools, full_access=False):
+def tool_rule(tools, full_access=False, deferred=None):
     """Say where the model works and how tools are called, matching what is actually declared in `tools`."""
     full_names = {t["function"]["name"] for t in tools or []}
-    names = {name.split("__")[-1] for name in full_names if name != "agent__ask_user"}
     if not full_names:
         return ""
-    deferred = "tools__search" in full_names and "tools__call" in full_names
+    if deferred is None:
+        # Preserve the legacy bridge-only shape for callers that do not pass the explicit flag;
+        # the chat loop always passes it so dormant bridges in direct mode stay out of the rule.
+        deferred = "tools__search" in full_names and "tools__call" in full_names
     memory_on = 'memory__save' in full_names
     if deferred:
         resident_direct = sorted(n for n in full_names if n not in ("tools__search", "tools__call") and n not in DIFERIDAS)
@@ -1785,6 +1966,11 @@ def tool_rule(tools, full_access=False):
             parts.append(IMAGE_REPLY_RULE)
         parts.append(PROGRESS_RULE)
         return " ".join(parts)
+    direct_full_names = full_names - _BRIDGE_TOOL_NAMES
+    names = {name.split("__")[-1] for name in direct_full_names if name != "agent__ask_user"}
+    if not direct_full_names:
+        return ""
+    full_names = direct_full_names
     extra = []
     if "agent__ask_user" in full_names:
         extra.append('Need user input? Call agent__ask_user (never plain text): question+options or questions=[{question,options}].')
@@ -2653,6 +2839,37 @@ _ATTACH_NOTE_PREFIX = 'System note: attached file(s) saved as working copies in 
 _RECOVERY_NOTE_PREFIXES = ('Recovered working file:', 'Recovery state for this conversation:')
 _LEARNING_SKILL_PREFIX = "System note: the previous task used several tool steps."
 _LEARNING_MEMORY_PREFIX = "System note: review long-term memory."
+TOOL_CHANGE_PREFIX = "System note: available tools changed after this chat's system prompt was fixed."
+
+
+def tool_change_note(previous, current, rule='', deferred=False, bridged_tools=None):
+    """Append-only note when tool switches change during a chat (never rewrites the cached prefix)."""
+    before, now = set(previous or ()), set(current or ())
+    added, removed = sorted(now - before), sorted(before - now)
+    if not added and not removed:
+        return None
+    bridged_map = dict(bridged_tools or {})
+    bridged_added = [name for name in added if name in bridged_map]
+    direct_added = [name for name in added if name not in bridged_map]
+    parts = [TOOL_CHANGE_PREFIX]
+    if direct_added:
+        parts.append('Tools now available: ' + ', '.join(direct_added) + '.')
+    if bridged_added:
+        sigs = [_compact_tool_signature(name, bridged_map[name]) for name in bridged_added]
+        parts.append('Tools now available via tools__call (*=required; use tools__search(query="<exact tool name>") for full schema): '
+                     + '; '.join(sigs) + '.')
+    if removed:
+        parts.append('Tools no longer available (blocked if called): ' + ', '.join(removed) + '.')
+    if rule:
+        parts.append('The current tool guidance follows and replaces the earlier tool guidance '
+                     'in the system prompt:\n\n' + rule)
+    elif not now:
+        parts.append('No tools are available now.')
+    if deferred and not bridged_added:
+        parts.append('Use tools__search to discover current tool schemas and tools__call to run them.')
+    return '\n'.join(parts)
+
+
 
 
 def _strip_bracket_block(text, marker, require_separator=True):
@@ -2966,11 +3183,52 @@ def _run_chat_stream(body, control=None, runtime=None):
     if not DIFERIDAS:
         # Removing ask_user from the deferred store may leave bridges with nothing to discover.
         tools = [t for t in tools if t.get('function', {}).get('name') not in ('tools__search', 'tools__call')]
-    # In "on demand" the request only carries the two bridges, but the path/file rule must
-    # describe the tools the model can actually discover; otherwise it loses the working-folder
-    # guidance that used to live in each fs_* schema.
-    rule_tools = tools + [{'function': fn} for fn in DIFERIDAS.values()] if DIFERIDAS else tools
-    rule = tool_rule(rule_tools, ACCESS.snapshot()["mode"] == "full_pc")
+    full_access = ACCESS.snapshot()["mode"] == "full_pc"
+    persistent_chat = bool(not runtime.get('ephemeral') and chat_id is not None)
+    stable_plugin_no_lang = "\n\n".join(
+        x for x in (custom_system, plugin_text, instruction_text, learning_text) if x
+    )
+    signature = None
+    instruction_signature = None
+    settings_signature = None
+    existing_snapshot = None
+    reusable_snapshot = None
+    if persistent_chat:
+        signature = prompt_cache.system_signature([
+            'full_pc' if full_access else 'sandbox', client_system_text, stable_plugin_no_lang,
+            str(project_root or ''), agent_profile,
+            bool(skills_on), bool(memory_on), bool(history_on),
+            learning_text,
+            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
+        ])
+        instruction_signature = prompt_cache.system_signature([instruction_text])
+        settings_signature = prompt_cache.system_signature([
+            'full_pc' if full_access else 'sandbox', client_system_text, custom_system, plugin_text,
+            str(project_root or ''), agent_profile, bool(skills_on), bool(memory_on), bool(history_on),
+            learning_text,
+            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
+        ])
+        existing_snapshot = prompt_cache.SYSTEM_PROMPTS.get(chat_id)
+        if existing_snapshot is not None:
+            prev_meta = existing_snapshot.get('meta') or {}
+            if existing_snapshot.get('signature') == signature or prev_meta.get('settings') == settings_signature:
+                reusable_snapshot = existing_snapshot
+    frozen_wire_in = ((reusable_snapshot or {}).get('meta') or {}).get('wire_tools')
+    tools, active_allowed, active_deferred, disabled_frozen, bridged_added, freeze_wire_tools = reconcile_prefix_tools(
+        tools, DIFERIDAS, frozen_wire_in, persistent_chat=persistent_chat,
+    )
+    DIFERIDAS.clear()
+    DIFERIDAS.update(active_deferred)
+    # Build tool guidance from the currently ACTIVE tools (never from soft-disabled schemas or dormant bridges).
+    active_direct_tools = [t for t in tools if t['function']['name'] in active_allowed
+                           and t['function']['name'] not in _BRIDGE_TOOL_NAMES]
+    rule_tools = active_direct_tools + [{'function': fn} for fn in DIFERIDAS.values()]
+    rule_is_deferred = bool(defer_tools and DIFERIDAS)
+    if rule_is_deferred:
+        rule_tools = rule_tools + deferred_bridges()
+    rule = tool_rule(rule_tools, full_access, deferred=rule_is_deferred)
+    tool_names = sorted({str((t.get('function') or {}).get('name') or '') for t in rule_tools
+                         if isinstance(t, dict)} - ({''} | _BRIDGE_TOOL_NAMES))
     if rule:
         if messages and messages[0].get('role') == 'system':
             messages[0] = {**messages[0], 'content': rule + '\n\n' + messages[0].get('content', '')}
@@ -2981,34 +3239,19 @@ def _run_chat_stream(body, control=None, runtime=None):
     # the prefix the local engine or provider already read is never rewritten mid-chat.
     prompt_snapshot = None
     system_static_prefix = ''
-    if (not runtime.get('ephemeral') and chat_id is not None
-            and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system' \
+    if (persistent_chat
+            and messages and isinstance(messages[0], dict) and messages[0].get('role') == 'system'
             and isinstance(messages[0].get('content'), str)):
         current_system = messages[0]['content']
         current_prefix = current_system[:-len(volatile_text)] if volatile_text and current_system.endswith(volatile_text) else ''
-        stable_plugin_no_lang = "\n\n".join(
-            x for x in (custom_system, plugin_text, instruction_text, learning_text) if x
-        )
-        signature = prompt_cache.system_signature([
-            rule or '', client_system_text, stable_plugin_no_lang, str(project_root or ''), agent_profile,
-            bool(skills_on), bool(memory_on), bool(history_on),
-            learning_text,
-            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
-        ])
-        instruction_signature = prompt_cache.system_signature([instruction_text])
-        settings_signature = prompt_cache.system_signature([
-            rule or '', client_system_text, custom_system, plugin_text,
-            str(project_root or ''), agent_profile, bool(skills_on), bool(memory_on), bool(history_on),
-            learning_text,
-            str(getattr(memory_store, 'DATA_ROOT', '')), str(getattr(skills_store, 'DATA_ROOT', '')),
-        ])
-        snapshot_meta = {'instructions': instruction_signature, 'settings': settings_signature}
+        snapshot_meta = {'instructions': instruction_signature, 'settings': settings_signature,
+                         'tools': tool_names, 'wire_tools': freeze_wire_tools}
 
         def build_snapshot():
             baseline = prompt_cache.parse_skills_index(skills_index_text) if skills_on else {}
             return current_system, baseline, current_prefix
 
-        existing_snapshot = prompt_cache.SYSTEM_PROMPTS.get(chat_id)
+        previous_tools = ((existing_snapshot or {}).get('meta') or {}).get('tools')
         prompt_snapshot = None
         if existing_snapshot is not None and existing_snapshot.get('signature') != signature:
             # DSH-style append-only prefix: a changed instruction file never rewrites the system
@@ -3049,6 +3292,13 @@ def _run_chat_stream(body, control=None, runtime=None):
         if prompt_snapshot['text'] != current_system:
             messages[0] = {**messages[0], 'content': prompt_snapshot['text']}
         system_static_prefix = prompt_snapshot.get('prefix') or ''
+        if prompt_snapshot is existing_snapshot and isinstance(previous_tools, list):
+            bridged_specs = {name: DIFERIDAS[name] for name in bridged_added if name in DIFERIDAS}
+            change_note = tool_change_note(
+                previous_tools, tool_names, rule, deferred=defer_tools, bridged_tools=bridged_specs,
+            )
+            if change_note:
+                messages = attach_turn_note(messages, change_note)
         if skills_on:
             current_skills = prompt_cache.parse_skills_index(skills_index_text)
             delta_note = prompt_cache.skills_change_note(messages, prompt_snapshot['skills'], current_skills)
@@ -3067,7 +3317,7 @@ def _run_chat_stream(body, control=None, runtime=None):
         if not contract['ok']:
             raise RuntimeError('Las herramientas de este modelo no superaron la comprobación de plantilla: ' +
                                contract.get('error', 'protocolo incompatible') + '. El chat sin MCP sigue disponible.')
-    if workspace is not ACCESS and (any(t['function']['name'] == 'pc__draft_resume' for t in tools) or 'pc__draft_resume' in DIFERIDAS):
+    if workspace is not ACCESS and ('pc__draft_resume' in active_allowed or 'pc__draft_resume' in DIFERIDAS):
         from draft_recovery import extract_file, pending_draft, resume_draft
         pending = pending_draft(workspace)
         recovery_state = ''
@@ -3105,7 +3355,7 @@ def _run_chat_stream(body, control=None, runtime=None):
             messages,context_projection=project_messages(messages,workspace,block=8)
     if _computer_overlay_visible() and any(str((t.get('function') or {}).get('name') or '').startswith('computer__') for t in rule_tools):
         messages = attach_turn_note(messages, 'Computer Use is still active; call computer__release when finished.')
-    if approval_chat_id and tools:
+    if approval_chat_id and (active_allowed or DIFERIDAS):
         _bg_entry = poll_finished_bg_jobs(
             approval_chat_id, HUB, ticket=ticket,
             full_access=(ACCESS.snapshot()['mode'] == 'full_pc'), access_key=PC_ACCESS_KEY,
@@ -3143,8 +3393,8 @@ def _run_chat_stream(body, control=None, runtime=None):
 
     # Reserve the last round for an answer; keep schemas so the engine can parse attempts.
     rounds = min(100, max(2, int(body.get("rounds") or 50)))
-    allowed = {t["function"]["name"]: t["function"].get("parameters") or {} for t in tools}
-    routes = HUB.routes() if HUB and tools else {}
+    allowed = dict(active_allowed)
+    routes = HUB.routes() if HUB and (allowed or DIFERIDAS) else {}
     aliases = web_tool_aliases(allowed, routes)
     if ask_user.NAME in allowed:
         aliases.setdefault("ask_user", ask_user.NAME)
@@ -3874,6 +4124,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                         text = json.dumps(deferred_search(qargs.get('query'), qargs.get('limit'),
                                                           qargs.get('group')), ensure_ascii=False)
                         ok = True; status = 'completed'; executed = True; bridge_answered = True
+                    elif inner in disabled_frozen:
+                        text = 'error: tool "%s" was disabled by the user for this conversation. Do not retry it unless the user enables it.' % inner
+                        status = 'blocked'; bridge_answered = True
                     elif inner not in allowed and inner not in DIFERIDAS:
                         matches = sorted(k for k in DIFERIDAS if k.endswith('__' + inner)) if inner else []
                         if not matches and inner:
@@ -3932,6 +4185,9 @@ def _run_chat_stream(body, control=None, runtime=None):
                 elif denegada:
                     # Tras un "no" del usuario no se pide ni ejecuta nada mas en este turno.
                     text = "error: NOT EXECUTED: the user denied an earlier tool call in this turn."
+                    status = "blocked"
+                elif name in disabled_frozen:
+                    text = 'error: tool "%s" was disabled by the user for this conversation. Do not retry it unless the user enables it.' % name
                     status = "blocked"
                 elif name not in allowed and name not in DIFERIDAS:
                     text = "error: tool is not enabled for this conversation. Do not retry it unless the user enables it."
@@ -4601,7 +4857,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/api/v1/sessions':
             SESSIONS.recover_runs()
+            prune_missing_workspace_sessions()
             self._json(200, {'version':1,'sessions':SESSIONS.list()})
+            return
+        if self.path == '/api/v1/sessions/status':
+            # Cheap polling target for the interface: removes chats whose sandbox folder is gone
+            # and answers only identifiers, never the whole transcript archive.
+            try:
+                prune_missing_workspace_sessions()
+            except (ValueError, OSError):
+                pass
+            self._json(200, {'version':1,'ids':SESSIONS.ids()})
             return
         if urllib.parse.urlsplit(self.path).path == '/api/v1/sessions/search':
             from session_search import SessionSearch
@@ -4955,6 +5221,7 @@ class Handler(BaseHTTPRequestHandler):
                 body=json.loads(self.rfile.read(size));ident=conversation_id(body.get('id'))
                 if not ident.startswith('tmp-') or SESSIONS.get(ident):raise ValueError('No es un chat temporal.')
                 planning_tools.remove_conversation(ident)
+                _run_conversation_removal_hooks(ident, ACCESS.conversation_workspace_path(ident))
                 self._json(200,{'removed':ACCESS.remove_conversation(ident)})
             except (ValueError, OSError, TypeError, AttributeError) as error:self._json(400,{'error':str(error)})
             return
@@ -4994,11 +5261,21 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path.endswith('/delete'):
                     chat_id = body['id']
                     SESSIONS.delete(chat_id, body['revision'])
+                    _run_conversation_removal_hooks(chat_id, ACCESS.conversation_workspace_path(chat_id))
                     workspace_removed = False
                     try:
                         workspace_removed = ACCESS.remove_conversation(chat_id)
                     except (ValueError, OSError):
                         pass
+                    try:
+                        ACCESS.forget_conversation(chat_id)
+                        workspace_pending = ACCESS.conversation_workspace_exists(chat_id)
+                        if workspace_pending:
+                            ACCESS.mark_pending_removal(chat_id)
+                        else:
+                            ACCESS.clear_pending_removal(chat_id)
+                    except (ValueError, OSError):
+                        workspace_pending = False
                     try:
                         PROJECTS.unassign(chat_id)
                     except (ValueError, OSError):
@@ -5007,7 +5284,8 @@ class Handler(BaseHTTPRequestHandler):
                         planning_tools.remove_conversation(chat_id)
                     except (ValueError, OSError):
                         pass
-                    self._json(200, {'deleted': True, 'workspace_removed': workspace_removed})
+                    self._json(200, {'deleted': True, 'workspace_removed': workspace_removed,
+                                     'workspace_pending': workspace_pending})
                 else:
                     errors=[]
                     from ui_preferences import atomic_json
@@ -5588,12 +5866,20 @@ def main():
             for folder in ACCESS.workspaces.glob("tmp-*"):
                 try:
                     if folder.is_dir() and not SESSIONS.get(folder.name):
+                        _run_conversation_removal_hooks(folder.name, folder)
                         ACCESS.remove_conversation(folder.name)
                 except (ValueError, OSError):
                     continue
         except OSError:
             pass
     threading.Thread(target=drop_temporary_folders, daemon=True, name="temporary-folders").start()
+
+    def maintain_workspaces():
+        try:
+            prune_missing_workspace_sessions()
+        except Exception:
+            pass
+    threading.Thread(target=maintain_workspaces, daemon=True, name="workspace-maintenance").start()
     print(f"V-Agent en http://127.0.0.1:{PORT}")
     if not os.environ.get("STRATA_AGENT_NO_OPEN"):
         threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()

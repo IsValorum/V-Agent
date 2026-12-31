@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-tab-download-dir"
+description = "Enables the browser_tab_download_dir command without any pre-configured scope."
+commands.allow = ["browser_tab_download_dir"]
+
+[[permission]]
+identifier = "deny-browser-tab-download-dir"
+description = "Denies the browser_tab_download_dir command without any pre-configured scope."
+commands.deny = ["browser_tab_download_dir"]

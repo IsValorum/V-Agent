@@ -36,7 +36,7 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from file_versions import VERSIONS
 from access_policy import AccessDenied, AccessPolicy, split_web_render_target, unsafe_tree_entries, workspace_signature
-from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url, extract_clean_html as _extract_clean_html
+from page_clean import TRACKING_PARAMS as _TRACKING_PARAMS, clean_page_text as _clean_page_text, clean_url as _clean_url, extract_clean_html as _extract_clean_html, extract_clean_browser_html as _extract_clean_browser_html
 
 POLICY = AccessPolicy()
 
@@ -195,7 +195,7 @@ TOOLS = [
     {"name": "job_list", "description": "List background shell jobs and their state.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "job_stop", "description": "Stop a background shell job and its process tree.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
-    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key; selector optional), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: clean text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction.",
+    {"name": "browser", "description": "Visible V-Agent browser; works with panel closed. Actions: open|navigate (url; new_tab, tab_index; local: workspace policy), search (query; google|bing|duckduckgo) [queries[], tab: all|images|news|videos], open_tabs (urls[]), read_tabs (tab_indices[]), tabs (list|new|switch|close; tab_index, url), snapshot, text, scroll (down|up|top|bottom), click|fill (selector), press (key; selector optional), eval (script), upload (selector, paths), back, forward, reload, release, close. Use tab_index for any tab; open_tabs/read_tabs/queries[] run tabs in parallel with === TAB === blocks. snapshot: page text, modals, selectors, absolute link URLs, auto-handled JS dialogs. Follow links, then snapshot. Search results may redirect: click selector, use final url in reply; never decode redirects with eval. On CAPTCHA, switch engine/ask user. Agent keeps control until turn end; closing panel does not release it. Done: release (panel stays) or close (hides and releases). eval only for specific advanced extraction. Downloads never prompt: files land in the conversation Sandbox by default; snapshot/click replies list their saved paths. Optional save_dir chooses another allowed folder.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["open","navigate","search","open_tabs","read_tabs","tabs","snapshot","text","scroll","click","fill","press","eval","upload","back","forward","reload","close","release"]},
          "url": {"type": "string", "description": "http(s) URL or local file path/URL for open/navigate/tabs(new), subject to workspace access."},
@@ -219,6 +219,7 @@ TOOLS = [
          "selector": {"type": "string", "description": "CSS selector, usually from snapshot. Required for click, fill and upload; optional for press."},
          "text": {"type": "string", "description": "Value for fill (text, visible <select> label, or 'true'/'false' for checkbox/radio). For press use key instead (text is accepted as a key alias)."},
          "paths": {"type": "array", "items": {"type": "string"}, "description": "Files for upload: relative to the workspace, or absolute with Full-PC access."},
+         "save_dir": {"type": "string", "description": "Optional download folder (workspace-relative, or absolute with Full-PC access). Default: the conversation's Sandbox folder. The folder is created if needed. Downloads never ask for permission; use this only when the user asked for another location."},
          "key": {"type": "string", "description": "Key for press, e.g. Enter."},
          "script": {"type": "string", "description": "JavaScript expression for eval."},
          "timeout": {"type": "integer", "minimum": 5, "maximum": 90, "description": "Seconds; default 40."}},
@@ -1521,6 +1522,27 @@ _SNAPSHOT_NOISE_LABELS = frozenset({
     'cualquier momento', 'any time', 'todas las regiones', 'all regions',
     'búsqueda segura', 'safesearch', 'safe search', 'guardar', 'save', 'copiar vínculo',
 })
+_SNAPSHOT_SEARCH_NOISE_LABELS = _SNAPSHOT_NOISE_LABELS | frozenset({
+    'anuncio', 'anuncios', 'publicidad', 'patrocinado', 'patrocinada', 'patrocinados', 'patrocinadas',
+    'sponsored', 'promoted', 'advertisement', 'advertisements', 'ad', 'ads', 'compra ahora', 'comprar ahora',
+    'comprar', 'buy now', 'shop now', 'ir al anuncio', 'ver anuncio',
+})
+
+
+def _is_search_results_url(url):
+    try:
+        host = (urllib.parse.urlsplit(str(url or '')).hostname or '').lower()
+    except ValueError:
+        return False
+    return bool(re.search(r'(?:^|\.)(?:google\.|bing\.com$|duckduckgo\.com$)', host))
+
+
+def _is_search_ad_href(href):
+    low = str(href or '').lower()
+    return any(token in low for token in (
+        '/aclk', 'pagead/', 'googleadservices', 'googlesyndication', 'doubleclick',
+        'adservice', 'adclick', '/aclick', 'ad_provider=', 'ad_domain=', 'duckduckgo.com/y.js',
+    ))
 
 
 def _is_browser_captcha(url, text):
@@ -1535,11 +1557,16 @@ def _is_browser_captcha(url, text):
     return False
 
 
-def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_budget=6000, include_hints=True):
+def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_budget=6000, include_hints=True, clean=None):
     if not isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False)
     if result.get('ok') is False:
         return 'Browser error: ' + str(result.get('error') or 'unknown error')
+    if clean is None:
+        try:
+            clean = bool(options('pc').get('browser_clean', True))
+        except Exception:
+            clean = True
     lines = []
     title = str(result.get('title') or '').strip()
     raw_url = str(result.get('url') or '').strip()
@@ -1561,8 +1588,15 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
         raw_text_body = parts_p[1] if len(parts_p) > 1 else ''
     else:
         raw_text_body = raw_text
-    if isinstance(raw_html, str) and raw_html.strip():
-        text = _extract_clean_html(raw_html, page_url=url, fallback_text=raw_text_body, title=title)
+    allowed_refs = None
+    if not clean:
+        text = raw_text_body
+    elif isinstance(raw_html, str) and raw_html.strip():
+        text, allowed_refs = _extract_clean_browser_html(raw_html, page_url=url, fallback_text=raw_text_body, title=title)
+        if len(raw_html) >= 449000:
+            # The desktop snapshot truncates its HTML copy at 450000 characters; a ref missing
+            # only because of that cut must not remove a real button from the list.
+            allowed_refs = None
     else:
         text = _clean_page_text(raw_text_body, page_url=url)
     if prefix_notes:
@@ -1579,7 +1613,12 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
     seen_hrefs = set()
     has_search_redirect = False
     has_links = False
+    is_search = _is_search_results_url(raw_url)
     for item in items[:60]:
+        if clean and allowed_refs is not None:
+            ref_match = re.search(r'data-val-ref\s*=\s*["\']?([^"\'\]]+)', str(item.get('selector') or ''))
+            if ref_match and ref_match.group(1) not in allowed_refs:
+                continue
         raw_href = str(item.get('href') or '')
         raw_lower = raw_href.lower()
         if item.get('tag') == 'a' and raw_href.strip() and not raw_lower.startswith('javascript:'):
@@ -1589,7 +1628,9 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
             has_search_redirect = True
         label = str(item.get('text') or item.get('name') or item.get('type') or item.get('tag') or '').strip()
         label_low = label.lower()
-        if item.get('tag') not in ('input', 'textarea', 'select') and (
+        if clean and is_search and (label_low in _SNAPSHOT_SEARCH_NOISE_LABELS or _is_search_ad_href(raw_href)):
+            continue
+        if clean and item.get('tag') not in ('input', 'textarea', 'select') and (
                 label_low in _SNAPSHOT_NOISE_LABELS
                 or label_low.startswith(('ver original', 'see original', 'view original',
                                          'traducir esta página', 'translate this page',
@@ -1663,6 +1704,20 @@ def _format_browser_snapshot(result, max_chars=None, action='snapshot', item_bud
         lines.append('')
         lines.append('Search-result links can be redirects. Use action="click" with a result selector to open it; '
                      'the click reply includes the final url. Do not decode redirect hrefs with eval.')
+    downloads = result.get('downloads')
+    if isinstance(downloads, list) and downloads:
+        lines.append('')
+        lines.append('Downloads:')
+        for item in downloads[-10:]:
+            if not isinstance(item, dict):
+                continue
+            state = str(item.get('state') or '')
+            name = str(item.get('name') or '')
+            path = str(item.get('path') or '')
+            lines.append(f'- {name} [{state}] -> {path}')
+        if include_hints:
+            lines.append('Downloads go to the conversation Sandbox by default and never prompt. Tell the user '
+                         'the saved path; use pc__browser save_dir to choose another allowed folder.')
     return '\n'.join(lines)
 
 
@@ -1850,6 +1905,12 @@ def _browser_tool(args, full_access=False, policy=None):
     if action == 'eval' and not str(args.get('script') or '').strip():
         raise ValueError('script (JavaScript expression) is required for action="eval".')
     timeout = max(5, min(int(args.get('timeout') or 40), 90))
+    # Optional folder for files the browser downloads (validated now, never trusted from the UI).
+    download_dir = None
+    if isinstance(args.get('save_dir'), str) and args['save_dir'].strip():
+        download_dir = str(policy.path(args['save_dir'], full_access))
+    elif args.get('save_dir') not in (None, ''):
+        raise ValueError('save_dir must be a folder path.')
     if action == 'search':
         raw_queries = args.get('queries')
         engine = str(args.get('engine') or BROWSER_DEFAULT_SEARCH_ENGINE).strip().lower()
@@ -1863,8 +1924,10 @@ def _browser_tool(args, full_access=False, policy=None):
             if not queries:
                 raise ValueError('queries must contain at least one non-empty search string.')
             urls = [_browser_search_url(engine, q, tab) for q in queries]
+            search_args = {'urls': urls, 'mode': 'snapshot'}
+            if download_dir: search_args['download_dir'] = download_dir
             data = _local_json('/api/harness/browser',
-                               {'action': 'open_tabs', 'args': {'urls': urls, 'mode': 'snapshot'},
+                               {'action': 'open_tabs', 'args': search_args,
                                 'timeout': max(1, timeout - 5)},
                                timeout=timeout + 5)
             return _format_multi_tab_results(data.get('result'), 'snapshot', None, 'Parallel search results',
@@ -1874,6 +1937,7 @@ def _browser_tool(args, full_access=False, policy=None):
             raise ValueError('query is required for browser search.')
         url = _browser_search_url(engine, query, tab)
         nav_args = {'url': url}
+        if download_dir: nav_args['download_dir'] = download_dir
         if args.get('new_tab'):
             nav_args['new_tab'] = True
         elif args.get('tab_index') is not None:
@@ -1911,8 +1975,10 @@ def _browser_tool(args, full_access=False, policy=None):
         mode = str(args.get('mode') or 'text').strip().lower()
         if mode not in ('text', 'snapshot', 'none'):
             raise ValueError('mode must be one of: text, snapshot, none.')
+        open_args = {'urls': urls, 'mode': mode}
+        if download_dir: open_args['download_dir'] = download_dir
         data = _local_json('/api/harness/browser',
-                           {'action': 'open_tabs', 'args': {'urls': urls, 'mode': mode},
+                           {'action': 'open_tabs', 'args': open_args,
                             'timeout': max(1, timeout - 5)},
                            timeout=timeout + 5)
         return _format_multi_tab_results(data.get('result'), mode, None, 'Opened tabs')
@@ -1935,6 +2001,7 @@ def _browser_tool(args, full_access=False, policy=None):
         if tab_action not in BROWSER_TAB_ACTIONS:
             raise ValueError('tab_action must be one of: ' + ', '.join(BROWSER_TAB_ACTIONS) + '.')
         payload = {'tab_action': tab_action}
+        if download_dir: payload['download_dir'] = download_dir
         if tab_action == 'switch':
             if args.get('tab_index') is None:
                 raise ValueError('tab_index is required for tabs switch.')
@@ -1964,6 +2031,7 @@ def _browser_tool(args, full_access=False, policy=None):
                    if args.get(key) is not None}
         if action in ('open', 'navigate') and args.get('new_tab'):
             payload['new_tab'] = True
+    if download_dir: payload['download_dir'] = download_dir
     if args.get('tab_index') is not None and action not in ('close', 'release'):
         payload['tab_index'] = _parse_tab_index(args['tab_index'])
     if action in ('open', 'navigate'):

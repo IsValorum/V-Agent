@@ -43,6 +43,10 @@ class Sessions:
                 if isinstance(chat, dict):
                     chats.append(dict(chat, revision=revision))
             return chats
+    def ids(self):
+        """Just the live identifiers, for the interface to notice deleted chats cheaply."""
+        with self.connect() as db:
+            return [row[0] for row in db.execute('SELECT id FROM chats WHERE deleted=0')]
     def get(self, ident):
         with self.connect() as db:row=db.execute('SELECT revision,body FROM chats WHERE id=? AND deleted=0',(ident,)).fetchone()
         if not row:

@@ -211,7 +211,7 @@ class StateConsistencyTests(unittest.TestCase):
         locales = (UI / 'locales.json').read_text(encoding='utf-8')
         self.assertIn('id="browserDockFullscreen"', html)
         self.assertIn("document.body.classList.toggle('browser-fullscreen',fullscreen);", tools_js)
-        self.assertIn('body.browser-open.browser-fullscreen #browserDock', panels)
+        self.assertIn(':root body.browser-fullscreen #browserDock', panels)
         self.assertIn('Pantalla completa', locales)
         self.assertIn('<option value="deco">Art Déco</option>', palette)
         self.assertNotIn('líneas dobles', palette)

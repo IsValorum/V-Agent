@@ -216,14 +216,9 @@ body.sidebar-collapsed #chatwrap .topbar{border-bottom-left-radius:0!important;}
 #skillsList .instructions-actions{margin-top:4px;}
 .task-entry{margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;}
 .task-entry .mini{margin:4px 0 6px;}
-.fw-head #deferToolsBtn{--switch-motion:min(calc(var(--motion-duration,620ms) * .35), 260ms);position:relative;display:inline-flex;align-items:center;height:28px;padding-block:0;padding-inline:11px 46px;margin-inline-start:auto;border:1.5px solid color-mix(in srgb,var(--text) 30%,var(--panel))!important;border-radius:999px;background:color-mix(in srgb,var(--text) 6%,var(--panel))!important;color:var(--text)!important;font-size:11px;font-weight:550;line-height:1;flex:none;cursor:pointer;transition:border-color var(--switch-motion),background var(--switch-motion),color var(--switch-motion),box-shadow var(--switch-motion);}
-.fw-head #deferToolsBtn::before{content:'';position:absolute;inset-inline-end:6px;top:50%;width:28px;height:16px;margin-top:-8px;border-radius:999px;background:color-mix(in srgb,var(--text) 24%,transparent);transition:background var(--switch-motion) ease;}
-.fw-head #deferToolsBtn::after{content:'';position:absolute;inset-inline-end:20px;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0 / .28);transition:inset-inline-end var(--switch-motion) cubic-bezier(.3,.7,.2,1.15),background var(--switch-motion) ease;}
-.fw-head #deferToolsBtn:hover:not(:disabled):not([aria-checked=true]),.fw-head #deferToolsBtn:focus-visible:not([aria-checked=true]){border-color:var(--accent)!important;background:color-mix(in srgb,var(--accent) 14%,var(--panel))!important;}
-.fw-head #deferToolsBtn[aria-checked=true]{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--accent-ink,#101216)!important;font-weight:600;box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 24%,transparent);}
-.fw-head #deferToolsBtn[aria-checked=true]::before{background:color-mix(in srgb,var(--accent-ink,#101216) 28%,transparent);}
-.fw-head #deferToolsBtn[aria-checked=true]::after{inset-inline-end:8px;background:var(--accent-ink,#101216);box-shadow:none;}
-.fw-head #deferToolsBtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+/* "Bajo demanda" shares the common pill-switch geometry/motion (17-shared-pill-controls.css);
+   only its position in the tools header is specific here. */
+.fw-head #deferToolsBtn{margin-inline-start:auto;line-height:1;}
 #convSearch:focus-visible{outline:2px solid var(--accent);outline-offset:-1px;}
 
 /* Crafted duotone icons, optical centering and --motion-duration click animations (top bar & composer). */

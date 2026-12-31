@@ -1,6 +1,6 @@
 /* ---------- eventos (solo los que no tienen handler previo) ---------- */
 function bind(id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); }
-bind("send", "click", ()=>!busy?sendMsg():$("#input").value.trim()?queueFollowUp():stopGeneration());
+bind("send", "click", ()=>!busy?sendMsg():(typeof composerHasDraft==='function'&&composerHasDraft()?queueFollowUp():stopGeneration()));
 bind("input", "keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) queueFollowUp(e.ctrlKey || e.metaKey); else sendMsg(); } });
 bind("input", "input", ()=>{if(typeof syncSendButton==='function')syncSendButton();});
 bind("newchat", "click", ()=>newConv());
@@ -52,6 +52,43 @@ for(const [id,key] of [['localHelpAnchor','local'],['composeHelpAnchor','compose
 for(const id of ['load','unload','exportTheme','importTheme','resetTheme']) {
   const control=$('#'+id);const wrapper=document.createElement('span');wrapper.className='action-with-help';control.replaceWith(wrapper);wrapper.append(control,helpButton(id));
 }
+
+(function setupBrowserCleanToggle(){
+  const control=document.getElementById('f_browser');
+  const line=control?.closest('.check-line');
+  if(!line)return;
+  const button=document.createElement('button');
+  button.type='button';button.id='browserCleanToggle';
+  button.className='browser-clean-toggle pill-switch pill-switch--small';
+  button.setAttribute('role','switch');button.setAttribute('aria-checked','true');
+  const apply=on=>{
+    button.setAttribute('aria-checked',String(on));button.dataset.on=String(on);
+    button.textContent=uiText('Navegación limpia');
+    const title=uiText('Navegación limpia')+' · '+uiText(on?'Activado':'Desactivado')+'. '+uiText('Elimina anuncios, menús, avisos y texto repetido de las páginas antes de que los lea el agente. No cambia lo que ves en el navegador.');
+    button.title=title;button.setAttribute('aria-label',title);
+  };
+  let changing=false;
+  button.onclick=async()=>{
+    if(changing)return;changing=true;button.disabled=true;button.setAttribute('aria-busy','true');
+    try{
+      const data=await requestJSON('/api/harness/mcp-options');
+      const on=!(data.pc&&data.pc.browser_clean===false);
+      data.pc={...(data.pc||{}),browser_clean:!on};
+      const saved=await requestJSON('/api/harness/mcp-options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      apply(!(saved.pc&&saved.pc.browser_clean===false));
+    }catch(error){note(error.message);}
+    finally{changing=false;button.disabled=false;button.removeAttribute('aria-busy');}
+  };
+  window.syncBrowserClean=async()=>{
+    try{const data=await requestJSON('/api/harness/mcp-options');apply(!(data.pc&&data.pc.browser_clean===false));}catch{}
+  };
+  apply(true);
+  line.insertBefore(button,line.querySelector('.help-trigger'));
+  window.syncBrowserClean();
+  document.getElementById('toolsWindow')?.addEventListener('fw:open',()=>window.syncBrowserClean());
+  window.addEventListener('val:mcp-options-changed',()=>window.syncBrowserClean());
+  window.VALI18n?.onChange?.(()=>apply(button.getAttribute('aria-checked')==='true'));
+})();
 
 let helpAnchor=null,helpPinned=false,helpTimer;
 function hideHelp(){
@@ -135,9 +172,17 @@ for(const id of ['modelPath','modelTemplate'])$('#'+id).addEventListener('keydow
 
 setupProjectControl();
 setupConvMenus();
+setupConvSelection();
 setupSidebarChrome();
 await restoreLocalSessions();
 await refreshProjectAssignments();
+// A chat's sandbox folder can be removed from Explorer while V-Agent stays open: ask the core
+// (cheap ids only) every few seconds and when the window regains attention, then drop those chats.
+window.reconcileDeletedWorkspaces?.();
+setInterval(()=>{if(!document.hidden)window.reconcileDeletedWorkspaces?.();},4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)window.reconcileDeletedWorkspaces?.();});
+window.addEventListener('focus',()=>window.reconcileDeletedWorkspaces?.());
+window.addEventListener('val:turn-finished',()=>window.reconcileDeletedWorkspaces?.());
 setupModelWindow();
 setupCompactSections();
 setupSettingsHub();

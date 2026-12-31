@@ -21,6 +21,9 @@ function renderAttachments() {
     c.append(label, rm);
     box.appendChild(c);
   });
+  // Conversations call renderAttachments before this script's top-level constants exist (TDZ).
+  try { if (typeof syncSendButton === 'function') syncSendButton(); }
+  catch (error) { if (!(error instanceof ReferenceError)) throw error; }
 }
 $("#attach").onclick = () => $("#file").click();
 const TEXT_ATTACHMENT_EXT = /\.(txt|md|markdown|csv|tsv|json|ya?ml|toml|ini|cfg|conf|log|xml|html?|xhtml|css|js|mjs|cjs|jsx|ts|tsx|py|java|c|cc|cpp|h|hpp|cs|go|rs|rb|php|sh|bash|ps1|bat|cmd|sql|srt|vtt|tex|env|gitignore|dockerfile)$/i;
@@ -59,7 +62,7 @@ $("#file").onchange = async (e) => { try { await addFiles([...e.target.files]); 
 $("#input").addEventListener("paste", event => {
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
-  if (busy) { note(uiText('Espera a que termine la respuesta para adjuntar archivos.')); return; }
+  // Files are a draft: attaching never interrupts generation. They travel with this turn or the queued next one.
   const text = event.clipboardData?.getData?.('text/plain') || '';
   if (!text) event.preventDefault();
   addFiles(files).catch(error => note(uiText(error?.message||String(error))));
@@ -103,7 +106,9 @@ const SEND_ICON='<svg class="ico-send" viewBox="0 0 24 24" aria-hidden="true"><g
 const STOP_ICON='<svg class="ico-stop" viewBox="0 0 24 24" aria-hidden="true"><rect class="ico-sq" x="6.5" y="6.5" width="11" height="11" rx="3" fill="currentColor" stroke="none"/></svg>';
 function syncSendButton(){
   const send=$('#send');if(!send)return;
-  const queue=!!(busy&&$('#input').value.trim());
+  // A draft with files (even with no text) is a message to queue while a reply is running.
+  const draft=!!($('#input').value.trim()||(typeof attachments!=='undefined'&&attachments.length));
+  const queue=!!(busy&&draft);
   const action=queue?'queue':busy?'stop':'send';
   if(send.dataset.action===action)return;
   send.dataset.action=action;
@@ -114,7 +119,10 @@ function updateControls() {
   const loading=modelLoading();
   const blocked=loading||accessChanging||draftSaving;
   if($('#kvCache'))$('#kvCache').disabled=busy||blocked||!(modelKV[$('#model').value]?.options?.length);
-  for(const id of ['attach','file','model','effort','refreshModels','addModel','engineToggle','workProfile','p_rounds','mcpReconnect','pcAccess'])$('#'+id).disabled=busy||blocked||accessChanging;
+  // Attaching stays possible during a reply: the draft is queued for the next turn (the queued
+  // message carries its files). Only loading/changing access/draft-saving still block it.
+  for(const id of ['attach','file'])$('#'+id).disabled=blocked||accessChanging;
+  for(const id of ['model','effort','refreshModels','addModel','engineToggle','workProfile','p_rounds','mcpReconnect','pcAccess'])$('#'+id).disabled=busy||blocked||accessChanging;
   // Typing stays possible during a reply (Enter or Send queues the message) and while a model loads or the engine works
   // (Enter then says why it cannot send yet): the composer is not locked, only sending is.
   $('#input').disabled=accessChanging||draftSaving;
@@ -393,14 +401,28 @@ window.compactConversationContext=compactConversationContext;
 
 // One message typed during a reply. Sent when the reply ends; "Send now" stops the reply and sends it at once.
 let queuedFollowUp=null;
+function composerHasDraft(){
+  return !!($('#input')?.value.trim()||(typeof attachments!=='undefined'&&attachments.length));
+}
 function renderQueuedMessage(){
   const box=$('#queuedMessage');if(!box)return;
-  box.hidden=!queuedFollowUp;$('#queuedText').textContent=queuedFollowUp?queuedFollowUp.text.replace(/\s+/g,' '):'';
-  $('#queuedText').title=queuedFollowUp?.text||'';
+  const files=queuedFollowUp?.attachments||[];
+  const text=queuedFollowUp?.text||'';
+  const summary=text.replace(/\s+/g,' ')+(files.length?(text?' ':'')+uiText(files.length===1?'1 archivo adjunto':'{n} archivos adjuntos').replace('{n}',files.length):'');
+  box.hidden=!queuedFollowUp;$('#queuedText').textContent=queuedFollowUp?summary:'';
+  $('#queuedText').title=(text+(files.length?'\n'+files.map(file=>file.name).join('\n'):'')).trim();
 }
 function queueFollowUp(redirect=false){
-  const text=$('#input').value.trim();if(!text)return false;
-  queuedFollowUp={text:queuedFollowUp?queuedFollowUp.text+'\n\n'+text:text,redirect:redirect||!!queuedFollowUp?.redirect};
+  // A file still being read would otherwise be left out (or land in the next draft): wait for it,
+  // exactly as sending does while idle.
+  if(attachmentReads){note(uiText('Espera a que termine la operación actual.'));return false;}
+  const text=$('#input').value.trim();
+  const files=(typeof attachments!=='undefined'&&attachments.length)?attachments.slice():[];
+  if(!text&&!files.length)return false;
+  const priorText=queuedFollowUp?.text||'', priorFiles=queuedFollowUp?.attachments||[];
+  const mergedText=priorText&&text?priorText+'\n\n'+text:(priorText||text);
+  queuedFollowUp={text:mergedText,attachments:[...priorFiles,...files],redirect:redirect||!!queuedFollowUp?.redirect};
+  attachments=[];renderAttachments();
   $('#input').value='';resizeInput();renderQueuedMessage();
   if(queuedFollowUp.redirect)stopGeneration(true);
   return true;
@@ -410,12 +432,13 @@ function flushQueuedFollowUp(){
   const queued=queuedFollowUp;queuedFollowUp=null;renderQueuedMessage();
   const typed=$('#input').value.trim();
   $('#input').value=queued.text+(typed?'\n\n'+typed:'');resizeInput();
+  if(queued.attachments?.length)attachments=[...(queued.attachments||[]),...(attachments||[])];renderAttachments();
   // Stopped by the user (not a redirection): give the text back instead of sending it on its own.
   if(queued.held)return;
   sendMsg();
 }
 $('#queuedSendNow')?.addEventListener('click',()=>{if(!queuedFollowUp)return;queuedFollowUp.held=false;queuedFollowUp.redirect=true;if(busy)stopGeneration(true);else flushQueuedFollowUp();});
-$('#queuedRemove')?.addEventListener('click',()=>{if(!queuedFollowUp)return;const text=queuedFollowUp.text;queuedFollowUp=null;renderQueuedMessage();if(!$('#input').value.trim()){$('#input').value=text;resizeInput();}$('#input').focus();});
+$('#queuedRemove')?.addEventListener('click',()=>{if(!queuedFollowUp)return;const text=queuedFollowUp.text, files=queuedFollowUp.attachments||[];queuedFollowUp=null;renderQueuedMessage();if(!$('#input').value.trim()){$('#input').value=text;resizeInput();}if(files.length){attachments=[...files,...(attachments||[])];renderAttachments();}$('#input').focus();});
 function stopGeneration(redirect=false) {
   if(!activeGeneration||activeGeneration.stopped)return;
   if(queuedFollowUp&&!redirect&&!queuedFollowUp.redirect)queuedFollowUp.held=true;
@@ -499,7 +522,6 @@ async function generateResponse(replaceIndex=null) {
   const generation={controller:new AbortController(),stopped:false,modelConfirmed:false,
     provenance:{model:requestModel,model_name:modelNames[requestModel]||requestModel,generated_at:new Date().toISOString()},
     startWall:Date.now(),phaseSince:Date.now(),callSince:new Map()};activeGeneration=generation;
-  let mayUseTools=true;
   let modelTurn=null,modelFinal=null,finalText='',finalReasoning='',ended=false,finishReason='',reader,errorText='',lastUsage=null,traceViews=[],paintFrame=0,streamNote=uiText('Preparando respuesta…'),paintedReasoning='',paintedThinkStreaming=false,paintedBubble='',streamComplete=false,traceDirty=false,paintTimer=0,lastPaint=0,lastRafTs=0,frameMs=(typeof window!=='undefined'&&window.VALDisplay?.frameMs?.())||16.67;const toolTrace=[];generation.trace=toolTrace;
   startActivity();
   setBusy(true);renderChat(replaceIndex??-1);
@@ -567,26 +589,17 @@ async function generateResponse(replaceIndex=null) {
     const lastComputerShort=String(lastComputerCall?.name||'').split('__').pop();
     const activeBrowserPending=!streamComplete&&Boolean(lastBrowserCall&&!(['close','release'].includes(String(lastBrowserCall.args?.action||'').toLowerCase())&&lastBrowserCall.status==='completed'));
     const activeComputerPending=!streamComplete&&Boolean(lastComputerCall&&!(lastComputerShort==='release'&&lastComputerCall.status==='completed'));
-    const liveTailShape=Boolean(layout.segments)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail(tail);
-    // Before the first tool event arrives there is no timeline yet, but a short live update already has
-    // the shape it will keep once the tool call lands. Show it in that capsule from the first character
-    // instead of flashing it as the final answer bubble until the call arrives.
-    const initialLiveUpdate=!streamComplete&&!layout.segments&&!toolTrace.length
-      &&mayUseTools&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail(tail);
-    const liveBrowserTail=activeBrowserPending&&liveTailShape;
-    const keepBrowserTrailing=activeBrowserPending&&(!tailTrim||liveBrowserTail);
+    // While text is the uncommitted tail we cannot know yet whether a tool call follows or it is the
+    // final answer. Never guess from its length or shape: show it as normal streaming text, and only
+    // when a tool call actually starts does it become an intermediate update capsule (the layout then
+    // contains it as a text segment before the call). Once classified it never flips back.
+    const keepBrowserTrailing=activeBrowserPending&&!tailTrim;
     // Computer Use keeps its thinking inside the one notification even while intermediate text streams:
     // the notification stays pinned at the end, like the browser one.
     let timeline=typeof collapseToolSessions==='function'
       ?collapseToolSessions(rawTimeline,kind=>kind==='computer'||keepBrowserTrailing,kind=>kind==='computer'?activeComputerPending&&!tailTrim&&!toolsRunning:activeBrowserPending&&!tailTrim&&!toolsRunning)
       :typeof collapseBrowserTimeline==='function'?collapseBrowserTimeline(rawTimeline,keepBrowserTrailing,activeBrowserPending&&!tailTrim&&!toolsRunning):rawTimeline;
     let renderTail=tail;
-    if(initialLiveUpdate){
-      timeline.splice(timeline.length,0,{text:tail,_liveTail:true});renderTail='';
-    }else if(!streamComplete&&liveTailShape&&toolTrace.length>0){
-      const sIdx=activeBrowserPending||activeComputerPending?timeline.findLastIndex(seg=>seg.browserSession||seg.computerSession):-1;
-      timeline.splice(sIdx>=0?sIdx:timeline.length,0,{text:tail,_liveTail:true});renderTail='';
-    }
     let topReasoning=layout.top;
     if(topReasoning&&typeof topReasoningInComputerSession==='function'&&topReasoningInComputerSession(layout)){
       const computer=timeline.find(seg=>seg.computerSession);
@@ -643,10 +656,10 @@ async function generateResponse(replaceIndex=null) {
           }
         }
         if(kind==='text'){
-          const liveText=!streamComplete&&(segment._liveTail||(index===timeline.length-1&&!renderTail.trim()&&!toolsRunning));
-          const shownText=liveText?revealed(segment._liveTail?('live-'+toolTrace.length):'text-'+index,segment.text):segment.text;
+          const liveText=!streamComplete&&index===timeline.length-1&&!renderTail.trim()&&!toolsRunning;
+          const shownText=liveText?revealed('text-'+index,segment.text):segment.text;
           // Text already split into a capsule before a tool call is settled: render it complete
-          // (not in streaming/plain mode). Live updates and the reply end still switch modes once.
+          // (not in streaming/plain mode). Only the reply end still switches modes once.
           const streamingText=!streamComplete&&liveText;
           if(view._text!==shownText||view._streaming!==streamingText){view._text=shownText;view._streaming=streamingText;renderRich(view,shownText.trim(),{streaming:streamingText});}
         }
@@ -689,7 +702,7 @@ async function generateResponse(replaceIndex=null) {
       bubble.classList.remove('stream-status');
       const shown=revealed('tail',renderTail);
       if(shown!==paintedBubble){renderRich(bubble,shown,{streaming:!streamComplete});paintedBubble=shown;}
-    }else if(hasReasoning||hasTools||initialLiveUpdate||streamComplete){
+    }else if(hasReasoning||hasTools||streamComplete){
       // Avoid leaving a redundant or empty placeholder bubble under Thinking / Tool trace.
       bubble.hidden=true;
       bubble.classList.remove('stream-status');
@@ -791,7 +804,6 @@ async function generateResponse(replaceIndex=null) {
     if(conflictedSessions.has(currentId))throw new Error('Vuelve a abrir el chat para usar la versión actual del disco. La copia en conflicto está conservada.');
     const functions=Object.fromEntries(Object.keys(DEF_FUNCS).map(key=>[key,effectiveFunc(key)]));
     if(pcAccess.mode!=='full_pc'&&!pcAccess.isolation?.available)functions.shell=false;
-    mayUseTools=Object.entries(functions).some(([key,enabled])=>key!=='date'&&Boolean(enabled));
     const resumeDraftId=autoResumeDraftId(history,functions);
     const modelMessages=cleanModelMessages(conversationForModel(history),Boolean(resumeDraftId));
     const sentAt=performance.now();

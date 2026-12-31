@@ -3,6 +3,8 @@ let temporaryChat = false;
 // A temporary chat has its own identifier (tmp-…) so its working folder stays the same from one message to the
 // next; the core never writes it to the history, and the folder is removed when the chat is left.
 let temporaryId = null;
+let selectionMode = false;
+const selectedConvs = new Set();
 /** The identifier the core knows this chat by (a temporary chat's own tmp-…, never null while it is open). */
 function activeChatId() { return temporaryChat ? temporaryId : currentId; }
 function ensureConversationId() {
@@ -66,6 +68,84 @@ function syncWorkspacePath() {
   const root = pcAccess.workspaces || pcAccess.root + "\\conversations";
   $("#sandboxPath").textContent = temporaryChat ? uiText("Chat temporal: no se guarda en el historial.") : currentId ? uiText("Sandbox de este chat")+": "+root+"\\"+currentId+(selectedProjectChat===currentId&&selectedProject?" · "+uiText("Proyecto activo")+": "+selectedProject.path:"") : uiText("La carpeta se crea al enviar el primer mensaje.");
   $("#sandboxPath").hidden = false;
+  // Visible-browser downloads follow the active chat's Sandbox.
+  try{window.VALBrowser?.syncDownloadDir?.();}catch(error){if(!(error instanceof ReferenceError))throw error;}
+}
+function convDisplayTitle(chat) {
+  return chat?.title==='Nuevo chat'?uiText('Nuevo chat'):(chat?.title||uiText('Sin título'));
+}
+function selectableConvIdsForCurrentFilter() {
+  const fold=text=>String(text||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase();
+  const query=fold($('#convSearch')?.value.trim());
+  return convs.filter(chat=>!query||fold(chat.title==='Nuevo chat'?uiText('Nuevo chat'):chat.title).includes(query)).map(chat=>chat.id);
+}
+function setupConvSelection() {
+  const count=$('#convCount'),head=count?.parentElement;
+  if(!head)return;
+  if(!$('#convSelectToggle')){
+    const actions=document.createElement('span');actions.className='recent-head-actions';
+    const toggle=document.createElement('button');toggle.id='convSelectToggle';toggle.type='button';toggle.className='conv-select-toggle pill-btn';toggle.setAttribute('aria-pressed','false');
+    toggle.onclick=()=>setConvSelectionMode(!selectionMode);
+    actions.append(toggle,count);head.append(actions);
+    const bar=document.createElement('div');bar.id='convSelectBar';bar.className='conv-select-bar';bar.hidden=true;
+    bar.innerHTML='<label class="conv-select-all"><input id="convSelectAll" type="checkbox"><span></span></label><span id="convSelectedCount" class="conv-selected-count"></span><button id="convDeleteSelected" type="button" class="soft-btn danger pill-btn"></button>';
+    bar.querySelector('#convSelectAll').onchange=event=>{
+      const on=event.target.checked;
+      for(const id of selectableConvIdsForCurrentFilter()){if(on)selectedConvs.add(id);else selectedConvs.delete(id);}
+      renderConvs();
+    };
+    bar.querySelector('#convDeleteSelected').onclick=()=>deleteSelectedConversations();
+    head.after(bar);
+  }
+  syncConvSelectionBar();
+}
+function syncConvSelectionBar() {
+  const toggle=document.getElementById('convSelectToggle'),bar=document.getElementById('convSelectBar');
+  if(!toggle||!bar)return;
+  for(const id of [...selectedConvs])if(!convs.some(c=>c.id===id))selectedConvs.delete(id);
+  toggle.textContent=uiText(selectionMode?'Cancelar':'Seleccionar');
+  toggle.setAttribute('aria-pressed',String(selectionMode));
+  toggle.hidden=!selectionMode&&convs.length===0;
+  bar.hidden=!selectionMode;
+  if(!selectionMode)return;
+  const count=selectedConvs.size;
+  const allLabel=bar.querySelector('.conv-select-all span');if(allLabel)allLabel.textContent=uiText('Seleccionar todas');
+  const countEl=document.getElementById('convSelectedCount');if(countEl)countEl.textContent=uiText('Seleccionadas: {}').replace('{}',String(count));
+  const del=document.getElementById('convDeleteSelected');if(del){del.textContent=uiText('Borrar')+(count?' ('+count+')':'');del.disabled=count===0;}
+  const all=document.getElementById('convSelectAll');
+  if(all){const selectable=selectableConvIdsForCurrentFilter(),visible=selectable.filter(id=>selectedConvs.has(id));all.checked=selectable.length>0&&visible.length===selectable.length;all.indeterminate=visible.length>0&&visible.length<selectable.length;all.disabled=selectable.length===0;}
+}
+function setConvSelectionMode(active) {
+  const next=Boolean(active);
+  if(!next)selectedConvs.clear();
+  selectionMode=next;
+  document.body.classList.toggle('conv-selecting',selectionMode);
+  renderConvs();
+}
+function toggleConvSelection(id,checked) {
+  if(!convs.some(c=>c.id===id))return;
+  if(checked)selectedConvs.add(id);else selectedConvs.delete(id);
+  for(const el of document.querySelectorAll('#convs .conv[data-id], #projectsNav .conv[data-id]')){
+    if(el.dataset.id!==id)continue;
+    el.classList.toggle('selected',checked);
+    el.setAttribute('aria-pressed',String(checked));
+    const box=el.querySelector('.conv-select-box');if(box)box.checked=checked;
+  }
+  syncConvSelectionBar();
+}
+function dropLocalConversation(id) {
+  const wasCurrent=currentId===id;
+  pendingSessionSaves.delete(id);savedSessionBodies.delete(id);inFlightSessionSaves.delete(id);conflictedSessions.delete(id);deletedSessionIds.add(id);
+  selectedConvs.delete(id);
+  convs=convs.filter(c=>c.id!==id);delete projectAssignments[id];
+  if(wasCurrent){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
+  else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}
+  if(wasCurrent){
+    currentId=null;messages=[];attachments=[];renderAttachments();$("#chat").innerHTML="";syncProjectButton();
+    window.VALSystemPrompts?.syncForConversation?.(null);window.VALGoalWindow?.refresh?.();window.VALPlanWindow?.refresh?.();
+    renderChat();
+  }
+  return wasCurrent;
 }
 async function refreshProjectAssignments(){
   try{
@@ -95,6 +175,7 @@ function renderConvs() {
   const box = $("#convs"), current = selectedConversation();
   const entering = [];
   const wasOpen = $("#archivedChats")?.open;
+  for(const id of [...selectedConvs])if(!convs.some(c=>c.id===id))selectedConvs.delete(id);
   // Title filter plus full-text results from the local index; accents and case are ignored in titles.
   const fold=text=>String(text||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase();
   const search=$('#convSearch');if(search){search.hidden=convs.length===0&&!search.value;}
@@ -102,23 +183,43 @@ function renderConvs() {
   const sorted = [...convs].sort((a, b) => b.ts - a.ts).filter(chat=>!query||fold(chat.title==='Nuevo chat'?uiText('Nuevo chat'):chat.title).includes(query));
   const active = sorted.filter(chat => !chat.archived);
   const archived = sorted.filter(chat => chat.archived);
+  const archivedOpen = Boolean(wasOpen || current?.archived);
   const row = chat => {
     const fresh=convsSeeded&&!seenConvs.has(chat.id);seenConvs.add(chat.id);
+    const titleText=convDisplayTitle(chat);
+    const selected=selectedConvs.has(chat.id);
     const el = document.createElement("div");
-    el.className = "conv" + (chat.id === currentId ? " active" : "") + (chat.pinned ? " pinned" : "");
+    el.className = "conv" + (chat.id === currentId ? " active" : "") + (chat.pinned ? " pinned" : "") + (selectionMode ? " selectable" : "") + (selected ? " selected" : "");
+    el.dataset.id = chat.id;
     el.innerHTML = (chat.pinned ? '<span class="conv-pin" aria-hidden="true">★</span>' : '') + '<span class="t"></span><button class="conv-more" type="button" aria-haspopup="menu" aria-label="Opciones de la conversación">⋯</button>';
-    el.querySelector(".t").textContent = chat.title==='Nuevo chat'?uiText('Nuevo chat'):(chat.title || uiText("Sin título"));
+    el.querySelector(".t").textContent = titleText;
     el.setAttribute("tabindex", "0");
     el.setAttribute("role", "button");
-    el.setAttribute("aria-label", chat.title==='Nuevo chat'?uiText('Nuevo chat'):(chat.title || uiText("Sin título")));
+    el.setAttribute("aria-label", titleText);
     el.setAttribute("aria-current", String(chat.id === currentId));
-    el.onclick = () => openConv(chat.id);
-    el.onkeydown = event => {
-      if (event.target === el && (event.key === "Enter" || event.key === " ")) {
-        event.preventDefault();
-        openConv(chat.id);
-      }
-    };
+    if(selectionMode){
+      el.setAttribute('aria-pressed',String(selected));
+      const box=document.createElement('input');box.type='checkbox';box.className='conv-select-box';box.checked=selected;
+      box.setAttribute('aria-label',uiText('Seleccionar')+': '+titleText);
+      box.onclick=event=>event.stopPropagation();
+      box.onchange=()=>toggleConvSelection(chat.id,box.checked);
+      el.prepend(box);
+      el.onclick = () => toggleConvSelection(chat.id,!selectedConvs.has(chat.id));
+      el.onkeydown = event => {
+        if (event.target === el && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          toggleConvSelection(chat.id,!selectedConvs.has(chat.id));
+        }
+      };
+    }else{
+      el.onclick = () => openConv(chat.id);
+      el.onkeydown = event => {
+        if (event.target === el && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          openConv(chat.id);
+        }
+      };
+    }
     const more=el.querySelector('.conv-more');more.setAttribute('aria-label',uiText('Opciones de la conversación'));more.onclick = event => { event.stopPropagation(); showConvMenu(event.currentTarget,chat); };
     if(fresh)entering.push(el);
     return el;
@@ -174,8 +275,8 @@ function renderConvs() {
     else listNodes.push(...rest.map(row));
   }
   const typed=(search?.value||'').trim();
-  const searching=typed.length>=2&&convContent.query!==typed;
-  const contentMatches=typed.length>=2&&convContent.query===typed?convContent.results:[];
+  const searching=!selectionMode&&typed.length>=2&&convContent.query!==typed;
+  const contentMatches=!selectionMode&&typed.length>=2&&convContent.query===typed?convContent.results:[];
   if(searching){
     const h=document.createElement('div');h.className='conv-group-title';h.textContent=uiText('Buscando en el contenido…');listNodes.push(h);
   }else if(contentMatches.length){
@@ -206,7 +307,7 @@ function renderConvs() {
   if (archived.length) {
     const folder = document.createElement("details"), title = document.createElement("summary");
     folder.id = "archivedChats";
-    folder.open = Boolean(wasOpen || current?.archived);
+    folder.open = archivedOpen;
     title.textContent = uiText("Archivados") + " · " + archived.length;
     folder.append(title, ...archived.map(row));
     box.append(folder);
@@ -214,6 +315,7 @@ function renderConvs() {
   if(convsSeeded&&entering.length)window.VALMotion?.staggerIn?.(entering,{y:6,base:300,each:.024,limit:16});
   // Restored chats are seeded on the first render; only conversations created afterwards animate.
   if(!convsSeeded){for(const chat of convs)seenConvs.add(chat.id);convsSeeded=true;}
+  syncConvSelectionBar();
   syncWorkspacePath();
 }
 async function exportConversation(chat){
@@ -315,6 +417,7 @@ function showProjectMenu(anchor,project){
 async function openConv(id,remember=true) {
   if (busy) { note(uiText("Espera a que termine la respuesta para cambiar de conversación.")); return false; }
   if (!await confirmLeaveTemporary()) return false;
+  if(selectionMode)setConvSelectionMode(false);
   if(conflictedSessions.has(id)){try{const data=await requestJSON('/api/v1/sessions');const saved=data.sessions.find(c=>c.id===id);if(!saved)throw new Error('El chat ya no está disponible.');const idx=convs.findIndex(c=>c.id===id);if(idx>=0)convs[idx]=saved;else convs.unshift(saved);savedSessionBodies.set(id,JSON.stringify(sessionBody(saved)));conflictedSessions.delete(id);}catch(error){note(error.message);return false;}}
   const c = convs.find((x) => x.id === id); if (!c) return false;
   leaveTemporary();
@@ -326,20 +429,91 @@ async function openConv(id,remember=true) {
   window.VALGoalWindow?.refresh?.(); window.VALPlanWindow?.refresh?.();
   return true;
 }
+function confirmDeleteConversations(ids) {
+  return new Promise(resolve=>{
+    const chats=convs.filter(c=>ids.includes(c.id)).sort((a,b)=>(Number(b.ts)||0)-(Number(a.ts)||0));
+    if(!chats.length){resolve([]);return;}
+    const dialog=document.createElement('dialog');dialog.className='val-confirm conv-delete-dialog';
+    const heading=document.createElement('h3'),body=document.createElement('p');
+    const details=document.createElement('details');details.className='conv-delete-list';
+    const summary=document.createElement('summary'),items=document.createElement('div');items.className='conv-delete-items';
+    const chosen=new Set(chats.map(chat=>chat.id));
+    const actions=document.createElement('div');actions.className='val-confirm-actions';
+    const no=document.createElement('button');no.type='button';no.className='soft-btn pill-btn';no.textContent=uiText('Cancelar');
+    const yes=document.createElement('button');yes.type='button';yes.className='soft-btn danger pill-btn';
+    actions.append(no,yes);dialog.append(heading,body);
+    if(chats.length>1){
+      for(const chat of chats){
+        const label=document.createElement('label');label.className='conv-delete-item';
+        const box=document.createElement('input');box.type='checkbox';box.checked=true;box.value=chat.id;
+        const name=document.createElement('span');name.textContent=convDisplayTitle(chat);
+        box.onchange=()=>{if(box.checked)chosen.add(chat.id);else chosen.delete(chat.id);update();};
+        label.append(box,name);items.append(label);
+      }
+      details.append(summary,items);dialog.append(details);
+    }
+    dialog.append(actions);
+    function update(){
+      const n=chosen.size;
+      if(n===0){
+        heading.textContent=uiText('¿Borrar conversaciones?');
+        body.textContent=uiText('Selecciona al menos una conversación.');
+      }else if(n===1){
+        heading.textContent=uiText('¿Borrar esta conversación?');
+        body.textContent=uiText('Se eliminará de este equipo junto con su carpeta del sandbox y no se puede deshacer. Si solo quieres ocultarla, usa Archivar.');
+      }else{
+        heading.textContent=uiText('¿Borrar {} conversaciones?').replace('{}',String(n));
+        body.textContent=uiText('Se eliminarán de este equipo junto con sus carpetas del sandbox y no se puede deshacer. Si solo quieres ocultarlas, usa Archivar.');
+      }
+      yes.textContent=uiText('Borrar')+(n>1?' ('+n+')':'');
+      yes.disabled=n===0;
+      if(chats.length>1)summary.textContent=uiText('Ver conversaciones seleccionadas')+' ('+n+')';
+    }
+    let done=false;
+    function finish(value){if(done)return;done=true;resolve(value);dialog.close();dialog.remove();}
+    no.onclick=()=>finish(null);
+    yes.onclick=()=>finish([...chosen]);
+    dialog.addEventListener('cancel',event=>{event.preventDefault();finish(null);});
+    dialog.addEventListener('click',event=>{if(event.target===dialog)finish(null);});
+    update();document.body.append(dialog);dialog.showModal();no.focus();
+  });
+}
+async function deleteSelectedConversations() {
+  if(busy){note(uiText('Espera a que termine la respuesta para borrar una conversación.'));return;}
+  const ids=convs.filter(c=>selectedConvs.has(c.id)).map(c=>c.id);
+  if(!ids.length)return;
+  const chosen=await confirmDeleteConversations(ids);
+  if(!chosen||!chosen.length)return;
+  if(busy){note(uiText('Espera a que termine la respuesta para borrar una conversación.'));return;}
+  if(sessionsReady){try{await flushSessionSaves();}catch(error){note(error.message);return;}}
+  const failures=[];let pending=false;
+  for(const id of chosen){
+    const chat=convs.find(c=>c.id===id);if(!chat)continue;
+    if(sessionsReady){
+      try{
+        const result=await requestJSON('/api/v1/sessions/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,revision:chat.revision??0})});
+        deletedSessionIds.add(id);
+        if(result.workspace_pending)pending=true;
+        dropLocalConversation(id);
+      }catch(error){failures.push({id,error:error.message||String(error)});}
+    }else dropLocalConversation(id);
+  }
+  if(failures.length)note(uiText('No se pudieron borrar algunas conversaciones:')+' '+failures.map(f=>f.error).join(' · '));
+  if(pending)note(uiText('El chat se borró, pero su carpeta del sandbox no se pudo borrar (puede estar en uso). Se volverá a intentar.'));
+  if(!failures.length){selectionMode=false;selectedConvs.clear();document.body.classList.remove('conv-selecting');}
+  saveConvsLS();renderConvs();
+}
 async function delConv(id) {
   if (busy) { note(uiText("Espera a que termine la respuesta para borrar una conversación.")); return; }
-  if (!await valConfirm({title:'¿Borrar esta conversación?',message:'Se eliminará de este equipo y no se puede deshacer. Si solo quieres ocultarla, usa Archivar.',confirm:'Borrar',danger:true})) return;
-  if(sessionsReady){try{await flushSessionSaves();const chat=convs.find(c=>c.id===id);if(chat){await requestJSON('/api/v1/sessions/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,revision:chat.revision??0})});deletedSessionIds.add(id);}}catch(error){note(error.message);return;}}
-  pendingSessionSaves.delete(id);savedSessionBodies.delete(id);inFlightSessionSaves.delete(id);
-  convs = convs.filter((c) => c.id !== id);delete projectAssignments[id];
-  if(currentId===id){chatTrail=[];chatTrailCursor=-1;syncChatTrail();selectedProject=null;selectedProjectChat=null;}
-  else if(chatTrail.includes(id)){const kept=[],cur=chatTrail[chatTrailCursor];for(const item of chatTrail)if(item!==id)kept.push(item);chatTrail=kept;chatTrailCursor=cur?kept.lastIndexOf(cur):kept.length-1;syncChatTrail();}
-  if (currentId === id) { currentId = null; messages = []; $("#chat").innerHTML = ""; syncProjectButton(); window.VALSystemPrompts?.syncForConversation?.(null); window.VALGoalWindow?.refresh?.(); window.VALPlanWindow?.refresh?.(); }
-  saveConvsLS(); renderConvs(); renderChat();
+  if (!await valConfirm({title:'¿Borrar esta conversación?',message:'Se eliminará de este equipo junto con su carpeta del sandbox y no se puede deshacer. Si solo quieres ocultarla, usa Archivar.',confirm:'Borrar',danger:true})) return;
+  if(sessionsReady){try{await flushSessionSaves();const chat=convs.find(c=>c.id===id);if(chat){const result=await requestJSON('/api/v1/sessions/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,revision:chat.revision??0})});deletedSessionIds.add(id);if(result.workspace_pending)note(uiText('El chat se borró, pero su carpeta del sandbox no se pudo borrar (puede estar en uso). Se volverá a intentar.'));}}catch(error){note(error.message);return;}}
+  dropLocalConversation(id);
+  saveConvsLS(); renderConvs();
 }
 async function newConv(skipConfirm=false) {
   if (busy) { note(uiText("Espera a que termine la respuesta para abrir otra conversación.")); return; }
   if (!skipConfirm && !await confirmLeaveTemporary()) return;
+  if(selectionMode)setConvSelectionMode(false);
   leaveTemporary();
   currentId = null; messages = []; attachments = []; renderAttachments();selectedProject=null;selectedProjectChat=null;
   chatTrail=[];chatTrailCursor=-1;syncChatTrail();
@@ -356,6 +530,7 @@ async function newTempConv() {
   // so nothing seemed to change).
   if (temporaryChat) { await newConv(); return; }
   if (!await confirmLeaveTemporary()) return;
+  if(selectionMode)setConvSelectionMode(false);
   leaveTemporary();
   temporaryChat = true; temporaryId = 'tmp-' + crypto.randomUUID();
   currentId = null; messages = []; attachments = []; renderAttachments();selectedProject=null;selectedProjectChat=null;

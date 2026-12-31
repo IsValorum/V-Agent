@@ -69,6 +69,10 @@
       const details=summary.parentElement,start=details.getBoundingClientRect().height;
       const next=!(targets.get(details)??details.open);targets.set(details,next);
       stop(details);details.open=true;
+      // A lazy disclosure (tool cards, nested thinking, unified groups) builds its body when
+      // opened. Let it render synchronously BEFORE measuring the end height, so the height
+      // animation covers the real content and there is no jump when the toggle event arrives.
+      if(next)details.dispatchEvent(new CustomEvent('val:details-opening'));
       const end=next?details.getBoundingClientRect().height:summary.getBoundingClientRect().height;
       resize(details,start,end,()=>{details.open=next;targets.delete(details);});return;
     }

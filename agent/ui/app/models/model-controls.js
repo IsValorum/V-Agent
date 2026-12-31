@@ -511,7 +511,7 @@ function ensureReloadBanner(id, host) {
     banner.id = id;
     banner.className = 'model-reload-banner';
     banner.hidden = true;
-    banner.innerHTML = '<span class="model-reload-text"></span><button type="button" class="model-reload-btn"></button>';
+    banner.innerHTML = '<span class="model-reload-text"></span><button type="button" class="model-reload-btn pill-btn"></button>';
     banner.querySelector('.model-reload-btn').onclick = () => applyAndReloadModel();
   }
   // Pinned directly under the window header: outside the sections that rearrange themselves below.

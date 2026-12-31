@@ -3851,6 +3851,24 @@ class ConsoleHub:
         self._notify()
         return self.snapshot(tab.tab_id, owner_id=owner or None)
 
+    def _forget_agent_tab_locked(self, tid):
+        """Drop every agent-side reference to a tab that is being closed or released."""
+        self._agent_owned.discard(tid)
+        self._agent_tab_ids = {k: v for k, v in self._agent_tab_ids.items() if v != tid}
+        for other_owner, mapping in list(self._agent_tab_ids_by_owner.items()):
+            cleaned = {k: v for k, v in mapping.items() if v != tid}
+            if cleaned:
+                self._agent_tab_ids_by_owner[other_owner] = cleaned
+            else:
+                self._agent_tab_ids_by_owner.pop(other_owner, None)
+            if self._agent_tab_id_by_owner.get(other_owner) == tid:
+                if cleaned:
+                    self._agent_tab_id_by_owner[other_owner] = next(reversed(cleaned.values()))
+                else:
+                    self._agent_tab_id_by_owner.pop(other_owner, None)
+        if self._agent_tab_id == tid:
+            self._agent_tab_id = next(iter(self._agent_tab_ids.values()), None)
+
     def close_tab(self, tab_id, owner_id=None):
         with self.lock:
             owner = self._norm_owner(owner_id)
@@ -3874,21 +3892,7 @@ class ConsoleHub:
             self.order = [x for x in self.order if x != tid]
             if self.active_id == tid:
                 self.active_id = self.order[-1]
-            self._agent_owned.discard(tid)
-            self._agent_tab_ids = {k: v for k, v in self._agent_tab_ids.items() if v != tid}
-            for other_owner, mapping in list(self._agent_tab_ids_by_owner.items()):
-                cleaned = {k: v for k, v in mapping.items() if v != tid}
-                if cleaned:
-                    self._agent_tab_ids_by_owner[other_owner] = cleaned
-                else:
-                    self._agent_tab_ids_by_owner.pop(other_owner, None)
-                if self._agent_tab_id_by_owner.get(other_owner) == tid:
-                    if cleaned:
-                        self._agent_tab_id_by_owner[other_owner] = next(reversed(cleaned.values()))
-                    else:
-                        self._agent_tab_id_by_owner.pop(other_owner, None)
-            if self._agent_tab_id == tid:
-                self._agent_tab_id = next(iter(self._agent_tab_ids.values()), None)
+            self._forget_agent_tab_locked(tid)
             self._notify()
         tab.close()
         try:
@@ -3899,6 +3903,85 @@ class ConsoleHub:
             tabs = self.list_tabs(owner_id=owner or None)
             with self.lock:
                 return {'active_tab': self._visible_active_id(owner or None, tabs), 'tabs': tabs}
+
+    def release_workspace(self, owner_id=None, root=None):
+        """Stop shells bound to a conversation being deleted and release its folder.
+
+        Windows keeps a folder busy while a process has its working directory inside it. Closing
+        those tabs (or, for the last remaining tab, dropping its session) lets the sandbox folder
+        be removed at once instead of leaving an empty folder behind.
+        """
+        owner = self._norm_owner(owner_id)
+        base = self._norm_ws(root)
+
+        def inside(path):
+            if not base or not path:
+                return False
+            candidate = self._norm_ws(path)
+            if not candidate:
+                return False
+            try:
+                return os.path.commonpath([base, candidate]) == base
+            except ValueError:
+                return False
+
+        with self.lock:
+            targets = []
+            for tid, tab in self.tabs.items():
+                owner_ws = getattr(tab, 'owner_workspace', None)
+                owned = bool(owner) and (
+                    getattr(tab, 'owner_id', None) == owner
+                    or bool(owner_ws and '|' in owner_ws and owner_ws.rsplit('|', 1)[1] == owner))
+                ws_root = owner_ws.split('|', 1)[0] if owner_ws else None
+                if owned or inside(getattr(tab, 'workspace', None)) or inside(ws_root):
+                    targets.append(tid)
+        released = 0
+        for tid in targets:
+            with self.lock:
+                if tid not in self.tabs:
+                    continue
+                last = len(self.tabs) <= 1
+                tab = self.tabs.get(tid) if last else None
+                if last and tab is not None:
+                    self._forget_agent_tab_locked(tid)
+            if not last:
+                try:
+                    self.close_tab(tid)
+                    released += 1
+                except ValueError:
+                    # Another thread may have closed all other tabs meanwhile: release this last
+                    # tab's session instead of leaving its working directory locked.
+                    with self.lock:
+                        tab = self.tabs.get(tid)
+                        if tab is None:
+                            continue
+                        self._forget_agent_tab_locked(tid)
+                    with tab.lock:
+                        old = tab._drop_session(mark=False)
+                        tab.workspace = None
+                        tab.owner_workspace = None
+                        tab.owner_id = None
+                    try:
+                        tab._kill(*old)
+                    except Exception:
+                        pass
+                    released += 1
+                    self._notify()
+                continue
+            if tab is None:
+                continue
+            with tab.lock:
+                old = tab._drop_session(mark=False)
+                tab.workspace = None
+                tab.owner_workspace = None
+                tab.owner_id = None
+            try:
+                tab._kill(*old)
+            except Exception:
+                pass
+            released += 1
+            self._notify()
+        return released
 
     def warm(self, shell, cwd, tab_id=None, mode=None, owner_id=None):
         tab = self._get(tab_id, prefer_agent=bool(owner_id) and not tab_id, owner_id=owner_id)

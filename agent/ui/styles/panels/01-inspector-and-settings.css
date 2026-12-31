@@ -191,6 +191,28 @@ button{transition-property:background-color,color,border-color,box-shadow,opacit
 .agent-mode-warning ul{margin:10px 0 12px;padding-inline-start:20px;color:var(--text);font-size:12px;line-height:1.55;display:grid;gap:4px;}
 .agent-mode-warning .mini{font-size:10px;}
 .agent-mode-warning .danger{background:#b5665a;border-color:#b5665a;color:#fff;font-weight:600;}
+/* The two opt-out boxes in the Complete-agent warning are ordinary tick boxes ("cajitas"), not the
+   app's sliding switches: the generic checkbox rules style every input[type=checkbox], so this one
+   dialog restores a square box for these two options only, in every visual style. */
+#agentModeWarning .agent-mode-choice{display:flex;align-items:center;gap:8px;margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.45;cursor:pointer;}
+#agentModeWarning .agent-mode-choice input[type=checkbox]{
+  appearance:none!important;-webkit-appearance:none!important;
+  position:static!important;inset:auto!important;transform:none!important;
+  display:inline-grid!important;place-content:center!important;
+  width:16px!important;height:16px!important;min-width:16px!important;flex:0 0 16px!important;
+  margin:0!important;padding:0!important;border:1px solid var(--border)!important;
+  border-radius:4px!important;background:var(--bg)!important;box-shadow:none!important;
+  cursor:pointer!important;
+}
+#agentModeWarning .agent-mode-choice input[type=checkbox]::after{content:none!important;display:none!important;}
+#agentModeWarning .agent-mode-choice input[type=checkbox]:checked{background:var(--accent)!important;border-color:var(--accent)!important;}
+#agentModeWarning .agent-mode-choice input[type=checkbox]:checked::before{
+  content:"";display:block;width:8px;height:4px;margin-top:-2px;
+  border-inline-start:2px solid var(--accent-ink);border-bottom:2px solid var(--accent-ink);
+  transform:rotate(-45deg);
+}
+#agentModeWarning .agent-mode-choice input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+.agent-mode-warning .agent-mode-choice+div{margin-top:14px;}
 #permissionMenu{width:282px;}
 .tool-approval{max-width:min(640px,calc(100vw - 32px));background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:18px;}
 .tool-approval pre{max-height:45dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;}
@@ -228,7 +250,7 @@ button{transition-property:background-color,color,border-color,box-shadow,opacit
 .model-reload-banner{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;margin:0;flex:none;border:1px solid color-mix(in srgb,var(--accent) 48%,var(--border));border-radius:var(--control-radius,10px);background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--text);font:500 12px/1.35 var(--ui-font);box-shadow:0 2px 8px color-mix(in srgb,#000 10%,transparent);}
 .model-reload-banner[hidden]{display:none;}
 .model-reload-text{color:var(--text);font-weight:500;}
-.model-reload-btn{flex:0 0 auto;padding:6px 11px;border:1px solid var(--accent);border-radius:calc(var(--control-radius,10px) - 3px);background:var(--accent);color:var(--accent-ink,#101216);font:600 11.5px/1.2 var(--ui-font);cursor:pointer;white-space:nowrap;}
+.model-reload-btn{flex:0 0 auto;padding:6px 13px;border:1px solid var(--accent);border-radius:999px;background:var(--accent);color:var(--accent-ink,#101216);font:600 11.5px/1.2 var(--ui-font);cursor:pointer;white-space:nowrap;}
 .model-reload-btn:hover:not(:disabled){filter:brightness(1.05);}
 .model-reload-btn:disabled{opacity:.5;cursor:default;}
 

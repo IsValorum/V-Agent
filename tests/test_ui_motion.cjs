@@ -76,6 +76,7 @@ console.log('Menu entry/exit, interrupted closing and reduced motion passed.');
     $: s => nodes[s] || null,
     document: {
       documentElement: {},
+      body: {classList: {contains: () => false}},
       querySelector: s => nodes[s] || null,
       getElementById: id => nodes[id] || null,
     },

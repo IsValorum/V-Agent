@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T19:21:33Z",
+  "generated_at": "2026-12-31T05:58:35Z",
   "generator": "scripts/update_browser_shields.py",
   "engine": "brave/adblock-rust (crate `adblock`)",
   "sources": [
@@ -7,21 +7,21 @@
       "name": "EasyList",
       "url": "https://easylist.to/easylist/easylist.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 2217796,
-      "sha256": "06c4875c90ec6a3f49a5257358f2085664816937bb7cacdb979b1ca14500341e",
+      "bytes": 2282890,
+      "sha256": "fa04972173b77187cddb4f8a78f876a63fbda68d97dee28ab60a91a3c9d0dfce",
       "title": "EasyList",
-      "version": "202612231909",
-      "last_modified": "23 Dec 2026 19:09 UTC"
+      "version": "202612310544",
+      "last_modified": "31 Dec 2026 05:44 UTC"
     },
     {
       "name": "EasyPrivacy",
       "url": "https://easylist.to/easylist/easyprivacy.txt",
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "bytes": 1533977,
-      "sha256": "54087e017187365526a8bb222b24d3f767687620f0128e1e95c94ee4a1ccd64a",
+      "bytes": 1537504,
+      "sha256": "71b916f5226e4e8266e87c9ed6c5329ccc770d18611eea8176b4206d4eb2c1ca",
       "title": "EasyPrivacy",
-      "version": "202612231909",
-      "last_modified": "23 Dec 2026 19:09 UTC"
+      "version": "202612310544",
+      "last_modified": "31 Dec 2026 05:44 UTC"
     },
     {
       "name": "uBlock filters (Brave mirror)",
@@ -47,8 +47,8 @@
       "name": "Brave First Party",
       "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty.txt",
       "license": "MPL-2.0",
-      "bytes": 221444,
-      "sha256": "3c921ef9feffc085e81475f54047085fefe15b2e4e00dd880f28912512029f5f",
+      "bytes": 224246,
+      "sha256": "7ce3fcf82cb45354d5010b8fda23d4976b07f5694075b9da64217546028b1657",
       "title": "Brave Firstparty specific filters",
       "version": "",
       "last_modified": ""
@@ -67,8 +67,8 @@
       "name": "Brave First Party Regional",
       "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-regional.txt",
       "license": "MPL-2.0",
-      "bytes": 51376,
-      "sha256": "c1a06034820b39de381746d9c4ee8251a29f56dbd9c609d404236f4b93d04e39",
+      "bytes": 52221,
+      "sha256": "b316db484607f53bd0da5c5459c62679290a7532489aa12817526b0461643069",
       "title": "",
       "version": "",
       "last_modified": ""
@@ -114,8 +114,8 @@
       "last_modified": ""
     }
   ],
-  "bytes": 5240374,
-  "sha256": "42c6ef2aab1eb923dbf1c715e16e062d2d167e9e2b270f85259b8688d09cbbdf",
+  "bytes": 5312642,
+  "sha256": "239468448dde757a1dced95a289919b4f02fc7b873d6b566e37d86b96149bf10",
   "query_rules": {
     "bytes": 19411,
     "groups": 55

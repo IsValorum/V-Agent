@@ -627,4 +627,74 @@ class BrowserSnapshotFormatTests(unittest.TestCase):
         self.assertIn('Real DuckDuckGo result snippet here.', d_out)
         self.assertIn('DDG Real Result · https://example.org/ddg-article', d_out)
 
+    def test_page_cleaning_drops_ad_and_navigation_items_and_can_be_disabled(self):
+        html = '''<html><body>
+          <nav><a data-val-ref="n1" href="https://site.test/home">Inicio</a></nav>
+          <main><h1>Titulo real</h1><p>Contenido importante de la noticia con suficiente texto para que el extractor lo reconozca como el cuerpo principal.</p>
+          <a data-val-ref="m1" href="https://site.test/real">Leer documento real</a>
+          <div class="ad-slot"><a data-val-ref="a1" href="https://ads.test/click">Compra ahora increible</a><p>Publicidad basura</p></div></main>
+          <aside class="ad-banner"><a data-val-ref="s1" href="https://ads.test/other">Oferta anuncio</a><p>Espacio publicitario</p></aside>
+          <div class="cookie-banner"><button data-val-ref="c1">Aceptar todas las cookies</button></div>
+        </body></html>'''
+        text = ('Inicio\nTitulo real\nContenido importante de la noticia con suficiente texto para que el extractor '
+                'lo reconozca como el cuerpo principal.\nLeer documento real\nCompra ahora increible\nPublicidad basura\n'
+                'Oferta anuncio\nEspacio publicitario\nAceptar todas las cookies')
+        items = [
+            {'selector': '[data-val-ref="n1"]', 'tag': 'a', 'text': 'Inicio', 'href': 'https://site.test/home'},
+            {'selector': '[data-val-ref="m1"]', 'tag': 'a', 'text': 'Leer documento real', 'href': 'https://site.test/real'},
+            {'selector': '[data-val-ref="a1"]', 'tag': 'a', 'text': 'Compra ahora increible', 'href': 'https://ads.test/click'},
+            {'selector': '[data-val-ref="s1"]', 'tag': 'a', 'text': 'Oferta anuncio', 'href': 'https://ads.test/other'},
+            {'selector': '[data-val-ref="c1"]', 'tag': 'button', 'text': 'Aceptar todas las cookies'},
+        ]
+        result = {'ok': True, 'title': 'Noticia', 'url': 'https://site.test/nota',
+                  'text': text, 'html': html, 'items': items}
+        cleaned = _format_browser_snapshot(result, 12000, clean=True)
+        self.assertIn('Contenido importante', cleaned)
+        self.assertIn('Leer documento real', cleaned)
+        self.assertIn('[data-val-ref="m1"]', cleaned)
+        for noise in ('Inicio', 'Compra ahora increible', 'Oferta anuncio', 'Aceptar todas las cookies',
+                      'Publicidad basura', '[data-val-ref="n1"]', '[data-val-ref="a1"]',
+                      '[data-val-ref="s1"]', '[data-val-ref="c1"]'):
+            self.assertNotIn(noise, cleaned)
+        raw = _format_browser_snapshot(result, 12000, clean=False)
+        self.assertIn('Publicidad basura', raw)
+        self.assertIn('[data-val-ref="n1"]', raw)
+        self.assertIn('[data-val-ref="a1"]', raw)
+        self.assertIn('[data-val-ref="c1"]', raw)
+        self.assertIn('Leer documento real', raw)
+        with patch.object(pc_mcp, 'options', return_value={'browser_clean': False}):
+            off = _format_browser_snapshot(result, 12000)
+        self.assertIn('Publicidad basura', off)
+        self.assertIn('[data-val-ref="n1"]', off)
+        with patch.object(pc_mcp, 'options', return_value={'browser_clean': True}):
+            on = _format_browser_snapshot(result, 12000)
+        self.assertNotIn('Publicidad basura', on)
+        self.assertIn('[data-val-ref="m1"]', on)
+
+    def test_search_results_cleaning_drops_ad_items_and_hrefs(self):
+        result = {
+            'ok': True, 'title': 'python - Google', 'url': 'https://www.google.com/search?q=python',
+            'text': 'Publicidad\nResultado real de Python\nhttps://docs.python.org',
+            'items': [
+                {'selector': '[data-val-ref="a1"]', 'tag': 'a', 'text': 'Compra ahora increible',
+                 'href': 'https://www.google.com/aclk?sa=l&adurl=https://ads.test'},
+                {'selector': '[data-val-ref="a2"]', 'tag': 'a', 'text': 'Anuncio',
+                 'href': 'https://www.google.com/aclk?sa=l&adurl=https://ads.test/2'},
+                {'selector': '[data-val-ref="r1"]', 'tag': 'a', 'text': 'Resultado real de Python',
+                 'href': 'https://docs.python.org/3/'},
+                {'selector': '[data-val-ref="t1"]', 'tag': 'button', 'text': 'Publicidad'},
+            ],
+        }
+        cleaned = _format_browser_snapshot(result, 12000, clean=True)
+        self.assertNotIn('Publicidad', cleaned)
+        self.assertNotIn('Compra ahora increible', cleaned)
+        self.assertNotIn('Anuncio', cleaned)
+        self.assertNotIn('aclk', cleaned)
+        self.assertIn('Resultado real de Python', cleaned)
+        self.assertIn('[data-val-ref="r1"]', cleaned)
+        raw = _format_browser_snapshot(result, 12000, clean=False)
+        self.assertIn('Publicidad', raw)
+        self.assertIn('[data-val-ref="a1"]', raw)
+        self.assertIn('[data-val-ref="t1"]', raw)
+
 if __name__=='__main__':unittest.main()

@@ -6,8 +6,23 @@ function setupAgentProfilesAndUpdates(){
   $('#agentProfile').onchange=async()=>{const wanted=$('#agentProfile').value;const changed=await setAgentMode(wanted);if(!changed)$('#agentProfile').value=agentModeKey();hint();};
   const resetTools=$('#resetModeToolsBtn');if(resetTools)resetTools.onclick=async()=>{if(!await valConfirm({title:'¿Restaurar herramientas predeterminadas?',message:'Vuelve a las herramientas activadas por defecto de este modo; los extras opcionales quedan apagados.',confirm:'Restaurar',cancel:'Cancelar'}))return;resetModeTools();note(uiText('Herramientas restablecidas para este modo.'));};
   setupAgentModeSeat();
-  const updates=document.createElement('section');updates.id='engineUpdates';updates.innerHTML='<div id="engineHardware" class="engine-hardware"><div class="engine-hardware-head"><h4>Hardware y motores recomendados</h4><div class="engine-hardware-actions"><button id="checkEngineUpdates" type="button">Comprobar actualizaciones</button><button id="copyHardware" type="button">Copiar informe</button></div></div><div id="hwChips" class="hardware-chips"></div><p id="hwSummary" class="mini"></p><p id="engineUpdateStatus" class="mini" role="status"></p><div id="engineRecommendations" class="engine-recommendations"></div></div><div id="engineUpdateList" hidden></div>';
+  const updates=document.createElement('section');updates.id='engineUpdates';updates.innerHTML='<div id="engineHardware" class="engine-hardware"><div class="engine-hardware-head"><h4>Hardware y motores recomendados</h4><div class="engine-hardware-actions"><button id="checkEngineUpdates" type="button">Comprobar actualizaciones</button><button id="copyHardware" type="button">Copiar informe</button></div></div><div id="hwChips" class="hardware-chips"></div><p id="hwSummary" class="mini"></p><div class="engine-channel-row"><div class="engine-channel-copy"><strong>llama.cpp · canal de actualizaciones</strong><span class="mini">Recibe solo versiones estables. Actívalo para incluir también las compilaciones experimentales.</span></div><button id="llamaExperimentalToggle" type="button" role="switch" aria-checked="false" class="pill-switch engine-channel-switch" aria-label="Incluir experimentales">Incluir experimentales</button></div><p id="engineUpdateStatus" class="mini" role="status"></p><div id="engineRecommendations" class="engine-recommendations"></div></div><div id="engineUpdateList" hidden></div>';
   $('#settings-system').append(updates);
+  const experimentalToggle=$('#llamaExperimentalToggle');
+  const syncExperimentalChannel=()=>{if(experimentalToggle)experimentalToggle.setAttribute('aria-checked',String(uiPreferences.llama_experimental===true));};
+  syncExperimentalChannel();
+  if(experimentalToggle)experimentalToggle.onclick=async()=>{
+    const previous=uiPreferences.llama_experimental===true,next=!previous;
+    experimentalToggle.disabled=true;experimentalToggle.setAttribute('aria-busy','true');
+    try{
+      const saved=await requestJSON('/api/harness/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({llama_experimental:next})});
+      uiPreferences.llama_experimental=saved.llama_experimental===true;
+      syncExperimentalChannel();
+      const state=await requestJSON('/api/harness/updates',{cache:'no-store'});
+      paintUpdates(state);
+    }catch(error){uiPreferences.llama_experimental=previous;syncExperimentalChannel();note(uiText(error.message));}
+    finally{experimentalToggle.disabled=false;experimentalToggle.removeAttribute('aria-busy');}
+  };
   const stack=document.createElement('div');stack.id='updateStack';stack.className='update-stack';stack.hidden=true;(typeof notificationDock==='function'&&notificationDock()||document.body).append(stack);
   const dismissed=new Set();
   const updateActionBusy={};
@@ -68,6 +83,8 @@ function setupAgentProfilesAndUpdates(){
       const reason=document.createElement('p');reason.className='mini';reason.textContent=uiParts(row.reason);
       const asset=document.createElement('div');asset.className='engine-asset';
       const tag=document.createElement('code');tag.textContent=row.tag||release.tag||uiText('Sin versión publicada');asset.append(tag);
+      const releaseChannel=release.channel;
+      if(releaseChannel){const channel=document.createElement('span');channel.className='update-channel-badge';channel.dataset.channel=releaseChannel;channel.textContent=uiText(releaseChannel==='experimental'?'Experimental':'Estable');asset.append(channel);}
       if(row.asset||release.asset){const filename=document.createElement('code');filename.textContent=row.asset||release.asset;asset.append(filename);}
       if(row.dependencies?.length){const extra=document.createElement('small');extra.textContent='+ '+row.dependencies.join(' + ');asset.append(extra);}
       const actions=document.createElement('div');actions.className='engine-recommendation-actions';
@@ -180,7 +197,8 @@ function setupAgentProfilesAndUpdates(){
         const stateLabel=key==='maya'
           ?(installedHere?(release.available?uiText('Disponible'):uiText('Actualizado')):uiText('Compilación local opcional'))
           :(installedHere?(release.available?uiText('Disponible'):uiText('Actualizado')):uiText('No instalado'));
-        detailText=(release.tag?release.tag+' · ':'')+stateLabel+(release.development?' · '+uiText('Desarrollo oficial'):'');
+        const channelLabel=release.channel?uiText(release.channel==='experimental'?'Experimental':'Estable'):'';
+        detailText=(release.tag?release.tag+' · ':'')+stateLabel+(channelLabel?' · '+channelLabel:release.development?' · '+uiText('Desarrollo oficial'):'');
       }
       details.textContent=detailText;row.append(name,details);
       if(release.url){const link=document.createElement('a');link.href=release.url;link.onclick=event=>{event.preventDefault();showReleaseNotes({...release,key});};link.textContent=uiText('Notas de versión');row.append(link);}
@@ -265,7 +283,9 @@ function setupAgentProfilesAndUpdates(){
       const text=document.createElement('div');text.className='update-card-text';
       const title=document.createElement('h4');const titlePrefix=document.createElement('span');titlePrefix.textContent=uiText('Nueva versión de');title.append(titlePrefix,' '+(names[key]||key));
       const version=document.createElement('p');version.className='update-card-version';version.textContent=(release.current?String(release.current)+' → ':'')+(release.tag||'');
-      text.append(title,version);head.append(icon,text);card.append(close,head);
+      const versionRow=document.createElement('div');versionRow.className='update-card-version-row';versionRow.append(version);
+      if(release.channel){const channel=document.createElement('span');channel.className='update-channel-badge';channel.dataset.channel=release.channel;channel.textContent=uiText(release.channel==='experimental'?'Experimental':'Estable');versionRow.append(channel);}
+      text.append(title,versionRow);head.append(icon,text);card.append(close,head);
       const summaryText=release.summary||compactReleaseSummary(release.notes)||noteSummaryCache.get(cacheKey)||'';
       const notesPreview=document.createElement('p');notesPreview.className='update-card-notes';notesPreview.textContent=summaryText;notesPreview.hidden=!summaryText;
       card.append(notesPreview);

@@ -23,6 +23,6 @@ assert.strictEqual(draftHint({draftText:trailingPath}),'isla-flotante.html','the
 assert.doesNotMatch(source,/claimLiveEditDraft|section\._liveEdits/,'draft cards are never opened automatically');
 assert.doesNotMatch(source,/if\(call\.status==='drafting'&&toolName\(call\)==='fs_edit'[\s\S]{0,80}group\.open=true/,
   'fs_edit does not auto-open its group');
-assert.match(source,/if \(!group\.open \|\| !card\.open\) return;\s*const rawDraft = toolName\(call\)==='fs_edit' \? readableEditDraft\(call\)/,
+assert.match(source,/if \(!group\.open \|\| !card\.open\) return;\s*if \(call\.status === 'drafting'\) \{[\s\S]*?const rawDraft = toolName\(call\)==='fs_edit' \? readableEditDraft\(call\)/,
   'the live preview is drawn only after the user opens both details');
 console.log(JSON.stringify({live_edit_preview_ui:true}));

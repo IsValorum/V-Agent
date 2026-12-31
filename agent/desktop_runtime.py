@@ -298,7 +298,9 @@ def install(a):
             if exe.is_file():
                 from runtime_paths import strata_vision_executable
                 sync_managed_configs(CONFIG_ROOT,exe,lambda:strata_vision_executable())
-    updates=Updates(manager.builds,on_change=_on_engine_update);updates.check(max_age=0);   # every opening looks for every engine
+    updates=Updates(manager.builds,on_change=_on_engine_update,
+                    include_experimental=lambda:preferences.get().get('llama_experimental') is True)
+    updates.check(max_age=0);   # every opening looks for every engine
     # The maintainer's signed notices: the last verified file is shown at once, the newest one is looked for.
     from notifications import NOTICES
     NOTICES.load()
@@ -316,6 +318,7 @@ def install(a):
 
     def update_payload(state=None):
         state=updates.check() if state is None else state
+        state={k:v for k,v in state.items() if k!='channels'}
         try:
             from hardware_stats import profile_snapshot
             from engine_recommendations import recommend
@@ -830,6 +833,9 @@ def install(a):
     from browser_bridge import BrowserBridge
     console=ConsoleHub()
     browser=BrowserBridge()
+    if hasattr(a,'CONVERSATION_REMOVAL_HOOKS'):
+        a.CONVERSATION_REMOVAL_HOOKS.append(
+            lambda chat_id, root=None: console.release_workspace(owner_id=chat_id, root=root))
     if hasattr(a,'ACCESS_CHANGE_HOOKS'):
         def _on_access_change(new_mode, prev_mode):
             if new_mode == 'sandbox' and prev_mode == 'full_pc':
@@ -1597,11 +1603,20 @@ def install(a):
                 try:
                     body=self._read_json_dict(4096)
                     store=OPTIONS if self.path.endswith('/mcp-options') else preferences
+                    previous_options = OPTIONS.get() if store is OPTIONS else None
                     saved=store.save(body)
                     if store is OPTIONS:
-                        # The tool catalogue/instructions in the system prompt depend on the
-                        # on-demand switch. Drop frozen snapshots now, not one turn later.
-                        a.invalidate_prompt_cache()
+                        # Only the on-demand switch changes the tool catalogue/instructions in
+                        # the system prompt. Other MCP options (timeouts, output limits, browser
+                        # cleaning) must not drop every conversation's frozen prompt and tools.
+                        before_defer = bool((previous_options.get('tools') or {}).get('defer'))
+                        after_defer = bool((saved.get('tools') or {}).get('defer'))
+                        if before_defer != after_defer:
+                            a.invalidate_prompt_cache()
+                    elif 'llama_experimental' in body:
+                        # Switch the cached stable/experimental llama.cpp channel immediately;
+                        # no need to hit GitHub again just to change which candidate is shown.
+                        updates.refresh_channel(saved.get('llama_experimental') is True)
                     self._json(200,saved)
                 except (ValueError,OSError,TypeError,OverflowError) as error:self._json(400,{'error':str(error)})
                 return

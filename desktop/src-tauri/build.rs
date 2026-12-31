@@ -20,6 +20,7 @@ fn main() {
             "browser_tab_hide",
             "browser_tab_close",
             "browser_tab_state",
+            "browser_tab_download_dir",
             "browser_tab_navigate",
             "browser_tab_back",
             "browser_tab_forward",

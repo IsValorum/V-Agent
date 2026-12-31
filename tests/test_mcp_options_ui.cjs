@@ -82,7 +82,7 @@ async function main() {
         search: {provider: 'exa', region: 'wt-wt', language: 'auto', timelimit: '', count: 5, safesearch: 'off',
           filter_ads: true, timeout: 10, visit_tokens: 1500, include_links: true, include_tables: true, max_result_chars: 0},
         documents: {extract_mode: 'auto', max_pages: 0, max_chars: 24000, include_tables: true, ocr_scanned: true, include_metadata: true},
-        pc: {command_timeout: 60, max_result_chars: 8000},
+        pc: {command_timeout: 60, max_result_chars: 8000, browser_clean: true},
         tools: {defer: serverDefer},
       }),
     };
@@ -118,6 +118,7 @@ async function main() {
   assert.ok(deferBox, 'the on-demand checkbox exists');
   assert.equal(deferBox.checked, true, 'saved defer value reaches the checkbox');
   assert.equal(registry.get('mcpopt-pc-command_timeout').value, 60);
+  assert.equal(registry.get('mcpopt-pc-browser_clean').checked, true, 'the browser cleaning option reaches its checkbox');
   assert.equal(registry.get('mcpopt-search-provider').value, 'exa');
 
   deferBox.checked = false;
@@ -128,6 +129,7 @@ async function main() {
   assert.deepEqual(Object.keys(body).sort(), ['documents', 'pc', 'search', 'tools']);
   assert.equal(body.tools.defer, false, 'the on-demand checkbox is persisted');
   assert.equal(body.pc.command_timeout, 60);
+  assert.equal(body.pc.browser_clean, true, 'the browser cleaning option is persisted');
   assert.equal(registry.get('mcpOptionsState').textContent, 'Guardado en este equipo');
   assert.equal(deferButton.getAttribute('aria-checked'), 'false', 'the tools-window switch follows the saved value');
   assert.ok(refreshed >= 1, 'tool cost is refreshed after saving');

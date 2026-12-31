@@ -92,6 +92,13 @@ assert.match(html,/id="browserDockClose"[^>]*title="Ocultar navegador"/,'browser
 for(const cls of ['ico-b-plus','ico-b-fs','ico-b-hide','ico-b-back','ico-b-fwd','ico-b-reload','ico-b-star','ico-b-hero']){
   assert.ok(html.includes(cls),'browser dock includes redesigned duotone icon '+cls);
 }
-assert.match(tools,/function dockMotionMs\(base\)/,'browser dock open/close animation follows --motion-duration');
-assert.match(tools,/dock\.animate\(/,'browser dock animates smoothly when opening and hiding');
+assert.match(tools,/function dockMotionMs\(\)/,'browser dock open/close animation follows --motion-duration');
+assert.match(tools,/getPropertyValue\('--motion-duration'\)/,'browser dock motion is derived from the configured --motion-duration');
+assert.match(tools,/Math\.max\(240,Math\.min\(440,ms\)\)/,'browser dock motion is clamped to its current 240–440 ms range');
+assert.match(tools,/function watchDockTransition\(onSettled\)/,'browser dock waits for its CSS transition to settle');
+assert.match(tools,/dock\.addEventListener\('transitionend',dockTransitionHandler\)/,'the dock listens to the transform transition end');
+assert.match(tools,/dock\.dataset\.motion='1'/,'the dock marks its active CSS motion state');
+const dockCss=read('agent/ui/styles/panels/02-windows-browser-and-notices.css');
+assert.match(dockCss,/--browser-dock-dur:clamp\(240ms,calc\(var\(--motion-duration,620ms\) \* \.56\),440ms\)/,'the dock duration follows the shared motion variable with its current clamp');
+assert.match(dockCss,/#browserDock\{[^}]*transition:transform var\(--browser-dock-dur\) var\(--browser-dock-ease\)/,'browser dock animates smoothly when opening and hiding through its CSS transform transition');
 console.log('Visible browser: background tab, green pulse, smooth animations, icons and panel independent of the model.');

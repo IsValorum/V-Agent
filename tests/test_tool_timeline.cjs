@@ -7,9 +7,9 @@ const computerStart=source.indexOf('function isComputerTraceCall(');
 const computerEnd=source.indexOf('\n}',computerStart)+2;
 assert.ok(start>=0&&end>start,'toolSegments is in chat.js');
 assert.ok(computerStart>=0&&computerEnd>computerStart,'isComputerTraceCall is in chat.js');
-const {toolSegments,thinkingLayout,topReasoningInComputerSession,isLiveUpdateTail}=new Function(
+const {toolSegments,thinkingLayout,topReasoningInComputerSession}=new Function(
   source.slice(computerStart,computerEnd)+'\n'+source.slice(start,end)
-  +'\nreturn {toolSegments,thinkingLayout,topReasoningInComputerSession,isLiveUpdateTail};')();
+  +'\nreturn {toolSegments,thinkingLayout,topReasoningInComputerSession};')();
 
 const text='Reading the config. Found the port; now writing. Done: the port is 8080.';
 const first=text.indexOf('Found'),second=text.indexOf('Done');
@@ -256,24 +256,21 @@ assert.deepStrictEqual(toolSegments('Short.',[{id:'a',textAt:40}]).map(s=>s.call
   assert.ok(css.includes(':is(.tool-trace-browser,.tool-trace-computer)>details.tool-trace-group>summary.tool-overview'),'Computer Use uses the browser notification style');
 }
 
-// A short update after any tool is a live tool-update from its first character, exactly like
-// browser updates already were; long or multi-paragraph text keeps the ordinary tail.
-assert.strictEqual(isLiveUpdateTail('Short intermediate update.'),true);
-assert.strictEqual(isLiveUpdateTail(''),false);
-assert.strictEqual(isLiveUpdateTail('x'.repeat(321)),false);
-assert.strictEqual(isLiveUpdateTail('one\n\ntwo'),false);
-assert.strictEqual(isLiveUpdateTail('```js\nx\n```'),false);
-assert.strictEqual(isLiveUpdateTail('Intro\n| a | b |\n| - | - |'),false);
-assert.strictEqual(isLiveUpdateTail('Intro\n1. first step'),false);
+// While streaming, text with no tool call after it is indistinguishable from a final answer.
+// Never guess by length or shape: the uncommitted tail stays in the normal reply bubble, and it
+// becomes an intermediate update capsule only once a tool call actually starts (then it is a
+// timeline text segment, so it never flips back as it grows). Final answers keep that normal bubble.
+assert.ok(!source.includes('function isLiveUpdateTail('),'no length/shape heuristic classifies live text');
 const composer=fs.readFileSync(path.join(__dirname,'..','agent/ui/app/chat/composer.js'),'utf8');
-assert.match(composer,/const liveTailShape=Boolean\(layout\.segments\)&&typeof isLiveUpdateTail==='function'&&isLiveUpdateTail\(tail\);/);
-assert.match(composer,/const initialLiveUpdate=!streamComplete&&!layout\.segments&&!toolTrace\.length/,
-  'a short first live update is a tool-update capsule before any tool call arrives');
-assert.match(composer,/if\(initialLiveUpdate\)\{\s*timeline\.splice\(timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';\s*\}else if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
-assert.match(composer,/hasReasoning\|\|hasTools\|\|initialLiveUpdate\|\|streamComplete/,
-  'the placeholder bubble is hidden while the first update capsule is streaming');
-assert.match(composer,/if\(!streamComplete&&liveTailShape&&toolTrace\.length>0\)/);
-assert.match(composer,/timeline\.splice\(sIdx>=0\?sIdx:timeline\.length,0,\{text:tail,_liveTail:true\}\);renderTail='';/);
+for(const banned of ['initialLiveUpdate','liveTailShape','isLiveUpdateTail','_liveTail','mayUseTools'])
+  assert.ok(!composer.includes(banned),'composer has no speculative update classification: '+banned);
+assert.match(composer,/let renderTail=tail;/,'the tail stays in the normal reply bubble until a tool call exists');
+assert.match(composer,/hasReasoning\|\|hasTools\|\|streamComplete/,
+  'the placeholder bubble is hidden under reasoning/tools or once the reply is complete');
+// Saved replies start with a top thinking block (renderChat) and renderToolTimeline must not add it
+// again when the first timeline segment is a text update or a browser session instead of a tool group.
+assert.ok(source.includes("if(merged.top&&!row.querySelector(':scope > details.think'))row.append(thinkBlock(merged.top));"),
+  'the saved timeline never duplicates the top-level Pensamiento block');
 assert.ok(source.includes("const sessionActive=browserOnly?'Usando navegador':computerOnly?'Usando Computer Use':'';"));
 assert.ok(source.includes("const sessionLabel=released?(browserOnly?'Usé Navegador':'Usé Computer Use'):sessionActive;"));
 assert.ok(source.includes('const released=browserOnly?browserSessionReleased(trace):computerOnly?computerSessionReleased(trace):false;'));
@@ -310,4 +307,16 @@ assert.match(composer,/view\._streaming!==streamingText/,'streaming state change
   assert.ok(mixed.some(s=>s.calls&&s.calls.some(c=>c.name==='agent__plan')&&s.calls.some(c=>c.name==='agent__goal')),'plan and goal stay in normal rounds');
 }
 
+// A unified work group opens fluidly: headers paint synchronously for the height animation, but
+// tool bodies and nested Pensamiento Markdown are built only when their own disclosure opens.
+assert.ok(source.includes('if (!group.open || !card.open) return;'),
+  'closed tool cards never build their parameters/results inside a group');
+assert.ok(source.includes('if(thinkEl.open){')&&!source.includes('if((group.open&&thinkEl.open)||!live){'),
+  'nested Pensamiento content renders only when its own disclosure is open');
+assert.ok(source.includes("val:details-opening"),'tool trace disclosures render before the motion policy measures them');
+const motionSource=fs.readFileSync(path.join(__dirname,'..','agent/ui/standalone/motion.js'),'utf8');
+const dispatchAt=motionSource.indexOf("details.dispatchEvent(new CustomEvent('val:details-opening'))");
+const measureAt=motionSource.indexOf('const end=next?details.getBoundingClientRect().height',dispatchAt);
+assert.ok(dispatchAt>0&&measureAt>dispatchAt,
+  'the lazy disclosure renders before its end height is measured for the animation');
 console.log(JSON.stringify({tool_timeline:true}));

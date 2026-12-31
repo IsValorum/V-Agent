@@ -12,7 +12,14 @@ const requestJSON=async path=>{if(path.endsWith('/components'))throw new Error('
 context.watchAutomaticUpdates({requestJSON,uiText:x=>x,note(){},setDrawer(){opened=true},selectSettingsCategory(){}}).catch(error=>{
   assert.equal(error.message,'stop test');
   const notice=elements[0];assert.equal(notice.hidden,false);assert.equal(notice.dataset.version,'1.2.3');
-  assert.equal(events[0].detail.available.version,'1.2.3');notice.children[2].onclick();assert(opened);
-  notice.children[3].onclick();assert.equal(notice.hidden,true);
+  assert.equal(events[0].detail.available.version,'1.2.3');
+  const all=node=>[node,...(node.children||[]).flatMap(all)];
+  const buttons=all(notice).filter(node=>typeof node.onclick==='function');
+  const open=buttons.find(node=>node.textContent==='Ver actualización');
+  assert.ok(open,'the notice offers the current "Ver actualización" action');
+  open.onclick();assert(opened,'that action opens Settings');
+  const close=buttons.find(node=>node.className==='update-card-close');
+  assert.ok(close,'the notice has its current close button');
+  close.onclick();assert.equal(notice.hidden,true);
   console.log('Signed app update is visible, opens settings and can be dismissed.');
 });

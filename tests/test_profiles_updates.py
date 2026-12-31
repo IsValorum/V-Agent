@@ -51,7 +51,7 @@ class ProfileUpdateTests(unittest.TestCase):
         release={'tag_name':'b999','draft':False,'prerelease':True,'html_url':'https://github.com/ggml-org/llama.cpp/releases/tag/b999','assets':[asset]}
         def download(request,**kwargs):return io.BytesIO(json.dumps([release]).encode() if 'api.github.com' in request.full_url else raw)
         with tempfile.TemporaryDirectory() as tmp,patch.object(updates,'DATA_ROOT',Path(tmp)),patch.object(updates.urllib.request,'urlopen',download),patch.object(updates.subprocess,'run',return_value=type('Result',(),{'returncode':0})()):
-            service=updates.Updates(lambda:{'cpu':{'build':'b123'}});service.check(True);wait(service)
+            service=updates.Updates(lambda:{'cpu':{'build':'b123'}},include_experimental=lambda:True);service.check(True);wait(service)
             self.assertTrue(service.state['releases']['llama-cpu']['available'])
             self.assertTrue(service.state['releases']['llama-cpu']['development'])
             service.install('llama-cpu');wait(service)

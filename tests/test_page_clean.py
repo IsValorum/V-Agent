@@ -95,6 +95,24 @@ class PageCleanTests(unittest.TestCase):
         self.assertNotIn('Fuente uno', wiki)
         self.assertNotIn('Control de autoridades', wiki)
 
+    def test_extract_clean_browser_html_keeps_only_content_refs(self):
+        html = '''<html><body>
+          <nav><a data-val-ref="n1" href="/home">Inicio</a></nav>
+          <main><h1>Real</h1><p>Contenido importante de la página con suficiente texto para el extractor.</p>
+            <a data-val-ref="m1" href="/doc">Documento real</a>
+            <div class="ad-slot"><a data-val-ref="a1" href="/ad">Anuncio</a></div>
+          </main>
+          <footer><a data-val-ref="f1" href="/legal">Legal</a></footer>
+        </body></html>'''
+        text, refs = page_clean.extract_clean_browser_html(html, page_url='https://site.test/page',
+                                                          fallback_text='Inicio\nReal\nContenido importante\nAnuncio\nLegal')
+        self.assertIn('Contenido importante', text)
+        self.assertIn('Documento real', text)
+        self.assertNotIn('Anuncio', text)
+        self.assertNotIn('Inicio', text)
+        self.assertNotIn('Legal', text)
+        self.assertEqual(refs, {'m1'})
+
 
 if __name__ == '__main__':
     unittest.main()

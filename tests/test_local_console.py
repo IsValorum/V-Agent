@@ -361,9 +361,14 @@ class ConsoleTests(unittest.TestCase):
         # Calling stop() when idle does not kill the persistent session or wipe variables.
         idle_stop = self.console.stop()
         self.assertFalse(idle_stop['stopped'])
+        # A command that reads %ERRORLEVEL% receives the real code of the previous command.
+        explicit = self.run_command('echo STILL=%KEEP_CMD% EL=%ERRORLEVEL%', 'cmd')
+        self.assertEqual(explicit['exit_code'], 9)
+        self.assertIn('STILL=777 EL=9', explicit['run_text'])
+        # A plain built-in command starts from a clean code: the v1.3.39 wrapper no longer carries
+        # a stale ERRORLEVEL into the next unrelated command.
         after = self.run_command('echo STILL=%KEEP_CMD%', 'cmd')
-        # cmd's ERRORLEVEL survives a built-in echo; the wrapper preserves the previous code.
-        self.assertEqual(after['exit_code'], 9)
+        self.assertEqual(after['exit_code'], 0)
         self.assertIn('STILL=777', after['run_text'])
 
     def test_prefed_stdin_answers_read_host_and_cmd_set_p(self):
@@ -1036,10 +1041,20 @@ class ConsoleTests(unittest.TestCase):
             end = time.monotonic() + 5
             while time.monotonic() < end and not child_pids:
                 try:
-                    child_pids = {child.pid for child in psutil.Process(proc.pid).children(recursive=True)}
+                    children = psutil.Process(proc.pid).children(recursive=True)
                 except psutil.NoSuchProcess:
-                    child_pids = set()
+                    children = []
+                for child in children:
+                    try:
+                        # A venv python.exe is a launcher that spawns the real interpreter. That
+                        # immediate child disappears when the launcher is killed; the real orphan
+                        # is the grandchild running the sleep command, so wait for that one.
+                        if any('time.sleep(30)' in str(part) for part in (child.cmdline() or [])):
+                            child_pids.add(child.pid)
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
                 if not child_pids:
+                    child_pids = set()
                     time.sleep(0.05)
             self.assertTrue(child_pids, 'the test parent did not spawn its child')
             proc.kill()
@@ -1557,7 +1572,7 @@ class ConsoleTests(unittest.TestCase):
         finally:
             hub.close()
 
-    def test_explicit_takeover_of_idle_tab_detaches_previous_owner(self):
+    def test_explicit_takeover_of_idle_tab_of_other_owner_is_refused(self):
         from local_console import ConsoleHub
         hub = ConsoleHub()
         try:
@@ -1565,12 +1580,13 @@ class ConsoleTests(unittest.TestCase):
                           workspace_root=self.tmp.name, owner_id='chat-a')
             self._wait_tab(hub, a['tab_id'])
             hub.select_tab(a['tab_id'])
-            b = hub.start('echo OWNER-B', 'cmd', self.tmp.name, tab_id=a['tab_id'], agent=True,
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.start('echo OWNER-B', 'cmd', self.tmp.name, tab_id=a['tab_id'], agent=True,
                           workspace_root=self.tmp.name, owner_id='chat-b')
-            self._wait_tab(hub, b['tab_id'])
-            self.assertEqual(hub.snapshot(ui=False, owner_id='chat-b')['tab_id'], a['tab_id'])
+            # The owner keeps its idle tab; the other conversation cannot read or claim it.
+            self.assertEqual(hub.snapshot(ui=False, owner_id='chat-a')['tab_id'], a['tab_id'])
             with self.assertRaisesRegex(ValueError, 'no console tab'):
-                hub.snapshot(ui=False, owner_id='chat-a')
+                hub.snapshot(ui=False, owner_id='chat-b')
         finally:
             hub.close()
 
@@ -2069,7 +2085,7 @@ class ConsoleTests(unittest.TestCase):
         finally:
             c.close()
 
-    def test_owner_takeover_detaches_legacy_and_other_owner_and_resets_state(self):
+    def test_cross_owner_start_is_refused_without_touching_the_owner_session(self):
         from local_console import ConsoleHub
         hub = ConsoleHub()
         try:
@@ -2079,14 +2095,15 @@ class ConsoleTests(unittest.TestCase):
             self.assertIn(n1['tab_id'], [t['id'] for t in hub.list_tabs(owner_id='chat-a')])
             self.assertEqual(hub.snapshot(tab_id=n1['tab_id'], owner_id='chat-a')['tab_id'], n1['tab_id'])
             self.assertNotEqual(n1['tab_id'], n2['tab_id'])
-            # Cross-owner reassignment without workspace_root must reset state and detach old owner.
+            # Cross-owner reassignment without workspace_root is refused: the tab stays with its owner.
             hub.start('echo SECRET_A', 'cmd', ws, tab_id=n1['tab_id'], agent=True,
                       workspace_root=ws, owner_id='chat-a')
             self._wait_tab(hub, n1['tab_id'])
-            hub.start('echo HELLO_B', 'cmd', ws, tab_id=n1['tab_id'], agent=True, owner_id='chat-b')
-            self._wait_tab(hub, n1['tab_id'])
             with self.assertRaisesRegex(ValueError, 'another conversation'):
-                hub.close_tab(n1['tab_id'], owner_id='chat-a')
+                hub.start('echo HELLO_B', 'cmd', ws, tab_id=n1['tab_id'], agent=True, owner_id='chat-b')
+            self.assertEqual(hub.snapshot(tab_id=n1['tab_id'], owner_id='chat-a')['tab_id'], n1['tab_id'])
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                hub.close_tab(n1['tab_id'], owner_id='chat-b')
         finally:
             hub.close()
 

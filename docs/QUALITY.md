@@ -48,6 +48,9 @@ security and interface reviews:
 with deliberate errors, to prove the rules fire before trusting a clean result. Each bandit finding
 is listed with the reason it is safe in `scripts/quality/bandit-reviewed.json`; a new one fails the
 run until it is reviewed. Every text file is also scanned for stray control characters.
+The built-in MCP files are read-only for contributors (`AGENTS.md`); one historical unused local in
+`agent/shell_hygiene.py` is therefore excluded from ruff's F841 rule for that file only, and every
+other rule still applies there.
 
 ## Runs with real models
 
